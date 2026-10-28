@@ -8,6 +8,7 @@ import type { AmmoType, WeaponDef } from './constants'
 import { terrainHeight, floorHeight, resolveCollisions } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
+import { buildWeaponModel } from './weapons3d'
 
 export interface WeaponSlot {
   weaponId: string | null
@@ -79,12 +80,15 @@ export class PlayerController {
   sensitivity = 1.0
   fovBase = 75
 
-  // viewmodel
+  // viewmodel: детализированное оружие + руки
   viewModel = new THREE.Group()
   private vmGun = new THREE.Group()
-  private vmFlash: THREE.Mesh
+  private weaponModels = new Map<string, THREE.Group>()
+  private vmArms = new THREE.Group()
+  private vmFlash: THREE.Mesh | null = null
   private vmRecoil = 0
   private stepDist = 0
+  private vmCurrentId = ''
 
   onShot?: (w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3) => void
   onMelee?: () => void
@@ -93,26 +97,44 @@ export class PlayerController {
   constructor(audio: GameAudio) {
     this.audio = audio
 
-    // viewmodel: пушка из боксов
-    const gunMat = new THREE.MeshLambertMaterial({ color: 0x33352f })
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.5), gunMat)
-    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.3), gunMat)
-    barrel.position.z = -0.38
-    const magz = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.08), new THREE.MeshLambertMaterial({ color: 0x282a25 }))
-    magz.position.set(0, -0.1, -0.05)
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.18), gunMat)
-    stock.position.z = 0.3
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.12), new THREE.MeshLambertMaterial({ color: 0xc8a080 }))
-    hand.position.set(0, -0.06, 0.12)
-    const hand2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.1), new THREE.MeshLambertMaterial({ color: 0xc8a080 }))
-    hand2.position.set(0, -0.05, -0.2)
-    this.vmGun.add(body, barrel, magz, stock, hand, hand2)
-
-    const flashMat = new THREE.MeshBasicMaterial({ color: 0xffcc55, transparent: true, opacity: 0, depthWrite: false })
-    this.vmFlash = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 4), flashMat)
-    this.vmFlash.position.z = -0.55
-    this.vmGun.add(this.vmFlash)
+    // руки viewmodel (держат оружие)
+    const skinMat = new THREE.MeshLambertMaterial({ color: 0xc8a080 })
+    const sleeveMat = new THREE.MeshLambertMaterial({ color: 0x5a6b48 })
+    // левая рука (согнута, поддерживает цевьё)
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.26), sleeveMat)
+    armL.position.set(-0.055, -0.075, -0.16)
+    armL.rotation.set(0.6, 0, 0.25)
+    const handL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.075, 0.1), skinMat)
+    handL.position.set(-0.035, -0.03, -0.24)
+    this.vmArms.add(armL, handL)
+    // правая рука (на рукояти)
+    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.22), sleeveMat)
+    armR.position.set(0.06, -0.10, 0.02)
+    armR.rotation.set(0.5, 0, -0.2)
+    const handR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, 0.09), skinMat)
+    handR.position.set(0.03, -0.055, -0.08)
+    this.vmArms.add(armR, handR)
+    this.vmGun.add(this.vmArms)
     this.viewModel.add(this.vmGun)
+    this.rebuildWeaponModel('fists')
+  }
+
+  /** Построить модель активного оружия и показать её */
+  private rebuildWeaponModel(id: string) {
+    if (this.vmCurrentId === id) return
+    // скрыть прошлые
+    for (const m of this.weaponModels.values()) m.visible = false
+    let model = this.weaponModels.get(id)
+    if (!model) {
+      model = buildWeaponModel(id)
+      this.weaponModels.set(id, model)
+      this.vmGun.add(model)
+    }
+    model.visible = true
+    this.vmArms.visible = id !== 'fists'
+    const fl = model.getObjectByName('flash')
+    this.vmFlash = fl instanceof THREE.Mesh ? fl : null
+    this.vmCurrentId = id
   }
 
   setState(s: PlayerState) {
@@ -198,10 +220,10 @@ export class PlayerController {
     this.crouched = !!k['KeyC']
     this.sprinting = !!k['ShiftLeft'] && mz > 0 && !this.crouched && !this.ads
 
-    const boostSpeed = this.boost > 50 ? 1.065 : 1
-    let speed = this.crouched ? 2.2 : this.sprinting ? 6.4 : 4.3
-    if (this.ads) speed *= 0.55
-    if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.5
+    const boostSpeed = this.boost > 50 ? 1.08 : 1
+    let speed = this.crouched ? 3.1 : this.sprinting ? 8.6 : 5.5
+    if (this.ads) speed *= 0.6
+    if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.65
     speed *= boostSpeed
 
     const len = Math.hypot(mx, mz)
@@ -226,11 +248,11 @@ export class PlayerController {
     // гравитация и прыжок
     const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
     if (this.grounded && k['Space'] && !this.crouched) {
-      this.vel.y = 5.2
+      this.vel.y = 5.8
       this.grounded = false
     }
     if (!this.grounded) {
-      this.vel.y -= 14 * dt
+      this.vel.y -= 16 * dt
       this.pos.y += this.vel.y * dt
       if (this.pos.y <= floorY) {
         this.pos.y = floorY
@@ -344,8 +366,12 @@ export class PlayerController {
     dir.normalize()
     this.onShot?.(w, dir, this.eyePos())
     this.audio.gunshot(w.cls, 0, 0)
-    // вспышка
-    ;(this.vmFlash.material as THREE.MeshBasicMaterial).opacity = 0.9
+    // вспышка на дуле активной модели
+    if (this.vmFlash) {
+      const fm = this.vmFlash.material as THREE.MeshBasicMaterial
+      fm.opacity = 0.95
+      this.vmFlash.scale.setScalar(0.8 + Math.random() * 0.8)
+    }
     return true
   }
 
@@ -511,12 +537,15 @@ export class PlayerController {
   updateViewModel(dt: number) {
     const ads = this.ads && this.state === 'ground'
     const w = this.activeWeapon()
-    // размер пушки по классу
-    const scale = w.cls === 'pistol' ? 0.55 : w.cls === 'smg' ? 0.8 : w.cls === 'sniper' || w.cls === 'dmr' ? 1.25 : 1
+    // модель под активное оружие
+    this.rebuildWeaponModel(w.id)
+    // масштаб по классу (длинные — компактнее в руках)
+    const scale = w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' ? 0.78 : 0.88
     this.vmGun.scale.setScalar(scale)
+    // положение: у лица / от бедра
     const targetPos = ads
-      ? new THREE.Vector3(0.001, -0.155, -0.35)
-      : new THREE.Vector3(0.22, -0.22, -0.45)
+      ? new THREE.Vector3(0.001, -0.148, -0.30)
+      : new THREE.Vector3(0.16, -0.20, -0.38)
     this.viewModel.position.lerp(targetPos, Math.min(1, dt * 10))
     // отдача
     this.vmRecoil = Math.max(0, this.vmRecoil - dt * 6)
@@ -532,8 +561,10 @@ export class PlayerController {
     const bob = Math.sin(performance.now() * 0.008) * (this.sprinting ? 0.012 : 0.005)
     this.viewModel.position.y += bob
     // вспышка гаснет
-    const fm = this.vmFlash.material as THREE.MeshBasicMaterial
-    if (fm.opacity > 0) fm.opacity = Math.max(0, fm.opacity - dt * 14)
+    if (this.vmFlash) {
+      const fm = this.vmFlash.material as THREE.MeshBasicMaterial
+      if (fm.opacity > 0) fm.opacity = Math.max(0, fm.opacity - dt * 14)
+    }
   }
 
   get ammoInMag(): number { return this.activeSlotData().mag }

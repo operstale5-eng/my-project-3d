@@ -1,5 +1,7 @@
 // ============================================================
 // Мир: остров, рельеф, города, здания, дороги, деревья, скалы
+// Детализированная карта: 11 локаций, типы зданий, окна, крыши,
+// контейнеры, вышки, заборы, поля, ЛЭП, кусты, трава
 // Процедурная генерация (оригинальная), фиксированный seed
 // ============================================================
 
@@ -21,11 +23,15 @@ export interface LootSpot {
   inside: boolean       // внутри здания
 }
 
+export type BuildingType = 'house' | 'twostory' | 'warehouse' | 'shed' | 'barn' | 'ruin'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill'
+
 export interface Town {
   name: string
   x: number; z: number
   radius: number
   tier: LootTier
+  kind: TownKind
   buildings: Building[]
 }
 
@@ -34,7 +40,7 @@ export interface Building {
   w: number; d: number; h: number
   rot: number
   doorSide: 0 | 1 | 2 | 3
-  twoStory: boolean
+  type: BuildingType
 }
 
 // ------------------------------------------------------------
@@ -95,17 +101,27 @@ export function terrainHeight(x: number, z: number): number {
 
 export interface TownLayout {
   name: string; x: number; z: number; flat: number; baseH: number
-  tier: LootTier; buildingCount: number; radius: number
+  tier: LootTier; buildingCount: number; radius: number; kind: TownKind
 }
 
 export const TOWNS_LAYOUT: TownLayout[] = [
-  { name: 'КАМЕНКА', x: -520, z: 480, flat: 130, baseH: 8, tier: 'common', buildingCount: 8, radius: 85 },
-  { name: 'ПРИМОРСК', x: -430, z: -380, flat: 150, baseH: 10, tier: 'mid', buildingCount: 12, radius: 105 },
-  { name: 'ДУБКИ', x: 430, z: -430, flat: 130, baseH: 14, tier: 'common', buildingCount: 9, radius: 90 },
-  { name: 'ЖЕЛЕЗНОГОРСК', x: 350, z: 380, flat: 160, baseH: 12, tier: 'mid', buildingCount: 13, radius: 110 },
-  { name: 'ЦЕНТРАЛЬНЫЙ', x: 0, z: 0, flat: 170, baseH: 22, tier: 'mid', buildingCount: 11, radius: 115 },
-  { name: 'ФЕРМА ЗАРЕЧЬЕ', x: 40, z: 180, flat: 100, baseH: 18, tier: 'common', buildingCount: 6, radius: 70 },
-  { name: 'ВОЕННАЯ БАЗА «ЩИТ»', x: 60, z: -140, flat: 190, baseH: 26, tier: 'military', buildingCount: 8, radius: 120 },
+  { name: 'КАМЕНКА', x: -520, z: 480, flat: 130, baseH: 8, tier: 'common', buildingCount: 8, radius: 85, kind: 'village' },
+  { name: 'ПРИМОРСК', x: -430, z: -380, flat: 150, baseH: 10, tier: 'mid', buildingCount: 12, radius: 105, kind: 'town' },
+  { name: 'ДУБКИ', x: 430, z: -430, flat: 130, baseH: 14, tier: 'common', buildingCount: 9, radius: 90, kind: 'village' },
+  { name: 'ЖЕЛЕЗНОГОРСК', x: 350, z: 380, flat: 160, baseH: 12, tier: 'mid', buildingCount: 13, radius: 110, kind: 'town' },
+  { name: 'ЦЕНТРАЛЬНЫЙ', x: 0, z: 0, flat: 170, baseH: 22, tier: 'mid', buildingCount: 11, radius: 115, kind: 'town' },
+  { name: 'ФЕРМА ЗАРЕЧЬЕ', x: 40, z: 180, flat: 100, baseH: 18, tier: 'common', buildingCount: 6, radius: 70, kind: 'farm' },
+  { name: 'ВОЕННАЯ БАЗА «ЩИТ»', x: 60, z: -140, flat: 190, baseH: 26, tier: 'military', buildingCount: 8, radius: 120, kind: 'military' },
+  { name: 'ЛУГОВОЕ', x: -180, z: -160, flat: 120, baseH: 16, tier: 'common', buildingCount: 7, radius: 80, kind: 'village' },
+  { name: 'ПИЛОРАМА «ЛЕСНАЯ»', x: -380, z: 120, flat: 120, baseH: 14, tier: 'mid', buildingCount: 6, radius: 85, kind: 'sawmill' },
+  { name: 'ПОРТ «ЗАТОН»', x: 540, z: 100, flat: 140, baseH: 6, tier: 'mid', buildingCount: 8, radius: 100, kind: 'port' },
+  { name: 'РУИНЫ «СТАРЫЙ ФОРТ»', x: -250, z: -560, flat: 110, baseH: 12, tier: 'common', buildingCount: 5, radius: 75, kind: 'ruins' },
+]
+
+// Дорожная сеть (индексы TOWNS_LAYOUT)
+export const ROAD_LINKS: [number, number][] = [
+  [0, 4], [1, 4], [2, 4], [3, 4], [5, 4], [6, 4], [7, 4],
+  [8, 1], [9, 2], [9, 3], [10, 1], [7, 8],
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -124,6 +140,19 @@ function mulberry32(seed: number) {
   }
 }
 
+function pickType(kind: TownKind, rand: () => number): BuildingType {
+  const r = rand()
+  switch (kind) {
+    case 'military': return r < 0.45 ? 'warehouse' : r < 0.75 ? 'twostory' : 'shed'
+    case 'port': return r < 0.55 ? 'warehouse' : 'house'
+    case 'ruins': return r < 0.7 ? 'ruin' : 'shed'
+    case 'sawmill': return r < 0.5 ? 'warehouse' : r < 0.8 ? 'shed' : 'house'
+    case 'farm': return r < 0.35 ? 'barn' : r < 0.6 ? 'house' : 'shed'
+    case 'town': return r < 0.45 ? 'house' : r < 0.7 ? 'twostory' : r < 0.85 ? 'warehouse' : 'shed'
+    default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
+  }
+}
+
 export function generateTowns(): Town[] {
   const towns: Town[] = []
   let seed = 1234
@@ -132,15 +161,22 @@ export function generateTowns(): Town[] {
     const buildings: Building[] = []
     const placed: { x: number; z: number; r: number }[] = []
     let attempts = 0
-    while (buildings.length < layout.buildingCount && attempts < 300) {
+    while (buildings.length < layout.buildingCount && attempts < 400) {
       attempts++
       const ang = rand() * Math.PI * 2
       const dist = 18 + rand() * (layout.radius - 20)
       const bx = layout.x + Math.cos(ang) * dist
       const bz = layout.z + Math.sin(ang) * dist
-      const w = 7 + rand() * 6
-      const d = 6 + rand() * 5
-      const h = 3.4 + rand() * 1.4
+      const type = pickType(layout.kind, rand)
+      let w: number, d: number, h: number
+      switch (type) {
+        case 'warehouse': w = 14 + rand() * 5; d = 10 + rand() * 3; h = 5.6; break
+        case 'twostory': w = 9 + rand() * 3; d = 8 + rand() * 2; h = 6.4; break
+        case 'barn': w = 9 + rand() * 2; d = 7 + rand() * 1.5; h = 4.6; break
+        case 'shed': w = 3.6 + rand() * 1; d = 3 + rand() * 1; h = 2.6; break
+        case 'ruin': w = 6 + rand() * 2; d = 6 + rand() * 2; h = 2.2; break
+        default: w = 7 + rand() * 5; d = 6 + rand() * 3; h = 3.4 + rand() * 0.4
+      }
       // не пересекается ли
       let ok = true
       for (const p of placed) {
@@ -152,10 +188,10 @@ export function generateTowns(): Town[] {
         cx: bx, cz: bz, w, d, h,
         rot: 0,
         doorSide: Math.floor(rand() * 4) as 0 | 1 | 2 | 3,
-        twoStory: false,
+        type,
       })
     }
-    towns.push({ name: layout.name, x: layout.x, z: layout.z, radius: layout.radius, tier: layout.tier, buildings })
+    towns.push({ name: layout.name, x: layout.x, z: layout.z, radius: layout.radius, tier: layout.tier, kind: layout.kind, buildings })
   }
   return towns
 }
@@ -177,9 +213,10 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   const colliders: Collider[] = []
   const lootSpots: LootSpot[] = []
   const towns = generateTowns()
+  const hi = quality === 'high'
 
   // ---------- Рельеф ----------
-  const SEG = quality === 'high' ? 144 : 96
+  const SEG = hi ? 176 : 112
   const geo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE, SEG, SEG)
   geo.rotateX(-Math.PI / 2)
   const pos = geo.attributes.position as THREE.BufferAttribute
@@ -187,6 +224,7 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   const cSand = new THREE.Color(0xc2b280)
   const cGrass = new THREE.Color(0x5d7a44)
   const cGrass2 = new THREE.Color(0x6d8a4e)
+  const cGrass3 = new THREE.Color(0x517043)
   const cDirt = new THREE.Color(0x8a7355)
   const cRock = new THREE.Color(0x8d8d8d)
   for (let i = 0; i < pos.count; i++) {
@@ -198,7 +236,8 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
     else if (h > 30) c = cRock
     else {
       const n = noise2D(x * 0.01, z * 0.01)
-      c = n > 0.25 ? cGrass2 : n < -0.45 ? cDirt : cGrass
+      const n2 = noise2D(x * 0.035 + 300, z * 0.035 + 300)
+      c = n > 0.25 ? cGrass2 : n < -0.45 ? cDirt : n2 > 0.3 ? cGrass3 : cGrass
       if (h > 24) c = c.clone().lerp(cRock, (h - 24) / 8)
     }
     colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b
@@ -207,7 +246,7 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   geo.computeVertexNormals()
   const terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true })
   const terrainMesh = new THREE.Mesh(geo, terrainMat)
-  terrainMesh.receiveShadow = quality === 'high'
+  terrainMesh.receiveShadow = hi
   scene.add(terrainMesh)
 
   // ---------- Вода ----------
@@ -217,18 +256,12 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   waterMesh.position.y = 0.0
   scene.add(waterMesh)
 
-  // ---------- Дороги (полоса между городами) ----------
+  // ---------- Дороги ----------
   const roads = new THREE.Group()
   const roadMat = new THREE.MeshLambertMaterial({ color: 0x55503f })
-  const roadLinks: [TownLayout, TownLayout][] = [
-    [TOWNS_LAYOUT[0], TOWNS_LAYOUT[4]],
-    [TOWNS_LAYOUT[1], TOWNS_LAYOUT[4]],
-    [TOWNS_LAYOUT[2], TOWNS_LAYOUT[4]],
-    [TOWNS_LAYOUT[3], TOWNS_LAYOUT[4]],
-    [TOWNS_LAYOUT[6], TOWNS_LAYOUT[4]],
-    [TOWNS_LAYOUT[5], TOWNS_LAYOUT[4]],
-  ]
-  for (const [a, b] of roadLinks) {
+  const roadMat2 = new THREE.MeshLambertMaterial({ color: 0x5d584a })
+  for (const [ai, bi] of ROAD_LINKS) {
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
     const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 14)
     for (let i = 0; i < steps; i++) {
       const t0 = i / steps, t1 = (i + 1) / steps
@@ -236,7 +269,7 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
       const x1 = a.x + (b.x - a.x) * t1, z1 = a.z + (b.z - a.z) * t1
       const segGeo = new THREE.PlaneGeometry(Math.hypot(x1 - x0, z1 - z0) + 1.5, 7)
       segGeo.rotateX(-Math.PI / 2)
-      const mid = new THREE.Mesh(segGeo, roadMat)
+      const mid = new THREE.Mesh(segGeo, i % 2 ? roadMat : roadMat2)
       mid.position.set((x0 + x1) / 2, terrainHeight((x0 + x1) / 2, (z0 + z1) / 2) + 0.06, (z0 + z1) / 2)
       mid.rotation.y = -Math.atan2(z1 - z0, x1 - x0)
       roads.add(mid)
@@ -245,9 +278,22 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   scene.add(roads)
 
   // ---------- Здания ----------
-  const wallMat = new THREE.MeshLambertMaterial({ color: 0x9c917d })
-  const wallMat2 = new THREE.MeshLambertMaterial({ color: 0x8c8168 })
-  const roofMat = new THREE.MeshLambertMaterial({ color: 0x6b5b4a })
+  const wallMats: Record<string, THREE.MeshLambertMaterial> = {
+    house: new THREE.MeshLambertMaterial({ color: 0x9c917d }),
+    house2: new THREE.MeshLambertMaterial({ color: 0x8c8168 }),
+    twostory: new THREE.MeshLambertMaterial({ color: 0xa39678 }),
+    warehouse: new THREE.MeshLambertMaterial({ color: 0x7d8a8f }),
+    shed: new THREE.MeshLambertMaterial({ color: 0x7a6a4f }),
+    barn: new THREE.MeshLambertMaterial({ color: 0x8a3a2c }),
+    ruin: new THREE.MeshLambertMaterial({ color: 0x8d8d85 }),
+  }
+  const roofMats: Record<string, THREE.MeshLambertMaterial> = {
+    house: new THREE.MeshLambertMaterial({ color: 0x6b5b4a }),
+    barn: new THREE.MeshLambertMaterial({ color: 0x5c3a30 }),
+    warehouse: new THREE.MeshLambertMaterial({ color: 0x62676b }),
+    ruin: new THREE.MeshLambertMaterial({ color: 0x6d6d66 }),
+  }
+  const winMat = new THREE.MeshLambertMaterial({ color: 0x1c2b3a })
   const boxGeo = new THREE.BoxGeometry(1, 1, 1)
 
   function addWall(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, rotY: number, mat: THREE.Material) {
@@ -255,8 +301,8 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
     m.scale.set(sx, sy, sz)
     m.position.set(cx, cy, cz)
     m.rotation.y = rotY
-    m.castShadow = quality === 'high'
-    m.receiveShadow = quality === 'high'
+    m.castShadow = hi
+    m.receiveShadow = hi
     scene.add(m)
     // AABB коллайдер (по оси, rot кратен 90°)
     const swap = Math.abs(Math.sin(rotY)) > 0.5
@@ -265,11 +311,136 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
     colliders.push({ kind: 'box', cx, cz, y0: cy - sy / 2, y1: cy + sy / 2, hx, hz })
   }
 
-  function buildHouse(b: Building, baseY: number) {
-    const { cx, cz, w, d, h, rot, doorSide } = b
+  function addWindow(cx: number, cy: number, cz: number, horiz: boolean) {
+    const m = new THREE.Mesh(boxGeo, winMat)
+    m.scale.set(horiz ? 1.1 : 0.08, 0.9, horiz ? 0.08 : 1.1)
+    m.position.set(cx, cy, cz)
+    scene.add(m)
+  }
+
+  // окна на стенах (2 этажа для twostory); выносятся НАРУЖУ от стены
+  function addWindows(b: Building, baseY: number) {
+    if (!hi) return
+    const floors = b.type === 'twostory' ? 2 : 1
+    const step = b.type === 'warehouse' ? 3.4 : 2.0
+    for (let f = 0; f < floors; f++) {
+      const y = baseY + step + f * 3.2
+      // север/юг (длинные стены): центр окна за внешней гранью стены
+      if (b.w > 5) {
+        for (const dz of [-b.d / 2 - 0.19, b.d / 2 + 0.19]) {
+          addWindow(b.cx - b.w / 4, y, b.cz + dz, true)
+          addWindow(b.cx + b.w / 4, y, b.cz + dz, true)
+        }
+      }
+      // восток/запад
+      if (b.d > 5) {
+        for (const dx of [-b.w / 2 - 0.19, b.w / 2 + 0.19]) {
+          addWindow(b.cx + dx, y, b.cz - b.d / 4, false)
+          addWindow(b.cx + dx, y, b.cz + b.d / 4, false)
+        }
+      }
+    }
+  }
+
+  // двускатная крыша
+  function addGableRoof(b: Building, baseY: number, rise: number, mat: THREE.Material) {
+    const { cx, cz, w, d, h } = b
+    const half = d / 2
+    const slope = Math.hypot(half, rise) + 0.35
+    const ang = Math.atan2(rise, half)
+    const north = new THREE.Mesh(boxGeo, mat)
+    north.scale.set(w + 0.7, 0.18, slope)
+    north.position.set(cx, baseY + h + rise / 2, cz - half / 2)
+    north.rotation.x = -ang
+    const south = north.clone()
+    south.position.z = cz + half / 2
+    south.rotation.x = ang
+    north.castShadow = hi; south.castShadow = hi
+    scene.add(north); scene.add(south)
+    // коллайдер крыши (плоский, усреднённый)
+    colliders.push({ kind: 'box', cx, cz, y0: baseY + h, y1: baseY + h + rise * 0.6, hx: (w + 0.7) / 2, hz: (d + 0.7) / 2 })
+  }
+
+  function addFlatRoof(b: Building, baseY: number, mat: THREE.Material) {
+    const { cx, cz, w, d, h } = b
+    const floor = new THREE.Mesh(boxGeo, mat)
+    floor.scale.set(w + 0.6, 0.3, d + 0.6)
+    floor.position.set(cx, baseY + h, cz)
+    floor.castShadow = hi
+    floor.receiveShadow = hi
+    scene.add(floor)
+    colliders.push({ kind: 'box', cx, cz, y0: baseY + h - 0.15, y1: baseY + h + 0.15, hx: (w + 0.6) / 2, hz: (d + 0.6) / 2 })
+  }
+
+  // лестница-ступени (подъём шагами 0.32)
+  function addStairs(x: number, z: number, baseY: number, steps: number, dir: 'n' | 's') {
+    for (let i = 0; i < steps; i++) {
+      const y1 = baseY + 0.32 * (i + 1)
+      const m = new THREE.Mesh(boxGeo, wallMats.house2)
+      m.scale.set(1.15, 0.32, 0.5)
+      const zoff = (dir === 'n' ? -1 : 1) * (0.25 + i * 0.5)
+      m.position.set(x, y1 - 0.16, z + zoff)
+      m.castShadow = hi
+      scene.add(m)
+      colliders.push({ kind: 'box', cx: x, cz: z + zoff, y0: y1 - 0.32, y1, hx: 0.575, hz: 0.25 })
+    }
+  }
+
+  function buildHouse(b: Building, baseY: number, tier: LootTier) {
+    const { cx, cz, w, d, h, rot, doorSide, type } = b
     const T = 0.35 // толщина стен
     const y0 = baseY
+
+    if (type === 'ruin') {
+      // руины: обломки стен без крыши
+      const rand = mulberry32(Math.floor(cx * 100 + cz))
+      const sides = [
+        { dx: 0, dz: -d / 2, sx: w, sz: T },
+        { dx: w / 2, dz: 0, sx: T, sz: d },
+        { dx: 0, dz: d / 2, sx: w, sz: T },
+        { dx: -w / 2, dz: 0, sx: T, sz: d },
+      ]
+      sides.forEach((sd, idx) => {
+        // часть стены — проём
+        const frac = 0.35 + rand() * 0.5
+        const segW = sd.sx > sd.sz ? sd.sx : sd.sz
+        const wallH = 1.2 + rand() * 1.6
+        if (sd.sx > sd.sz) {
+          addWall(cx + sd.dx - segW * (0.5 - frac / 2), y0 + wallH / 2, cz + sd.dz, segW * frac, wallH, T, rot, wallMats.ruin)
+        } else {
+          addWall(cx + sd.dx, y0 + wallH / 2, cz + sd.dz - segW * (0.5 - frac / 2), T, wallH, segW * frac, rot, wallMats.ruin)
+        }
+        void idx
+      })
+      // лут внутри
+      for (let i = 0; i < 2; i++) {
+        lootSpots.push({ x: cx + (Math.random() - 0.5) * (w - 2.5), z: cz + (Math.random() - 0.5) * (d - 2.5), y: baseY + 0.25, tier, inside: true })
+      }
+      return
+    }
+
+    if (type === 'shed') {
+      // сарай: 3 стены, открытый фронт
+      const sides = [
+        { dx: 0, dz: -d / 2, sx: w, sz: T },
+        { dx: w / 2, dz: 0, sx: T, sz: d },
+        { dx: 0, dz: d / 2, sx: w, sz: T },
+      ]
+      sides.forEach(sd => {
+        addWall(cx + sd.dx, y0 + h / 2, cz + sd.dz, sd.sx, h, sd.sz, rot, wallMats.shed)
+      })
+      addFlatRoof(b, baseY, roofMats.barn)
+      lootSpots.push({ x: cx, z: cz, y: baseY + 0.25, tier, inside: true })
+      return
+    }
+
+    const mat = type === 'barn' ? wallMats.barn
+      : type === 'warehouse' ? wallMats.warehouse
+        : type === 'twostory' ? wallMats.twostory
+          : (doorSide % 2 === 0 ? wallMats.house : wallMats.house2)
+
     // 4 стены, одна с проёмом двери (два сегмента + перемычка)
+    const doorW = type === 'warehouse' ? 3.2 : type === 'barn' ? 2.6 : 1.6
     const sides = [
       { dx: 0, dz: -d / 2, sx: w, sz: T }, // север
       { dx: w / 2, dz: 0, sx: T, sz: d },  // восток
@@ -280,37 +451,62 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
       const isDoor = idx === doorSide
       const wx = cx + sd.dx, wz = cz + sd.dz
       if (isDoor) {
-        const doorW = 1.6
         if (sd.sx > sd.sz) { // горизонтальная стена
           const segW = (sd.sx - doorW) / 2
-          addWall(wx - (doorW / 2 + segW / 2), y0 + h / 2, wz, segW, h, T, rot, wallMat)
-          addWall(wx + (doorW / 2 + segW / 2), y0 + h / 2, wz, segW, h, T, rot, wallMat)
-          addWall(wx, y0 + h - 0.45, wz, doorW, 0.9, T, rot, wallMat)
+          addWall(wx - (doorW / 2 + segW / 2), y0 + h / 2, wz, segW, h, T, rot, mat)
+          addWall(wx + (doorW / 2 + segW / 2), y0 + h / 2, wz, segW, h, T, rot, mat)
+          addWall(wx, y0 + h - 0.5, wz, doorW, 1.0, T, rot, mat)
         } else {
           const segW = (sd.sz - doorW) / 2
-          addWall(wx, y0 + h / 2, wz - (doorW / 2 + segW / 2), T, h, segW, rot, wallMat)
-          addWall(wx, y0 + h / 2, wz + (doorW / 2 + segW / 2), T, h, segW, rot, wallMat)
-          addWall(wx, y0 + h - 0.45, wz, T, 0.9, doorW, rot, wallMat)
+          addWall(wx, y0 + h / 2, wz - (doorW / 2 + segW / 2), T, h, segW, rot, mat)
+          addWall(wx, y0 + h / 2, wz + (doorW / 2 + segW / 2), T, h, segW, rot, mat)
+          addWall(wx, y0 + h - 0.5, wz, T, 1.0, doorW, rot, mat)
         }
       } else {
-        addWall(wx, y0 + h / 2, wz, sd.sx, h, sd.sz, rot, wallMat)
+        addWall(wx, y0 + h / 2, wz, sd.sx, h, sd.sz, rot, mat)
       }
     })
+
+    // окна
+    if (type !== 'barn') addWindows(b, baseY)
+
     // крыша
-    const floor = new THREE.Mesh(boxGeo, roofMat)
-    floor.scale.set(w + 0.6, 0.3, d + 0.6)
-    floor.position.set(cx, y0 + h, cz)
-    floor.rotation.y = rot
-    floor.castShadow = quality === 'high'
-    floor.receiveShadow = quality === 'high'
-    scene.add(floor)
-    colliders.push({ kind: 'box', cx, cz, y0: y0 + h - 0.15, y1: y0 + h + 0.15, hx: (w + 0.6) / 2, hz: (d + 0.6) / 2 })
-    // лут внутри
-    const innerCount = b.twoStory ? 4 : 2 + Math.floor(Math.random() * 2)
+    if (type === 'house') addGableRoof(b, baseY, Math.max(1.3, w * 0.24), roofMats.house)
+    else if (type === 'twostory') addGableRoof(b, baseY, 1.4, roofMats.house)
+    else if (type === 'barn') addGableRoof(b, baseY, 1.7, roofMats.barn)
+    else addFlatRoof(b, baseY, roofMats.warehouse)
+
+    // второй этаж: перекрытие + лестница + лут наверху
+    if (type === 'twostory') {
+      const floorY = baseY + 3.2
+      const stairX = cx - w / 2 + 0.7
+      const stairZ = cz + d / 2 - 0.5
+      // лестница внутрь вдоль западной стены
+      addStairs(stairX, stairZ, baseY, 10, 'n')
+      // перекрытие из двух частей (пролёт над лестницей свободен)
+      const slab1 = new THREE.Mesh(boxGeo, wallMats.house2)
+      slab1.scale.set(w - 1.6, 0.25, d)
+      slab1.position.set(cx + 0.7, floorY, cz)
+      slab1.castShadow = hi; slab1.receiveShadow = hi
+      scene.add(slab1)
+      colliders.push({ kind: 'box', cx: cx + 0.7, cz, y0: floorY - 0.125, y1: floorY + 0.125, hx: (w - 1.6) / 2, hz: d / 2 })
+      const slab2len = d - 5.6
+      if (slab2len > 1) {
+        const slab2 = new THREE.Mesh(boxGeo, wallMats.house2)
+        slab2.scale.set(1.4, 0.25, slab2len)
+        slab2.position.set(cx - w / 2 + 0.7, floorY, cz - d / 2 + slab2len / 2)
+        scene.add(slab2)
+        colliders.push({ kind: 'box', cx: cx - w / 2 + 0.7, cz: cz - d / 2 + slab2len / 2, y0: floorY - 0.125, y1: floorY + 0.125, hx: 0.7, hz: slab2len / 2 })
+      }
+      // лут наверху
+      lootSpots.push({ x: cx + 1.5, z: cz, y: floorY + 0.4, tier, inside: true })
+      lootSpots.push({ x: cx + w / 4, z: cz - d / 4, y: floorY + 0.4, tier, inside: true })
+    }
+
+    // лут внутри (первый этаж)
+    const innerCount = type === 'warehouse' ? 4 : 2 + Math.floor(Math.random() * 2)
     for (let i = 0; i < innerCount; i++) {
-      const rx = cx + (Math.random() - 0.5) * (w - 2)
-      const rz = cz + (Math.random() - 0.5) * (d - 2)
-      lootSpots.push({ x: rx, z: rz, y: baseY + 0.25, tier: tierOf(townTierOf(b)), inside: true })
+      lootSpots.push({ x: cx + (Math.random() - 0.5) * (w - 2.4), z: cz + (Math.random() - 0.5) * (d - 2.4), y: baseY + 0.25, tier, inside: true })
     }
   }
 
@@ -320,12 +516,11 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
     }
     return 'common'
   }
-  function tierOf(t: LootTier): LootTier { return t }
 
   for (const t of towns) {
     for (const b of t.buildings) {
       const baseY = terrainHeight(b.cx, b.cz)
-      buildHouse(b, baseY)
+      buildHouse(b, baseY, t.tier)
       // лут во дворе
       if (Math.random() < 0.5) {
         const ang = Math.random() * Math.PI * 2
@@ -338,70 +533,359 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
     }
   }
 
-  // Военная база — забор
-  const mil = towns[6]
-  if (mil && mil.tier === 'military') {
-    const R = 95
-    for (let a = 0; a < Math.PI * 2; a += Math.PI / 24) {
-      const fx = mil.x + Math.cos(a) * R
-      const fz = mil.z + Math.sin(a) * R
-      const fy = terrainHeight(fx, fz)
-      if (fy < 1) continue
-      const fence = new THREE.Mesh(boxGeo, wallMat2)
-      fence.scale.set(6, 2.2, 0.25)
-      fence.position.set(fx, fy + 1.1, fz)
-      fence.rotation.y = -a + Math.PI / 2
-      scene.add(fence)
+  // ---------- Контейнеры (порт + военная база) ----------
+  const CONTAINER_COLORS = [0xa04030, 0x3050a0, 0x3a7040, 0xb07828, 0x707880, 0x8a5a68]
+  function addContainer(x: number, z: number, rotY: number, stack: number) {
+    const baseY = terrainHeight(x, z)
+    for (let s = 0; s < stack; s++) {
+      const m = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ color: CONTAINER_COLORS[Math.floor(Math.random() * CONTAINER_COLORS.length)] }))
+      m.scale.set(6.1, 2.6, 2.44)
+      m.position.set(x, baseY + 1.3 + s * 2.6, z)
+      m.rotation.y = rotY
+      m.castShadow = hi
+      scene.add(m)
+    }
+    const swap = Math.abs(Math.sin(rotY)) > 0.5
+    colliders.push({
+      kind: 'box', cx: x, cz: z, y0: baseY, y1: baseY + 2.6 * stack,
+      hx: swap ? 1.22 : 3.05, hz: swap ? 3.05 : 1.22,
+    })
+    // лут у части контейнеров
+    if (Math.random() < 0.4) {
+      const side = Math.random() < 0.5 ? 1 : -1
+      lootSpots.push({
+        x: x + (swap ? side * 1.6 : side * 3.4), z: z + (swap ? side * 3.4 : side * 1.6),
+        y: terrainHeight(x, z) + 0.25, tier: 'mid', inside: false,
+      })
     }
   }
 
-  // ---------- Деревья (инстансинг) ----------
-  const treeCount = quality === 'high' ? 700 : 420
+  const port = towns[9]
+  if (port) {
+    const rand = mulberry32(777)
+    for (let i = 0; i < 12; i++) {
+      const ang = rand() * Math.PI * 2
+      const dist = 25 + rand() * 60
+      addContainer(port.x + Math.cos(ang) * dist, port.z + Math.sin(ang) * dist, rand() < 0.5 ? 0 : Math.PI / 2, rand() < 0.3 ? 2 : 1)
+    }
+    // портальный кран (визуал)
+    const craneBase = terrainHeight(port.x + 40, port.z - 30)
+    const legMat = new THREE.MeshLambertMaterial({ color: 0xc9a027 })
+    for (const lx of [0, 14]) {
+      const leg = new THREE.Mesh(boxGeo, legMat)
+      leg.scale.set(1, 16, 1)
+      leg.position.set(port.x + 40 + lx, craneBase + 8, port.z - 30)
+      scene.add(leg)
+      colliders.push({ kind: 'box', cx: port.x + 40 + lx, cz: port.z - 30, y0: craneBase, y1: craneBase + 16, hx: 0.5, hz: 0.5 })
+    }
+    const beam = new THREE.Mesh(boxGeo, legMat)
+    beam.scale.set(20, 1.2, 1)
+    beam.position.set(port.x + 47, craneBase + 16, port.z - 30)
+    scene.add(beam)
+    const cabin = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ color: 0x8a7a5a }))
+    cabin.scale.set(2.4, 2, 2.4)
+    cabin.position.set(port.x + 47, craneBase + 14.2, port.z - 30)
+    scene.add(cabin)
+  }
+
+  // ---------- Военная база: забор, вышки, контейнеры ----------
+  const mil = towns[6]
+  if (mil && mil.kind === 'military') {
+    const fenceMat = new THREE.MeshLambertMaterial({ color: 0x6b6b60 })
+    const R = 95
+    // забор по квадрату с воротами (юг и север)
+    for (let side = 0; side < 4; side++) {
+      for (let seg = -R; seg < R; seg += 6) {
+        // ворота на севере/юге в центре
+        if ((side === 0 || side === 2) && Math.abs(seg + 3) < 7) continue
+        const horiz = side === 0 || side === 2
+        const fx = side === 1 ? mil.x + R : side === 3 ? mil.x - R : mil.x + seg + 3
+        const fz = side === 0 ? mil.z - R : side === 2 ? mil.z + R : mil.z + seg + 3
+        const fy = terrainHeight(fx, fz)
+        if (fy < 1) continue
+        const fence = new THREE.Mesh(boxGeo, fenceMat)
+        fence.scale.set(horiz ? 6 : 0.3, 2.4, horiz ? 0.3 : 6)
+        fence.position.set(fx, fy + 1.2, fz)
+        fence.castShadow = hi
+        scene.add(fence)
+        colliders.push({ kind: 'box', cx: fx, cz: fz, y0: fy, y1: fy + 2.4, hx: horiz ? 3 : 0.15, hz: horiz ? 0.15 : 3 })
+      }
+    }
+    // контейнеры на базе
+    const rand = mulberry32(4242)
+    for (let i = 0; i < 6; i++) {
+      const ang = rand() * Math.PI * 2
+      const dist = 40 + rand() * 40
+      addContainer(mil.x + Math.cos(ang) * dist, mil.z + Math.sin(ang) * dist, rand() < 0.5 ? 0 : Math.PI / 2, 1)
+    }
+    // вышки наблюдения (2 шт)
+    for (const [tx, tz] of [[mil.x - 70, mil.z - 65], [mil.x + 65, mil.z + 60]] as [number, number][]) {
+      const by = terrainHeight(tx, tz)
+      const legMat = new THREE.MeshLambertMaterial({ color: 0x4a4f52 })
+      // 4 ноги
+      for (const [ox, oz] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]] as [number, number][]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 5.2, 6), legMat)
+        leg.position.set(tx + ox, by + 2.6, tz + oz)
+        leg.castShadow = hi
+        scene.add(leg)
+        colliders.push({ kind: 'cylinder', cx: tx + ox, cz: tz + oz, y0: by, y1: by + 5.2, r: 0.25 })
+      }
+      // платформа
+      const plat = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ color: 0x5a5f52 }))
+      plat.scale.set(4.4, 0.28, 4.4)
+      plat.position.set(tx, by + 5.1, tz)
+      plat.castShadow = hi
+      scene.add(plat)
+      colliders.push({ kind: 'box', cx: tx, cz: tz, y0: by + 4.96, y1: by + 5.24, hx: 2.2, hz: 2.2 })
+      // перила
+      const railMat = new THREE.MeshLambertMaterial({ color: 0x3a3f42 })
+      for (const [rx, rz, sx, sz] of [[0, -2.1, 4.4, 0.08], [0, 2.1, 4.4, 0.08], [-2.1, 0, 0.08, 4.4], [2.1, 0, 0.08, 4.4]] as [number, number, number, number][]) {
+        const rail = new THREE.Mesh(boxGeo, railMat)
+        rail.scale.set(sx, 1.0, sz)
+        rail.position.set(tx + rx, by + 5.8, tz + rz)
+        scene.add(rail)
+      }
+      // крыша-пирамида
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(3.4, 1.6, 4), new THREE.MeshLambertMaterial({ color: 0x4a4f52 }))
+      roof.position.set(tx, by + 8.1, tz)
+      roof.rotation.y = Math.PI / 4
+      scene.add(roof)
+      // лестница к платформе
+      addStairs(tx - 2.8, tz + 2.8, by, 16, 'n')
+      // лут на вышке
+      lootSpots.push({ x: tx, z: tz, y: by + 5.5, tier: 'military', inside: false })
+    }
+  }
+
+  // ---------- Ферма: забор, поле, стога ----------
+  const farm = towns[5]
+  if (farm && farm.kind === 'farm') {
+    // деревянный забор-периметр
+    const fenceMat = new THREE.MeshLambertMaterial({ color: 0x8a7a5a })
+    const FR = 52
+    for (let side = 0; side < 4; side++) {
+      for (let seg = -FR; seg < FR; seg += 3) {
+        if ((side === 0 || side === 2) && Math.abs(seg + 1.5) < 4) continue // ворота
+        const horiz = side === 0 || side === 2
+        const fx = side === 1 ? farm.x + FR : side === 3 ? farm.x - FR : farm.x + seg + 1.5
+        const fz = side === 0 ? farm.z - FR : side === 2 ? farm.z + FR : farm.z + seg + 1.5
+        const fy = terrainHeight(fx, fz)
+        if (fy < 1.5) continue
+        const post = new THREE.Mesh(boxGeo, fenceMat)
+        post.scale.set(horiz ? 3 : 0.12, 1.05, horiz ? 0.12 : 3)
+        post.position.set(fx, fy + 0.52, fz)
+        scene.add(post)
+        colliders.push({ kind: 'box', cx: fx, cz: fz, y0: fy, y1: fy + 1.05, hx: horiz ? 1.5 : 0.06, hz: horiz ? 0.06 : 1.5 })
+      }
+    }
+    // пшеничное поле
+    addField(farm.x + 30, farm.z + 46, 34, 26)
+    addField(farm.x - 34, farm.z + 20, 24, 18)
+    // стога сена
+    const hayMat = new THREE.MeshLambertMaterial({ color: 0xc2a44e })
+    for (const [hx, hz] of [[farm.x + 18, farm.z + 38], [farm.x + 42, farm.z + 55], [farm.x - 25, farm.z + 35]] as [number, number][]) {
+      const hy = terrainHeight(hx, hz)
+      const hay = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.35, 1.7, 10), hayMat)
+      hay.position.set(hx, hy + 0.85, hz)
+      hay.castShadow = hi
+      scene.add(hay)
+      colliders.push({ kind: 'cylinder', cx: hx, cz: hz, y0: hy, y1: hy + 1.7, r: 1.35 })
+    }
+  }
+
+  // ---------- Пилорама: брёвна и штабеля досок ----------
+  const saw = towns[8]
+  if (saw && saw.kind === 'sawmill') {
+    const logMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2f })
+    const rand = mulberry32(313)
+    for (let pile = 0; pile < 3; pile++) {
+      const px = saw.x + (rand() - 0.5) * 70
+      const pz = saw.z + (rand() - 0.5) * 70
+      const py = terrainHeight(px, pz)
+      // брёвна: 3+2+1
+      const layers: [number, number][] = [[0, 3], [1, 2], [2, 1]]
+      for (const [layer, count] of layers) {
+        for (let i = 0; i < count; i++) {
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 6, 8), logMat)
+          log.rotation.z = Math.PI / 2
+          log.position.set(px, py + 0.35 + layer * 0.62, pz - 0.75 + i * 0.75 + (layer % 2) * 0.37)
+          log.castShadow = hi
+          scene.add(log)
+        }
+      }
+      colliders.push({ kind: 'box', cx: px, cz: pz, y0: py, y1: py + 2, hx: 3.1, hz: 1.5 })
+      lootSpots.push({ x: px + 3.8, z: pz, y: py + 0.25, tier: 'mid', inside: false })
+    }
+    // штабель досок
+    const plankMat = new THREE.MeshLambertMaterial({ color: 0xa88a5c })
+    for (let i = 0; i < 2; i++) {
+      const px = saw.x + (rand() - 0.5) * 60
+      const pz = saw.z + (rand() - 0.5) * 60
+      const py = terrainHeight(px, pz)
+      const planks = new THREE.Mesh(boxGeo, plankMat)
+      planks.scale.set(3, 1.3, 1.6)
+      planks.position.set(px, py + 0.65, pz)
+      planks.rotation.y = rand() * Math.PI
+      planks.castShadow = hi
+      scene.add(planks)
+      colliders.push({ kind: 'box', cx: px, cz: pz, y0: py, y1: py + 1.3, hx: 1.6, hz: 0.9 })
+    }
+  }
+
+  // поле (участок пшеницы — цветной лоскут по рельефу)
+  function addField(cx: number, cz: number, w: number, d: number) {
+    const fg = new THREE.PlaneGeometry(w, d, 8, 6)
+    fg.rotateX(-Math.PI / 2)
+    const fp = fg.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < fp.count; i++) {
+      fp.setY(i, terrainHeight(fp.getX(i) + cx, fp.getZ(i) + cz) + 0.07)
+    }
+    fg.computeVertexNormals()
+    const field = new THREE.Mesh(fg, new THREE.MeshLambertMaterial({ color: 0xc2a44e }))
+    field.position.set(cx, 0, cz)
+    scene.add(field)
+  }
+  // поле у Лугового
+  addField(-210, -120, 28, 20)
+
+  // ---------- ЛЭП вдоль дорог ----------
+  function powerLineAlong(ai: number, bi: number) {
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const len = Math.hypot(b.x - a.x, b.z - a.z)
+    const count = Math.floor(len / 46)
+    const poleMat = new THREE.MeshLambertMaterial({ color: 0x5a544a })
+    const wireMat = new THREE.LineBasicMaterial({ color: 0x222222 })
+    const tops: THREE.Vector3[] = []
+    for (let i = 0; i <= count; i++) {
+      const t = i / count
+      const x = a.x + (b.x - a.x) * t
+      const z = a.z + (b.z - a.z) * t
+      const y = terrainHeight(x, z)
+      if (y < 2) continue
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 9, 6), poleMat)
+      pole.position.set(x, y + 4.5, z)
+      pole.castShadow = hi
+      scene.add(pole)
+      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 9, r: 0.28 })
+      const cross = new THREE.Mesh(boxGeo, poleMat)
+      cross.scale.set(2.6, 0.18, 0.18)
+      cross.position.set(x, y + 8.4, z)
+      scene.add(cross)
+      tops.push(new THREE.Vector3(x, y + 8.4, z))
+    }
+    // провиса (2 линии)
+    for (let i = 0; i < tops.length - 1; i++) {
+      for (const off of [-1.1, 1.1]) {
+        const pts = [tops[i].clone(), tops[i + 1].clone()]
+        pts[0].x += off; pts[1].x += off
+        const geo2 = new THREE.BufferGeometry().setFromPoints(pts)
+        scene.add(new THREE.Line(geo2, wireMat))
+      }
+    }
+  }
+  powerLineAlong(1, 4)  // Приморск — Центральный
+  powerLineAlong(3, 4)  // Железногорск — Центральный
+
+  // ---------- Деревья (инстансинг: ели + лиственные) ----------
+  const coniferCount = hi ? 850 : 480
+  const decidCount = hi ? 380 : 200
   const trunkGeo = new THREE.CylinderGeometry(0.28, 0.4, 4.2, 5)
   const crownGeo = new THREE.ConeGeometry(2.4, 6, 6)
+  const trunkGeo2 = new THREE.CylinderGeometry(0.3, 0.42, 3.6, 5)
+  const crownGeo2 = new THREE.SphereGeometry(2.5, 7, 6)
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2f })
   const crownMat = new THREE.MeshLambertMaterial({ color: 0x3d5c2e })
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount)
-  const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount)
+  const crownMat2 = new THREE.MeshLambertMaterial({ color: 0x4e6b34 })
   const m4 = new THREE.Matrix4()
-  let placedTrees = 0
-  let guard = 0
-  while (placedTrees < treeCount && guard < treeCount * 8) {
-    guard++
-    const x = (Math.random() - 0.5) * MAP_SIZE * 0.92
-    const z = (Math.random() - 0.5) * MAP_SIZE * 0.92
-    const h = terrainHeight(x, z)
-    if (h < 3 || h > 34) continue
-    // не в городе
-    let inTown = false
+
+  function onRoadOrTown(x: number, z: number, pad: number): boolean {
     for (const t of towns) {
-      if (Math.hypot(x - t.x, z - t.z) < t.radius + 12) { inTown = true; break }
+      if (Math.hypot(x - t.x, z - t.z) < t.radius + pad) return true
     }
-    if (inTown) continue
-    // не на дороге
-    let onRoad = false
-    for (const [a, b] of roadLinks) {
+    for (const [ai, bi] of ROAD_LINKS) {
+      const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
       const abx = b.x - a.x, abz = b.z - a.z
       const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz)))
-      if (Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t)) < 7) { onRoad = true; break }
+      if (Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t)) < 7) return true
     }
-    if (onRoad) continue
-    const s = 0.8 + Math.random() * 0.6
-    m4.makeScale(s, s, s).setPosition(x, h + 2.1 * s, z)
-    trunks.setMatrixAt(placedTrees, m4)
-    m4.makeScale(s, s, s).setPosition(x, h + 4.2 * s + 2.4 * s, z)
-    crowns.setMatrixAt(placedTrees, m4)
-    colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: h, y1: h + 5, r: 0.45 * s + 0.15 })
-    placedTrees++
+    return false
   }
-  trunks.count = placedTrees
-  crowns.count = placedTrees
-  trunks.castShadow = quality === 'high'
-  crowns.castShadow = quality === 'high'
-  scene.add(trunks); scene.add(crowns)
+
+  function placeTrees(count: number, trunkG: THREE.BufferGeometry, crownG: THREE.BufferGeometry, crownM: THREE.Material, trunkH: number, crownLift: number) {
+    const trunks = new THREE.InstancedMesh(trunkG, trunkMat, count)
+    const crowns = new THREE.InstancedMesh(crownG, crownM, count)
+    let placed = 0
+    let guard = 0
+    while (placed < count && guard < count * 8) {
+      guard++
+      const x = (Math.random() - 0.5) * MAP_SIZE * 0.92
+      const z = (Math.random() - 0.5) * MAP_SIZE * 0.92
+      const h = terrainHeight(x, z)
+      if (h < 3 || h > 34) continue
+      if (onRoadOrTown(x, z, 12)) continue
+      const s = 0.8 + Math.random() * 0.6
+      m4.makeScale(s, s, s).setPosition(x, h + trunkH * s / 2, z)
+      trunks.setMatrixAt(placed, m4)
+      m4.makeScale(s, s * (0.9 + Math.random() * 0.25), s).setPosition(x, h + trunkH * s + crownLift * s, z)
+      crowns.setMatrixAt(placed, m4)
+      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: h, y1: h + 5, r: 0.45 * s + 0.15 })
+      placed++
+    }
+    trunks.count = placed
+    crowns.count = placed
+    trunks.castShadow = hi
+    crowns.castShadow = hi
+    scene.add(trunks); scene.add(crowns)
+  }
+  placeTrees(coniferCount, trunkGeo, crownGeo, crownMat, 4.2, 1.6)
+  placeTrees(decidCount, trunkGeo2, crownGeo2, crownMat2, 3.6, 1.4)
+
+  // ---------- Кусты ----------
+  const bushCount = hi ? 260 : 120
+  const bushGeo = new THREE.SphereGeometry(1.05, 7, 5)
+  const bushMat = new THREE.MeshLambertMaterial({ color: 0x3a5230 })
+  const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount)
+  let placedBush = 0
+  let guard = 0
+  while (placedBush < bushCount && guard < bushCount * 8) {
+    guard++
+    const x = (Math.random() - 0.5) * MAP_SIZE * 0.9
+    const z = (Math.random() - 0.5) * MAP_SIZE * 0.9
+    const h = terrainHeight(x, z)
+    if (h < 2.5) continue
+    const s = 0.7 + Math.random() * 0.9
+    m4.makeScale(s, s * 0.65, s).setPosition(x, h + 0.55 * s, z)
+    bushes.setMatrixAt(placedBush, m4)
+    placedBush++
+  }
+  bushes.count = placedBush
+  scene.add(bushes)
+
+  // ---------- Трава (только high) ----------
+  if (hi) {
+    const grassCount = 1400
+    const grassGeo = new THREE.ConeGeometry(0.14, 0.5, 4)
+    const grassMat = new THREE.MeshLambertMaterial({ color: 0x517043 })
+    const grass = new THREE.InstancedMesh(grassGeo, grassMat, grassCount)
+    let placedGrass = 0
+    let gguard = 0
+    while (placedGrass < grassCount && gguard < grassCount * 5) {
+      gguard++
+      const x = (Math.random() - 0.5) * MAP_SIZE * 0.9
+      const z = (Math.random() - 0.5) * MAP_SIZE * 0.9
+      const h = terrainHeight(x, z)
+      if (h < 2.5 || h > 28) continue
+      const s = 0.7 + Math.random() * 0.8
+      m4.makeScale(s, s, s).setPosition(x, h + 0.25 * s, z)
+      grass.setMatrixAt(placedGrass, m4)
+      placedGrass++
+    }
+    grass.count = placedGrass
+    scene.add(grass)
+  }
 
   // ---------- Камни ----------
-  const rockCount = quality === 'high' ? 140 : 80
+  const rockCount = hi ? 150 : 85
   const rockGeo = new THREE.DodecahedronGeometry(1.4, 0)
   const rockMat = new THREE.MeshLambertMaterial({ color: 0x7d7d7d })
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount)
@@ -425,11 +909,11 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
     placedRocks++
   }
   rocks.count = placedRocks
-  rocks.castShadow = quality === 'high'
+  rocks.castShadow = hi
   scene.add(rocks)
 
   // ---------- Дополнительный лут вокруг ----------
-  const extraSpots = 130
+  const extraSpots = 150
   let placedExtra = 0
   guard = 0
   while (placedExtra < extraSpots && guard < extraSpots * 10) {
@@ -457,7 +941,7 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
 }
 
 // ------------------------------------------------------------
-// Рендер карты (высот → цвета), для миникарты и большой карты
+// Рендер карты (высот → цвета + дороги + здания), для миникарты
 // ------------------------------------------------------------
 export function renderMinimap(size: number): HTMLCanvasElement {
   const cv = document.createElement('canvas')
@@ -465,6 +949,7 @@ export function renderMinimap(size: number): HTMLCanvasElement {
   const g = cv.getContext('2d')!
   const img = g.createImageData(size, size)
   const scale = MAP_SIZE / size
+  const towns = generateTowns()
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       const x = (px - size / 2) * scale
@@ -481,38 +966,57 @@ export function renderMinimap(size: number): HTMLCanvasElement {
         r = 88 + t * 40; gg = 118 - t * 20; b = 66
         const n = noise2D(x * 0.01, z * 0.01)
         if (n < -0.45) { r = 138; gg = 115; b = 85 }
+        const n2 = noise2D(x * 0.035 + 300, z * 0.035 + 300)
+        if (n2 > 0.3) { r -= 10; gg -= 6; b -= 4 }
       }
       const idx = (py * size + px) * 4
       img.data[idx] = r; img.data[idx + 1] = gg; img.data[idx + 2] = b; img.data[idx + 3] = 255
     }
   }
   g.putImageData(img, 0, 0)
-  // города — подписи и точки
-  g.fillStyle = 'rgba(255,255,255,0.9)'
-  g.strokeStyle = 'rgba(255,255,255,0.5)'
-  g.lineWidth = 1
+
+  const toPx = (v: number) => v / MAP_SIZE * size + size / 2
+
+  // поля (пшеница)
+  g.fillStyle = 'rgba(194,164,78,0.55)'
+  for (const [fx, fz, fw, fd] of [
+    [40 + 30, 180 + 46, 34, 26], [40 - 34, 180 + 20, 24, 18], [-210, -120, 28, 20],
+  ] as [number, number, number, number][]) {
+    g.fillRect(toPx(fx - fw / 2), toPx(fz - fd / 2), fw / MAP_SIZE * size, fd / MAP_SIZE * size)
+  }
+
+  // дороги
+  g.strokeStyle = 'rgba(200,190,170,0.6)'
+  g.lineWidth = Math.max(1.5, size / 256)
+  for (const [ai, bi] of ROAD_LINKS) {
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    g.beginPath()
+    g.moveTo(toPx(a.x), toPx(a.z))
+    g.lineTo(toPx(b.x), toPx(b.z))
+    g.stroke()
+  }
+
+  // здания
+  for (const t of towns) {
+    for (const b of t.buildings) {
+      g.fillStyle = t.kind === 'military' ? 'rgba(210,140,50,0.9)'
+        : t.kind === 'port' ? 'rgba(160,160,175,0.9)'
+          : t.kind === 'ruins' ? 'rgba(150,150,145,0.7)'
+            : 'rgba(235,225,210,0.85)'
+      g.fillRect(toPx(b.cx - b.w / 2), toPx(b.cz - b.d / 2), b.w / MAP_SIZE * size, b.d / MAP_SIZE * size)
+    }
+  }
+
+  // подписи локаций
   for (const t of TOWNS_LAYOUT) {
-    const px = t.x / MAP_SIZE * size + size / 2
-    const py = t.z / MAP_SIZE * size + size / 2
+    const px = toPx(t.x)
+    const py = toPx(t.z)
     g.fillStyle = t.tier === 'military' ? '#e0b040' : 'rgba(255,255,255,0.85)'
     g.beginPath(); g.arc(px, py, t.tier === 'military' ? 5 : 3.5, 0, Math.PI * 2); g.fill()
     g.font = `${t.tier === 'military' ? 'bold ' : ''}${Math.max(8, size / 56)}px Arial`
     g.fillStyle = 'rgba(255,255,255,0.95)'
     g.textAlign = 'center'
     g.fillText(t.name, px, py - 7)
-  }
-  // дороги
-  g.strokeStyle = 'rgba(200,190,170,0.55)'
-  g.lineWidth = Math.max(1.5, size / 256)
-  for (const [a, b] of [
-    [TOWNS_LAYOUT[0], TOWNS_LAYOUT[4]], [TOWNS_LAYOUT[1], TOWNS_LAYOUT[4]],
-    [TOWNS_LAYOUT[2], TOWNS_LAYOUT[4]], [TOWNS_LAYOUT[3], TOWNS_LAYOUT[4]],
-    [TOWNS_LAYOUT[6], TOWNS_LAYOUT[4]], [TOWNS_LAYOUT[5], TOWNS_LAYOUT[4]],
-  ] as [TownLayout, TownLayout][]) {
-    g.beginPath()
-    g.moveTo(a.x / MAP_SIZE * size + size / 2, a.z / MAP_SIZE * size + size / 2)
-    g.lineTo(b.x / MAP_SIZE * size + size / 2, b.z / MAP_SIZE * size + size / 2)
-    g.stroke()
   }
   return cv
 }

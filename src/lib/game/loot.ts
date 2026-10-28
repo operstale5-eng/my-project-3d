@@ -3,9 +3,10 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS } from './constants'
+import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS, RARITY_COLORS } from './constants'
 import type { AmmoType, LootTier, LootEntry } from './constants'
 import type { LootSpot } from './world'
+import { buildWeaponModel } from './weapons3d'
 
 export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade'
 
@@ -19,7 +20,7 @@ export interface LootItem {
 export interface LootEntity {
   item: LootItem
   pos: THREE.Vector3
-  mesh: THREE.Mesh
+  mesh: THREE.Object3D
   alive: boolean
   tier: LootTier
 }
@@ -67,7 +68,7 @@ export function lootLabel(item: LootItem): string {
 }
 
 // ------------------------------------------------------------
-// Визуал лута: маленький бокс с цветом по типу
+// Визуал лута: оружие — детализированные модели, прочее — боксы
 // ------------------------------------------------------------
 const lootGeo = new THREE.BoxGeometry(0.55, 0.35, 0.3)
 
@@ -76,6 +77,7 @@ export class LootManager {
   scene: THREE.Scene
   private rand: () => number
   private mats = new Map<number, THREE.MeshLambertMaterial>()
+  private ringMats = new Map<string, THREE.MeshBasicMaterial>()
 
   constructor(scene: THREE.Scene, rand: () => number) {
     this.scene = scene
@@ -87,6 +89,15 @@ export class LootManager {
     if (!m) {
       m = new THREE.MeshLambertMaterial({ color, emissive: new THREE.Color(color).multiplyScalar(0.25) })
       this.mats.set(color, m)
+    }
+    return m
+  }
+
+  private ringMat(tier: LootTier): THREE.MeshBasicMaterial {
+    let m = this.ringMats.get(tier)
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color: new THREE.Color(RARITY_COLORS[tier]), transparent: true, opacity: 0.30, depthWrite: false })
+      this.ringMats.set(tier, m)
     }
     return m
   }
@@ -112,10 +123,29 @@ export class LootManager {
   }
 
   spawn(item: LootItem, x: number, y: number, z: number, tier: LootTier = 'common'): LootEntity {
-    const color = this.colorOf(item)
-    const mesh = new THREE.Mesh(lootGeo, this.mat(color))
+    let mesh: THREE.Object3D
+    if (item.kind === 'weapon') {
+      // детализированная модель оружия, лежащая на боку
+      const g = new THREE.Group()
+      const wm = buildWeaponModel(item.id)
+      wm.rotation.z = Math.PI / 2
+      wm.position.y = 0.14
+      g.add(wm)
+      const scale = item.id === 'p92' || item.id === 'uzi' ? 1.15 : 1.0
+      wm.scale.setScalar(scale)
+      mesh = g
+      g.rotation.y = this.rand() * Math.PI * 2
+    } else {
+      const color = this.colorOf(item)
+      const box = new THREE.Mesh(lootGeo, this.mat(color))
+      box.rotation.y = this.rand() * Math.PI * 2
+      mesh = box
+    }
+    // кольцо-подсветка редкости
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.02, 14), this.ringMat(tier))
+    ring.position.y = 0.03
+    mesh.add(ring)
     mesh.position.set(x, y + 0.18, z)
-    mesh.rotation.y = this.rand() * Math.PI * 2
     this.scene.add(mesh)
     const e: LootEntity = { item, pos: mesh.position.clone(), mesh, alive: true, tier }
     this.entities.push(e)

@@ -10,6 +10,7 @@ import type { ZoneManager } from './zone'
 import { terrainHeight, collidersNear } from './world'
 import type { Collider } from './world'
 import type { GameAudio } from './audio'
+import { buildWeaponModel } from './weapons3d'
 
 export type BotState = 'inplane' | 'freefall' | 'parachute' | 'loot' | 'roam' | 'tozone' | 'combat' | 'camp'
 
@@ -80,52 +81,121 @@ export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, colliders: Colli
 }
 
 // ------------------------------------------------------------
-// Модель бота (low-poly солдат)
+// Модель бойца (детализированный low-poly персонаж ~1.85 м)
+// Ориентация: смотрит в локальный +Z
 // ------------------------------------------------------------
-function buildBotMesh(vestLevel: number, helmetLevel: number): THREE.Group {
+function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string): THREE.Group {
   const g = new THREE.Group()
-  const uniformColors = [0x5a6b48, 0x6b6b52, 0x54604a, 0x7a6b50]
+  const uniformColors = [0x5a6b48, 0x6b6b52, 0x54604a, 0x7a6b50, 0x4f5a44, 0x645c46]
   const uc = uniformColors[Math.floor(Math.random() * uniformColors.length)]
   const bodyMat = new THREE.MeshLambertMaterial({ color: uc })
+  const pantsMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(uc).offsetHSL(0, -0.05, -0.06) })
   const skinMat = new THREE.MeshLambertMaterial({ color: 0xc8a080 })
-  const gunMat = new THREE.MeshLambertMaterial({ color: 0x2a2a2a })
+  const bootMat = new THREE.MeshLambertMaterial({ color: 0x2a2622 })
 
-  // туловище
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.75, 0.32), bodyMat)
-  torso.position.y = 1.15
-  g.add(torso)
-  // ноги
-  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.8, 0.22), new THREE.MeshLambertMaterial({ color: 0x4a4a3a }))
-  legL.position.set(-0.14, 0.4, 0); legL.name = 'legL'
-  const legR = legL.clone(); legR.position.x = 0.14; legR.name = 'legR'
-  g.add(legL); g.add(legR)
-  // руки
-  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.6, 0.18), bodyMat)
-  armL.position.set(-0.36, 1.2, 0.1); armL.rotation.x = -0.5
-  const armR = armL.clone(); armR.position.x = 0.36
-  g.add(armL); g.add(armR)
-  // голова
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), skinMat)
-  head.position.y = 1.78
+  // ---- торс (грудь + таз) ----
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.3), bodyMat)
+  chest.position.y = 1.28
+  g.add(chest)
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.28), pantsMat)
+  pelvis.position.y = 0.97
+  g.add(pelvis)
+  // пояс
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.07, 0.3), new THREE.MeshLambertMaterial({ color: 0x3a3226 }))
+  belt.position.y = 0.9
+  g.add(belt)
+
+  // ---- рюкзак ----
+  const packMat = new THREE.MeshLambertMaterial({ color: 0x4a4a38 })
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.46, 0.2), packMat)
+  pack.position.set(0, 1.28, -0.24)
+  g.add(pack)
+  const packTop = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.16), packMat)
+  packTop.position.set(0, 1.56, -0.22)
+  g.add(packTop)
+
+  // ---- голова ----
+  const neck = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.14), skinMat)
+  neck.position.y = 1.55
+  g.add(neck)
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.27), skinMat)
+  head.position.y = 1.75
   g.add(head)
-  // шлем по уровню
+  // нос (чтобы видно направление взгляда)
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.05), skinMat)
+  nose.position.set(0, 1.75, 0.15)
+  g.add(nose)
+  // головной убор: шлем по уровню или кепка
   if (helmetLevel > 0) {
     const helmColors = [null, 0x6b6b6b, 0x55606a, 0x3a4550]
-    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6, 0, Math.PI * 2, 0, Math.PI / 1.7), new THREE.MeshLambertMaterial({ color: helmColors[helmetLevel] }))
-    helm.position.y = 1.8
+    const helmMat = new THREE.MeshLambertMaterial({ color: helmColors[helmetLevel]! })
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8, 0, Math.PI * 2, 0, Math.PI / 1.9), helmMat)
+    helm.position.y = 1.82
     g.add(helm)
+    const brim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.29), helmMat)
+    brim.position.set(0, 1.76, 0.03)
+    g.add(brim)
+  } else {
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.29), new THREE.MeshLambertMaterial({ color: 0x4a523c }))
+    cap.position.y = 1.9
+    g.add(cap)
+    const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.025, 0.12), new THREE.MeshLambertMaterial({ color: 0x3a4230 }))
+    capBrim.position.set(0, 1.86, 0.19)
+    g.add(capBrim)
   }
-  // жилет по уровню
+
+  // ---- бронежилет по уровню ----
   if (vestLevel > 0) {
     const vestColors = [null, 0x777766, 0x555f55, 0x3d4a3d]
-    const vest = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 0.4), new THREE.MeshLambertMaterial({ color: vestColors[vestLevel] }))
-    vest.position.y = 1.2
+    const vestMat = new THREE.MeshLambertMaterial({ color: vestColors[vestLevel]! })
+    const vest = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.44, 0.38), vestMat)
+    vest.position.y = 1.26
     g.add(vest)
+    // подсумки на груди
+    for (const px of [-0.14, 0.14]) {
+      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.16, 0.06), vestMat)
+      pouch.position.set(px, 1.22, 0.21)
+      g.add(pouch)
+    }
   }
-  // оружие в руках
-  const gun = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.85), gunMat)
-  gun.position.set(0.16, 1.25, 0.42)
+
+  // ---- ноги (пивот в бедре) ----
+  const legGeo = new THREE.BoxGeometry(0.2, 0.88, 0.24)
+  legGeo.translate(0, -0.44, 0)
+  const legL = new THREE.Mesh(legGeo, pantsMat)
+  legL.position.set(-0.13, 0.92, 0); legL.name = 'legL'
+  const legR = new THREE.Mesh(legGeo, pantsMat)
+  legR.position.set(0.13, 0.92, 0); legR.name = 'legR'
+  g.add(legL); g.add(legR)
+  // ботинки
+  for (const leg of [legL, legR]) {
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.32), bootMat)
+    boot.position.set(0, -0.82, 0.03)
+    leg.add(boot)
+  }
+
+  // ---- руки (согнуты, держат оружие) ----
+  const armGeo = new THREE.BoxGeometry(0.15, 0.55, 0.17)
+  armGeo.translate(0, -0.27, 0)
+  const armL = new THREE.Mesh(armGeo, bodyMat)
+  armL.position.set(-0.33, 1.46, 0.02); armL.rotation.x = -0.85; armL.rotation.z = 0.25
+  const armR = new THREE.Mesh(armGeo, bodyMat)
+  armR.position.set(0.33, 1.46, 0.02); armR.rotation.x = -0.95; armR.rotation.z = -0.2
+  g.add(armL); g.add(armR)
+  // кисти
+  const handL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.13), skinMat)
+  handL.position.set(0, -0.5, 0.09); armL.add(handL)
+  const handR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.13), skinMat)
+  handR.position.set(0, -0.52, 0.08); armR.add(handR)
+
+  // ---- оружие в руках (детализированное, смотрит в +Z) ----
+  const gun = buildWeaponModel(weaponId)
+  gun.scale.setScalar(0.92)
+  gun.rotation.y = Math.PI // модель смотрит в -Z → разворачиваем
+  gun.position.set(0.12, 1.24, 0.38)
+  gun.name = 'gun'
   g.add(gun)
+
   return g
 }
 
@@ -141,7 +211,7 @@ export class BotManager {
 
   onKillFeed?: (killer: string, victim: string, weapon: string) => void
   onBotDeath?: (bot: Bot, killer: string) => void
-  onPlayerDamaged?: (damage: number, fromDir: number, attacker: string) => void
+  onPlayerDamaged?: (damage: number, fromDir: number, attacker: string, weaponId: string, headshot: boolean) => void
 
   private staggerIdx = 0
 
@@ -193,7 +263,7 @@ export class BotManager {
         waypoint: null,
         reactTimer: 0,
         searchT: Math.random() * 0.5,
-        mesh: buildBotMesh(vestLevel, helmetLevel),
+        mesh: buildBotMesh(vestLevel, helmetLevel, weaponId),
         legsPhase: rand() * Math.PI * 2,
         speedNow: 0,
         landingSpot: new THREE.Vector3(),
@@ -352,7 +422,7 @@ export class BotManager {
         break
       }
       case 'roam': {
-        this.moveTowards(bot, bot.waypoint, dt, 4.6)
+        this.moveTowards(bot, bot.waypoint, dt, 5.8)
         if (!bot.waypoint || bot.pos.distanceTo(bot.waypoint) < 4 || bot.stateTimer <= 0) {
           // после роама — иногда к центру зоны
           if (Math.random() < 0.4) { bot.state = 'tozone'; bot.stateTimer = 20 }
@@ -369,7 +439,7 @@ export class BotManager {
       case 'tozone': {
         const safe = this.zone.safePoint(bot.pos.x, bot.pos.z)
         const wp = new THREE.Vector3(safe.x, 0, safe.y)
-        this.moveTowards(bot, wp, dt, 5.4)
+        this.moveTowards(bot, wp, dt, 7.2)
         if (!this.zone.outside(bot.pos.x, bot.pos.z) && bot.pos.distanceTo(wp) < 12) {
           bot.state = Math.random() < 0.4 ? 'camp' : 'roam'
           bot.stateTimer = 12 + Math.random() * 20
@@ -452,7 +522,7 @@ export class BotManager {
     // страф
     const st = Math.sin(bot.legsPhase * 2) * 0.7
     const strafx = -dz / d * st, strafz = dx / d * st
-    const speed = 3.6
+    const speed = 4.8
     let tx = bot.pos.x + (mvx + strafx) * speed * dt
     let tz = bot.pos.z + (mvz + strafz) * speed * dt
     if (terrainHeight(tx, tz) > 0.3) { bot.pos.x = tx; bot.pos.z = tz }

@@ -1,0 +1,344 @@
+// ============================================================
+// Детализированные 3D-модели оружия (процедурные, низкополигональные)
+// Ориентация: дуло смотрит в -Z, приклад в +Z (как у viewmodel)
+// Используются: viewmodel игрока, лут на земле, оружие ботов
+// ============================================================
+
+import * as THREE from 'three'
+
+// ------------------------------------------------------------
+// Общие материалы
+// ------------------------------------------------------------
+const matCache = new Map<number, THREE.MeshLambertMaterial>()
+function M(color: number): THREE.MeshLambertMaterial {
+  let m = matCache.get(color)
+  if (!m) {
+    m = new THREE.MeshLambertMaterial({ color })
+    matCache.set(color, m)
+  }
+  return m
+}
+
+const MAT = {
+  gunmetal: M(0x2a2c2e),   // воронёная сталь
+  steel: M(0x43464a),      // светлый металл
+  polymer: M(0x303336),    // полимер чёрный
+  polymerTan: M(0x8a7a5c), // полимер песочный
+  wood: M(0x7a4a26),       // дерево светлое
+  woodDark: M(0x5c3a1e),   // дерево тёмное
+  brass: M(0x9a7c3a),      // латунь/патроны
+  glass: M(0x1a3a5c),      // оптика
+  rubber: M(0x1c1c1c),     // резина
+}
+
+function box(parent: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rot?: [number?, number?, number?]) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+  m.position.set(x, y, z)
+  if (rot) { m.rotation.set(rot[0] ?? 0, rot[1] ?? 0, rot[2] ?? 0) }
+  parent.add(m)
+  return m
+}
+
+function cyl(parent: THREE.Object3D, mat: THREE.Material, r: number, len: number, x: number, y: number, z: number, axis: 'z' | 'y' | 'x' = 'z', seg = 8) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), mat)
+  if (axis === 'z') m.rotation.x = Math.PI / 2
+  else if (axis === 'x') m.rotation.z = Math.PI / 2
+  m.position.set(x, y, z)
+  parent.add(m)
+  return m
+}
+
+// Вспышка на дуле
+function addFlash(g: THREE.Group, z: number) {
+  const fm = new THREE.MeshBasicMaterial({ color: 0xffcc55, transparent: true, opacity: 0, depthWrite: false })
+  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), fm)
+  flash.position.set(0, 0, z)
+  flash.name = 'flash'
+  g.add(flash)
+  return flash
+}
+
+// ------------------------------------------------------------
+// М-416 — автомат, полимер + сталь
+// ------------------------------------------------------------
+function buildM416(): THREE.Group {
+  const g = new THREE.Group()
+  // ствольная коробка (верхняя)
+  box(g, MAT.gunmetal, 0.058, 0.062, 0.30, 0, 0.02, 0.02)
+  // нижняя ресивер-часть
+  box(g, MAT.polymer, 0.054, 0.045, 0.17, 0, -0.032, 0.05)
+  // планка пикатини сверху
+  for (let i = 0; i < 7; i++) box(g, MAT.steel, 0.03, 0.012, 0.02, 0, 0.058, -0.10 + i * 0.045)
+  // цевьё с рейками
+  box(g, MAT.polymer, 0.05, 0.056, 0.30, 0, 0.02, -0.26)
+  for (let i = 0; i < 6; i++) box(g, MAT.polymer, 0.052, 0.01, 0.02, 0, 0.05, -0.36 + i * 0.05)
+  // ствол
+  cyl(g, MAT.steel, 0.011, 0.26, 0, 0.02, -0.52)
+  // пламегаситель
+  cyl(g, MAT.gunmetal, 0.016, 0.07, 0, 0.02, -0.66)
+  // мушка
+  box(g, MAT.gunmetal, 0.012, 0.045, 0.012, 0, 0.055, -0.60)
+  box(g, MAT.gunmetal, 0.03, 0.01, 0.012, 0, 0.075, -0.60)
+  // рукоять
+  box(g, MAT.polymer, 0.042, 0.11, 0.055, 0, -0.085, 0.115, [0.28, 0, 0])
+  // магазин (слегка изогнутый — 2 сегмента)
+  box(g, MAT.polymerTan, 0.038, 0.10, 0.062, 0, -0.09, -0.02, [0.08, 0, 0])
+  box(g, MAT.polymerTan, 0.038, 0.08, 0.055, 0, -0.155, -0.005, [0.25, 0, 0])
+  // спусковая скоба
+  box(g, MAT.polymer, 0.03, 0.008, 0.07, 0, -0.055, 0.03)
+  box(g, MAT.polymer, 0.008, 0.04, 0.008, 0, -0.038, 0.06)
+  // приклад: труба + плечевой упор
+  cyl(g, MAT.polymer, 0.021, 0.16, 0, 0.005, 0.22, 'z')
+  box(g, MAT.polymer, 0.05, 0.09, 0.06, 0, -0.01, 0.31)
+  box(g, MAT.rubber, 0.052, 0.095, 0.015, 0, -0.01, 0.345)
+  // ручка взведения
+  box(g, MAT.steel, 0.02, 0.015, 0.04, 0.035, 0.045, 0.15)
+  // простенький коллиматор
+  cyl(g, MAT.gunmetal, 0.02, 0.05, 0, 0.085, -0.02, 'z')
+  box(g, MAT.gunmetal, 0.012, 0.03, 0.012, 0, 0.065, -0.02)
+  addFlash(g, -0.70)
+  return g
+}
+
+// ------------------------------------------------------------
+// АК-М — автомат с деревом
+// ------------------------------------------------------------
+function buildAKM(): THREE.Group {
+  const g = new THREE.Group()
+  // ствольная коробка
+  box(g, MAT.gunmetal, 0.055, 0.06, 0.26, 0, 0.02, 0.03)
+  box(g, MAT.steel, 0.05, 0.02, 0.26, 0, 0.055, 0.03) // крышка
+  // деревянное цевьё
+  box(g, MAT.wood, 0.05, 0.055, 0.16, 0, 0.015, -0.17)
+  // газовая камераa над стволом
+  cyl(g, MAT.steel, 0.012, 0.16, 0, 0.05, -0.17)
+  // ствол
+  cyl(g, MAT.steel, 0.011, 0.22, 0, 0.02, -0.38)
+  // дульный тормоз
+  cyl(g, MAT.gunmetal, 0.015, 0.05, 0, 0.02, -0.50)
+  box(g, MAT.gunmetal, 0.032, 0.032, 0.02, 0, 0.02, -0.50)
+  // мушка с «ушами»
+  box(g, MAT.gunmetal, 0.012, 0.04, 0.012, 0, 0.05, -0.44)
+  box(g, MAT.gunmetal, 0.034, 0.012, 0.012, 0, 0.07, -0.44)
+  // секторный магазин (изогнутый — 3 сегмента)
+  box(g, MAT.steel, 0.036, 0.07, 0.055, 0, -0.075, -0.03, [0.12, 0, 0])
+  box(g, MAT.steel, 0.036, 0.065, 0.05, 0, -0.125, -0.012, [0.34, 0, 0])
+  box(g, MAT.steel, 0.036, 0.05, 0.045, 0, -0.16, 0.015, [0.55, 0, 0])
+  // деревянная рукоять
+  box(g, MAT.woodDark, 0.04, 0.1, 0.05, 0, -0.075, 0.09, [0.3, 0, 0])
+  // спусковая скоба
+  box(g, MAT.gunmetal, 0.028, 0.008, 0.07, 0, -0.05, 0.02)
+  box(g, MAT.gunmetal, 0.008, 0.038, 0.008, 0, -0.032, 0.05)
+  // деревянный приклад (наклонный)
+  box(g, MAT.wood, 0.045, 0.085, 0.24, 0, -0.03, 0.26, [0.14, 0, 0])
+  box(g, MAT.rubber, 0.05, 0.09, 0.02, 0, -0.045, 0.375)
+  addFlash(g, -0.54)
+  return g
+}
+
+// ------------------------------------------------------------
+// КАР-98 — болтовая снайперка с оптикой
+// ------------------------------------------------------------
+function buildKar98(): THREE.Group {
+  const g = new THREE.Group()
+  // ложа (дерево, единая)
+  box(g, MAT.wood, 0.05, 0.075, 0.55, 0, -0.01, 0.16)
+  // приклад
+  box(g, MAT.wood, 0.048, 0.11, 0.16, 0, -0.045, 0.46, [0.1, 0, 0])
+  box(g, MAT.rubber, 0.05, 0.115, 0.018, 0, -0.05, 0.545)
+  // ствол длинный
+  cyl(g, MAT.gunmetal, 0.012, 0.62, 0, 0.015, -0.30)
+  // дуло
+  cyl(g, MAT.gunmetal, 0.014, 0.03, 0, 0.015, -0.60)
+  // затвор
+  cyl(g, MAT.steel, 0.016, 0.09, 0.035, 0.02, 0.14, 'z')
+  const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.06, 6), MAT.steel)
+  bolt.rotation.z = Math.PI / 2.6
+  bolt.position.set(0.055, 0.01, 0.12)
+  g.add(bolt)
+  // магазин
+  box(g, MAT.gunmetal, 0.035, 0.05, 0.07, 0, -0.055, 0.03)
+  // оптика: труба + кольца + линза
+  cyl(g, MAT.gunmetal, 0.021, 0.22, 0, 0.085, 0.10, 'z')
+  cyl(g, MAT.gunmetal, 0.026, 0.03, 0, 0.085, 0.005, 'z')
+  cyl(g, MAT.gunmetal, 0.026, 0.03, 0, 0.085, 0.19, 'z')
+  cyl(g, MAT.glass, 0.019, 0.008, 0, 0.085, -0.008, 'z')
+  cyl(g, MAT.glass, 0.024, 0.008, 0, 0.085, 0.205, 'z')
+  box(g, MAT.gunmetal, 0.012, 0.03, 0.012, 0, 0.055, 0.06)
+  box(g, MAT.gunmetal, 0.012, 0.03, 0.012, 0, 0.055, 0.15)
+  // мушка
+  box(g, MAT.gunmetal, 0.012, 0.035, 0.012, 0, 0.05, -0.545)
+  addFlash(g, -0.63)
+  return g
+}
+
+// ------------------------------------------------------------
+// СКС-10 — самозарядный карабин
+// ------------------------------------------------------------
+function buildSKS(): THREE.Group {
+  const g = new THREE.Group()
+  box(g, MAT.wood, 0.05, 0.07, 0.5, 0, -0.005, 0.14)
+  box(g, MAT.wood, 0.048, 0.11, 0.15, 0, -0.04, 0.43, [0.1, 0, 0])
+  box(g, MAT.gunmetal, 0.05, 0.05, 0.12, 0, 0.02, -0.05)
+  cyl(g, MAT.steel, 0.011, 0.5, 0, 0.012, -0.32)
+  // штык сложенный под стволом
+  box(g, MAT.steel, 0.012, 0.02, 0.22, 0, -0.015, -0.42, [0, 0, 0])
+  // газовый поршень
+  cyl(g, MAT.steel, 0.011, 0.14, 0, 0.045, -0.16)
+  // магазин-отгиб
+  box(g, MAT.gunmetal, 0.035, 0.055, 0.06, 0, -0.06, 0.02)
+  // рукоять-ложа
+  box(g, MAT.woodDark, 0.04, 0.09, 0.05, 0, -0.07, 0.24, [0.25, 0, 0])
+  addFlash(g, -0.58)
+  return g
+}
+
+// ------------------------------------------------------------
+// УМП-45 — пистолет-пулемёт
+// ------------------------------------------------------------
+function buildUMP(): THREE.Group {
+  const g = new THREE.Group()
+  box(g, MAT.polymer, 0.055, 0.075, 0.34, 0, 0.01, -0.02)
+  box(g, MAT.polymer, 0.05, 0.02, 0.30, 0, 0.052, -0.03)
+  // ствол короткий
+  cyl(g, MAT.gunmetal, 0.012, 0.10, 0, 0.01, -0.24)
+  // складной приклад (рамка)
+  cyl(g, MAT.steel, 0.008, 0.18, -0.028, 0.03, 0.20, 'z')
+  cyl(g, MAT.steel, 0.008, 0.18, 0.028, 0.03, 0.20, 'z')
+  box(g, MAT.polymer, 0.07, 0.075, 0.03, 0, 0.005, 0.30)
+  // магазин прямой
+  box(g, MAT.polymer, 0.032, 0.12, 0.05, 0, -0.075, -0.03)
+  // рукоять
+  box(g, MAT.polymer, 0.04, 0.10, 0.05, 0, -0.08, 0.10, [0.25, 0, 0])
+  // мушка-кольцо
+  box(g, MAT.gunmetal, 0.01, 0.04, 0.01, 0, 0.06, -0.18)
+  box(g, MAT.gunmetal, 0.03, 0.01, 0.01, 0, 0.075, -0.18)
+  addFlash(g, -0.30)
+  return g
+}
+
+// ------------------------------------------------------------
+// УЗИ-9 — компактный ПП
+// ------------------------------------------------------------
+function buildUzi(): THREE.Group {
+  const g = new THREE.Group()
+  box(g, MAT.steel, 0.05, 0.08, 0.26, 0, 0.01, 0.02)
+  // ствол очень короткий
+  cyl(g, MAT.gunmetal, 0.013, 0.07, 0, 0.015, -0.16)
+  // магазин в рукояти (вниз)
+  box(g, MAT.steel, 0.03, 0.16, 0.045, 0, -0.12, 0.05)
+  // рукоять
+  box(g, MAT.polymer, 0.042, 0.09, 0.05, 0, -0.07, 0.05, [0.1, 0, 0])
+  // взводная рукоять сверху
+  box(g, MAT.steel, 0.02, 0.02, 0.09, 0, 0.058, -0.02)
+  // складной проволочный приклад
+  cyl(g, MAT.steel, 0.007, 0.16, -0.02, 0.04, 0.19, 'z')
+  cyl(g, MAT.steel, 0.007, 0.16, 0.02, 0.04, 0.19, 'z')
+  box(g, MAT.steel, 0.06, 0.05, 0.015, 0, 0.02, 0.27)
+  addFlash(g, -0.21)
+  return g
+}
+
+// ------------------------------------------------------------
+// С-686 — двустволка
+// ------------------------------------------------------------
+function buildS686(): THREE.Group {
+  const g = new THREE.Group()
+  // два ствола рядом
+  cyl(g, MAT.gunmetal, 0.013, 0.5, -0.014, 0.03, -0.2)
+  cyl(g, MAT.gunmetal, 0.013, 0.5, 0.014, 0.03, -0.2)
+  // соединительная планка
+  box(g, MAT.steel, 0.006, 0.008, 0.4, 0, 0.017, -0.2)
+  // колодка
+  box(g, MAT.steel, 0.05, 0.055, 0.10, 0, 0.005, 0.08)
+  // деревянное цевьё под стволами
+  box(g, MAT.wood, 0.045, 0.035, 0.22, 0, -0.012, -0.18)
+  // ложа и приклад
+  box(g, MAT.wood, 0.046, 0.075, 0.30, 0, -0.02, 0.28, [0.12, 0, 0])
+  box(g, MAT.rubber, 0.05, 0.09, 0.018, 0, -0.04, 0.43)
+  // спуск
+  box(g, MAT.steel, 0.03, 0.008, 0.05, 0, -0.032, 0.10)
+  addFlash(g, -0.46)
+  return g
+}
+
+// ------------------------------------------------------------
+// П-92 — пистолет
+// ------------------------------------------------------------
+function buildP92(): THREE.Group {
+  const g = new THREE.Group()
+  // затвор
+  box(g, MAT.steel, 0.04, 0.045, 0.20, 0, 0.03, -0.03)
+  // окно выброса
+  box(g, MAT.gunmetal, 0.042, 0.02, 0.045, 0.021, 0.035, -0.02)
+  // рамка
+  box(g, MAT.polymer, 0.037, 0.035, 0.15, 0, 0.0, -0.01)
+  // стволик
+  cyl(g, MAT.gunmetal, 0.009, 0.02, 0, 0.035, -0.135)
+  // рукоять
+  box(g, MAT.polymer, 0.036, 0.10, 0.05, 0, -0.06, 0.06, [0.22, 0, 0])
+  // скоба спусковая
+  box(g, MAT.polymer, 0.026, 0.006, 0.045, 0, -0.028, 0.005)
+  box(g, MAT.polymer, 0.006, 0.028, 0.006, 0, -0.015, 0.028)
+  // курок
+  box(g, MAT.steel, 0.012, 0.02, 0.012, 0, 0.045, 0.075, [0.5, 0, 0])
+  // прицелы
+  box(g, MAT.steel, 0.008, 0.012, 0.008, 0, 0.058, -0.115)
+  box(g, MAT.steel, 0.02, 0.01, 0.008, 0, 0.056, 0.055)
+  addFlash(g, -0.15)
+  return g
+}
+
+// ------------------------------------------------------------
+// Кулаки (viewmodel)
+// ------------------------------------------------------------
+function buildFists(): THREE.Group {
+  const g = new THREE.Group()
+  const skin = M(0xc8a080)
+  const sleeve = M(0x5a6b48)
+  // левый кулак
+  box(g, skin, 0.09, 0.09, 0.12, -0.16, -0.02, -0.12)
+  box(g, sleeve, 0.10, 0.10, 0.16, -0.16, -0.02, 0.04)
+  // правый кулак
+  box(g, skin, 0.09, 0.09, 0.12, 0.16, -0.04, -0.16)
+  box(g, sleeve, 0.10, 0.10, 0.16, 0.16, -0.04, 0.0)
+  return g
+}
+
+// ------------------------------------------------------------
+// Реестр моделей (материалы кэшируются, геометрии создаются
+// заново — безопасно при dispose между матчами)
+// ------------------------------------------------------------
+const BUILDERS: Record<string, () => THREE.Group> = {
+  m416: buildM416, akm: buildAKM, kar98: buildKar98, sks: buildSKS,
+  ump: buildUMP, uzi: buildUzi, s686: buildS686, p92: buildP92,
+  fists: buildFists,
+}
+
+/** Построить модель оружия (новый экземпляр). Дуло в -Z. */
+export function buildWeaponModel(id: string): THREE.Group {
+  const b = BUILDERS[id]
+  const model = b ? b() : buildM416()
+  model.name = `weapon_${id}`
+  return model
+}
+
+/** Длина ствола по Z (для позиционирования вспышки/ручек ботов) */
+export function weaponLength(id: string): number {
+  switch (id) {
+    case 'kar98': return 1.3
+    case 'sks': return 1.2
+    case 'm416': return 1.45
+    case 'akm': return 1.1
+    case 's686': return 1.0
+    case 'ump': return 0.75
+    case 'uzi': return 0.55
+    case 'p92': return 0.35
+    default: return 0.8
+  }
+}
+
+/** Есть ли у оружия вспышка (не кулаки) */
+export function hasFlash(id: string): boolean {
+  return id !== 'fists'
+}

@@ -58,10 +58,11 @@ export interface HUDState {
 }
 
 // ------------------------------------------------------------
-// Самолёт
+// Самолёт (детализированный транспортный C-130-класс)
 // ------------------------------------------------------------
 class Plane {
   mesh: THREE.Group
+  propellers: THREE.Group[] = []
   t = 0 // 0..1 прогресс пути
   from = new THREE.Vector2()
   to = new THREE.Vector2()
@@ -70,18 +71,69 @@ class Plane {
 
   constructor(scene: THREE.Scene, rand: () => number) {
     this.mesh = new THREE.Group()
-    const bodyMat = new THREE.MeshLambertMaterial({ color: 0x8d9299 })
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 18, 10), bodyMat)
+    const hullMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 })
+    const hullMat2 = new THREE.MeshLambertMaterial({ color: 0x848a92 })
+    const stripeMat = new THREE.MeshLambertMaterial({ color: 0xb03a30 })
+    const darkMat = new THREE.MeshLambertMaterial({ color: 0x22262c })
+
+    // фюзеляж
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 20, 12), hullMat)
     body.rotation.z = Math.PI / 2
     this.mesh.add(body)
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(4, 0.5, 22), bodyMat)
-    this.mesh.add(wing)
-    const tailV = new THREE.Mesh(new THREE.BoxGeometry(2.5, 4, 0.4), bodyMat)
-    tailV.position.x = 8
+    // носовой конус
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(2.3, 4.5, 12), hullMat)
+    nose.rotation.z = Math.PI / 2
+    nose.position.x = -12.2
+    this.mesh.add(nose)
+    // кабина (остекление)
+    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 3.4), darkMat)
+    cockpit.position.set(-10.2, 1.2, 0)
+    this.mesh.add(cockpit)
+    // грузовой пандус сзади
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(3.5, 3.6, 2.6), hullMat2)
+    ramp.position.set(10.6, 0.2, 0)
+    this.mesh.add(ramp)
+    // полоса вдоль борта
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(16, 0.5, 4.72), stripeMat)
+    stripe.position.set(0, 0.6, 0)
+    this.mesh.add(stripe)
+    // хвостовое оперение
+    const tailV = new THREE.Mesh(new THREE.BoxGeometry(4.6, 6, 0.5), hullMat)
+    tailV.position.set(11.4, 3.4, 0)
     this.mesh.add(tailV)
-    const tailH = new THREE.Mesh(new THREE.BoxGeometry(2, 0.4, 7), bodyMat)
-    tailH.position.x = 8
+    const tailH = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 11), hullMat)
+    tailH.position.set(11.2, 1.4, 0)
     this.mesh.add(tailH)
+
+    // крыло (прямоугольное, сверху фюзеляжа)
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 36), hullMat)
+    wing.position.set(-1.5, 1.7, 0)
+    this.mesh.add(wing)
+
+    // 4 двигателя с винтами (2 на крыло)
+    for (const dz of [-11.5, -7.5, 7.5, 11.5]) {
+      const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.75, 4.6, 10), hullMat2)
+      nacelle.rotation.z = Math.PI / 2
+      nacelle.position.set(-2.6, 0.9, dz)
+      this.mesh.add(nacelle)
+      // винт: 4 лопасти + кок
+      const prop = new THREE.Group()
+      prop.position.set(-5.1, 0.9, dz)
+      const hub = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), darkMat)
+      prop.add(hub)
+      for (let b = 0; b < 4; b++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.4, 0.08), darkMat)
+        // лопасть поворачивается вокруг оси винта и смещается наружу
+        const ang = (b / 4) * Math.PI * 2
+        blade.rotation.x = ang
+        const dir = new THREE.Vector3(0, 1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), ang)
+        blade.position.copy(dir.multiplyScalar(1.7))
+        prop.add(blade)
+      }
+      this.mesh.add(prop)
+      this.propellers.push(prop)
+    }
+
     // путь через остров
     const ang = rand() * Math.PI * 2
     const cx = (rand() - 0.5) * 300
@@ -106,7 +158,10 @@ class Plane {
     this.t += dt / this.dur
     const p = this.pos()
     this.mesh.position.copy(p)
-    this.mesh.rotation.y = -Math.atan2(this.dir().y, this.dir().x) + Math.PI / 2
+    // нос модели смотрит в -X → поворачиваем нос по движению
+    this.mesh.rotation.y = Math.atan2(this.dir().y, -this.dir().x)
+    // вращение винтов
+    for (const pr of this.propellers) pr.rotation.x += dt * 32
     if (this.t >= 1) { this.active = false; this.mesh.visible = false; return false }
     return true
   }
@@ -157,6 +212,7 @@ export class Game {
   private disposed = false
   private planeJumped = false
   private lastHudSent = 0
+  private playerChute!: THREE.Group
   debugSkipRender = false // для тестов: считать логику без отрисовки
 
   constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
@@ -206,6 +262,21 @@ export class Game {
     this.player.fovBase = settings.fov
     this.player.attachViewModel(this.camera)
     this.scene.add(this.camera)
+
+    // парашют игрока (виден в фазе спуска)
+    this.playerChute = new THREE.Group()
+    const chuteMat = new THREE.MeshLambertMaterial({ color: 0xd8c8a0, side: THREE.DoubleSide })
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(3.4, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2.2), chuteMat)
+    canopy.position.y = 0
+    this.playerChute.add(canopy)
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x333333 })
+    for (const [lx, lz] of [[-2.6, -2.6], [2.6, -2.6], [-2.6, 2.6], [2.6, 2.6]] as [number, number][]) {
+      const pts = [new THREE.Vector3(lx * 0.28, -1.6, lz * 0.28), new THREE.Vector3(lx, 2.2, lz)]
+      const lg = new THREE.BufferGeometry().setFromPoints(pts)
+      this.playerChute.add(new THREE.Line(lg, lineMat))
+    }
+    this.playerChute.visible = false
+    this.scene.add(this.playerChute)
 
     // колбэки ботов
     this.bots.onKillFeed = (killer, victim, weapon) => {
@@ -438,7 +509,7 @@ export class Game {
     if (pd < radius && this.player.state === 'ground') {
       const dmg = maxDmg * (1 - pd / radius)
       this.player.takeDamage(dmg, false)
-      if (this.player.state === 'dead' && this.phase !== 'over') {
+      if (this.player.hp <= 0 && this.phase !== 'over') {
         this.playerKiller = fromPlayer ? 'ВЫ (граната)' : 'БОМБАРДИРОВКА'
         this.endMatch(false)
       }
@@ -606,6 +677,17 @@ export class Game {
     const playerGrounded = this.player.state === 'ground'
     this.player.update(dt, this.phase === 'playing' || this.phase === 'plane')
 
+    // парашют игрока
+    this.playerChute.visible = this.player.state === 'parachute'
+    if (this.playerChute.visible) {
+      this.playerChute.position.set(
+        this.player.pos.x,
+        this.player.pos.y + 3.4,
+        this.player.pos.z,
+      )
+      this.playerChute.rotation.y += dt * 0.25
+    }
+
     // камера игрока
     if (this.player.state === 'plane' && this.plane && !this.planeJumped) {
       // уже установлена выше
@@ -635,7 +717,7 @@ export class Game {
         this.player.zoneDamage(this.zone.dps, dt)
         this.zoneTickTimer -= dt
         if (this.zoneTickTimer <= 0) { this.zoneTickTimer = 1.2; audio.zoneTick() }
-        if (this.player.state === 'dead' && this.phase !== 'over') {
+        if (this.player.hp <= 0 && this.phase !== 'over') {
           this.playerKiller = 'СИНЯЯ ЗОНА'
           this.endMatch(false)
         }
