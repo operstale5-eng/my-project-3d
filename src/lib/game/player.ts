@@ -1,0 +1,544 @@
+// ============================================================
+// Игрок: контроллер FPP, инвентарь, стрельба, лечение, гранаты
+// ============================================================
+
+import * as THREE from 'three'
+import { WEAPONS, HEALS, VESTS, HELMETS } from './constants'
+import type { AmmoType, WeaponDef } from './constants'
+import { terrainHeight, floorHeight, resolveCollisions } from './world'
+import type { GameAudio } from './audio'
+import type { LootEntity, LootItem, LootManager } from './loot'
+
+export interface WeaponSlot {
+  weaponId: string | null
+  mag: number
+}
+
+export interface PlayerInventory {
+  slots: [WeaponSlot, WeaponSlot, WeaponSlot, WeaponSlot] // 1,2 основные | 3 пистолет | 4 кулаки
+  activeSlot: number
+  ammo: Record<AmmoType, number>
+  heals: Record<string, number>
+  grenades: number
+  vestLevel: number   // 0..3
+  helmetLevel: number
+}
+
+export interface PlayerStats {
+  kills: number
+  damage: number
+  survivedTime: number
+}
+
+export type PlayerState = 'plane' | 'freefall' | 'parachute' | 'ground' | 'dead' | 'won'
+
+export class PlayerController {
+  pos = new THREE.Vector3(0, 400, 0)      // ноги
+  vel = new THREE.Vector3()
+  yaw = 0
+  pitch = 0
+  hp = 100
+  boost = 0
+  state: PlayerState = 'plane'
+  crouched = false
+  sprinting = false
+  grounded = true
+  eyeH = 1.62
+
+  inv: PlayerInventory = {
+    slots: [
+      { weaponId: null, mag: 0 },
+      { weaponId: null, mag: 0 },
+      { weaponId: null, mag: 0 },
+      { weaponId: 'fists', mag: 0 },
+    ],
+    activeSlot: 3,
+    ammo: { '9mm': 0, '45acp': 0, '556': 0, '762': 0, '12g': 0, '300mag': 0 },
+    heals: { bandage: 0, firstaid: 0, medkit: 0, energy: 0, painkiller: 0 },
+    grenades: 0,
+    vestLevel: 0,
+    helmetLevel: 0,
+  }
+
+  stats: PlayerStats = { kills: 0, damage: 0, survivedTime: 0 }
+
+  // таймеры
+  reloadTimer = 0
+  healTimer = 0
+  healItemId: string | null = null
+  fireCooldown = 0
+  switchTimer = 0
+
+  // ввод
+  keys: Record<string, boolean> = {}
+  mouseDown = false
+  ads = false
+  firing = false
+
+  audio: GameAudio
+  sensitivity = 1.0
+  fovBase = 75
+
+  // viewmodel
+  viewModel = new THREE.Group()
+  private vmGun = new THREE.Group()
+  private vmFlash: THREE.Mesh
+  private vmRecoil = 0
+  private stepDist = 0
+
+  onShot?: (w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3) => void
+  onMelee?: () => void
+  onStateChange?: (s: PlayerState) => void
+
+  constructor(audio: GameAudio) {
+    this.audio = audio
+
+    // viewmodel: пушка из боксов
+    const gunMat = new THREE.MeshLambertMaterial({ color: 0x33352f })
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.5), gunMat)
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.3), gunMat)
+    barrel.position.z = -0.38
+    const magz = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.08), new THREE.MeshLambertMaterial({ color: 0x282a25 }))
+    magz.position.set(0, -0.1, -0.05)
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.18), gunMat)
+    stock.position.z = 0.3
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.12), new THREE.MeshLambertMaterial({ color: 0xc8a080 }))
+    hand.position.set(0, -0.06, 0.12)
+    const hand2 = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.1), new THREE.MeshLambertMaterial({ color: 0xc8a080 }))
+    hand2.position.set(0, -0.05, -0.2)
+    this.vmGun.add(body, barrel, magz, stock, hand, hand2)
+
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xffcc55, transparent: true, opacity: 0, depthWrite: false })
+    this.vmFlash = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 4), flashMat)
+    this.vmFlash.position.z = -0.55
+    this.vmGun.add(this.vmFlash)
+    this.viewModel.add(this.vmGun)
+  }
+
+  setState(s: PlayerState) {
+    if (this.state === s) return
+    this.state = s
+    this.onStateChange?.(s)
+  }
+
+  activeWeapon(): WeaponDef {
+    const slot = this.inv.slots[this.inv.activeSlot]
+    return WEAPONS[slot.weaponId ?? 'fists'] ?? WEAPONS.fists
+  }
+
+  activeSlotData(): WeaponSlot {
+    return this.inv.slots[this.inv.activeSlot]
+  }
+
+  // ------------------------------------------------------------
+  // Ввод мыши
+  // ------------------------------------------------------------
+  onMouseMove(dx: number, dy: number) {
+    const sens = this.sensitivity * 0.0022 * (this.ads ? 0.55 : 1)
+    this.yaw -= dx * sens
+    this.pitch -= dy * sens
+    this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch))
+  }
+
+  lookDir(): THREE.Vector3 {
+    return new THREE.Vector3(
+      Math.sin(this.yaw) * Math.cos(this.pitch),
+      Math.sin(this.pitch),
+      Math.cos(this.yaw) * Math.cos(this.pitch),
+    ).negate().normalize()
+  }
+
+  eyePos(): THREE.Vector3 {
+    return new THREE.Vector3(this.pos.x, this.pos.y + (this.crouched ? 1.05 : this.eyeH), this.pos.z)
+  }
+
+  // ------------------------------------------------------------
+  // Обновление (земля)
+  // ------------------------------------------------------------
+  update(dt: number, canMove: boolean) {
+    this.fireCooldown = Math.max(0, this.fireCooldown - dt)
+    this.switchTimer = Math.max(0, this.switchTimer - dt)
+    this.stats.survivedTime += dt
+
+    // перезарядка
+    if (this.reloadTimer > 0) {
+      this.reloadTimer -= dt
+      if (this.reloadTimer <= 0) this.finishReload()
+    }
+
+    // лечение
+    if (this.healTimer > 0 && this.healItemId) {
+      this.healTimer -= dt
+      if (this.healTimer <= 0) this.finishHeal()
+    }
+
+    // буст-реген
+    if (this.boost > 0) {
+      const drain = Math.min(this.boost, dt * 0.9)
+      this.boost -= drain
+      if (this.hp < 100) this.hp = Math.min(100, this.hp + drain * (this.boost > 60 ? 1.4 : this.boost > 30 ? 0.9 : 0.5))
+    }
+
+    if (this.state === 'ground' && canMove) this.updateGround(dt)
+    if (this.state === 'freefall') this.updateFreefall(dt)
+    if (this.state === 'parachute') this.updateParachute(dt)
+
+    // viewmodel анимация
+    this.updateViewModel(dt)
+  }
+
+  private updateGround(dt: number) {
+    const k = this.keys
+    let mx = 0, mz = 0
+    if (k['KeyW']) mz += 1
+    if (k['KeyS']) mz -= 1
+    if (k['KeyA']) mx -= 1
+    if (k['KeyD']) mx += 1
+
+    this.crouched = !!k['KeyC']
+    this.sprinting = !!k['ShiftLeft'] && mz > 0 && !this.crouched && !this.ads
+
+    const boostSpeed = this.boost > 50 ? 1.065 : 1
+    let speed = this.crouched ? 2.2 : this.sprinting ? 6.4 : 4.3
+    if (this.ads) speed *= 0.55
+    if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.5
+    speed *= boostSpeed
+
+    const len = Math.hypot(mx, mz)
+    let moveX = 0, moveZ = 0
+    if (len > 0) {
+      mx /= len; mz /= len
+      const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw)
+      // вперёд = -Z в локальных координатах
+      moveX = (mx * cos - mz * sin)
+      moveZ = (-mx * sin - mz * cos)
+      this.pos.x += moveX * speed * dt
+      this.pos.z += moveZ * speed * dt
+      // шаги
+      this.stepDist += speed * dt
+      const stepLen = this.sprinting ? 2.6 : this.crouched ? 3.4 : 2.0
+      if (this.stepDist > stepLen) {
+        this.stepDist = 0
+        this.audio.footstep(this.sprinting)
+      }
+    }
+
+    // гравитация и прыжок
+    const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
+    if (this.grounded && k['Space'] && !this.crouched) {
+      this.vel.y = 5.2
+      this.grounded = false
+    }
+    if (!this.grounded) {
+      this.vel.y -= 14 * dt
+      this.pos.y += this.vel.y * dt
+      if (this.pos.y <= floorY) {
+        this.pos.y = floorY
+        this.vel.y = 0
+        this.grounded = true
+      }
+    } else {
+      // прилипание к полу / сход с крыши
+      this.pos.y += (floorY - this.pos.y) * Math.min(1, dt * 18)
+      if (floorY < this.pos.y - 0.05) this.grounded = false
+    }
+
+    // коллизии
+    resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+
+    // вода — медленно и урон? нет, просто ограничение
+    const th = terrainHeight(this.pos.x, this.pos.z)
+    if (th < 0.2 && this.pos.y < 0.5) {
+      this.pos.y = Math.max(this.pos.y, 0.0)
+    }
+  }
+
+  private updateFreefall(dt: number) {
+    const k = this.keys
+    // управление падением
+    const dir = this.lookDir()
+    const speed = 34
+    let mx = 0, mz = 0
+    if (k['KeyW']) { mx += dir.x; mz += dir.z }
+    if (k['KeyS']) { mx -= dir.x; mz -= dir.z }
+    if (k['KeyA']) { mx += dir.z; mz -= dir.x }
+    if (k['KeyD']) { mx -= dir.z; mz += dir.x }
+    const len = Math.hypot(mx, mz)
+    if (len > 0) {
+      this.pos.x += mx / len * speed * dt
+      this.pos.z += mz / len * speed * dt
+    }
+    const dive = this.pitch < -0.6 ? 1.6 : 1
+    this.pos.y -= 48 * dive * dt
+    const floorY = terrainHeight(this.pos.x, this.pos.z)
+    if (this.pos.y < floorY + 85) {
+      // авто-парашют
+      this.openParachute()
+    }
+    if (this.pos.y <= floorY) {
+      this.pos.y = floorY
+      this.land()
+    }
+  }
+
+  private updateParachute(dt: number) {
+    const dir = this.lookDir()
+    let mx = dir.x, mz = dir.z
+    if (this.keys['KeyW']) { mx += dir.x * 1.5; mz += dir.z * 1.5 }
+    const len = Math.hypot(mx, mz) || 1
+    const speed = 9
+    this.pos.x += mx / len * speed * dt
+    this.pos.z += mz / len * speed * dt
+    this.pos.y -= 6.2 * dt
+    const floorY = terrainHeight(this.pos.x, this.pos.z)
+    if (this.pos.y <= floorY) {
+      this.pos.y = floorY
+      this.land()
+    }
+  }
+
+  openParachute() {
+    if (this.state === 'freefall') {
+      this.setState('parachute')
+      this.audio.parachute()
+    }
+  }
+
+  private land() {
+    this.setState('ground')
+    this.grounded = true
+    this.vel.set(0, 0, 0)
+  }
+
+  // ------------------------------------------------------------
+  // Стрельба (вызывается из game.ts при ЛКМ)
+  // ------------------------------------------------------------
+  tryFire(): boolean {
+    if (this.state !== 'ground') return false
+    if (this.fireCooldown > 0 || this.reloadTimer > 0 || this.switchTimer > 0 || this.healTimer > 0) return false
+    const w = this.activeWeapon()
+    const slot = this.activeSlotData()
+    if (w.cls === 'melee') {
+      this.fireCooldown = w.rof
+      this.vmRecoil = 1
+      this.onMelee?.()
+      return true
+    }
+    if (slot.mag <= 0) {
+      this.audio.click()
+      this.fireCooldown = 0.3
+      this.tryReload()
+      return false
+    }
+    slot.mag--
+    this.fireCooldown = w.rof
+    this.vmRecoil = Math.min(2, this.vmRecoil + 1)
+    // подброс камеры
+    this.pitch += w.recoil * (0.7 + Math.random() * 0.6)
+    this.yaw += (Math.random() - 0.5) * w.recoil * 0.4
+    const dir = this.lookDir()
+    const spread = w.spread * (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1)
+    dir.x += (Math.random() - 0.5) * spread * 2
+    dir.y += (Math.random() - 0.5) * spread * 2
+    dir.z += (Math.random() - 0.5) * spread * 2
+    dir.normalize()
+    this.onShot?.(w, dir, this.eyePos())
+    this.audio.gunshot(w.cls, 0, 0)
+    // вспышка
+    ;(this.vmFlash.material as THREE.MeshBasicMaterial).opacity = 0.9
+    return true
+  }
+
+  tryReload() {
+    const w = this.activeWeapon()
+    if (w.cls === 'melee' || !w.ammo) return false
+    const slot = this.activeSlotData()
+    if (slot.mag >= w.magSize) return false
+    if (this.inv.ammo[w.ammo] <= 0) return false
+    if (this.reloadTimer > 0) return false
+    this.reloadTimer = w.reloadTime
+    this.audio.reload()
+    return true
+  }
+
+  private finishReload() {
+    const w = this.activeWeapon()
+    const slot = this.activeSlotData()
+    if (!w.ammo) return
+    const need = w.magSize - slot.mag
+    const take = Math.min(need, this.inv.ammo[w.ammo])
+    slot.mag += take
+    this.inv.ammo[w.ammo] -= take
+  }
+
+  switchSlot(n: number) {
+    if (n < 0 || n > 3) return
+    if (this.inv.slots[n].weaponId === null) return
+    if (this.inv.activeSlot === n) return
+    this.inv.activeSlot = n
+    this.reloadTimer = 0
+    this.switchTimer = 0.45
+    this.audio.click()
+  }
+
+  // ------------------------------------------------------------
+  // Лечение
+  // ------------------------------------------------------------
+  useHeal(id: string): boolean {
+    if (this.healTimer > 0) return false
+    if (this.state !== 'ground') return false
+    const h = HEALS[id]
+    if (!h || (this.inv.heals[id] ?? 0) <= 0) return false
+    if (h.kind === 'hp') {
+      const cap = h.hpCap ?? 100
+      if (this.hp >= cap) return false
+      if (this.hp >= 100 && id === 'medkit') return false
+    } else {
+      if (this.boost >= 100) return false
+    }
+    this.healTimer = h.useTime
+    this.healItemId = id
+    this.audio.eat()
+    return true
+  }
+
+  private finishHeal() {
+    const id = this.healItemId
+    this.healItemId = null
+    if (!id) return
+    const h = HEALS[id]
+    if (!h || (this.inv.heals[id] ?? 0) <= 0) return
+    this.inv.heals[id]--
+    if (h.kind === 'hp') {
+      const cap = h.hpCap ?? 100
+      this.hp = Math.min(cap, this.hp + h.value)
+      if (id === 'medkit') this.hp = 100
+    } else {
+      this.boost = Math.min(100, this.boost + h.value)
+    }
+  }
+
+  cancelActions() {
+    this.healTimer = 0
+    this.healItemId = null
+    this.reloadTimer = 0
+  }
+
+  // ------------------------------------------------------------
+  // Урон
+  // ------------------------------------------------------------
+  takeDamage(dmg: number, headshot: boolean): number {
+    const red = headshot ? [0, 0.3, 0.4, 0.55][this.inv.helmetLevel] : [0, 0.3, 0.4, 0.55][this.inv.vestLevel]
+    const actual = dmg * (1 - red)
+    this.hp -= actual
+    if (this.hp <= 0) {
+      this.hp = 0
+      this.setState('dead')
+    }
+    return actual
+  }
+
+  zoneDamage(dps: number, dt: number) {
+    this.hp -= dps * dt
+    if (this.hp <= 0) { this.hp = 0; this.setState('dead') }
+  }
+
+  // ------------------------------------------------------------
+  // Лут: подбор
+  // ------------------------------------------------------------
+  pickup(e: LootEntity, loot: LootManager): string | null {
+    const item = e.item
+    switch (item.kind) {
+      case 'weapon': {
+        const w = WEAPONS[item.id]
+        if (!w) return null
+        // куда кладём
+        let slotIdx: number
+        if (w.cls === 'pistol') slotIdx = 2
+        else if (w.cls === 'melee') slotIdx = 3
+        else {
+          // основная: в пустой слот или активный
+          if (this.inv.slots[0].weaponId === null) slotIdx = 0
+          else if (this.inv.slots[1].weaponId === null) slotIdx = 1
+          else slotIdx = this.inv.activeSlot <= 1 ? this.inv.activeSlot : 0
+        }
+        const oldWeapon = this.inv.slots[slotIdx].weaponId
+        // если там было оружие — выбрасываем на землю
+        if (oldWeapon && oldWeapon !== 'fists') {
+          const oldW = WEAPONS[oldWeapon]
+          loot.spawn({ kind: 'weapon', id: oldWeapon, amount: 0, weaponDef: oldW }, this.pos.x + 0.8, this.pos.y + 0.2, this.pos.z + 0.8)
+        }
+        this.inv.slots[slotIdx] = { weaponId: item.id, mag: w.magSize }
+        if (this.inv.activeSlot === 3 || (this.inv.activeSlot <= 1 && slotIdx <= 1)) this.inv.activeSlot = slotIdx
+        return w.name
+      }
+      case 'ammo': {
+        const t = item.id as AmmoType
+        this.inv.ammo[t] += item.amount
+        return `+${item.amount} патр.`
+      }
+      case 'vest': {
+        const v = VESTS.find(x => x.id === item.id)
+        if (!v || v.level <= this.inv.vestLevel) return null
+        this.inv.vestLevel = v.level
+        return v.name
+      }
+      case 'helmet': {
+        const h = HELMETS.find(x => x.id === item.id)
+        if (!h || h.level <= this.inv.helmetLevel) return null
+        this.inv.helmetLevel = h.level
+        return h.name
+      }
+      case 'heal': {
+        this.inv.heals[item.id] = (this.inv.heals[item.id] ?? 0) + item.amount
+        return `${HEALS[item.id]?.name} +${item.amount}`
+      }
+      case 'grenade': {
+        this.inv.grenades += item.amount
+        return `Граната +${item.amount}`
+      }
+    }
+  }
+
+  // ------------------------------------------------------------
+  // Viewmodel
+  // ------------------------------------------------------------
+  attachViewModel(camera: THREE.Camera) {
+    camera.add(this.viewModel)
+    this.viewModel.position.set(0.22, -0.22, -0.45)
+  }
+
+  updateViewModel(dt: number) {
+    const ads = this.ads && this.state === 'ground'
+    const w = this.activeWeapon()
+    // размер пушки по классу
+    const scale = w.cls === 'pistol' ? 0.55 : w.cls === 'smg' ? 0.8 : w.cls === 'sniper' || w.cls === 'dmr' ? 1.25 : 1
+    this.vmGun.scale.setScalar(scale)
+    const targetPos = ads
+      ? new THREE.Vector3(0.001, -0.155, -0.35)
+      : new THREE.Vector3(0.22, -0.22, -0.45)
+    this.viewModel.position.lerp(targetPos, Math.min(1, dt * 10))
+    // отдача
+    this.vmRecoil = Math.max(0, this.vmRecoil - dt * 6)
+    this.vmGun.position.z = this.vmRecoil * 0.06
+    this.vmGun.position.y = -this.vmRecoil * 0.015
+    // перезарядка опускает пушку
+    if (this.reloadTimer > 0 || this.healTimer > 0) {
+      this.vmGun.rotation.x = Math.min(0.9, this.vmGun.rotation.x + dt * 4)
+    } else {
+      this.vmGun.rotation.x = Math.max(0, this.vmGun.rotation.x - dt * 4)
+    }
+    // покачивание при ходьбе
+    const bob = Math.sin(performance.now() * 0.008) * (this.sprinting ? 0.012 : 0.005)
+    this.viewModel.position.y += bob
+    // вспышка гаснет
+    const fm = this.vmFlash.material as THREE.MeshBasicMaterial
+    if (fm.opacity > 0) fm.opacity = Math.max(0, fm.opacity - dt * 14)
+  }
+
+  get ammoInMag(): number { return this.activeSlotData().mag }
+  get ammoReserve(): number {
+    const w = this.activeWeapon()
+    return w.ammo ? this.inv.ammo[w.ammo] : 0
+  }
+}

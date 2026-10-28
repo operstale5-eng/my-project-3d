@@ -1,0 +1,276 @@
+// ============================================================
+// BATTLEGROUND STALNOY: Offline Battle Royale — Game Constants
+// Оригинальная игра в жанре battle royale (офлайн, с ботами)
+// ============================================================
+
+export type AmmoType = '9mm' | '45acp' | '556' | '762' | '12g' | '300mag'
+export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'sniper' | 'shotgun' | 'dmr'
+export type FireMode = 'single' | 'auto' | 'bolt'
+export type LootTier = 'common' | 'mid' | 'military'
+
+export interface WeaponDef {
+  id: string
+  name: string
+  cls: WeaponClass
+  ammo: AmmoType | null
+  damage: number          // урон в тело (без брони)
+  headMul: number         // множитель хедшота
+  rof: number             // сек между выстрелами
+  magSize: number
+  reloadTime: number      // сек
+  bulletSpeed: number     // м/с (визуальная скорость трассера)
+  pellets?: number        // для дробовика
+  adsZoom: number         // множитель FOV при прицеливании
+  spread: number          // базовый разброс (рад)
+  recoil: number          // вертикальный подброс (рад)
+  range: number           // эффективная дальность урона (м)
+  tier: LootTier
+  scoped?: boolean        // снайперская сетка при ADS
+}
+
+// Оружие — оригинальные названия, баланс близок к жанру
+export const WEAPONS: Record<string, WeaponDef> = {
+  fists: {
+    id: 'fists', name: 'КУЛАКИ', cls: 'melee', ammo: null,
+    damage: 18, headMul: 1.5, rof: 0.45, magSize: 0, reloadTime: 0,
+    bulletSpeed: 0, adsZoom: 1, spread: 0, recoil: 0, range: 2.2, tier: 'common',
+  },
+  p92: {
+    id: 'p92', name: 'П-92', cls: 'pistol', ammo: '9mm',
+    damage: 33, headMul: 2.2, rof: 0.16, magSize: 15, reloadTime: 2.2,
+    bulletSpeed: 380, adsZoom: 1.35, spread: 0.012, recoil: 0.012, range: 50, tier: 'common',
+  },
+  uzi: {
+    id: 'uzi', name: 'УЗИ-9', cls: 'smg', ammo: '9mm',
+    damage: 24, headMul: 2.0, rof: 0.048, magSize: 25, reloadTime: 3.0,
+    bulletSpeed: 350, adsZoom: 1.35, spread: 0.03, recoil: 0.008, range: 65, tier: 'common',
+  },
+  ump: {
+    id: 'ump', name: 'УМП-45', cls: 'smg', ammo: '45acp',
+    damage: 37, headMul: 2.0, rof: 0.092, magSize: 25, reloadTime: 3.1,
+    bulletSpeed: 400, adsZoom: 1.5, spread: 0.02, recoil: 0.009, range: 90, tier: 'mid',
+  },
+  s686: {
+    id: 's686', name: 'С-686', cls: 'shotgun', ammo: '12g',
+    damage: 14, headMul: 1.5, rof: 0.28, magSize: 2, reloadTime: 3.4,
+    bulletSpeed: 320, pellets: 9, adsZoom: 1.2, spread: 0.045, recoil: 0.03, range: 45, tier: 'common',
+  },
+  m416: {
+    id: 'm416', name: 'М-416', cls: 'ar', ammo: '556',
+    damage: 40, headMul: 2.3, rof: 0.088, magSize: 30, reloadTime: 2.1,
+    bulletSpeed: 880, adsZoom: 1.55, spread: 0.011, recoil: 0.011, range: 250, tier: 'mid',
+  },
+  akm: {
+    id: 'akm', name: 'АК-М', cls: 'ar', ammo: '762',
+    damage: 47, headMul: 2.3, rof: 0.1, magSize: 30, reloadTime: 2.5,
+    bulletSpeed: 715, adsZoom: 1.55, spread: 0.016, recoil: 0.017, range: 250, tier: 'mid',
+  },
+  sks: {
+    id: 'sks', name: 'СКС-10', cls: 'dmr', ammo: '762',
+    damage: 55, headMul: 2.3, rof: 0.35, magSize: 10, reloadTime: 3.5,
+    bulletSpeed: 800, adsZoom: 2.6, spread: 0.006, recoil: 0.02, range: 350, tier: 'military',
+  },
+  kar98: {
+    id: 'kar98', name: 'КАР-98', cls: 'sniper', ammo: '762',
+    damage: 79, headMul: 2.5, rof: 1.9, magSize: 5, reloadTime: 4.0,
+    bulletSpeed: 760, adsZoom: 4.5, spread: 0.001, recoil: 0.03, range: 500, tier: 'military', scoped: true,
+  },
+}
+
+export const AMMO_NAMES: Record<AmmoType, string> = {
+  '9mm': 'Патроны 9мм', '45acp': 'Патроны .45', '556': 'Патроны 5.56',
+  '762': 'Патроны 7.62', '12g': 'Патроны 12к', '300mag': 'Патроны .300',
+}
+
+export const AMMO_COLORS: Record<AmmoType, number> = {
+  '9mm': 0xd9c56a, '45acp': 0xb8a04a, '556': 0x7fb069, '762': 0xc98247, '12g': 0xa33d3d, '300mag': 0xd06060,
+}
+
+// ------------------------------------------------------------
+// Броня и шлемы (уровни 1-3)
+// ------------------------------------------------------------
+export interface ArmorDef { id: string; name: string; level: 1 | 2 | 3; reduction: number; tier: LootTier }
+
+export const VESTS: ArmorDef[] = [
+  { id: 'vest1', name: 'Бронежилет ур.1', level: 1, reduction: 0.30, tier: 'common' },
+  { id: 'vest2', name: 'Бронежилет ур.2', level: 2, reduction: 0.40, tier: 'mid' },
+  { id: 'vest3', name: 'Бронежилет ур.3', level: 3, reduction: 0.55, tier: 'military' },
+]
+
+export const HELMETS: ArmorDef[] = [
+  { id: 'helm1', name: 'Шлем ур.1', level: 1, reduction: 0.30, tier: 'common' },
+  { id: 'helm2', name: 'Шлем ур.2', level: 2, reduction: 0.40, tier: 'mid' },
+  { id: 'helm3', name: 'Шлем ур.3', level: 3, reduction: 0.55, tier: 'military' },
+]
+
+// ------------------------------------------------------------
+// Лечение и буст (как принято в жанре)
+// ------------------------------------------------------------
+export interface HealDef {
+  id: string; name: string; useTime: number
+  kind: 'hp' | 'boost'; value: number; hpCap?: number; color: number
+}
+
+export const HEALS: Record<string, HealDef> = {
+  bandage: { id: 'bandage', name: 'Бинт', useTime: 4, kind: 'hp', value: 10, hpCap: 75, color: 0xe8e0d0 },
+  firstaid: { id: 'firstaid', name: 'Аптечка', useTime: 6, kind: 'hp', value: 75, hpCap: 75, color: 0xd05050 },
+  medkit: { id: 'medkit', name: 'Медпакет', useTime: 8, kind: 'hp', value: 100, hpCap: 100, color: 0xe04040 },
+  energy: { id: 'energy', name: 'Энергетик', useTime: 3, kind: 'boost', value: 40, color: 0xe8a030 },
+  painkiller: { id: 'painkiller', name: 'Обезболивающее', useTime: 5, kind: 'boost', value: 60, color: 0xd8b840 },
+  grenade: { id: 'grenade', name: 'Граната', useTime: 0.9, kind: 'boost', value: 0, color: 0x4a5d3a },
+}
+
+export type HealId = keyof typeof HEALS
+
+// ------------------------------------------------------------
+// Синяя зона: фазы (время указано в секундах, ускоренный темп)
+// ------------------------------------------------------------
+export interface ZonePhase {
+  wait: number        // ожидание до начала сжатия
+  shrink: number      // длительность сжатия
+  radiusMul: number   // во сколько раз уменьшится радиус
+  dps: number         // урон в секунду вне зоны
+}
+
+export const ZONE_PHASES: ZonePhase[] = [
+  { wait: 50, shrink: 45, radiusMul: 0.62, dps: 1 },
+  { wait: 35, shrink: 40, radiusMul: 0.60, dps: 2 },
+  { wait: 30, shrink: 35, radiusMul: 0.55, dps: 4 },
+  { wait: 25, shrink: 30, radiusMul: 0.55, dps: 7 },
+  { wait: 20, shrink: 25, radiusMul: 0.50, dps: 10 },
+  { wait: 15, shrink: 20, radiusMul: 0.50, dps: 14 },
+  { wait: 12, shrink: 15, radiusMul: 0.45, dps: 18 },
+  { wait: 10, shrink: 10, radiusMul: 0.001, dps: 24 },
+]
+
+export const MAP_SIZE = 1600          // мир 1600 x 1600 м
+export const ISLAND_RADIUS = 720      // радиус суши
+export const MATCH_BOTS = 29          // ботов в матче
+
+// ------------------------------------------------------------
+// Имена ботов (оригинальные ники)
+// ------------------------------------------------------------
+export const BOT_NAMES: string[] = [
+  'Волк_77', 'Тень', 'Кобра', 'Гроза_Урал', 'Барсук', 'Сталкер_58', 'Витязь', 'Феникс_9',
+  'Рысь', 'Тайга', 'Сокол_Брат', 'Прапор', 'Штурман_Омск', 'Клык', 'Буран', 'Кузьмич',
+  'Циклон', 'Скиф_1998', 'Гюрза', 'Альфа_Омега', 'Мамай', 'Ермак_Тобол', 'Полоз', 'Ирбис',
+  'Донской', 'Ворон_Мор', 'Тайфун_74', 'Резак', 'Сивуч', 'Хан_Кыл', 'Атаман', 'Вьюга_08',
+  'Курсант_303', 'Сормович', 'Пилигрим', 'Легион_Х', 'Мародёр_7', 'Пантера', 'Урал_Батя',
+]
+
+// ------------------------------------------------------------
+// Настройки сложности ботов
+// ------------------------------------------------------------
+export interface DifficultyDef {
+  id: string; name: string
+  aimError: number      // базовая ошибка прицеливания (м на 100м)
+  reaction: number      // время реакции (сек)
+  aggression: number    // вероятность вступить в бой / преследовать
+  fireBurst: number     // длина очереди
+}
+
+export const DIFFICULTIES: DifficultyDef[] = [
+  { id: 'easy', name: 'НОВОБРАНЕЦ', aimError: 3.2, reaction: 0.9, aggression: 0.45, fireBurst: 3 },
+  { id: 'normal', name: 'СОЛДАТ', aimError: 1.8, reaction: 0.55, aggression: 0.65, fireBurst: 5 },
+  { id: 'hard', name: 'ВЕТЕРАН', aimError: 0.9, reaction: 0.3, aggression: 0.85, fireBurst: 8 },
+]
+
+// ------------------------------------------------------------
+// Лут-таблицы по тиру
+// ------------------------------------------------------------
+export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade'; id?: string; weight: number }
+
+export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
+  common: [
+    { kind: 'weapon', id: 'p92', weight: 16 },
+    { kind: 'weapon', id: 's686', weight: 10 },
+    { kind: 'weapon', id: 'uzi', weight: 7 },
+    { kind: 'weapon', id: 'ump', weight: 5 },
+    { kind: 'weapon', id: 'akm', weight: 3 },
+    { kind: 'weapon', id: 'm416', weight: 3 },
+    { kind: 'ammo', id: '9mm', weight: 22 },
+    { kind: 'ammo', id: '45acp', weight: 8 },
+    { kind: 'ammo', id: '12g', weight: 9 },
+    { kind: 'ammo', id: '556', weight: 6 },
+    { kind: 'ammo', id: '762', weight: 6 },
+    { kind: 'heal', id: 'bandage', weight: 18 },
+    { kind: 'heal', id: 'energy', weight: 6 },
+    { kind: 'heal', id: 'firstaid', weight: 4 },
+    { kind: 'vest', id: 'vest1', weight: 5 },
+    { kind: 'helmet', id: 'helm1', weight: 5 },
+    { kind: 'grenade', id: 'grenade', weight: 4 },
+  ],
+  mid: [
+    { kind: 'weapon', id: 'ump', weight: 12 },
+    { kind: 'weapon', id: 'm416', weight: 11 },
+    { kind: 'weapon', id: 'akm', weight: 11 },
+    { kind: 'weapon', id: 's686', weight: 5 },
+    { kind: 'weapon', id: 'sks', weight: 4 },
+    { kind: 'weapon', id: 'kar98', weight: 2 },
+    { kind: 'ammo', id: '9mm', weight: 10 },
+    { kind: 'ammo', id: '45acp', weight: 8 },
+    { kind: 'ammo', id: '556', weight: 16 },
+    { kind: 'ammo', id: '762', weight: 16 },
+    { kind: 'ammo', id: '12g', weight: 4 },
+    { kind: 'heal', id: 'bandage', weight: 12 },
+    { kind: 'heal', id: 'firstaid', weight: 10 },
+    { kind: 'heal', id: 'energy', weight: 10 },
+    { kind: 'heal', id: 'painkiller', weight: 6 },
+    { kind: 'vest', id: 'vest1', weight: 5 },
+    { kind: 'vest', id: 'vest2', weight: 6 },
+    { kind: 'helmet', id: 'helm1', weight: 5 },
+    { kind: 'helmet', id: 'helm2', weight: 6 },
+    { kind: 'grenade', id: 'grenade', weight: 8 },
+  ],
+  military: [
+    { kind: 'weapon', id: 'm416', weight: 16 },
+    { kind: 'weapon', id: 'akm', weight: 14 },
+    { kind: 'weapon', id: 'sks', weight: 10 },
+    { kind: 'weapon', id: 'kar98', weight: 9 },
+    { kind: 'weapon', id: 'ump', weight: 6 },
+    { kind: 'ammo', id: '556', weight: 22 },
+    { kind: 'ammo', id: '762', weight: 22 },
+    { kind: 'ammo', id: '45acp', weight: 6 },
+    { kind: 'heal', id: 'firstaid', weight: 14 },
+    { kind: 'heal', id: 'medkit', weight: 6 },
+    { kind: 'heal', id: 'painkiller', weight: 10 },
+    { kind: 'heal', id: 'energy', weight: 10 },
+    { kind: 'vest', id: 'vest2', weight: 10 },
+    { kind: 'vest', id: 'vest3', weight: 7 },
+    { kind: 'helmet', id: 'helm2', weight: 10 },
+    { kind: 'helmet', id: 'helm3', weight: 7 },
+    { kind: 'grenade', id: 'grenade', weight: 10 },
+  ],
+}
+
+export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
+  '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10],
+}
+
+// Цвета предметов для миникарты лута
+export const WEAPON_COLORS: Record<string, number> = {
+  p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
+  m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
+}
+
+export const RARITY_COLORS: Record<LootTier, string> = {
+  common: '#c8c8c8', mid: '#4da6ff', military: '#c9a227',
+}
+
+// Управление (для экрана «Управление»)
+export const CONTROLS_LIST: [string, string][] = [
+  ['W A S D', 'Передвижение'],
+  ['SHIFT', 'Бег'],
+  ['SPACE', 'Прыжок'],
+  ['C', 'Присесть'],
+  ['ЛКМ', 'Огонь'],
+  ['ПКМ', 'Прицеливание (ADS)'],
+  ['R', 'Перезарядка'],
+  ['F', 'Подобрать / взаимодействие'],
+  ['1 2 3 4', 'Оружие (винтовка ×2 / пистолет / кулаки)'],
+  ['TAB', 'Инвентарь'],
+  ['M', 'Карта'],
+  ['G', 'Бросить гранату'],
+  ['7 8 9 0', 'Бинт / Аптечка / Энергетик / Обезболивающее'],
+  ['ESC', 'Пауза / настройки'],
+]

@@ -1,0 +1,243 @@
+// ============================================================
+// Лут-система: спавн, подбор, ящики смерти, аирдроп
+// ============================================================
+
+import * as THREE from 'three'
+import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS } from './constants'
+import type { AmmoType, LootTier, LootEntry } from './constants'
+import type { LootSpot } from './world'
+
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade'
+
+export interface LootItem {
+  kind: LootKind
+  id: string
+  amount: number      // для патронов/хилок
+  weaponDef?: ReturnType<() => (typeof WEAPONS)[string]>
+}
+
+export interface LootEntity {
+  item: LootItem
+  pos: THREE.Vector3
+  mesh: THREE.Mesh
+  alive: boolean
+  tier: LootTier
+}
+
+function rollTable(tier: LootTier, rand: () => number): LootEntry {
+  const table = LOOT_TABLES[tier]
+  let total = 0
+  for (const e of table) total += e.weight
+  let r = rand() * total
+  for (const e of table) {
+    r -= e.weight
+    if (r <= 0) return e
+  }
+  return table[table.length - 1]
+}
+
+export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
+  const e = rollTable(tier, rand)
+  switch (e.kind) {
+    case 'weapon': {
+      const w = WEAPONS[e.id!]
+      return { kind: 'weapon', id: e.id!, amount: 0, weaponDef: w }
+    }
+    case 'ammo': {
+      const packs = AMMO_PACKS[e.id as AmmoType]
+      const amount = Math.round(packs[0] + rand() * (packs[1] - packs[0]))
+      return { kind: 'ammo', id: e.id!, amount }
+    }
+    case 'vest': return { kind: 'vest', id: e.id!, amount: 0 }
+    case 'helmet': return { kind: 'helmet', id: e.id!, amount: 0 }
+    case 'heal': return { kind: 'heal', id: e.id!, amount: rand() < 0.5 ? 1 : 2 }
+    case 'grenade': return { kind: 'grenade', id: 'grenade', amount: rand() < 0.6 ? 1 : 2 }
+  }
+}
+
+export function lootLabel(item: LootItem): string {
+  switch (item.kind) {
+    case 'weapon': return WEAPONS[item.id]?.name ?? item.id
+    case 'ammo': return `${({ '9mm': '9мм', '45acp': '.45', '556': '5.56', '762': '7.62', '12g': '12к', '300mag': '.300' } as Record<string, string>)[item.id]} ×${item.amount}`
+    case 'vest': return VESTS.find(v => v.id === item.id)?.name ?? item.id
+    case 'helmet': return HELMETS.find(h => h.id === item.id)?.name ?? item.id
+    case 'heal': return HEALS[item.id]?.name ?? item.id
+    case 'grenade': return 'Граната'
+  }
+}
+
+// ------------------------------------------------------------
+// Визуал лута: маленький бокс с цветом по типу
+// ------------------------------------------------------------
+const lootGeo = new THREE.BoxGeometry(0.55, 0.35, 0.3)
+
+export class LootManager {
+  entities: LootEntity[] = []
+  scene: THREE.Scene
+  private rand: () => number
+  private mats = new Map<number, THREE.MeshLambertMaterial>()
+
+  constructor(scene: THREE.Scene, rand: () => number) {
+    this.scene = scene
+    this.rand = rand
+  }
+
+  private mat(color: number): THREE.MeshLambertMaterial {
+    let m = this.mats.get(color)
+    if (!m) {
+      m = new THREE.MeshLambertMaterial({ color, emissive: new THREE.Color(color).multiplyScalar(0.25) })
+      this.mats.set(color, m)
+    }
+    return m
+  }
+
+  colorOf(item: LootItem): number {
+    switch (item.kind) {
+      case 'weapon': return WEAPON_COLORS[item.id] ?? 0x777777
+      case 'ammo': return AMMO_COLORS[item.id as AmmoType] ?? 0xcccc66
+      case 'vest': return 0x777777
+      case 'helmet': return 0x888899
+      case 'heal': return HEALS[item.id]?.color ?? 0xffffff
+      case 'grenade': return 0x4a5d3a
+    }
+  }
+
+  spawnAll(spots: LootSpot[]) {
+    for (const s of spots) {
+      // не каждый спот используется
+      if (this.rand() < 0.22) continue
+      const item = makeLootItem(s.tier, this.rand)
+      this.spawn(item, s.x, s.y, s.z, s.tier)
+    }
+  }
+
+  spawn(item: LootItem, x: number, y: number, z: number, tier: LootTier = 'common'): LootEntity {
+    const color = this.colorOf(item)
+    const mesh = new THREE.Mesh(lootGeo, this.mat(color))
+    mesh.position.set(x, y + 0.18, z)
+    mesh.rotation.y = this.rand() * Math.PI * 2
+    this.scene.add(mesh)
+    const e: LootEntity = { item, pos: mesh.position.clone(), mesh, alive: true, tier }
+    this.entities.push(e)
+    return e
+  }
+
+  // Содержимое ящика смерти
+  deathCrateContents(weaponIds: string[], heals: number): LootItem[] {
+    const items: LootItem[] = []
+    for (const wid of weaponIds) {
+      const w = WEAPONS[wid]
+      if (!w || w.cls === 'melee') continue
+      items.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: w })
+      if (w.ammo) items.push({ kind: 'ammo', id: w.ammo, amount: 15 + Math.floor(this.rand() * 20) })
+    }
+    const healPool: string[] = ['bandage', 'firstaid', 'energy', 'painkiller']
+    for (let i = 0; i < heals; i++) {
+      const hid = healPool[Math.floor(this.rand() * healPool.length)]
+      items.push({ kind: 'heal', id: hid, amount: 1 })
+    }
+    return items
+  }
+
+  spawnDeathCrate(x: number, y: number, z: number, contents: LootItem[]) {
+    // коричневый ящик + предметы рядом
+    const crateGeo = new THREE.BoxGeometry(1.1, 0.8, 0.7)
+    const crateMat = new THREE.MeshLambertMaterial({ color: 0x7a5c38 })
+    const crate = new THREE.Mesh(crateGeo, crateMat)
+    crate.position.set(x, y + 0.4, z)
+    crate.rotation.y = this.rand() * Math.PI
+    this.scene.add(crate)
+    let i = 0
+    for (const item of contents) {
+      const ang = (i / Math.max(1, contents.length)) * Math.PI * 2 + this.rand()
+      const r = 0.9
+      this.spawn(item, x + Math.cos(ang) * r, y, z + Math.sin(ang) * r, 'mid')
+      i++
+    }
+  }
+
+  remove(e: LootEntity) {
+    e.alive = false
+    this.scene.remove(e.mesh)
+  }
+
+  // Ближайший лут к точке
+  nearest(x: number, z: number, maxDist: number, y: number): LootEntity | null {
+    let best: LootEntity | null = null
+    let bestD = maxDist * maxDist
+    for (const e of this.entities) {
+      if (!e.alive) continue
+      const dx = e.pos.x - x, dz = e.pos.z - z
+      const dy = Math.abs(e.pos.y - y)
+      if (dy > 3.5) continue
+      const d = dx * dx + dz * dz
+      if (d < bestD) { bestD = d; best = e }
+    }
+    return best
+  }
+}
+
+// ------------------------------------------------------------
+// Аирдроп: ящик на парашюте, красный дым
+// ------------------------------------------------------------
+export class Airdrop {
+  crate: THREE.Mesh
+  chute: THREE.Mesh
+  beam: THREE.Mesh
+  pos: THREE.Vector3
+  landed = false
+  opened = false
+  contents: LootItem[] = []
+
+  constructor(scene: THREE.Scene, x: number, z: number, groundY: number, rand: () => number) {
+    this.pos = new THREE.Vector3(x, 300, z)
+    const crateGeo = new THREE.BoxGeometry(1.6, 1.3, 1.6)
+    const crateMat = new THREE.MeshLambertMaterial({ color: 0xb03a2e })
+    this.crate = new THREE.Mesh(crateGeo, crateMat)
+    this.crate.position.copy(this.pos)
+    scene.add(this.crate)
+
+    const chuteGeo = new THREE.SphereGeometry(3.2, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2)
+    const chuteMat = new THREE.MeshLambertMaterial({ color: 0xdd5544, side: THREE.DoubleSide })
+    this.chute = new THREE.Mesh(chuteGeo, chuteMat)
+    this.chute.position.copy(this.pos).add(new THREE.Vector3(0, 5, 0))
+    scene.add(this.chute)
+
+    // красный световой столб
+    const beamGeo = new THREE.CylinderGeometry(1.2, 1.2, 160, 8, 1, true)
+    const beamMat = new THREE.MeshBasicMaterial({ color: 0xff3020, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false })
+    this.beam = new THREE.Mesh(beamGeo, beamMat)
+    this.beam.position.set(x, groundY + 80, z)
+    scene.add(this.beam)
+
+    // топовый лут
+    const topWeapons = ['kar98', 'sks', 'm416', 'akm']
+    const wid = topWeapons[Math.floor(rand() * topWeapons.length)]
+    this.contents.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: WEAPONS[wid] })
+    const w = WEAPONS[wid]
+    if (w.ammo) this.contents.push({ kind: 'ammo', id: w.ammo, amount: 40 })
+    this.contents.push({ kind: 'vest', id: 'vest3', amount: 0 })
+    this.contents.push({ kind: 'helmet', id: 'helm3', amount: 0 })
+    this.contents.push({ kind: 'heal', id: 'medkit', amount: 1 })
+  }
+
+  update(dt: number, groundY: number): boolean {
+    if (this.landed) return false
+    this.pos.y -= dt * 8.5
+    if (this.pos.y <= groundY + 0.65) {
+      this.pos.y = groundY + 0.65
+      this.landed = true
+      this.chute.visible = false
+    }
+    this.crate.position.copy(this.pos)
+    this.chute.position.copy(this.pos).add(new THREE.Vector3(0, 5, 0))
+    this.crate.rotation.y += dt * 0.3
+    return true
+  }
+
+  dispose(scene: THREE.Scene) {
+    scene.remove(this.crate)
+    scene.remove(this.chute)
+    scene.remove(this.beam)
+  }
+}
