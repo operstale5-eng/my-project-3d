@@ -58,7 +58,9 @@ export interface HUDState {
 }
 
 // ------------------------------------------------------------
-// Самолёт (детализированный транспортный C-130-класс)
+// Самолёт (транспортный C-130-класс): ПРОНИЦАЕМЫЙ ИНТЕРЬЕР —
+// грузовой отсек с полом, потолком, шпангоутами, лавками, задней
+// рампой и освещением. Игрок находится ВНУТРИ и прыгает с рампы.
 // ------------------------------------------------------------
 class Plane {
   mesh: THREE.Group
@@ -68,16 +70,17 @@ class Plane {
   to = new THREE.Vector2()
   dur = 42 // сек на пролет
   active = true
+  cabinLight: THREE.PointLight
 
   constructor(scene: THREE.Scene, rand: () => number) {
     this.mesh = new THREE.Group()
-    const hullMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 })
-    const hullMat2 = new THREE.MeshLambertMaterial({ color: 0x848a92 })
+    const hullMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8, side: THREE.DoubleSide })
+    const hullMat2 = new THREE.MeshLambertMaterial({ color: 0x848a92, side: THREE.DoubleSide })
     const stripeMat = new THREE.MeshLambertMaterial({ color: 0xb03a30 })
     const darkMat = new THREE.MeshLambertMaterial({ color: 0x22262c })
 
-    // фюзеляж
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 20, 12), hullMat)
+    // ---- фюзеляж: сквозной цилиндр (виден и изнутри, и снаружи) ----
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 20, 18, 1, true), hullMat)
     body.rotation.z = Math.PI / 2
     this.mesh.add(body)
     // носовой конус
@@ -85,14 +88,10 @@ class Plane {
     nose.rotation.z = Math.PI / 2
     nose.position.x = -12.2
     this.mesh.add(nose)
-    // кабина (остекление)
+    // кабина экипажа (остекление — снаружи)
     const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 3.4), darkMat)
     cockpit.position.set(-10.2, 1.2, 0)
     this.mesh.add(cockpit)
-    // грузовой пандус сзади
-    const ramp = new THREE.Mesh(new THREE.BoxGeometry(3.5, 3.6, 2.6), hullMat2)
-    ramp.position.set(10.6, 0.2, 0)
-    this.mesh.add(ramp)
     // полоса вдоль борта
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(16, 0.5, 4.72), stripeMat)
     stripe.position.set(0, 0.6, 0)
@@ -105,25 +104,23 @@ class Plane {
     tailH.position.set(11.2, 1.4, 0)
     this.mesh.add(tailH)
 
-    // крыло (прямоугольное, сверху фюзеляжа)
+    // ---- крыло (сверху фюзеляжа, снаружи) ----
     const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 36), hullMat)
     wing.position.set(-1.5, 1.7, 0)
     this.mesh.add(wing)
 
-    // 4 двигателя с винтами (2 на крыло)
+    // ---- 4 двигателя с винтами ----
     for (const dz of [-11.5, -7.5, 7.5, 11.5]) {
       const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.75, 4.6, 10), hullMat2)
       nacelle.rotation.z = Math.PI / 2
       nacelle.position.set(-2.6, 0.9, dz)
       this.mesh.add(nacelle)
-      // винт: 4 лопасти + кок
       const prop = new THREE.Group()
       prop.position.set(-5.1, 0.9, dz)
       const hub = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), darkMat)
       prop.add(hub)
       for (let b = 0; b < 4; b++) {
         const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.4, 0.08), darkMat)
-        // лопасть поворачивается вокруг оси винта и смещается наружу
         const ang = (b / 4) * Math.PI * 2
         blade.rotation.x = ang
         const dir = new THREE.Vector3(0, 1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), ang)
@@ -134,6 +131,95 @@ class Plane {
       this.propellers.push(prop)
     }
 
+    // ================= ИНТЕРЬЕР ГРУЗОВОГО ОТСЕКА =================
+    const floorMat = new THREE.MeshLambertMaterial({ color: 0x4a4d52 })
+    const wallMatIn = new THREE.MeshLambertMaterial({ color: 0x6d737a, side: THREE.DoubleSide })
+    const benchMat = new THREE.MeshLambertMaterial({ color: 0x5f6248 })
+    const ribMat = new THREE.MeshLambertMaterial({ color: 0x565c63 })
+
+    // пол отсека (x: -6.8..10)
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(17, 0.25, 4.1), floorMat)
+    floor.position.set(1.5, -1.95, 0)
+    this.mesh.add(floor)
+    // порог/рама у выхода
+    const threshold = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 4.2), new THREE.MeshLambertMaterial({ color: 0xb03a30 }))
+    threshold.position.set(9.8, -1.85, 0)
+    this.mesh.add(threshold)
+    // потолок
+    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(17, 0.2, 4.3), wallMatIn)
+    ceiling.position.set(1.5, 2.0, 0)
+    this.mesh.add(ceiling)
+    // передняя переборка с дверью (за кабиной)
+    const bulk = new THREE.Mesh(new THREE.BoxGeometry(0.25, 4.3, 4.4), wallMatIn)
+    bulk.position.set(-6.8, 0.05, 0)
+    this.mesh.add(bulk)
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.3, 1.1), new THREE.MeshLambertMaterial({ color: 0x3a3f45 }))
+    doorFrame.position.set(-6.65, -0.6, 1.2)
+    this.mesh.add(doorFrame)
+    // шпангоуты-рёбра по бортам
+    for (const rx of [-5, -2.5, 0, 2.5, 5, 7.5]) {
+      for (const rz of [-2.02, 2.02]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.8, 0.16), ribMat)
+        rib.position.set(rx, 0.1, rz)
+        this.mesh.add(rib)
+      }
+      const arc = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 3.4), ribMat)
+      arc.position.set(rx, 1.9, 0)
+      this.mesh.add(arc)
+    }
+    // лавки вдоль бортов
+    for (const bz of [-1.62, 1.62]) {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.16, 0.62), benchMat)
+      bench.position.set(1.8, -1.3, bz)
+      this.mesh.add(bench)
+      const back = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.6, 0.12), benchMat)
+      back.position.set(1.8, -0.95, bz + Math.sign(bz) * 0.28)
+      this.mesh.add(back)
+      const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.14), ribMat)
+      leg1.position.set(-3.5, -1.55, bz)
+      const leg2 = leg1.clone(); leg2.position.x = 7
+      this.mesh.add(leg1, leg2)
+    }
+    // пристёгнутый груз у переборки
+    const crateMat = new THREE.MeshLambertMaterial({ color: 0x6a6248 })
+    for (const [cx2, cz2] of [[-5.6, -1.1], [-5.6, 0.4], [-5.6, 1.6]] as [number, number][]) {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.0), crateMat)
+      crate.position.set(cx2, -1.32, cz2)
+      this.mesh.add(crate)
+    }
+    // светящиеся полосы на потолке + тёплый свет внутри
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0xffe9b8 })
+    for (const sx of [-4.5, -1.5, 1.5, 4.5, 7]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.05, 0.4), stripMat)
+      strip.position.set(sx, 1.86, 0)
+      this.mesh.add(strip)
+    }
+    this.cabinLight = new THREE.PointLight(0xffe6bb, 60, 26, 1.7)
+    this.cabinLight.position.set(2, 1.3, 0)
+    this.mesh.add(this.cabinLight)
+
+    // задняя рампа (опущена вниз — выход)
+    const rampMat = new THREE.MeshLambertMaterial({ color: 0x7d8288, side: THREE.DoubleSide })
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.22, 4.2), rampMat)
+    ramp.position.set(12.5, -2.95, 0)
+    ramp.rotation.z = -0.42
+    this.mesh.add(ramp)
+    // бортики рампы
+    for (const rz of [-2.1, 2.1]) {
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.5, 0.12), rampMat)
+      lip.position.set(12.5, -2.7, rz)
+      lip.rotation.z = -0.42
+      this.mesh.add(lip)
+    }
+    // гидростойки рампы
+    const strutMat = new THREE.MeshLambertMaterial({ color: 0x555b61 })
+    for (const sz of [-1.6, 1.6]) {
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.6, 8), strutMat)
+      strut.position.set(11.6, -0.4, sz)
+      strut.rotation.z = 0.5
+      this.mesh.add(strut)
+    }
+
     // путь через остров
     const ang = rand() * Math.PI * 2
     const cx = (rand() - 0.5) * 300
@@ -142,6 +228,24 @@ class Plane {
     this.from.set(cx - dx * 1100, cz - dz * 1100)
     this.to.set(cx + dx * 1100, cz + dz * 1100)
     scene.add(this.mesh)
+  }
+
+  // локальная точка салона → мировые координаты
+  localToWorld(lx: number, ly: number, lz: number): THREE.Vector3 {
+    const th = this.mesh.rotation.y
+    const c = Math.cos(th), s = Math.sin(th)
+    const p = this.pos()
+    return new THREE.Vector3(p.x + lx * c + lz * s, p.y + ly, p.z - lx * s + lz * c)
+  }
+
+  // точка глаз игрока, стоящего в грузовом отсеке
+  camAnchor(): THREE.Vector3 {
+    return this.localToWorld(2.2, -0.25, 0)
+  }
+
+  // точка выхода с рампы (снаружи, за кормой)
+  rampExit(): THREE.Vector3 {
+    return this.localToWorld(11.5, -2.4, 0)
   }
 
   pos(): THREE.Vector3 {
@@ -308,6 +412,10 @@ export class Game {
     // ---------- самолёт ----------
     this.plane = new Plane(this.scene, this.rand)
     this.phase = 'plane'
+    // игрок стоит в грузовом отсеке и смотрит в сторону открытой рампы
+    const pd = this.plane.dir()
+    this.player.yaw = Math.atan2(pd.x, pd.y)
+    this.player.pitch = -0.15
     audio.init()
     audio.setVolume(settings.volume)
     audio.planeHum()
@@ -333,8 +441,9 @@ export class Game {
 
   jumpFromPlane() {
     if (this.phase !== 'plane' || this.planeJumped) return
-    const p = this.plane!.pos()
-    this.player.pos.set(p.x, p.y - 2, p.z)
+    // выходим через заднюю рампу — за кормой самолёта
+    const p = this.plane!.rampExit()
+    this.player.pos.set(p.x, p.y, p.z)
     this.planeJumped = true
     this.player.setState('freefall')
     audio.stopAmbient()
@@ -659,11 +768,13 @@ export class Game {
       this.plane.update(dt)
       const p = this.plane.pos()
       this.callbacks.onPlaneUpdate?.(this.plane.t, p.x, p.z)
-      // боты прыгают, когда самолёт ближе к их точке
-      for (const b of this.bots.bots) this.bots.jumpIfClose(b, p.x, p.z, this.plane.t)
-      // камера в самолёте, пока игрок не прыгнул
+      // боты прыгают с рампы, когда самолёт ближе к их точке
+      const pd = this.plane.dir()
+      for (const b of this.bots.bots) this.bots.jumpIfClose(b, p.x, p.z, this.plane.t, pd.x, pd.y)
+      // камера ВНУТРИ грузового отсека, пока игрок не прыгнул
       if (this.phase === 'plane' && !this.planeJumped) {
-        this.camera.position.set(p.x - this.plane.dir().x * 6, p.y - 3, p.z - this.plane.dir().y * 6)
+        const anchor = this.plane.camAnchor()
+        this.camera.position.copy(anchor)
         this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ')
       }
       // если самолёт улетел без игрока — форс-джамп
@@ -690,12 +801,14 @@ export class Game {
 
     // камера игрока
     if (this.player.state === 'plane' && this.plane && !this.planeJumped) {
-      // уже установлена выше
+      // уже установлена выше (интерьер самолёта)
     } else {
       const eye = this.player.eyePos()
       this.camera.position.copy(eye)
       this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ')
     }
+    // в самолёте оружие убрано
+    this.player.viewModel.visible = this.player.state !== 'plane'
 
     // FOV (ADS)
     const w = this.player.activeWeapon()

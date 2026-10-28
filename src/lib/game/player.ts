@@ -234,8 +234,15 @@ export class PlayerController {
       // вперёд = -Z в локальных координатах
       moveX = (mx * cos - mz * sin)
       moveZ = (-mx * sin - mz * cos)
-      this.pos.x += moveX * speed * dt
-      this.pos.z += moveZ * speed * dt
+      // движение подтактами (≤0.22 м за такт): стены нельзя «проскочить»
+      // ни на каком FPS, коллизия решается на каждом подтакте
+      const dist = speed * dt
+      const steps = Math.max(1, Math.min(24, Math.ceil(dist / 0.22)))
+      for (let s = 0; s < steps; s++) {
+        this.pos.x += moveX * dist / steps
+        this.pos.z += moveZ * dist / steps
+        resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+      }
       // шаги
       this.stepDist += speed * dt
       const stepLen = this.sprinting ? 2.6 : this.crouched ? 3.4 : 2.0

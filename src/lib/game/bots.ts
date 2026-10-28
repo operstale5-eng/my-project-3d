@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
 import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
-import { terrainHeight, collidersNear } from './world'
+import { terrainHeight, resolveCollisions } from './world'
 import type { Collider } from './world'
 import type { GameAudio } from './audio'
 import { buildWeaponModel } from './weapons3d'
@@ -81,120 +81,159 @@ export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, colliders: Colli
 }
 
 // ------------------------------------------------------------
-// Модель бойца (детализированный low-poly персонаж ~1.85 м)
+// Модель бойца (суставный low-poly персонаж ~1.85 м):
+// торс, голова со шлемом/кепкой, жилет с подсумками, рюкзак со скаткой,
+// ноги с коленями и руки с локтями — всё анимируется при ходьбе.
 // Ориентация: смотрит в локальный +Z
 // ------------------------------------------------------------
 function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string): THREE.Group {
   const g = new THREE.Group()
-  const uniformColors = [0x5a6b48, 0x6b6b52, 0x54604a, 0x7a6b50, 0x4f5a44, 0x645c46]
-  const uc = uniformColors[Math.floor(Math.random() * uniformColors.length)]
-  const bodyMat = new THREE.MeshLambertMaterial({ color: uc })
-  const pantsMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(uc).offsetHSL(0, -0.05, -0.06) })
-  const skinMat = new THREE.MeshLambertMaterial({ color: 0xc8a080 })
-  const bootMat = new THREE.MeshLambertMaterial({ color: 0x2a2622 })
 
-  // ---- торс (грудь + таз) ----
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.3), bodyMat)
-  chest.position.y = 1.28
-  g.add(chest)
-  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.28), pantsMat)
-  pelvis.position.y = 0.97
-  g.add(pelvis)
-  // пояс
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.07, 0.3), new THREE.MeshLambertMaterial({ color: 0x3a3226 }))
-  belt.position.y = 0.9
-  g.add(belt)
+  // ---- материалы (случайный камуфляж) ----
+  const camoColors = [0x5a6b48, 0x6b6b52, 0x54604a, 0x7d7050, 0x4f5a44, 0x6a5f47]
+  const camo = camoColors[Math.floor(Math.random() * camoColors.length)]
+  const bodyMat = new THREE.MeshLambertMaterial({ color: camo })
+  const pantsMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(camo).offsetHSL(0, -0.06, -0.07) })
+  const skinMat = new THREE.MeshLambertMaterial({ color: 0xc9a184 })
+  const bootMat = new THREE.MeshLambertMaterial({ color: 0x2b2723 })
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x33372e })
+  const packMat = new THREE.MeshLambertMaterial({ color: 0x4d4a36 })
+  const packMat2 = new THREE.MeshLambertMaterial({ color: 0x5d5942 })
 
-  // ---- рюкзак ----
-  const packMat = new THREE.MeshLambertMaterial({ color: 0x4a4a38 })
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.46, 0.2), packMat)
-  pack.position.set(0, 1.28, -0.24)
-  g.add(pack)
-  const packTop = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.16), packMat)
-  packTop.position.set(0, 1.56, -0.22)
-  g.add(packTop)
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.castShadow = true
+    return m
+  }
 
-  // ---- голова ----
-  const neck = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.14), skinMat)
-  neck.position.y = 1.55
-  g.add(neck)
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.27), skinMat)
-  head.position.y = 1.75
-  g.add(head)
-  // нос (чтобы видно направление взгляда)
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 0.05), skinMat)
-  nose.position.set(0, 1.75, 0.15)
-  g.add(nose)
-  // головной убор: шлем по уровню или кепка
+  // ---- торс: грудь + живот + таз + пояс + воротник ----
+  g.add(box(0.46, 0.35, 0.27, bodyMat, 0, 1.36, 0))
+  g.add(box(0.42, 0.24, 0.25, bodyMat, 0, 1.08, 0))
+  g.add(box(0.44, 0.2, 0.26, pantsMat, 0, 0.94, 0))
+  g.add(box(0.47, 0.07, 0.28, darkMat, 0, 0.86, 0))
+  // плечи
+  g.add(box(0.15, 0.17, 0.25, bodyMat, -0.28, 1.47, 0))
+  g.add(box(0.15, 0.17, 0.25, bodyMat, 0.28, 1.47, 0))
+  // воротник
+  g.add(box(0.3, 0.09, 0.24, bodyMat, 0, 1.56, 0))
+
+  // ---- рюкзак со скаткой и флягой ----
+  g.add(box(0.36, 0.44, 0.2, packMat, 0, 1.22, -0.23))
+  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.34, 8), packMat2)
+  roll.rotation.z = Math.PI / 2
+  roll.position.set(0, 1.48, -0.23)
+  g.add(roll)
+  g.add(box(0.12, 0.16, 0.1, packMat2, 0.2, 0.82, -0.16))
+
+  // ---- голова: шея, лицо (полоса глаз + нос) ----
+  g.add(box(0.12, 0.1, 0.12, skinMat, 0, 1.57, 0))
+  g.add(box(0.24, 0.28, 0.26, skinMat, 0, 1.74, 0))
+  g.add(box(0.245, 0.05, 0.09, darkMat, 0, 1.77, 0.1))
+  g.add(box(0.04, 0.06, 0.05, skinMat, 0, 1.73, 0.14))
+
+  // головной убор по уровню шлема
   if (helmetLevel > 0) {
     const helmColors = [null, 0x6b6b6b, 0x55606a, 0x3a4550]
     const helmMat = new THREE.MeshLambertMaterial({ color: helmColors[helmetLevel]! })
-    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8, 0, Math.PI * 2, 0, Math.PI / 1.9), helmMat)
-    helm.position.y = 1.82
+    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.185, 12, 8, 0, Math.PI * 2, 0, Math.PI / 1.8), helmMat)
+    helm.position.y = 1.83
+    helm.castShadow = true
     g.add(helm)
-    const brim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.29), helmMat)
-    brim.position.set(0, 1.76, 0.03)
-    g.add(brim)
+    g.add(box(0.25, 0.05, 0.28, helmMat, 0, 1.77, 0.02))
+    if (helmetLevel >= 2) {
+      // наушники
+      g.add(box(0.06, 0.12, 0.14, helmMat, -0.14, 1.76, 0))
+      g.add(box(0.06, 0.12, 0.14, helmMat, 0.14, 1.76, 0))
+    }
+    if (helmetLevel === 3) {
+      // визор
+      g.add(box(0.22, 0.06, 0.06, new THREE.MeshLambertMaterial({ color: 0x1a2620 }), 0, 1.79, 0.15))
+    }
   } else {
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.29), new THREE.MeshLambertMaterial({ color: 0x4a523c }))
-    cap.position.y = 1.9
-    g.add(cap)
-    const capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.025, 0.12), new THREE.MeshLambertMaterial({ color: 0x3a4230 }))
-    capBrim.position.set(0, 1.86, 0.19)
-    g.add(capBrim)
+    g.add(box(0.27, 0.09, 0.28, new THREE.MeshLambertMaterial({ color: 0x4a523c }), 0, 1.9, 0))
+    g.add(box(0.24, 0.03, 0.13, new THREE.MeshLambertMaterial({ color: 0x3a4230 }), 0, 1.87, 0.19))
   }
 
   // ---- бронежилет по уровню ----
   if (vestLevel > 0) {
     const vestColors = [null, 0x777766, 0x555f55, 0x3d4a3d]
     const vestMat = new THREE.MeshLambertMaterial({ color: vestColors[vestLevel]! })
-    const vest = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.44, 0.38), vestMat)
-    vest.position.y = 1.26
-    g.add(vest)
-    // подсумки на груди
-    for (const px of [-0.14, 0.14]) {
-      const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.16, 0.06), vestMat)
-      pouch.position.set(px, 1.22, 0.21)
-      g.add(pouch)
+    g.add(box(0.52, 0.4, 0.34, vestMat, 0, 1.3, 0))
+    g.add(box(0.13, 0.17, 0.06, vestMat, -0.13, 1.24, 0.19))
+    g.add(box(0.13, 0.17, 0.06, vestMat, 0.13, 1.24, 0.19))
+    if (vestLevel >= 2) {
+      g.add(box(0.1, 0.13, 0.05, vestMat, 0, 1.4, 0.19))
+      g.add(box(0.17, 0.1, 0.22, vestMat, -0.28, 1.51, 0))
+      g.add(box(0.17, 0.1, 0.22, vestMat, 0.28, 1.51, 0))
     }
   }
 
-  // ---- ноги (пивот в бедре) ----
-  const legGeo = new THREE.BoxGeometry(0.2, 0.88, 0.24)
-  legGeo.translate(0, -0.44, 0)
-  const legL = new THREE.Mesh(legGeo, pantsMat)
-  legL.position.set(-0.13, 0.92, 0); legL.name = 'legL'
-  const legR = new THREE.Mesh(legGeo, pantsMat)
-  legR.position.set(0.13, 0.92, 0); legR.name = 'legR'
-  g.add(legL); g.add(legR)
-  // ботинки
-  for (const leg of [legL, legR]) {
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.32), bootMat)
-    boot.position.set(0, -0.82, 0.03)
-    leg.add(boot)
+  // ---- ноги: бедро + голень с коленом (пивоты для анимации) ----
+  function makeLeg(side: number, name: string, shinName: string): THREE.Group {
+    const leg = new THREE.Group()
+    leg.position.set(side * 0.125, 0.92, 0)
+    leg.name = name
+    leg.add(box(0.17, 0.46, 0.2, pantsMat, 0, -0.23, 0))
+    const shin = new THREE.Group()
+    shin.position.set(0, -0.46, 0)
+    shin.name = shinName
+    shin.add(box(0.15, 0.42, 0.17, pantsMat, 0, -0.21, 0))
+    shin.add(box(0.17, 0.12, 0.29, bootMat, 0, -0.4, 0.05))
+    leg.add(shin)
+    return leg
   }
+  g.add(makeLeg(-1, 'legL', 'shinL'))
+  g.add(makeLeg(1, 'legR', 'shinR'))
 
-  // ---- руки (согнуты, держат оружие) ----
-  const armGeo = new THREE.BoxGeometry(0.15, 0.55, 0.17)
-  armGeo.translate(0, -0.27, 0)
-  const armL = new THREE.Mesh(armGeo, bodyMat)
-  armL.position.set(-0.33, 1.46, 0.02); armL.rotation.x = -0.85; armL.rotation.z = 0.25
-  const armR = new THREE.Mesh(armGeo, bodyMat)
-  armR.position.set(0.33, 1.46, 0.02); armR.rotation.x = -0.95; armR.rotation.z = -0.2
-  g.add(armL); g.add(armR)
-  // кисти
-  const handL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.13), skinMat)
-  handL.position.set(0, -0.5, 0.09); armL.add(handL)
-  const handR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.13), skinMat)
-  handR.position.set(0, -0.52, 0.08); armR.add(handR)
+  // ---- руки: плечо + предплечье с локтем (держат оружие) ----
+  function makeArm(side: number, name: string, foreName: string): THREE.Group {
+    const arm = new THREE.Group()
+    arm.position.set(side * 0.3, 1.44, 0.02)
+    arm.name = name
+    arm.add(box(0.13, 0.34, 0.16, bodyMat, 0, -0.16, 0))
+    const fore = new THREE.Group()
+    fore.position.set(0, -0.33, 0)
+    fore.name = foreName
+    fore.add(box(0.11, 0.3, 0.13, bodyMat, 0, -0.14, 0))
+    fore.add(box(0.09, 0.1, 0.12, skinMat, 0, -0.3, 0.02))
+    arm.add(fore)
+    return arm
+  }
+  const armL = makeArm(-1, 'armL', 'foreL')
+  const armR = makeArm(1, 'armR', 'foreR')
+  // статичная поза «у оружия» (левая поддерживает цевьё)
+  armL.rotation.set(-1.05, 0, 0.35)
+  armR.rotation.set(-0.75, 0, -0.25)
+  const foreL = armL.getObjectByName('foreL') as THREE.Group
+  const foreR = armR.getObjectByName('foreR') as THREE.Group
+  if (foreL) foreL.rotation.x = -0.6
+  if (foreR) foreR.rotation.x = -0.85
+  g.add(armL, armR)
 
-  // ---- оружие в руках (детализированное, смотрит в +Z) ----
+  // ---- оружие в руках (смотрит в +Z) ----
   const gun = buildWeaponModel(weaponId)
-  gun.scale.setScalar(0.92)
+  gun.scale.setScalar(0.95)
   gun.rotation.y = Math.PI // модель смотрит в -Z → разворачиваем
-  gun.position.set(0.12, 1.24, 0.38)
+  gun.position.set(0.09, 1.26, 0.3)
   gun.name = 'gun'
   g.add(gun)
+
+  // ---- парашют (виден только в фазе спуска) ----
+  const chute = new THREE.Group()
+  chute.name = 'chute'
+  const chuteMat = new THREE.MeshLambertMaterial({ color: 0xc8bca0, side: THREE.DoubleSide })
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(2.6, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2.3), chuteMat)
+  canopy.position.y = 5.6
+  chute.add(canopy)
+  const lineMat = new THREE.LineBasicMaterial({ color: 0x2a2a2a })
+  for (const [lx, lz] of [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8]] as [number, number][]) {
+    const pts = [new THREE.Vector3(lx * 0.12, 1.5, lz * 0.12), new THREE.Vector3(lx, 5.0, lz)]
+    const lg = new THREE.BufferGeometry().setFromPoints(pts)
+    chute.add(new THREE.Line(lg, lineMat))
+  }
+  chute.visible = false
+  g.add(chute)
 
   return g
 }
@@ -308,13 +347,13 @@ export class BotManager {
     }
   }
 
-  // Прыжок из самолёта (когда самолёт ближе к точке)
-  jumpIfClose(bot: Bot, planeX: number, planeZ: number, planeT: number) {
+  // Прыжок из самолёта (когда самолёт ближе к точке) — с задней рампы
+  jumpIfClose(bot: Bot, planeX: number, planeZ: number, planeT: number, dirX = 0, dirZ = 0) {
     if (bot.state !== 'inplane') return
     const d = Math.hypot(planeX - bot.landingSpot.x, planeZ - bot.landingSpot.z)
     if (d < 120 || planeT > 0.82) {
       bot.state = 'freefall'
-      bot.pos.set(planeX, 380, planeZ)
+      bot.pos.set(planeX - dirX * 11, 380, planeZ - dirZ * 11)
       bot.mesh.visible = true
       bot.stateTimer = 0
     }
@@ -344,9 +383,11 @@ export class BotManager {
     }
   }
 
-  private updateDeathAnim(bot: Bot, _dt: number) {
-    // труп лежит
-    if (bot.mesh.rotation.x > -Math.PI / 2) bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - 0.08)
+  private updateDeathAnim(bot: Bot, dt: number) {
+    // падение замертво (пивот в ногах — корпус ложится наземь)
+    if (bot.mesh.rotation.x > -Math.PI / 2) {
+      bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 3)
+    }
   }
 
   private updateFreefall(bot: Bot, dt: number) {
@@ -476,31 +517,23 @@ export class BotManager {
     const dx = wp.x - bot.pos.x, dz = wp.z - bot.pos.z
     const d = Math.hypot(dx, dz)
     if (d < 0.5) return
-    // обход воды
-    let tx = bot.pos.x + dx / d * speed * dt
-    let tz = bot.pos.z + dz / d * speed * dt
-    if (terrainHeight(tx, tz) < 0.3) {
-      // прём вдоль берега
-      const perp = Math.atan2(dz, dx) + Math.PI / 2
-      tx = bot.pos.x + Math.cos(perp) * speed * dt
-      tz = bot.pos.z + Math.sin(perp) * speed * dt
-    }
-    // коллизии со зданиями (простое выталкивание, через сетку)
-    for (const c of collidersNear(tx, tz)) {
-      if (c.kind !== 'box') continue
-      if (bot.pos.y > c.y1 + 0.3) continue
-      const hx = c.hx ?? 0, hz = c.hz ?? 0
-      if (Math.abs(tx - c.cx) < hx + 0.4 && Math.abs(tz - c.cz) < hz + 0.4) {
-        // скользим вдоль стены
-        if (Math.abs(tx - c.cx) / (hx + 0.4) > Math.abs(tz - c.cz) / (hz + 0.4)) {
-          tx += Math.sign(tx - c.cx) * (hx + 0.45 - Math.abs(tx - c.cx))
-        } else {
-          tz += Math.sign(tz - c.cz) * (hz + 0.45 - Math.abs(tz - c.cz))
-        }
+    const dist = Math.min(d, speed * dt)
+    // подтакты + выталкивание из стен (боты тоже не проходят сквозь здания)
+    const steps = Math.max(1, Math.min(12, Math.ceil(dist / 0.3)))
+    for (let s = 0; s < steps; s++) {
+      let tx = bot.pos.x + dx / d * dist / steps
+      let tz = bot.pos.z + dz / d * dist / steps
+      if (terrainHeight(tx, tz) < 0.3) {
+        // прём вдоль берега
+        const perp = Math.atan2(dz, dx) + Math.PI / 2
+        tx = bot.pos.x + Math.cos(perp) * dist / steps
+        tz = bot.pos.z + Math.sin(perp) * dist / steps
       }
+      bot.pos.x = tx
+      bot.pos.z = tz
+      resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
-    bot.pos.x = tx; bot.pos.z = tz
-    bot.pos.y = terrainHeight(tx, tz)
+    bot.pos.y = terrainHeight(bot.pos.x, bot.pos.z)
     bot.yaw = Math.atan2(dx, dz)
     bot.speedNow = speed
     bot.legsPhase += dt * speed * 1.8
@@ -525,7 +558,10 @@ export class BotManager {
     const speed = 4.8
     let tx = bot.pos.x + (mvx + strafx) * speed * dt
     let tz = bot.pos.z + (mvz + strafz) * speed * dt
-    if (terrainHeight(tx, tz) > 0.3) { bot.pos.x = tx; bot.pos.z = tz }
+    if (terrainHeight(tx, tz) > 0.3) {
+      bot.pos.x = tx; bot.pos.z = tz
+      resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
+    }
     bot.pos.y = terrainHeight(bot.pos.x, bot.pos.z)
     bot.speedNow = speed
     bot.legsPhase += dt * 5
@@ -680,6 +716,8 @@ export class BotManager {
     bot.hp = 0
     bot.target = null
     bot.deathTime = performance.now()
+    const ch = bot.mesh.getObjectByName('chute')
+    if (ch) ch.visible = false
     this.onKillFeed?.(killerName, bot.name, weaponName)
     this.onBotDeath?.(bot, killerName)
   }
@@ -707,15 +745,54 @@ export class BotManager {
   private syncMesh(bot: Bot, dt: number) {
     bot.mesh.position.copy(bot.pos)
     bot.mesh.rotation.y = bot.yaw
-    // парашют виден в полёте
-    const falling = bot.state === 'freefall' || bot.state === 'parachute'
-    // анимация ног
-    if (!falling) {
-      const legL = bot.mesh.getObjectByName('legL')
-      const legR = bot.mesh.getObjectByName('legR')
-      const swing = Math.sin(bot.legsPhase) * 0.55 * Math.min(1, bot.speedNow / 4)
-      if (legL) legL.rotation.x = swing
-      if (legR) legR.rotation.x = -swing
+    const chute = bot.mesh.getObjectByName('chute')
+    if (chute) chute.visible = bot.state === 'parachute'
+
+    const legL = bot.mesh.getObjectByName('legL')
+    const legR = bot.mesh.getObjectByName('legR')
+    const shinL = bot.mesh.getObjectByName('shinL')
+    const shinR = bot.mesh.getObjectByName('shinR')
+    const armL = bot.mesh.getObjectByName('armL')
+    const armR = bot.mesh.getObjectByName('armR')
+    const foreL = bot.mesh.getObjectByName('foreL')
+    const foreR = bot.mesh.getObjectByName('foreR')
+
+    // плавный переход между позами
+    const k = Math.min(1, dt * 10)
+    const lerpA = (o: THREE.Object3D | undefined, axis: 'x' | 'z', target: number) => {
+      if (!o) return
+      o.rotation[axis] += (target - o.rotation[axis]) * k
+    }
+
+    if (bot.state === 'freefall') {
+      // поза «звёздочка» в свободном падении
+      lerpA(legL, 'x', 0.45); lerpA(legR, 'x', -0.3)
+      lerpA(legL, 'z', 0.3); lerpA(legR, 'z', -0.3)
+      lerpA(shinL, 'x', -0.55); lerpA(shinR, 'x', -0.45)
+      lerpA(armL, 'x', -0.5); lerpA(armR, 'x', -0.5)
+      lerpA(armL, 'z', 1.15); lerpA(armR, 'z', -1.15)
+      lerpA(foreL, 'x', -0.5); lerpA(foreR, 'x', -0.5)
+    } else if (bot.state === 'parachute') {
+      // висит на стропах, руки подняты
+      lerpA(legL, 'x', 0.12); lerpA(legR, 'x', 0.12)
+      lerpA(legL, 'z', 0.12); lerpA(legR, 'z', -0.12)
+      lerpA(shinL, 'x', -0.35); lerpA(shinR, 'x', -0.35)
+      lerpA(armL, 'x', -2.4); lerpA(armR, 'x', -2.4)
+      lerpA(armL, 'z', 0.45); lerpA(armR, 'z', -0.45)
+      lerpA(foreL, 'x', -0.3); lerpA(foreR, 'x', -0.3)
+    } else {
+      // ходьба: бёдра качаются, колени сгибаются, руки у оружия
+      const walk = Math.min(1, bot.speedNow / 4)
+      const swing = Math.sin(bot.legsPhase) * 0.6 * walk
+      lerpA(legL, 'x', swing); lerpA(legR, 'x', -swing)
+      lerpA(legL, 'z', 0); lerpA(legR, 'z', 0)
+      const kneeL = -Math.max(0, Math.sin(bot.legsPhase + 0.9)) * 0.85 * walk
+      const kneeR = -Math.max(0, Math.sin(bot.legsPhase + Math.PI + 0.9)) * 0.85 * walk
+      lerpA(shinL, 'x', kneeL); lerpA(shinR, 'x', kneeR)
+      const bob = Math.sin(bot.legsPhase) * 0.06 * walk
+      lerpA(armL, 'x', -1.05 + bob); lerpA(armR, 'x', -0.75 - bob)
+      lerpA(armL, 'z', 0.35); lerpA(armR, 'z', -0.25)
+      lerpA(foreL, 'x', -0.6); lerpA(foreR, 'x', -0.85)
     }
     bot.speedNow = Math.max(0, bot.speedNow - dt * 8)
   }
