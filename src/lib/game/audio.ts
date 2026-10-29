@@ -10,6 +10,7 @@ export class GameAudio {
   master: GainNode | null = null
   volume = 0.7
   private ambientNodes: AudioNode[] = []
+  private engineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null = null
   private initialized = false
 
   init() {
@@ -218,6 +219,92 @@ export class GameAudio {
   }
 
   parachute() { this.tone(240, 0.5, 0.2, 'sawtooth') }
+
+  // ---------------- Двигатель машины ----------------
+  engineStart() {
+    if (!this.ctx || !this.master || this.engineNodes) return
+    const ctx = this.ctx
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    osc.frequency.value = 52
+    const osc2 = ctx.createOscillator()
+    osc2.type = 'square'
+    osc2.frequency.value = 26
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = 420
+    const g = ctx.createGain()
+    g.gain.value = 0
+    g.gain.setTargetAtTime(0.1, ctx.currentTime, 0.25)
+    osc.connect(lp)
+    osc2.connect(lp)
+    lp.connect(g)
+    g.connect(this.master)
+    osc.start()
+    osc2.start()
+    this.engineNodes = { osc, osc2, gain: g }
+  }
+
+  engineUpdate(speed: number, throttle: number) {
+    if (!this.engineNodes || !this.ctx) return
+    const t = this.ctx.currentTime
+    const f = 42 + Math.abs(speed) * 3.1 + throttle * 16
+    this.engineNodes.osc.frequency.setTargetAtTime(f, t, 0.09)
+    this.engineNodes.osc2.frequency.setTargetAtTime(f * 0.5, t, 0.09)
+    const vol = 0.05 + Math.min(0.1, Math.abs(speed) * 0.003 + throttle * 0.05)
+    this.engineNodes.gain.gain.setTargetAtTime(vol, t, 0.12)
+  }
+
+  engineStop() {
+    if (!this.engineNodes || !this.ctx) return
+    const { osc, osc2, gain } = this.engineNodes
+    const t = this.ctx.currentTime
+    gain.gain.setTargetAtTime(0, t, 0.18)
+    try { osc.stop(t + 0.8); osc2.stop(t + 0.8) } catch { /* noop */ }
+    this.engineNodes = null
+  }
+
+  // ---------------- Двери / металл / аварии ----------------
+  door() {
+    this.tone(150, 0.26, 0.09, 'sawtooth')
+    setTimeout(() => this.tone(98, 0.2, 0.07, 'sawtooth'), 130)
+  }
+
+  metalHit() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx
+    const t = ctx.currentTime
+    const osc = ctx.createOscillator()
+    osc.type = 'square'
+    osc.frequency.setValueAtTime(420 + Math.random() * 180, t)
+    osc.frequency.exponentialRampToValueAtTime(130, t + 0.1)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.16, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.12)
+    osc.connect(g)
+    g.connect(this.master)
+    osc.start(t)
+    osc.stop(t + 0.14)
+  }
+
+  crash(intensity: number) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx
+    const t = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.32)
+    if (!src.buffer) return
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = 420 + intensity * 28
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(Math.min(0.5, 0.14 + intensity * 0.02), t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.32)
+    src.connect(lp)
+    lp.connect(g)
+    g.connect(this.master)
+    src.start(t)
+  }
 
   planeHum() {
     if (!this.ctx || !this.master) return

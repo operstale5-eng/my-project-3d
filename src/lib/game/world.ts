@@ -15,6 +15,63 @@ export interface Collider {
   cx: number; cz: number; y0: number; y1: number
   hx?: number; hz?: number
   r?: number
+  vehicle?: boolean   // коллайдер транспорта (не блокирует лучи — машины через OBB)
+}
+
+// Динамические коллайдеры: закрытые двери + транспорт.
+// Проверяются в дополнение к статичной сетке.
+export const dynamicColliders: Collider[] = []
+
+// ------------------------------------------------------------
+// Двери зданий (открываются по F, боты открывают сами)
+// ------------------------------------------------------------
+export interface DoorEntity {
+  pivot: THREE.Group
+  baseRot: number
+  openSign: number
+  angle: number
+  open: boolean
+  cx: number; cz: number   // центр проёма
+  y0: number
+  collider: Collider
+  inColliders: boolean
+}
+const DOORS: DoorEntity[] = []
+
+export function nearestDoor(x: number, z: number, y: number, maxD: number): DoorEntity | null {
+  let best: DoorEntity | null = null
+  let bd = maxD * maxD
+  for (const d of DOORS) {
+    if (Math.abs(y - d.y0) > 3) continue
+    const dd = (x - d.cx) ** 2 + (z - d.cz) ** 2
+    if (dd < bd) { bd = dd; best = d }
+  }
+  return best
+}
+
+export function toggleDoor(d: DoorEntity) { d.open = !d.open }
+
+export function autoOpenDoorsNear(x: number, z: number, r: number) {
+  for (const d of DOORS) {
+    if (!d.open && Math.abs(x - d.cx) < r && Math.abs(z - d.cz) < r) d.open = true
+  }
+}
+
+export function updateDoors(dt: number) {
+  for (const d of DOORS) {
+    const target = d.open ? d.openSign * 1.92 : 0
+    d.angle += (target - d.angle) * Math.min(1, dt * 5)
+    d.pivot.rotation.y = d.baseRot + d.angle
+    const shouldCollide = Math.abs(d.angle) < 0.35
+    if (shouldCollide && !d.inColliders) {
+      dynamicColliders.push(d.collider)
+      d.inColliders = true
+    } else if (!shouldCollide && d.inColliders) {
+      const i = dynamicColliders.indexOf(d.collider)
+      if (i >= 0) dynamicColliders.splice(i, 1)
+      d.inColliders = false
+    }
+  }
 }
 
 export interface LootSpot {
@@ -86,6 +143,9 @@ export function terrainHeight(x: number, z: number): number {
   h += noise2D(x * 0.02 + 500, z * 0.02 + 500) * 1.6
   h = h * falloff
   h += falloff * 6 // базовая высота суши
+  // за пределами острова дно уходит на глубину — вода заметно выше дна,
+  // волны больше не «протираются» до песка
+  h -= (1 - falloff) * 3.6
   // плоские пляжи у воды
   if (h < 2.2 && h > 0) h = Math.min(h, 2.2 * Math.max(0, h / 2.2 + 0.15))
   // выравнивание площадки под город: внутри радиуса — строго ровно
@@ -99,7 +159,7 @@ export function terrainHeight(x: number, z: number): number {
       h = h * (1 - k) + t.baseH * k
     }
   }
-  return Math.max(0, h)
+  return h // отрицательные значения = глубина под водой
 }
 
 export interface TownLayout {
@@ -130,6 +190,9 @@ export const ROAD_LINKS: [number, number][] = [
 export function isWater(x: number, z: number): boolean {
   return terrainHeight(x, z) <= 0.15
 }
+
+// направление на солнце (согласовано с DirectionalLight)
+export const SUN_DIR = new THREE.Vector3(300, 500, 200).normalize()
 
 // ------------------------------------------------------------
 // Города: детерминированная раскладка зданий
@@ -221,6 +284,10 @@ export interface WorldData {
   minimapImage: HTMLCanvasElement
   terrainMesh: THREE.Mesh
   waterMesh: THREE.Mesh
+  waterUniforms: { uTime: { value: number } }
+  skyMesh: THREE.Mesh
+  sunGroup: THREE.Group
+  skyUniforms: { topColor: { value: THREE.Color }; bottomColor: { value: THREE.Color } }
   roads: THREE.Group
   clouds: THREE.Group
 }
@@ -231,6 +298,10 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   const towns = generateTowns()
   const hi = quality === 'high'
 
+  // сброс динамических состояний (новый матч)
+  DOORS.length = 0
+  dynamicColliders.length = 0
+
   // ---------- Рельеф ----------
   const SEG = hi ? 176 : 112
   const geo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE, SEG, SEG)
@@ -238,6 +309,7 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   const pos = geo.attributes.position as THREE.BufferAttribute
   const colors = new Float32Array(pos.count * 3)
   const cSand = new THREE.Color(0xc2b280)
+  const cDeep = new THREE.Color(0x45525a)
   const cGrass = new THREE.Color(0x5d7a44)
   const cGrass2 = new THREE.Color(0x6d8a4e)
   const cGrass3 = new THREE.Color(0x517043)
@@ -248,7 +320,8 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
     const h = terrainHeight(x, z)
     pos.setY(i, h)
     let c: THREE.Color
-    if (h < 2.4) c = cSand
+    if (h < -1.1) c = cDeep
+    else if (h < 2.4) c = cSand
     else if (h > 30) c = cRock
     else {
       const n = noise2D(x * 0.01, z * 0.01)
@@ -265,12 +338,103 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   terrainMesh.receiveShadow = hi
   scene.add(terrainMesh)
 
-  // ---------- Вода ----------
-  const waterGeo = new THREE.PlaneGeometry(MAP_SIZE * 3, MAP_SIZE * 3)
+  // ---------- Вода (анимированные волны + солнечные блики) ----------
+  const waterGeo = new THREE.PlaneGeometry(MAP_SIZE * 2, MAP_SIZE * 2, hi ? 200 : 130, hi ? 200 : 130)
   waterGeo.rotateX(-Math.PI / 2)
-  const waterMesh = new THREE.Mesh(waterGeo, new THREE.MeshLambertMaterial({ color: 0x3a6b8c, transparent: true, opacity: 0.92 }))
+  const waterMat = new THREE.MeshPhongMaterial({
+    color: 0x3d6e90,
+    shininess: 64,
+    specular: 0xd4e6f2,
+    transparent: true,
+    opacity: 0.93,
+  })
+  const waterUniforms = { uTime: { value: 0 } }
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = waterUniforms.uTime
+    shader.vertexShader = 'uniform float uTime;\nvarying vec3 vWavePos;\nvarying float vWaveH;\n' + shader.vertexShader
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        float wavA = sin(position.x * 0.085 + uTime * 1.15);
+        float wavB = sin(position.z * 0.12 + uTime * 0.85);
+        float wavC = sin((position.x + position.z) * 0.05 + uTime * 0.6);
+        vWaveH = wavA * 0.5 + wavB * 0.6 + wavC * 0.3;
+        float dA = 0.085 * cos(position.x * 0.085 + uTime * 1.15) * 0.5;
+        float dB = 0.12 * cos(position.z * 0.12 + uTime * 0.85) * 0.6;
+        float dC = 0.05 * cos((position.x + position.z) * 0.05 + uTime * 0.6) * 0.3;
+        objectNormal = normalize(vec3(-(dA + dC), 1.0, -(dB + dC)));`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        transformed.y += vWaveH;
+        vWavePos = (modelMatrix * vec4(transformed, 1.0)).xyz;`)
+    shader.fragmentShader = 'uniform float uTime;\nvarying vec3 vWavePos;\nvarying float vWaveH;\n' + shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        // средние волны — видимая «гребёнка» на поверхности
+        float m1 = sin(vWavePos.x * 0.35 + uTime * 1.4);
+        float m2 = sin(vWavePos.z * 0.42 + uTime * 1.1);
+        float m3 = sin((vWavePos.x + vWavePos.z) * 0.27 + uTime * 0.8);
+        float med = m1 * 0.5 + m2 * 0.35 + m3 * 0.4;
+        diffuseColor.rgb *= (0.90 + 0.13 * med + 0.06 * vWaveH);`)
+      .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+        {
+          // рябь + средние волны в нормалях — блики и блёстки
+          vec3 rip = vec3(
+            sin(vWavePos.x * 1.4 + uTime * 2.2) * 0.14 + sin((vWavePos.x + vWavePos.z) * 0.8 + uTime * 1.5) * 0.10 + m3 * 0.22,
+            0.0,
+            cos(vWavePos.z * 1.2 + uTime * 1.9) * 0.14 + cos((vWavePos.x - vWavePos.z) * 0.9 + uTime * 1.2) * 0.10 + m2 * 0.20
+          );
+          normal = normalize(normal + rip);
+        }`)
+  }
+  const waterMesh = new THREE.Mesh(waterGeo, waterMat)
   waterMesh.position.y = 0.0
   scene.add(waterMesh)
+
+  // ---------- Небо-купол с градиентом + солнце ----------
+  const skyUniforms = {
+    topColor: { value: new THREE.Color(0x5f97cf) },
+    bottomColor: { value: new THREE.Color(0xd9e6ec) },
+  }
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: skyUniforms,
+    vertexShader: `varying vec3 vDir;
+      void main() {
+        vDir = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `uniform vec3 topColor;
+      uniform vec3 bottomColor;
+      varying vec3 vDir;
+      void main() {
+        float h = clamp(normalize(vDir).y, -1.0, 1.0);
+        float t = pow(clamp(h + 0.06, 0.0, 1.0), 0.62);
+        gl_FragColor = vec4(mix(bottomColor, topColor, t), 1.0);
+      }`,
+  })
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1500, 24, 15), skyMat)
+  skyMesh.frustumCulled = false
+  skyMesh.renderOrder = -100
+  scene.add(skyMesh)
+
+  const sunGroup = new THREE.Group()
+  {
+    const core = new THREE.Mesh(
+      new THREE.CircleGeometry(42, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfff6dc, fog: false }),
+    )
+    const halo1 = new THREE.Mesh(
+      new THREE.CircleGeometry(95, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffedbe, transparent: true, opacity: 0.32, fog: false, depthWrite: false }),
+    )
+    const halo2 = new THREE.Mesh(
+      new THREE.CircleGeometry(175, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffe9b0, transparent: true, opacity: 0.13, fog: false, depthWrite: false }),
+    )
+    sunGroup.add(halo2, halo1, core)
+    sunGroup.position.copy(SUN_DIR).multiplyScalar(1250)
+    sunGroup.lookAt(0, 0, 0)
+  }
+  scene.add(sunGroup)
 
   // ---------- Облака (объёмные «ватные» кластеры, медленно дрейфуют) ----------
   const clouds = new THREE.Group()
@@ -662,6 +826,65 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
         addWall(wx, y0 + h / 2, wz, sd.sx, h, sd.sz, rot, mat)
       }
     })
+
+    // ---- дверь в проёме (жилые дома): открывается по F ----
+    if (type === 'house' || type === 'twostory') {
+      const sd = sides[doorSide]
+      const horizontal = sd.sx > sd.sz
+      const wx = cx + sd.dx, wz = cz + sd.dz
+      const dw = doorW
+      const dh = h - 1.0
+      // петля на «плюсовом» или «минусовом» конце проёма
+      const hingePos = rand01(cx * 1.7 + doorSide * 13, cz) < 0.5
+      const dir = hingePos ? -1 : 1
+      // знак угла: полотно уходит НАРУЖУ от здания
+      const openSign = [1, -1, -1, 1][doorSide] * dir
+      const pivot = new THREE.Group()
+      const hingeOff = dw / 2 - 0.06
+      if (horizontal) {
+        pivot.position.set(wx + (hingePos ? hingeOff : -hingeOff), y0 + 0.03, wz)
+        pivot.rotation.y = 0
+      } else {
+        pivot.position.set(wx, y0 + 0.03, wz + (hingePos ? hingeOff : -hingeOff))
+        pivot.rotation.y = Math.PI / 2
+      }
+      const baseRot = pivot.rotation.y
+
+      const pw = dw - 0.12
+      const ph = dh - 0.06
+      const doorMatD = new THREE.MeshLambertMaterial({ color: 0x6e4a2e })
+      const plankMatD = new THREE.MeshLambertMaterial({ color: 0x7d5838 })
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, 0.09), doorMatD)
+      panel.position.set(dir * pw / 2, ph / 2 + 0.05, 0)
+      panel.castShadow = hi
+      panel.receiveShadow = hi
+      pivot.add(panel)
+      // диагональные планки
+      for (const sgn of [-1, 1]) {
+        const brace = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.88, 0.12, 0.02), plankMatD)
+        brace.position.set(dir * pw / 2, ph * 0.45 + sgn * ph * 0.2, 0.055)
+        brace.rotation.z = sgn * 0.45
+        pivot.add(brace)
+      }
+      // ручка
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.06), new THREE.MeshLambertMaterial({ color: 0x2c2c30 }))
+      handle.position.set(dir * (pw - 0.16), 1.02, 0.09)
+      pivot.add(handle)
+      // петли
+      const hingeMat = new THREE.MeshLambertMaterial({ color: 0x33363a })
+      for (const hy of [0.35, dh - 0.35]) {
+        const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.17, 0.05), hingeMat)
+        hinge.position.set(0, hy, 0.07)
+        pivot.add(hinge)
+      }
+      scene.add(pivot)
+
+      const collider: Collider = horizontal
+        ? { kind: 'box', cx: wx, cz: wz, y0, y1: y0 + dh, hx: dw / 2, hz: 0.12 }
+        : { kind: 'box', cx: wx, cz: wz, y0, y1: y0 + dh, hx: 0.12, hz: dw / 2 }
+      DOORS.push({ pivot, baseRot, openSign, angle: 0, open: false, cx: wx, cz: wz, y0, collider, inColliders: true })
+      dynamicColliders.push(collider)
+    }
 
     // окна
     if (type !== 'barn') addWindows(b, baseY)
@@ -1589,7 +1812,7 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
 
-  return { colliders, lootSpots, towns, minimapImage, terrainMesh, waterMesh, roads, clouds }
+  return { colliders, lootSpots, towns, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds }
 }
 
 // ------------------------------------------------------------
@@ -1675,68 +1898,165 @@ export function renderMinimap(size: number): HTMLCanvasElement {
 
 // ------------------------------------------------------------
 // Коллизии: выталкивание из AABB / цилиндров (через сетку)
+// + динамические коллайдеры (закрытые двери, транспорт)
 // ------------------------------------------------------------
+function applyCollider(c: Collider, pos: THREE.Vector3, radius: number, height: number, feetY: number, groundY: number): boolean {
+  if (c.kind === 'box') {
+    const hx = c.hx!, hz = c.hz!
+    const px = pos.x - c.cx, pz = pos.z - c.cz
+    // пересечение по вертикали с телом (ноги..голова)
+    if (feetY + height < c.y0 || feetY > c.y1 - 0.05) {
+      // можем стоять на крыше
+      return false
+    }
+    const dx = px - Math.max(-hx, Math.min(hx, px))
+    const dz = pz - Math.max(-hz, Math.min(hz, pz))
+    const distSq = dx * dx + dz * dz
+    if (distSq < radius * radius) {
+      // стоит на крыше?
+      if (c.y1 <= feetY + 0.45 && c.y1 > groundY) {
+        // стоим сверху — не выталкиваем (обработает groundY ниже)
+        return false
+      }
+      if (distSq > 0.000001) {
+        const dist = Math.sqrt(distSq)
+        const push = (radius - dist) / dist
+        pos.x += dx * push
+        pos.z += dz * push
+      } else {
+        // внутри — толкаем к ближайшей грани
+        const ox = hx - Math.abs(px), oz = hz - Math.abs(pz)
+        if (ox < oz) pos.x += Math.sign(px || 1) * (ox + radius)
+        else pos.z += Math.sign(pz || 1) * (oz + radius)
+      }
+      return true
+    }
+    return false
+  }
+  const r = c.r! + radius
+  const dx = pos.x - c.cx, dz = pos.z - c.cz
+  const distSq = dx * dx + dz * dz
+  if (distSq < r * r && feetY < c.y1 && feetY + height > c.y0) {
+    const dist = Math.max(0.001, Math.sqrt(distSq))
+    pos.x += dx / dist * (r - dist)
+    pos.z += dz / dist * (r - dist)
+    return true
+  }
+  return false
+}
+
 export function resolveCollisions(
   pos: THREE.Vector3, radius: number, height: number,
   feetY: number,
+  exclude?: Collider,
 ): { hit: boolean; groundY: number } {
   let hit = false
   const groundY = terrainHeight(pos.x, pos.z)
   for (const c of collidersNear(pos.x, pos.z)) {
-    if (c.kind === 'box') {
-      const hx = c.hx!, hz = c.hz!
-      const px = pos.x - c.cx, pz = pos.z - c.cz
-      // пересечение по вертикали с телом (ноги..голова)
-      if (feetY + height < c.y0 || feetY > c.y1 - 0.05) {
-        // можем стоять на крыше
-        continue
-      }
-      const dx = px - Math.max(-hx, Math.min(hx, px))
-      const dz = pz - Math.max(-hz, Math.min(hz, pz))
-      const distSq = dx * dx + dz * dz
-      if (distSq < radius * radius) {
-        // стоит на крыше?
-        if (c.y1 <= feetY + 0.45 && c.y1 > groundY) {
-          // стоим сверху — не выталкиваем (обработает groundY ниже)
-          continue
-        }
-        hit = true
-        if (distSq > 0.000001) {
-          const dist = Math.sqrt(distSq)
-          const push = (radius - dist) / dist
-          pos.x += dx * push
-          pos.z += dz * push
-        } else {
-          // внутри — толкаем к ближайшей грани
-          const ox = hx - Math.abs(px), oz = hz - Math.abs(pz)
-          if (ox < oz) pos.x += Math.sign(px || 1) * (ox + radius)
-          else pos.z += Math.sign(pz || 1) * (oz + radius)
-        }
-      }
-    } else {
-      const r = c.r! + radius
-      const dx = pos.x - c.cx, dz = pos.z - c.cz
-      const distSq = dx * dx + dz * dz
-      if (distSq < r * r && feetY < c.y1 && feetY + height > c.y0) {
-        hit = true
-        const dist = Math.max(0.001, Math.sqrt(distSq))
-        pos.x += dx / dist * (r - dist)
-        pos.z += dz / dist * (r - dist)
-      }
-    }
+    if (applyCollider(c, pos, radius, height, feetY, groundY)) hit = true
+  }
+  // динамические: двери и машины рядом (кроме собственной)
+  for (const c of dynamicColliders) {
+    if (c === exclude) continue
+    if (Math.abs(pos.x - c.cx) > 30 || Math.abs(pos.z - c.cz) > 30) continue
+    if (applyCollider(c, pos, radius, height, feetY, groundY)) hit = true
   }
   return { hit, groundY }
 }
 
-// Высота "пола" с учётом крыш
+// Высота "пола" с учётом крыш (и крыш машин)
 export function floorHeight(x: number, z: number, feetY: number): number {
   let best = terrainHeight(x, z)
-  for (const c of collidersNear(x, z)) {
-    if (c.kind !== 'box') continue
+  const check = (c: Collider) => {
+    if (c.kind !== 'box') return
     const hx = c.hx!, hz = c.hz!
     if (Math.abs(x - c.cx) < hx && Math.abs(z - c.cz) < hz) {
       if (c.y1 <= feetY + 0.55 && c.y1 > best) best = c.y1
     }
   }
+  for (const c of collidersNear(x, z)) check(c)
+  for (const c of dynamicColliders) {
+    if (Math.abs(x - c.cx) > 30 || Math.abs(z - c.cz) > 30) continue
+    check(c)
+  }
   return best
+}
+
+// ------------------------------------------------------------
+// Луч против статичных боксов + закрытых дверей (пули не летят
+// сквозь стены). Транспорт исключён — он проверяется через OBB.
+// ------------------------------------------------------------
+function rayBoxT(o: THREE.Vector3, d: THREE.Vector3, c: Collider): number | null {
+  const hx = c.hx ?? 0, hz = c.hz ?? 0
+  let tmin = 0
+  let tmax = 1e9
+  // ось X
+  if (Math.abs(d.x) < 1e-9) {
+    if (o.x < c.cx - hx || o.x > c.cx + hx) return null
+  } else {
+    let t1 = (c.cx - hx - o.x) / d.x
+    let t2 = (c.cx + hx - o.x) / d.x
+    if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
+    if (t1 > tmin) tmin = t1
+    if (t2 < tmax) tmax = t2
+    if (tmin > tmax) return null
+  }
+  // ось Y
+  if (Math.abs(d.y) < 1e-9) {
+    if (o.y < c.y0 || o.y > c.y1) return null
+  } else {
+    let t1 = (c.y0 - o.y) / d.y
+    let t2 = (c.y1 - o.y) / d.y
+    if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
+    if (t1 > tmin) tmin = t1
+    if (t2 < tmax) tmax = t2
+    if (tmin > tmax) return null
+  }
+  // ось Z
+  if (Math.abs(d.z) < 1e-9) {
+    if (o.z < c.cz - hz || o.z > c.cz + hz) return null
+  } else {
+    let t1 = (c.cz - hz - o.z) / d.z
+    let t2 = (c.cz + hz - o.z) / d.z
+    if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
+    if (t1 > tmin) tmin = t1
+    if (t2 < tmax) tmax = t2
+    if (tmin > tmax) return null
+  }
+  if (tmax < 0) return null
+  return tmin > 0 ? tmin : 0.01
+}
+
+export function raycastColliders(
+  origin: THREE.Vector3,
+  dir: THREE.Vector3,
+  maxDist: number,
+): { point: THREE.Vector3; dist: number } | null {
+  const limit = Math.min(maxDist, 620)
+  const seen = new Set<Collider>()
+  let bestT = limit
+  let found = false
+  const step = 12
+  for (let d = 0; d <= limit + step; d += step) {
+    const cd = Math.min(d, limit)
+    const x = origin.x + dir.x * cd
+    const z = origin.z + dir.z * cd
+    const cell = collidersNear(x, z)
+    for (let i = 0; i < cell.length; i++) {
+      const c = cell[i]
+      if (seen.has(c)) continue
+      seen.add(c)
+      const t = rayBoxT(origin, dir, c)
+      if (t !== null && t < bestT) { bestT = t; found = true }
+    }
+    if (found && bestT < d) break
+  }
+  // динамические: закрытые двери (машины — через OBB отдельно)
+  for (const c of dynamicColliders) {
+    if (c.vehicle) continue
+    const t = rayBoxT(origin, dir, c)
+    if (t !== null && t < bestT) { bestT = t; found = true }
+  }
+  if (!found) return null
+  return { point: origin.clone().addScaledVector(dir, bestT), dist: bestT }
 }

@@ -45,6 +45,7 @@ export class PlayerController {
   sprinting = false
   grounded = true
   eyeH = 1.62
+  driving = false   // за рулём транспорта
 
   inv: PlayerInventory = {
     slots: [
@@ -222,6 +223,8 @@ export class PlayerController {
   }
 
   private updateGround(dt: number) {
+    // за рулём позицию синхронизирует транспорт
+    if (this.driving) return
     const k = this.keys
     let mx = 0, mz = 0
     if (k['KeyW']) mz += 1
@@ -236,6 +239,9 @@ export class PlayerController {
     let speed = this.crouched ? 3.1 : this.sprinting ? 8.6 : 5.5
     if (this.ads) speed *= 0.6
     if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.65
+    // в воде плывём медленнее
+    const waterTh = terrainHeight(this.pos.x, this.pos.z)
+    if (waterTh < 0.2) speed *= 0.52
     speed *= boostSpeed
 
     const len = Math.hypot(mx, mz)
@@ -287,10 +293,10 @@ export class PlayerController {
     // коллизии
     resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
 
-    // вода — медленно и урон? нет, просто ограничение
+    // вода — плаваем: тело погружено, глаза над поверхностью
     const th = terrainHeight(this.pos.x, this.pos.z)
     if (th < 0.2 && this.pos.y < 0.5) {
-      this.pos.y = Math.max(this.pos.y, 0.0)
+      this.pos.y = Math.max(this.pos.y, -1.25)
     }
   }
 
@@ -355,7 +361,7 @@ export class PlayerController {
   // Стрельба (вызывается из game.ts при ЛКМ)
   // ------------------------------------------------------------
   tryFire(): boolean {
-    if (this.state !== 'ground') return false
+    if (this.state !== 'ground' || this.driving) return false
     if (this.fireCooldown > 0 || this.reloadTimer > 0 || this.switchTimer > 0 || this.healTimer > 0) return false
     const w = this.activeWeapon()
     const slot = this.activeSlotData()

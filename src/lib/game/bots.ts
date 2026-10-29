@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
 import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
-import { terrainHeight, resolveCollisions } from './world'
+import { terrainHeight, resolveCollisions, autoOpenDoorsNear } from './world'
 import type { Collider } from './world'
 import type { GameAudio } from './audio'
 import { buildWeaponModel } from './weapons3d'
@@ -44,6 +44,7 @@ export interface Bot {
   flashT: number            // таймер вспышки на дуле
   flashMesh: THREE.Mesh | null
   jumpDist: number           // дистанция до точки, когда бот прыгает
+  doorCheckT: number         // кулдаун автооткрытия дверей
 }
 
 export interface BotHitEvent {
@@ -366,6 +367,7 @@ export class BotManager {
         flashT: 0,
         flashMesh: null,
         jumpDist: 85 + rand() * 65,
+        doorCheckT: Math.random() * 0.5,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
       const fl = gunObj?.getObjectByName('flash')
@@ -522,6 +524,13 @@ export class BotManager {
     dt: number,
     playerDamageFn: (dmg: number, dir: number, attacker: string, weaponId: string, headshot: boolean) => void,
   ) {
+    // боты сами открывают двери на пути
+    bot.doorCheckT -= dt
+    if (bot.doorCheckT <= 0) {
+      bot.doorCheckT = 0.45
+      autoOpenDoorsNear(bot.pos.x, bot.pos.z, 2.6)
+    }
+
     // --- урон от зоны ---
     if (this.zone.outside(bot.pos.x, bot.pos.z)) {
       bot.hp -= this.zone.dps * dt

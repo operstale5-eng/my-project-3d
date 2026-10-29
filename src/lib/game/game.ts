@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight } from './world'
+import { buildWorld, terrainHeight, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR } from './world'
 import type { WorldData } from './world'
 import { LootManager, Airdrop } from './loot'
 import type { LootEntity } from './loot'
@@ -14,6 +14,8 @@ import { ZoneManager } from './zone'
 import { BotManager } from './bots'
 import type { Bot } from './bots'
 import { PlayerController } from './player'
+import { VehicleManager, raycastVehicle } from './vehicles'
+import type { Vehicle } from './vehicles'
 import { audio } from './audio'
 
 export type GamePhase = 'plane' | 'playing' | 'over'
@@ -55,6 +57,10 @@ export interface HUDState {
   damageDirs: { dir: number; t: number }[]
   scoped: boolean
   yaw: number
+  driving: boolean
+  speedKmh: number
+  vehicleHp: number
+  vehicleName: string
 }
 
 // ------------------------------------------------------------
@@ -308,6 +314,7 @@ export class Game {
   zone: ZoneManager
   bots: BotManager
   player: PlayerController
+  vehicles: VehicleManager
   plane: Plane | null = null
   airdrop: Airdrop | null = null
   settings: GameSettings
@@ -379,6 +386,29 @@ export class Game {
     this.zone = new ZoneManager(this.scene, this.rand)
     this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, settings.botCount)
     this.bots.assignDrops(this.world.towns, this.rand)
+    this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
+    this.vehicles.hooks = {
+      onExplosion: (pos, byPlayer) => this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ'),
+      onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
+      onRunOver: (bot, dmg, byPlayer) => {
+        if (!byPlayer) return
+        const res = this.bots.damageBot(bot, dmg, false, 'ВЫ')
+        this.player.stats.damage += res.actual
+        if (res.killed) {
+          this.player.stats.kills++
+          audio.killBeep()
+          this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: bot.name, weapon: 'АВТОМОБИЛЬ', t: performance.now() })
+          this.checkMatchEnd()
+        }
+      },
+      onPlayerCrash: dmg => {
+        this.player.takeDamage(dmg, false)
+        if (this.player.state === 'dead' && this.phase !== 'over') {
+          this.playerKiller = 'АВАРИЯ'
+          this.endMatch(false)
+        }
+      },
+    }
     this.player = new PlayerController(audio)
     this.player.sensitivity = settings.sensitivity
     this.player.fovBase = settings.fov
@@ -473,6 +503,11 @@ export class Game {
   private endMatch(win: boolean) {
     if (this.phase === 'over') return
     this.phase = 'over'
+    // если игрок за рулём — высаживаем
+    if (this.player.driving) {
+      const v = this.vehicles.current()
+      if (v) this.vehicles.exitPlayer(v, this.player)
+    }
     const place = win ? 1 : this.bots.aliveCount() + 1
     this.result = {
       win,
@@ -509,12 +544,13 @@ export class Game {
         d.normalize()
       }
       const maxDist = w.range * 2.2
-      // пересечение с ботами
-      let hitBot: Bot | null = null
-      let hitPoint = origin.clone().addScaledVector(d, maxDist)
       let hitDist = maxDist
+      let hitPoint = origin.clone().addScaledVector(d, maxDist)
+      let hitBot: Bot | null = null
+      let head = false
+      let hitVehicle: Vehicle | null = null
       // с землёй
-      let groundHit = raycastTerrain(origin, d, maxDist)
+      const groundHit = raycastTerrain(origin, d, maxDist)
       if (groundHit) { hitDist = groundHit.dist; hitPoint = groundHit.point }
       // с ботами (сферы)
       const targets: { pos: THREE.Vector3; bot: Bot }[] = []
@@ -531,20 +567,45 @@ export class Game {
         const headCenter = new THREE.Vector3(t.pos.x, t.pos.y + 1.78, t.pos.z)
         const bodyHit = raySphere(origin, d, bodyCenter, 0.55)
         const headHit = raySphere(origin, d, headCenter, 0.22)
-        let dist = -1, head = false
-        if (headHit >= 0 && (bodyHit < 0 || headHit < bodyHit)) { dist = headHit; head = true }
+        let dist = -1
+        let isHead = false
+        if (headHit >= 0 && (bodyHit < 0 || headHit < bodyHit)) { dist = headHit; isHead = true }
         else if (bodyHit >= 0) { dist = bodyHit }
         if (dist >= 0 && dist < hitDist) {
           hitDist = dist
           hitPoint = origin.clone().addScaledVector(d, dist)
           hitBot = t.bot
-          ;(hitPoint as THREE.Vector3 & { _head?: boolean })._head = head
+          head = isHead
+        }
+      }
+      // стены и закрытые двери — пули сквозь них не летят
+      const wallHit = raycastColliders(origin, d, hitDist)
+      if (wallHit && wallHit.dist < hitDist) {
+        hitDist = wallHit.dist
+        hitPoint = wallHit.point
+        hitBot = null
+        head = false
+      }
+      // транспорт (OBB)
+      if (fromPlayer) {
+        for (const v of this.vehicles.vehicles) {
+          const t = raycastVehicle(v, origin, d)
+          if (t !== null && t < hitDist) {
+            hitDist = t
+            hitPoint = origin.clone().addScaledVector(d, t)
+            hitBot = null
+            head = false
+            hitVehicle = v
+          }
         }
       }
       // трассер
       this.spawnTracer(origin, hitPoint)
-      if (hitBot) {
-        const head = (hitPoint as THREE.Vector3 & { _head?: boolean })._head === true
+      if (hitVehicle) {
+        this.vehicles.damage(hitVehicle, w.damage * 1.6, true)
+        this.spawnParticles(hitPoint, 0xd8b840, 4, 2)
+        audio.metalHit()
+      } else if (hitBot) {
         if (fromPlayer) {
           const dmgFalloff = Math.max(0.45, 1 - hitDist / (w.range * 1.6))
           const dmg = w.damage * (head ? w.headMul : 1) * dmgFalloff
@@ -618,7 +679,7 @@ export class Game {
     }
   }
 
-  private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean) {
+  private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА') {
     audio.explosion(at.distanceTo(this.player.eyePos()))
     // вспышка
     this.spawnParticles(at, 0xffaa33, 14, 6)
@@ -629,7 +690,7 @@ export class Game {
       const dmg = maxDmg * (1 - pd / radius)
       this.player.takeDamage(dmg, false)
       if (this.player.hp <= 0 && this.phase !== 'over') {
-        this.playerKiller = fromPlayer ? 'ВЫ (граната)' : 'БОМБАРДИРОВКА'
+        this.playerKiller = fromPlayer ? (weaponLabel === 'ГРАНАТА' ? 'ВЫ (граната)' : 'ВЫ (машина)') : weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : 'ВЗРЫВ МАШИНЫ'
         this.endMatch(false)
       }
     }
@@ -644,7 +705,7 @@ export class Game {
         if (res.killed && fromPlayer) {
           this.player.stats.kills++
           audio.killBeep()
-          this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: b.name, weapon: 'ГРАНАТА', t: performance.now() })
+          this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: b.name, weapon: weaponLabel, t: performance.now() })
           this.checkMatchEnd()
         }
       }
@@ -655,7 +716,7 @@ export class Game {
   // Гранаты
   // ------------------------------------------------------------
   throwGrenade() {
-    if (this.player.inv.grenades <= 0 || this.player.state !== 'ground') return
+    if (this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving) return
     this.player.inv.grenades--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -678,6 +739,12 @@ export class Game {
       g.fuse -= dt
       g.vel.y -= 12 * dt
       const next = g.mesh.position.clone().addScaledVector(g.vel, dt)
+      // отскок от стен, закрытых дверей и машин
+      const res = resolveCollisions(next, 0.13, 0.26, next.y)
+      if (res.hit) {
+        g.vel.x = -g.vel.x * 0.38
+        g.vel.z = -g.vel.z * 0.38
+      }
       const groundY = terrainHeight(next.x, next.z)
       if (next.y < groundY + 0.12) {
         next.y = groundY + 0.12
@@ -720,10 +787,36 @@ export class Game {
   }
 
   // ------------------------------------------------------------
-  // Взаимодействие с лутом
+  // Взаимодействие с лутом, дверями, транспортом
   // ------------------------------------------------------------
   interact(): string | null {
     if (this.player.state !== 'ground') return null
+
+    // выходим из машины
+    if (this.player.driving) {
+      const v = this.vehicles.current()
+      if (v) {
+        this.vehicles.exitPlayer(v, this.player)
+        return 'ВЫШЛИ ИЗ МАШИНЫ'
+      }
+      return null
+    }
+
+    // дверь
+    const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
+    if (door) {
+      toggleDoor(door)
+      audio.door()
+      return door.open ? 'ДВЕРЬ ОТКРЫТА' : 'ДВЕРЬ ЗАКРЫТА'
+    }
+
+    // машина
+    const v = this.vehicles.nearest(this.player.pos, 3.4)
+    if (v) {
+      this.vehicles.enter(v, this.player)
+      return 'WASD — ГАЗ И ПОВОРОТЫ · SPACE — ТОРМОЗ'
+    }
+
     // аирдроп
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened) {
       const d = Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z)
@@ -748,7 +841,18 @@ export class Game {
     return null
   }
 
-  nearestLootLabel(): string | null {
+  // подпись ближайшего интерактивного объекта (дверь/машина/лут)
+  private interactLabel(): string | null {
+    if (this.player.state !== 'ground') return null
+    if (this.player.driving) return 'ВЫЙТИ ИЗ МАШИНЫ'
+    const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
+    if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
+    const v = this.vehicles.nearest(this.player.pos, 3.4)
+    if (v) return `СЕСТЬ: ${v.kind === 'jeep' ? 'ДЖИП' : 'БАГГИ'}`
+    if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
+      && Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z) < 2.6) {
+      return 'ОТКРЫТЬ АИРДРОП'
+    }
     const e = this.loot.nearest(this.player.pos.x, this.player.pos.z, 2.6, this.player.pos.y + 1)
     if (!e) return null
     const item = e.item
@@ -798,6 +902,10 @@ export class Game {
     const playerGrounded = this.player.state === 'ground'
     this.player.update(dt, this.phase === 'playing' || this.phase === 'plane')
 
+    // ---- двери + транспорт (синхронизирует игрока за рулём) ----
+    updateDoors(dt)
+    this.vehicles.update(dt, this.player, this.bots.bots)
+
     // парашют игрока
     this.playerChute.visible = this.player.state === 'parachute'
     if (this.playerChute.visible) {
@@ -822,7 +930,7 @@ export class Game {
 
     // FOV (ADS)
     const w = this.player.activeWeapon()
-    const targetFov = this.player.ads && this.player.state === 'ground'
+    const targetFov = this.player.ads && this.player.state === 'ground' && !this.player.driving
       ? this.settings.fov / w.adsZoom
       : this.settings.fov
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12)
@@ -897,21 +1005,28 @@ export class Game {
       }
     }
 
-    // ---- облака дрейфуют, вода колышется ----
+    // ---- облака дрейфуют, вода волнуется ----
     for (const c of this.world.clouds.children) {
       c.position.x += (c.userData.speed ?? 2) * dt
       if (c.position.x > 1300) c.position.x = -1300
     }
-    this.world.waterMesh.position.y = Math.sin(this.matchTime * 0.5) * 0.05
+    this.world.waterUniforms.uTime.value = this.matchTime
 
-    // ---- атмосферное: небо краснеет к концу ----
+    // ---- небо-купол и солнце следуют за камерой ----
+    this.world.skyMesh.position.copy(this.camera.position)
+    this.world.sunGroup.position.copy(this.camera.position).addScaledVector(SUN_DIR, 1250)
+    this.world.sunGroup.lookAt(this.camera.position)
+
+    // ---- атмосферное: к концу матча небо краснеет (закат) ----
     const zoneK = Math.min(1, this.zone.phaseIndex / (ZONE_PHASES.length - 1))
-    if (this.scene.background instanceof THREE.Color) {
-      const dayC = new THREE.Color(0x9db8c9)
-      const duskC = new THREE.Color(0xc98d6b)
-      this.scene.background.copy(dayC).lerp(duskC, zoneK * 0.8)
-      if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.scene.background as THREE.Color)
-    }
+    const dayTop = new THREE.Color(0x5f97cf)
+    const duskTop = new THREE.Color(0x7a5878)
+    const dayBot = new THREE.Color(0xd9e6ec)
+    const duskBot = new THREE.Color(0xd89a6e)
+    this.world.skyUniforms.topColor.value.copy(dayTop).lerp(duskTop, zoneK * 0.85)
+    this.world.skyUniforms.bottomColor.value.copy(dayBot).lerp(duskBot, zoneK * 0.85)
+    if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.world.skyUniforms.bottomColor.value)
+    if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.world.skyUniforms.bottomColor.value)
 
     // ---- HUD ----
     this.hitMarkerT = Math.max(0, this.hitMarkerT - dt)
@@ -923,7 +1038,7 @@ export class Game {
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.1
       this.callbacks.onHUD?.(this.hudState())
-      this.callbacks.onLootPrompt?.(this.player.state === 'ground' ? this.nearestLootLabel() : null)
+      this.callbacks.onLootPrompt?.(this.interactLabel())
     }
 
     if (!this.debugSkipRender) this.renderer.render(this.scene, this.camera)
@@ -932,6 +1047,7 @@ export class Game {
 
   hudState(): HUDState {
     const w = this.player.activeWeapon()
+    const drv = this.vehicles.current()
     return {
       hp: Math.max(0, Math.round(this.player.hp)),
       boost: Math.round(this.player.boost),
@@ -953,8 +1069,12 @@ export class Game {
       altitude: Math.max(0, Math.round(this.player.pos.y - terrainHeight(this.player.pos.x, this.player.pos.z))),
       hitMarker: this.hitMarkerT,
       damageDirs: [...this.damageDirs],
-      scoped: !!(w.scoped && this.player.ads && this.player.state === 'ground'),
+      scoped: !!(w.scoped && this.player.ads && this.player.state === 'ground' && !this.player.driving),
       yaw: this.player.yaw,
+      driving: this.player.driving,
+      speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
+      vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
+      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : 'БАГГИ «ШИЛО»') : '',
     }
   }
 
@@ -964,6 +1084,7 @@ export class Game {
     this.disposed = true
     window.removeEventListener('resize', this.onResize)
     audio.stopAmbient()
+    this.vehicles.dispose()
     this.bots.dispose()
     this.plane?.dispose(this.scene)
     this.renderer.dispose()

@@ -1,0 +1,1017 @@
+     1→// ============================================================
+     2→// Главный игровой движок: сцена, матч, самолёт, стрельба,
+     3→// трассеры, частицы, гранаты, бомбардировка
+     4→// ============================================================
+     5→
+     6→import * as THREE from 'three'
+     7→import { WEAPONS, HEALS, ZONE_PHASES } from './constants'
+     8→import type { WeaponDef } from './constants'
+     9→import { buildWorld, terrainHeight } from './world'
+    10→import type { WorldData } from './world'
+    11→import { LootManager, Airdrop } from './loot'
+    12→import type { LootEntity } from './loot'
+    13→import { ZoneManager } from './zone'
+    14→import { BotManager } from './bots'
+    15→import type { Bot } from './bots'
+    16→import { PlayerController } from './player'
+    17→import { audio } from './audio'
+    18→
+    19→export type GamePhase = 'plane' | 'playing' | 'over'
+    20→export type MatchResult = { win: boolean; place: number; kills: number; damage: number; time: number; killer: string } | null
+    21→
+    22→export interface GameSettings {
+    23→  sensitivity: number
+    24→  fov: number
+    25→  volume: number
+    26→  quality: 'low' | 'high'
+    27→  difficulty: string
+    28→  botCount: number
+    29→}
+    30→
+    31→export interface KillFeedEntry { killer: string; victim: string; weapon: string; t: number }
+    32→
+    33→export interface GameCallbacks {
+    34→  onHUD?: (s: HUDState) => void
+    35→  onKillFeed?: (e: KillFeedEntry) => void
+    36→  onMatchEnd?: (r: NonNullable<MatchResult>) => void
+    37→  onLootPrompt?: (label: string | null) => void
+    38→  onPickupToast?: (label: string) => void
+    39→  onPlaneUpdate?: (t: number, x: number, z: number) => void
+    40→}
+    41→
+    42→export interface HUDState {
+    43→  hp: number; boost: number
+    44→  ammoMag: number; ammoReserve: number
+    45→  weaponName: string; weaponCls: string
+    46→  alive: number; kills: number
+    47→  zoneLabel: string
+    48→  state: string
+    49→  reloading: boolean; healing: boolean; healProgress: number
+    50→  vestLevel: number; helmetLevel: number
+    51→  grenades: number
+    52→  planePrompt: boolean
+    53→  altitude: number
+    54→  hitMarker: number
+    55→  damageDirs: { dir: number; t: number }[]
+    56→  scoped: boolean
+    57→  yaw: number
+    58→}
+    59→
+    60→// ------------------------------------------------------------
+    61→// Самолёт (транспортный C-130-класс): ПРОНИЦАЕМЫЙ ИНТЕРЬЕР —
+    62→// грузовой отсек с полом, потолком, шпангоутами, лавками, задней
+    63→// рампой и освещением. Игрок находится ВНУТРИ и прыгает с рампы.
+    64→// ------------------------------------------------------------
+    65→class Plane {
+    66→  mesh: THREE.Group
+    67→  propellers: THREE.Group[] = []
+    68→  t = 0 // 0..1 прогресс пути
+    69→  from = new THREE.Vector2()
+    70→  to = new THREE.Vector2()
+    71→  dur = 42 // сек на пролет
+    72→  active = true
+    73→  cabinLight: THREE.PointLight
+    74→
+    75→  constructor(scene: THREE.Scene, rand: () => number) {
+    76→    this.mesh = new THREE.Group()
+    77→    const hullMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8, side: THREE.DoubleSide })
+    78→    const hullMat2 = new THREE.MeshLambertMaterial({ color: 0x848a92, side: THREE.DoubleSide })
+    79→    const stripeMat = new THREE.MeshLambertMaterial({ color: 0xb03a30 })
+    80→    const darkMat = new THREE.MeshLambertMaterial({ color: 0x22262c })
+    81→
+    82→    // ---- фюзеляж: сквозной цилиндр (виден и изнутри, и снаружи) ----
+    83→    const body = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 20, 18, 1, true), hullMat)
+    84→    body.rotation.z = Math.PI / 2
+    85→    this.mesh.add(body)
+    86→    // носовой конус
+    87→    const nose = new THREE.Mesh(new THREE.ConeGeometry(2.3, 4.5, 12), hullMat)
+    88→    nose.rotation.z = Math.PI / 2
+    89→    nose.position.x = -12.2
+    90→    this.mesh.add(nose)
+    91→    // кабина экипажа (остекление — снаружи)
+    92→    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 3.4), darkMat)
+    93→    cockpit.position.set(-10.2, 1.2, 0)
+    94→    this.mesh.add(cockpit)
+    95→    // полоса вдоль борта
+    96→    const stripe = new THREE.Mesh(new THREE.BoxGeometry(16, 0.5, 4.72), stripeMat)
+    97→    stripe.position.set(0, 0.6, 0)
+    98→    this.mesh.add(stripe)
+    99→    // хвостовое оперение
+   100→    const tailV = new THREE.Mesh(new THREE.BoxGeometry(4.6, 6, 0.5), hullMat)
+   101→    tailV.position.set(11.4, 3.4, 0)
+   102→    this.mesh.add(tailV)
+   103→    const tailH = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 11), hullMat)
+   104→    tailH.position.set(11.2, 1.4, 0)
+   105→    this.mesh.add(tailH)
+   106→
+   107→    // ---- крыло (сверху фюзеляжа, снаружи) ----
+   108→    const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 36), hullMat)
+   109→    wing.position.set(-1.5, 1.7, 0)
+   110→    this.mesh.add(wing)
+   111→
+   112→    // ---- 4 двигателя с винтами ----
+   113→    for (const dz of [-11.5, -7.5, 7.5, 11.5]) {
+   114→      const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.75, 4.6, 10), hullMat2)
+   115→      nacelle.rotation.z = Math.PI / 2
+   116→      nacelle.position.set(-2.6, 0.9, dz)
+   117→      this.mesh.add(nacelle)
+   118→      const prop = new THREE.Group()
+   119→      prop.position.set(-5.1, 0.9, dz)
+   120→      const hub = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), darkMat)
+   121→      prop.add(hub)
+   122→      for (let b = 0; b < 4; b++) {
+   123→        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.4, 0.08), darkMat)
+   124→        const ang = (b / 4) * Math.PI * 2
+   125→        blade.rotation.x = ang
+   126→        const dir = new THREE.Vector3(0, 1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), ang)
+   127→        blade.position.copy(dir.multiplyScalar(1.7))
+   128→        prop.add(blade)
+   129→      }
+   130→      this.mesh.add(prop)
+   131→      this.propellers.push(prop)
+   132→    }
+   133→
+   134→    // ================= ИНТЕРЬЕР ГРУЗОВОГО ОТСЕКА =================
+   135→    const floorMat = new THREE.MeshLambertMaterial({ color: 0x4a4d52 })
+   136→    const wallMatIn = new THREE.MeshLambertMaterial({ color: 0x6d737a, side: THREE.DoubleSide })
+   137→    const benchMat = new THREE.MeshLambertMaterial({ color: 0x5f6248 })
+   138→    const ribMat = new THREE.MeshLambertMaterial({ color: 0x565c63 })
+   139→
+   140→    // пол отсека (x: -6.8..10)
+   141→    const floor = new THREE.Mesh(new THREE.BoxGeometry(17, 0.25, 4.1), floorMat)
+   142→    floor.position.set(1.5, -1.95, 0)
+   143→    this.mesh.add(floor)
+   144→    // порог/рама у выхода
+   145→    const threshold = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 4.2), new THREE.MeshLambertMaterial({ color: 0xb03a30 }))
+   146→    threshold.position.set(9.8, -1.85, 0)
+   147→    this.mesh.add(threshold)
+   148→    // потолок
+   149→    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(17, 0.2, 4.3), wallMatIn)
+   150→    ceiling.position.set(1.5, 2.0, 0)
+   151→    this.mesh.add(ceiling)
+   152→    // передняя переборка с дверью (за кабиной)
+   153→    const bulk = new THREE.Mesh(new THREE.BoxGeometry(0.25, 4.3, 4.4), wallMatIn)
+   154→    bulk.position.set(-6.8, 0.05, 0)
+   155→    this.mesh.add(bulk)
+   156→    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.3, 1.1), new THREE.MeshLambertMaterial({ color: 0x3a3f45 }))
+   157→    doorFrame.position.set(-6.65, -0.6, 1.2)
+   158→    this.mesh.add(doorFrame)
+   159→    // шпангоуты-рёбра по бортам
+   160→    for (const rx of [-5, -2.5, 0, 2.5, 5, 7.5]) {
+   161→      for (const rz of [-2.02, 2.02]) {
+   162→        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.8, 0.16), ribMat)
+   163→        rib.position.set(rx, 0.1, rz)
+   164→        this.mesh.add(rib)
+   165→      }
+   166→      const arc = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 3.4), ribMat)
+   167→      arc.position.set(rx, 1.9, 0)
+   168→      this.mesh.add(arc)
+   169→    }
+   170→    // лавки вдоль бортов
+   171→    for (const bz of [-1.62, 1.62]) {
+   172→      const bench = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.16, 0.62), benchMat)
+   173→      bench.position.set(1.8, -1.3, bz)
+   174→      this.mesh.add(bench)
+   175→      const back = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.6, 0.12), benchMat)
+   176→      back.position.set(1.8, -0.95, bz + Math.sign(bz) * 0.28)
+   177→      this.mesh.add(back)
+   178→      const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.14), ribMat)
+   179→      leg1.position.set(-3.5, -1.55, bz)
+   180→      const leg2 = leg1.clone(); leg2.position.x = 7
+   181→      this.mesh.add(leg1, leg2)
+   182→    }
+   183→    // пристёгнутый груз у переборки
+   184→    const crateMat = new THREE.MeshLambertMaterial({ color: 0x6a6248 })
+   185→    for (const [cx2, cz2] of [[-5.6, -1.1], [-5.6, 0.4], [-5.6, 1.6]] as [number, number][]) {
+   186→      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.0), crateMat)
+   187→      crate.position.set(cx2, -1.32, cz2)
+   188→      this.mesh.add(crate)
+   189→    }
+   190→    // светящиеся полосы на потолке + тёплый свет внутри
+   191→    const stripMat = new THREE.MeshBasicMaterial({ color: 0xffe9b8 })
+   192→    for (const sx of [-4.5, -1.5, 1.5, 4.5, 7]) {
+   193→      const strip = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.05, 0.4), stripMat)
+   194→      strip.position.set(sx, 1.86, 0)
+   195→      this.mesh.add(strip)
+   196→    }
+   197→    this.cabinLight = new THREE.PointLight(0xffe6bb, 60, 26, 1.7)
+   198→    this.cabinLight.position.set(2, 1.3, 0)
+   199→    this.mesh.add(this.cabinLight)
+   200→
+   201→    // задняя рампа (опущена вниз — выход)
+   202→    const rampMat = new THREE.MeshLambertMaterial({ color: 0x7d8288, side: THREE.DoubleSide })
+   203→    const ramp = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.22, 4.2), rampMat)
+   204→    ramp.position.set(12.5, -2.95, 0)
+   205→    ramp.rotation.z = -0.42
+   206→    this.mesh.add(ramp)
+   207→    // бортики рампы
+   208→    for (const rz of [-2.1, 2.1]) {
+   209→      const lip = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.5, 0.12), rampMat)
+   210→      lip.position.set(12.5, -2.7, rz)
+   211→      lip.rotation.z = -0.42
+   212→      this.mesh.add(lip)
+   213→    }
+   214→    // гидростойки рампы
+   215→    const strutMat = new THREE.MeshLambertMaterial({ color: 0x555b61 })
+   216→    for (const sz of [-1.6, 1.6]) {
+   217→      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.6, 8), strutMat)
+   218→      strut.position.set(11.6, -0.4, sz)
+   219→      strut.rotation.z = 0.5
+   220→      this.mesh.add(strut)
+   221→    }
+   222→
+   223→    // путь через остров
+   224→    const ang = rand() * Math.PI * 2
+   225→    const cx = (rand() - 0.5) * 300
+   226→    const cz = (rand() - 0.5) * 300
+   227→    const dx = Math.cos(ang), dz = Math.sin(ang)
+   228→    this.from.set(cx - dx * 1100, cz - dz * 1100)
+   229→    this.to.set(cx + dx * 1100, cz + dz * 1100)
+   230→    scene.add(this.mesh)
+   231→  }
+   232→
+   233→  // локальная точка салона → мировые координаты
+   234→  localToWorld(lx: number, ly: number, lz: number): THREE.Vector3 {
+   235→    const th = this.mesh.rotation.y
+   236→    const c = Math.cos(th), s = Math.sin(th)
+   237→    const p = this.pos()
+   238→    return new THREE.Vector3(p.x + lx * c + lz * s, p.y + ly, p.z - lx * s + lz * c)
+   239→  }
+   240→
+   241→  // точка глаз игрока, стоящего в грузовом отсеке
+   242→  camAnchor(): THREE.Vector3 {
+   243→    return this.localToWorld(2.2, -0.25, 0)
+   244→  }
+   245→
+   246→  // поза бота внутри салона: первые 14 — на лавках (сидя),
+   247→  // остальные — стоят в проходе лицом к рампе
+   248→  seatPose(i: number): { pos: THREE.Vector3; yaw: number } {
+   249→    const th = this.mesh.rotation.y
+   250→    if (i < 14) {
+   251→      const side = i % 2 === 0 ? -1.62 : 1.62
+   252→      const row = Math.floor(i / 2)
+   253→      const x = -4.3 + row * 1.95
+   254→      // лицом к проходу (внутрь салона)
+   255→      return { pos: this.localToWorld(x, -1.22, side), yaw: i % 2 === 0 ? th : th + Math.PI }
+   256→    }
+   257→    const j = i - 14
+   258→    const x = -5.4 + (j % 8) * 1.6
+   259→    const z = Math.floor(j / 8) % 2 === 0 ? -0.55 : 0.55
+   260→    // стоят в проходе, лицом к рампе (хвост)
+   261→    return { pos: this.localToWorld(x, -1.83, z), yaw: th + Math.PI / 2 }
+   262→  }
+   263→
+   264→  // точка выхода с рампы (снаружи, за кормой)
+   265→  rampExit(): THREE.Vector3 {
+   266→    return this.localToWorld(11.5, -2.4, 0)
+   267→  }
+   268→
+   269→  pos(): THREE.Vector3 {
+   270→    const x = this.from.x + (this.to.x - this.from.x) * this.t
+   271→    const z = this.from.y + (this.to.y - this.from.y) * this.t
+   272→    return new THREE.Vector3(x, 400, z)
+   273→  }
+   274→
+   275→  dir(): THREE.Vector2 {
+   276→    return new THREE.Vector2(this.to.x - this.from.x, this.to.y - this.from.y).normalize()
+   277→  }
+   278→
+   279→  update(dt: number): boolean {
+   280→    this.t += dt / this.dur
+   281→    const p = this.pos()
+   282→    this.mesh.position.copy(p)
+   283→    // нос модели смотрит в -X → поворачиваем нос по движению
+   284→    this.mesh.rotation.y = Math.atan2(this.dir().y, -this.dir().x)
+   285→    // вращение винтов
+   286→    for (const pr of this.propellers) pr.rotation.x += dt * 32
+   287→    if (this.t >= 1) { this.active = false; this.mesh.visible = false; return false }
+   288→    return true
+   289→  }
+   290→
+   291→  dispose(scene: THREE.Scene) { scene.remove(this.mesh) }
+   292→}
+   293→
+   294→// ------------------------------------------------------------
+   295→// Трассеры и частицы
+   296→// ------------------------------------------------------------
+   297→interface Tracer { line: THREE.Line; life: number }
+   298→interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; grav: number }
+   299→interface GrenadeEntity { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; fromPlayer: boolean }
+   300→
+   301→export class Game {
+   302→  renderer: THREE.WebGLRenderer
+   303→  scene: THREE.Scene
+   304→  camera: THREE.PerspectiveCamera
+   305→  clock = new THREE.Clock()
+   306→  world: WorldData
+   307→  loot: LootManager
+   308→  zone: ZoneManager
+   309→  bots: BotManager
+   310→  player: PlayerController
+   311→  plane: Plane | null = null
+   312→  airdrop: Airdrop | null = null
+   313→  settings: GameSettings
+   314→  callbacks: GameCallbacks
+   315→  rand: () => number
+   316→
+   317→  phase: GamePhase = 'plane'
+   318→  matchTime = 0
+   319→  result: MatchResult = null
+   320→  playerKiller = ''
+   321→  hudTimer = 0
+   322→  hitMarkerT = 0
+   323→  damageDirs: { dir: number; t: number }[] = []
+   324→  killFeedLocal: KillFeedEntry[] = []
+   325→
+   326→  private tracers: Tracer[] = []
+   327→  private particles: Particle[] = []
+   328→  private grenades: GrenadeEntity[] = []
+   329→  private sunLight!: THREE.DirectionalLight
+   330→  private ambientLight!: THREE.HemisphereLight
+   331→  private zoneTickTimer = 0
+   332→  private airdropDone = false
+   333→  private redBombTimer = 0
+   334→  private disposed = false
+   335→  private planeJumped = false
+   336→  private lastHudSent = 0
+   337→  private playerChute!: THREE.Group
+   338→  debugSkipRender = false // для тестов: считать логику без отрисовки
+   339→
+   340→  constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
+   341→    this.settings = settings
+   342→    this.callbacks = callbacks
+   343→    this.rand = mulberryRandom(20261024 + Math.floor(Math.random() * 100000))
+   344→
+   345→    // ---------- рендерер ----------
+   346→    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.quality === 'high' })
+   347→    this.renderer.setSize(window.innerWidth, window.innerHeight)
+   348→    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'high' ? 2 : 1))
+   349→
+   350→    // ---------- сцена ----------
+   351→    this.scene = new THREE.Scene()
+   352→    const skyColor = new THREE.Color(0x9db8c9)
+   353→    this.scene.background = skyColor
+   354→    this.scene.fog = new THREE.Fog(skyColor, 120, settings.quality === 'high' ? 900 : 600)
+   355→
+   356→    this.camera = new THREE.PerspectiveCamera(settings.fov, window.innerWidth / window.innerHeight, 0.1, 3000)
+   357→
+   358→    this.ambientLight = new THREE.HemisphereLight(0xdfeaf2, 0x6b7a5a, 0.85)
+   359→    this.scene.add(this.ambientLight)
+   360→    this.sunLight = new THREE.DirectionalLight(0xfff2dd, 1.35)
+   361→    this.sunLight.position.set(300, 500, 200)
+   362→    if (settings.quality === 'high') {
+   363→      this.sunLight.castShadow = true
+   364→      this.sunLight.shadow.mapSize.set(2048, 2048)
+   365→      this.sunLight.shadow.camera.left = -120
+   366→      this.sunLight.shadow.camera.right = 120
+   367→      this.sunLight.shadow.camera.top = 120
+   368→      this.sunLight.shadow.camera.bottom = -120
+   369→    }
+   370→    this.scene.add(this.sunLight)
+   371→    this.scene.add(this.sunLight.target)
+   372→
+   373→    // ---------- мир ----------
+   374→    this.world = buildWorld(this.scene, settings.quality)
+   375→
+   376→    // ---------- системы ----------
+   377→    this.loot = new LootManager(this.scene, this.rand)
+   378→    this.loot.spawnAll(this.world.lootSpots)
+   379→    this.zone = new ZoneManager(this.scene, this.rand)
+   380→    this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, settings.botCount)
+   381→    this.bots.assignDrops(this.world.towns, this.rand)
+   382→    this.player = new PlayerController(audio)
+   383→    this.player.sensitivity = settings.sensitivity
+   384→    this.player.fovBase = settings.fov
+   385→    this.player.attachViewModel(this.camera)
+   386→    this.scene.add(this.camera)
+   387→
+   388→    // парашют игрока (виден в фазе спуска)
+   389→    this.playerChute = new THREE.Group()
+   390→    const chuteMat = new THREE.MeshLambertMaterial({ color: 0xd8c8a0, side: THREE.DoubleSide })
+   391→    const canopy = new THREE.Mesh(new THREE.SphereGeometry(3.4, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2.2), chuteMat)
+   392→    canopy.position.y = 0
+   393→    this.playerChute.add(canopy)
+   394→    const lineMat = new THREE.LineBasicMaterial({ color: 0x333333 })
+   395→    for (const [lx, lz] of [[-2.6, -2.6], [2.6, -2.6], [-2.6, 2.6], [2.6, 2.6]] as [number, number][]) {
+   396→      const pts = [new THREE.Vector3(lx * 0.28, -1.6, lz * 0.28), new THREE.Vector3(lx, 2.2, lz)]
+   397→      const lg = new THREE.BufferGeometry().setFromPoints(pts)
+   398→      this.playerChute.add(new THREE.Line(lg, lineMat))
+   399→    }
+   400→    this.playerChute.visible = false
+   401→    this.scene.add(this.playerChute)
+   402→
+   403→    // колбэки ботов
+   404→    this.bots.onKillFeed = (killer, victim, weapon) => {
+   405→      this.callbacks.onKillFeed?.({ killer, victim, weapon, t: performance.now() })
+   406→      // проверяем конец матча
+   407→      this.checkMatchEnd()
+   408→    }
+   409→    this.bots.onBotDeath = (bot, killer) => {
+   410→      // ящик смерти
+   411→      const contents = this.loot.deathCrateContents([bot.weaponId], Math.floor(this.rand() * 3))
+   412→      this.loot.spawnDeathCrate(bot.pos.x, terrainHeight(bot.pos.x, bot.pos.z), bot.pos.z, contents)
+   413→    }
+   414→    this.bots.onPlayerDamaged = (dmg, dir, attacker, weaponId, headshot) => {
+   415→      const actual = this.player.takeDamage(dmg, headshot)
+   416→      audio.bodyHit()
+   417→      this.damageDirs.push({ dir, t: 1 })
+   418→      this.callbacks.onHUD?.(this.hudState())
+   419→      if (this.player.state === 'dead') {
+   420→        this.playerKiller = attacker
+   421→        this.callbacks.onKillFeed?.({ killer: attacker, victim: 'ВЫ', weapon: WEAPONS[weaponId]?.name ?? '', t: performance.now() })
+   422→        this.endMatch(false)
+   423→      }
+   424→    }
+   425→
+   426→    // игрок стреляет
+   427→    this.player.onShot = (w, dir, origin) => this.fireHitscan(w, dir, origin, true)
+   428→    this.player.onMelee = () => this.meleeAttack()
+   429→
+   430→    // ---------- самолёт ----------
+   431→    this.plane = new Plane(this.scene, this.rand)
+   432→    this.phase = 'plane'
+   433→    // боты сидят/стоят в салоне, пока самолёт летит
+   434→    this.bots.inPlanePose = (bot) => this.plane!.seatPose(bot.id)
+   435→    // игрок стоит в грузовом отсеке и смотрит в сторону открытой рампы
+   436→    const pd = this.plane.dir()
+   437→    this.player.yaw = Math.atan2(pd.x, pd.y)
+   438→    this.player.pitch = -0.15
+   439→    audio.init()
+   440→    audio.setVolume(settings.volume)
+   441→    audio.planeHum()
+   442→    this.player.setState('plane')
+   443→
+   444→    // события зоны
+   445→    this.zone.onWarn = () => audio.zoneWarning()
+   446→    this.zone.onPhaseChange = () => { /* ничего */ }
+   447→
+   448→    window.addEventListener('resize', this.onResize)
+   449→  }
+   450→
+   451→  private onResize = () => {
+   452→    this.camera.aspect = window.innerWidth / window.innerHeight
+   453→    this.camera.updateProjectionMatrix()
+   454→    this.renderer.setSize(window.innerWidth, window.innerHeight)
+   455→  }
+   456→
+   457→  // ------------------------------------------------------------
+   458→  // Матч
+   459→  // ------------------------------------------------------------
+   460→  start() { this.clock.start() }
+   461→
+   462→  jumpFromPlane() {
+   463→    if (this.phase !== 'plane' || this.planeJumped) return
+   464→    // выходим через заднюю рампу — за кормой самолёта
+   465→    const p = this.plane!.rampExit()
+   466→    this.player.pos.set(p.x, p.y, p.z)
+   467→    this.planeJumped = true
+   468→    this.player.setState('freefall')
+   469→    audio.stopAmbient()
+   470→    audio.wind()
+   471→  }
+   472→
+   473→  private endMatch(win: boolean) {
+   474→    if (this.phase === 'over') return
+   475→    this.phase = 'over'
+   476→    const place = win ? 1 : this.bots.aliveCount() + 1
+   477→    this.result = {
+   478→      win,
+   479→      place,
+   480→      kills: this.player.stats.kills,
+   481→      damage: Math.round(this.player.stats.damage),
+   482→      time: Math.round(this.player.stats.survivedTime),
+   483→      killer: this.playerKiller,
+   484→    }
+   485→    audio.stopAmbient()
+   486→    if (win) audio.win(); else audio.death()
+   487→    this.callbacks.onMatchEnd?.(this.result)
+   488→  }
+   489→
+   490→  private checkMatchEnd() {
+   491→    if (this.phase === 'over') return
+   492→    const alive = this.bots.aliveCount() + (this.player.state === 'dead' ? 0 : 1)
+   493→    if (alive <= 1 && this.player.state !== 'dead') {
+   494→      this.endMatch(true)
+   495→    }
+   496→  }
+   497→
+   498→  // ------------------------------------------------------------
+   499→  // Стрельба (hitscan + трассер)
+   500→  // ------------------------------------------------------------
+   501→  private fireHitscan(w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3, fromPlayer: boolean) {
+   502→    const pellets = w.pellets ?? 1
+   503→    for (let i = 0; i < pellets; i++) {
+   504→      const d = dir.clone()
+   505→      if (pellets > 1) {
+   506→        d.x += (Math.random() - 0.5) * w.spread * 2.5
+   507→        d.y += (Math.random() - 0.5) * w.spread * 2.5
+   508→        d.z += (Math.random() - 0.5) * w.spread * 2.5
+   509→        d.normalize()
+   510→      }
+   511→      const maxDist = w.range * 2.2
+   512→      // пересечение с ботами
+   513→      let hitBot: Bot | null = null
+   514→      let hitPoint = origin.clone().addScaledVector(d, maxDist)
+   515→      let hitDist = maxDist
+   516→      // с землёй
+   517→      let groundHit = raycastTerrain(origin, d, maxDist)
+   518→      if (groundHit) { hitDist = groundHit.dist; hitPoint = groundHit.point }
+   519→      // с ботами (сферы)
+   520→      const targets: { pos: THREE.Vector3; bot: Bot }[] = []
+   521→      if (fromPlayer) {
+   522→        for (const b of this.bots.bots) {
+   523→          if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+   524→          targets.push({ pos: b.pos, bot: b })
+   525→        }
+   526→      } else {
+   527→        targets.push({ pos: this.player.pos, bot: null as unknown as Bot })
+   528→      }
+   529→      for (const t of targets) {
+   530→        const bodyCenter = new THREE.Vector3(t.pos.x, t.pos.y + 1.1, t.pos.z)
+   531→        const headCenter = new THREE.Vector3(t.pos.x, t.pos.y + 1.78, t.pos.z)
+   532→        const bodyHit = raySphere(origin, d, bodyCenter, 0.55)
+   533→        const headHit = raySphere(origin, d, headCenter, 0.22)
+   534→        let dist = -1, head = false
+   535→        if (headHit >= 0 && (bodyHit < 0 || headHit < bodyHit)) { dist = headHit; head = true }
+   536→        else if (bodyHit >= 0) { dist = bodyHit }
+   537→        if (dist >= 0 && dist < hitDist) {
+   538→          hitDist = dist
+   539→          hitPoint = origin.clone().addScaledVector(d, dist)
+   540→          hitBot = t.bot
+   541→          ;(hitPoint as THREE.Vector3 & { _head?: boolean })._head = head
+   542→        }
+   543→      }
+   544→      // трассер
+   545→      this.spawnTracer(origin, hitPoint)
+   546→      if (hitBot) {
+   547→        const head = (hitPoint as THREE.Vector3 & { _head?: boolean })._head === true
+   548→        if (fromPlayer) {
+   549→          const dmgFalloff = Math.max(0.45, 1 - hitDist / (w.range * 1.6))
+   550→          const dmg = w.damage * (head ? w.headMul : 1) * dmgFalloff
+   551→          const res = this.bots.damageBot(hitBot, dmg, head, 'ВЫ')
+   552→          this.player.stats.damage += res.actual
+   553→          if (res.killed) {
+   554→            this.player.stats.kills++
+   555→            audio.killBeep()
+   556→            this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: hitBot.name, weapon: w.name, t: performance.now() })
+   557→            this.checkMatchEnd()
+   558→          }
+   559→          audio.hitmarker()
+   560→          this.hitMarkerT = 0.25
+   561→          this.spawnParticles(hitPoint, 0xa02020, 5, 0.7)
+   562→        } else {
+   563→          // бот стреляет в игрока — обрабатывается снаружи
+   564→        }
+   565→      } else {
+   566→        // пыль от попадания
+   567→        this.spawnParticles(hitPoint, 0x9a8a70, 4, 0.5)
+   568→      }
+   569→    }
+   570→  }
+   571→
+   572→  private meleeAttack() {
+   573→    const origin = this.player.eyePos()
+   574→    const dir = this.player.lookDir()
+   575→    for (const b of this.bots.bots) {
+   576→      if (!b.alive) continue
+   577→      const d = b.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(origin)
+   578→      if (d.length() < 2.4) {
+   579→        const ang = d.normalize().angleTo(dir)
+   580→        if (ang < 0.9) {
+   581→          const res = this.bots.damageBot(b, WEAPONS.fists.damage, false, 'ВЫ')
+   582→          this.player.stats.damage += res.actual
+   583→          if (res.killed) {
+   584→            this.player.stats.kills++
+   585→            audio.killBeep()
+   586→            this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: b.name, weapon: 'КУЛАКИ', t: performance.now() })
+   587→            this.checkMatchEnd()
+   588→          }
+   589→          audio.hitmarker()
+   590→          this.hitMarkerT = 0.25
+   591→          return
+   592→        }
+   593→      }
+   594→    }
+   595→  }
+   596→
+   597→  private spawnTracer(from: THREE.Vector3, to: THREE.Vector3) {
+   598→    const geo = new THREE.BufferGeometry().setFromPoints([from, to])
+   599→    const mat = new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.85 })
+   600→    const line = new THREE.Line(geo, mat)
+   601→    this.scene.add(line)
+   602→    this.tracers.push({ line, life: 0.09 })
+   603→  }
+   604→
+   605→  private spawnParticles(at: THREE.Vector3, color: number, count: number, speed: number) {
+   606→    for (let i = 0; i < count; i++) {
+   607→      const geo = new THREE.SphereGeometry(0.06 + Math.random() * 0.05, 4, 3)
+   608→      const mat = new THREE.MeshBasicMaterial({ color, transparent: true })
+   609→      const m = new THREE.Mesh(geo, mat)
+   610→      m.position.copy(at)
+   611→      const vel = new THREE.Vector3(
+   612→        (Math.random() - 0.5) * speed,
+   613→        Math.random() * speed * 0.8,
+   614→        (Math.random() - 0.5) * speed,
+   615→      )
+   616→      this.scene.add(m)
+   617→      this.particles.push({ mesh: m, vel, life: 0.5 + Math.random() * 0.3, maxLife: 0.8, grav: 6 })
+   618→    }
+   619→  }
+   620→
+   621→  private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean) {
+   622→    audio.explosion(at.distanceTo(this.player.eyePos()))
+   623→    // вспышка
+   624→    this.spawnParticles(at, 0xffaa33, 14, 6)
+   625→    this.spawnParticles(at, 0x333333, 10, 3)
+   626→    // урон игроку
+   627→    const pd = at.distanceTo(this.player.eyePos())
+   628→    if (pd < radius && this.player.state === 'ground') {
+   629→      const dmg = maxDmg * (1 - pd / radius)
+   630→      this.player.takeDamage(dmg, false)
+   631→      if (this.player.hp <= 0 && this.phase !== 'over') {
+   632→        this.playerKiller = fromPlayer ? 'ВЫ (граната)' : 'БОМБАРДИРОВКА'
+   633→        this.endMatch(false)
+   634→      }
+   635→    }
+   636→    // урон ботам
+   637→    for (const b of this.bots.bots) {
+   638→      if (!b.alive) continue
+   639→      const bd = at.distanceTo(new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z))
+   640→      if (bd < radius) {
+   641→        const dmg = maxDmg * (1 - bd / radius)
+   642→        const res = this.bots.damageBot(b, dmg, false, fromPlayer ? 'ВЫ' : 'БОМБАРДИРОВКА')
+   643→        if (fromPlayer) this.player.stats.damage += res.actual
+   644→        if (res.killed && fromPlayer) {
+   645→          this.player.stats.kills++
+   646→          audio.killBeep()
+   647→          this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: b.name, weapon: 'ГРАНАТА', t: performance.now() })
+   648→          this.checkMatchEnd()
+   649→        }
+   650→      }
+   651→    }
+   652→  }
+   653→
+   654→  // ------------------------------------------------------------
+   655→  // Гранаты
+   656→  // ------------------------------------------------------------
+   657→  throwGrenade() {
+   658→    if (this.player.inv.grenades <= 0 || this.player.state !== 'ground') return
+   659→    this.player.inv.grenades--
+   660→    const dir = this.player.lookDir()
+   661→    const origin = this.player.eyePos().addScaledVector(dir, 0.6)
+   662→    const geo = new THREE.SphereGeometry(0.12, 8, 6)
+   663→    const mat = new THREE.MeshLambertMaterial({ color: 0x4a5d3a })
+   664→    const m = new THREE.Mesh(geo, mat)
+   665→    m.position.copy(origin)
+   666→    this.scene.add(m)
+   667→    this.grenades.push({
+   668→      mesh: m,
+   669→      vel: dir.clone().multiplyScalar(19).add(new THREE.Vector3(0, 3.5, 0)),
+   670→      fuse: 3.6,
+   671→      fromPlayer: true,
+   672→    })
+   673→  }
+   674→
+   675→  private updateGrenades(dt: number) {
+   676→    for (let i = this.grenades.length - 1; i >= 0; i--) {
+   677→      const g = this.grenades[i]
+   678→      g.fuse -= dt
+   679→      g.vel.y -= 12 * dt
+   680→      const next = g.mesh.position.clone().addScaledVector(g.vel, dt)
+   681→      const groundY = terrainHeight(next.x, next.z)
+   682→      if (next.y < groundY + 0.12) {
+   683→        next.y = groundY + 0.12
+   684→        g.vel.y = Math.abs(g.vel.y) * 0.35
+   685→        g.vel.x *= 0.6; g.vel.z *= 0.6
+   686→      }
+   687→      g.mesh.position.copy(next)
+   688→      if (g.fuse <= 0) {
+   689→        this.explosion(g.mesh.position.clone(), 9, 105, g.fromPlayer)
+   690→        this.scene.remove(g.mesh)
+   691→        this.grenades.splice(i, 1)
+   692→      }
+   693→    }
+   694→  }
+   695→
+   696→  // ------------------------------------------------------------
+   697→  // Взрыв из красной зоны
+   698→  // ------------------------------------------------------------
+   699→  private updateRedZoneBombs(dt: number) {
+   700→    if (!this.zone.redActive) return
+   701→    this.redBombTimer -= dt
+   702→    if (this.redBombTimer <= 0) {
+   703→      this.redBombTimer = 0.5 + Math.random() * 0.8
+   704→      // бомба рядом с игроком если он в красной зоне, иначе в случайной точке
+   705→      let bx: number, bz: number
+   706→      if (this.zone.inRed(this.player.pos.x, this.player.pos.z) && this.player.state === 'ground' && Math.random() < 0.55) {
+   707→        const a = Math.random() * Math.PI * 2
+   708→        const r = Math.random() * 22
+   709→        bx = this.player.pos.x + Math.cos(a) * r
+   710→        bz = this.player.pos.z + Math.sin(a) * r
+   711→      } else {
+   712→        const a = Math.random() * Math.PI * 2
+   713→        const r = Math.random() * this.zone.redRadius
+   714→        bx = this.zone.redCenter.x + Math.cos(a) * r
+   715→        bz = this.zone.redCenter.y + Math.sin(a) * r
+   716→      }
+   717→      const y = terrainHeight(bx, bz)
+   718→      this.explosion(new THREE.Vector3(bx, y + 0.5, bz), 11, 80, false)
+   719→    }
+   720→  }
+   721→
+   722→  // ------------------------------------------------------------
+   723→  // Взаимодействие с лутом
+   724→  // ------------------------------------------------------------
+   725→  interact(): string | null {
+   726→    if (this.player.state !== 'ground') return null
+   727→    // аирдроп
+   728→    if (this.airdrop && this.airdrop.landed && !this.airdrop.opened) {
+   729→      const d = Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z)
+   730→      if (d < 2.6) {
+   731→        this.airdrop.opened = true
+   732→        for (const item of this.airdrop.contents) {
+   733→          this.loot.spawn(item, this.airdrop.pos.x + (Math.random() - 0.5) * 2.5, this.airdrop.pos.y - 0.45, this.airdrop.pos.z + (Math.random() - 0.5) * 2.5, 'military')
+   734→        }
+   735→        this.airdrop.dispose(this.scene)
+   736→        return 'АИРДРОП ОТКРЫТ'
+   737→      }
+   738→    }
+   739→    const e = this.loot.nearest(this.player.pos.x, this.player.pos.z, 2.6, this.player.pos.y + 1)
+   740→    if (e) {
+   741→      const label = this.player.pickup(e, this.loot)
+   742→      if (label) {
+   743→        this.loot.remove(e)
+   744→        audio.pickup()
+   745→        return label
+   746→      }
+   747→    }
+   748→    return null
+   749→  }
+   750→
+   751→  nearestLootLabel(): string | null {
+   752→    const e = this.loot.nearest(this.player.pos.x, this.player.pos.z, 2.6, this.player.pos.y + 1)
+   753→    if (!e) return null
+   754→    const item = e.item
+   755→    let label = ''
+   756→    switch (item.kind) {
+   757→      case 'weapon': label = WEAPONS[item.id]?.name ?? item.id; break
+   758→      case 'ammo': label = `Патроны ×${item.amount}`; break
+   759→      case 'vest': label = 'Бронежилет'; break
+   760→      case 'helmet': label = 'Шлем'; break
+   761→      case 'heal': label = HEALS[item.id]?.name ?? item.id; break
+   762→      case 'grenade': label = 'Граната'; break
+   763→    }
+   764→    return label
+   765→  }
+   766→
+   767→  // ------------------------------------------------------------
+   768→  // Главный цикл
+   769→  // ------------------------------------------------------------
+   770→  update(): boolean {
+   771→    if (this.disposed) return false
+   772→    const dt = Math.min(0.05, this.clock.getDelta())
+   773→    if (dt <= 0) return true
+   774→    this.matchTime += dt
+   775→
+   776→    // ---- самолёт (летит независимо от фазы, пока активен) ----
+   777→    if (this.plane && this.plane.active) {
+   778→      this.plane.update(dt)
+   779→      const p = this.plane.pos()
+   780→      this.callbacks.onPlaneUpdate?.(this.plane.t, p.x, p.z)
+   781→      // боты прыгают с рампы, когда самолёт ближе к их точке
+   782→      const exit = this.plane.rampExit()
+   783→      for (const b of this.bots.bots) this.bots.jumpIfClose(b, p.x, p.z, exit, this.plane.t)
+   784→      // камера ВНУТРИ грузового отсека, пока игрок не прыгнул
+   785→      if (this.phase === 'plane' && !this.planeJumped) {
+   786→        const anchor = this.plane.camAnchor()
+   787→        this.camera.position.copy(anchor)
+   788→        this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ')
+   789→      }
+   790→      // если самолёт улетел без игрока — форс-джамп
+   791→      if (!this.plane.active && !this.planeJumped) this.jumpFromPlane()
+   792→    }
+   793→    if (this.phase === 'plane' && this.planeJumped) {
+   794→      this.phase = 'playing'
+   795→    }
+   796→
+   797→    // ---- игрок ----
+   798→    const playerGrounded = this.player.state === 'ground'
+   799→    this.player.update(dt, this.phase === 'playing' || this.phase === 'plane')
+   800→
+   801→    // парашют игрока
+   802→    this.playerChute.visible = this.player.state === 'parachute'
+   803→    if (this.playerChute.visible) {
+   804→      this.playerChute.position.set(
+   805→        this.player.pos.x,
+   806→        this.player.pos.y + 3.4,
+   807→        this.player.pos.z,
+   808→      )
+   809→      this.playerChute.rotation.y += dt * 0.25
+   810→    }
+   811→
+   812→    // камера игрока
+   813→    if (this.player.state === 'plane' && this.plane && !this.planeJumped) {
+   814→      // уже установлена выше (интерьер самолёта)
+   815→    } else {
+   816→      const eye = this.player.eyePos()
+   817→      this.camera.position.copy(eye)
+   818→      this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ')
+   819→    }
+   820→    // в самолёте оружие убрано
+   821→    this.player.viewModel.visible = this.player.state !== 'plane'
+   822→
+   823→    // FOV (ADS)
+   824→    const w = this.player.activeWeapon()
+   825→    const targetFov = this.player.ads && this.player.state === 'ground'
+   826→      ? this.settings.fov / w.adsZoom
+   827→      : this.settings.fov
+   828→    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12)
+   829→    this.camera.updateProjectionMatrix()
+   830→
+   831→    // sun follow (для теней)
+   832→    this.sunLight.position.copy(this.camera.position).add(new THREE.Vector3(80, 140, 60))
+   833→    this.sunLight.target.position.copy(this.camera.position)
+   834→
+   835→    // ---- зона ----
+   836→    if (this.phase !== 'plane') {
+   837→      this.zone.update(dt)
+   838→      // урон от зоны игроку
+   839→      if (this.player.state === 'ground' && this.zone.outside(this.player.pos.x, this.player.pos.z)) {
+   840→        this.player.zoneDamage(this.zone.dps, dt)
+   841→        this.zoneTickTimer -= dt
+   842→        if (this.zoneTickTimer <= 0) { this.zoneTickTimer = 1.2; audio.zoneTick() }
+   843→        if (this.player.hp <= 0 && this.phase !== 'over') {
+   844→          this.playerKiller = 'СИНЯЯ ЗОНА'
+   845→          this.endMatch(false)
+   846→        }
+   847→      }
+   848→    }
+   849→
+   850→    // ---- боты ----
+   851→    this.bots.listenerYaw = this.player.yaw
+   852→    const dmgFn = (dmg: number, dir: number, attacker: string, weaponId: string, headshot: boolean) => {
+   853→      this.bots.onPlayerDamaged?.(dmg, dir, attacker, weaponId, headshot)
+   854→    }
+   855→    this.bots.update(dt, this.player.pos, this.player.state !== 'dead', dmgFn)
+   856→
+   857→    // ---- гранаты / бомбы ----
+   858→    this.updateGrenades(dt)
+   859→    this.updateRedZoneBombs(dt)
+   860→
+   861→    // ---- аирдроп ----
+   862→    if (!this.airdropDone && this.zone.phaseIndex >= 2) {
+   863→      this.airdropDone = true
+   864→      const a = Math.random() * Math.PI * 2
+   865→      const r = Math.random() * this.zone.radius * 0.7
+   866→      const x = this.zone.center.x + Math.cos(a) * r
+   867→      const z = this.zone.center.y + Math.sin(a) * r
+   868→      this.airdrop = new Airdrop(this.scene, x, z, terrainHeight(x, z), this.rand)
+   869→    }
+   870→    if (this.airdrop) this.airdrop.update(dt, terrainHeight(this.airdrop.pos.x, this.airdrop.pos.z))
+   871→
+   872→    // ---- трассеры ----
+   873→    for (let i = this.tracers.length - 1; i >= 0; i--) {
+   874→      const tr = this.tracers[i]
+   875→      tr.life -= dt
+   876→      const mat = tr.line.material as THREE.LineBasicMaterial
+   877→      mat.opacity = Math.max(0, tr.life / 0.09) * 0.85
+   878→      if (tr.life <= 0) {
+   879→        this.scene.remove(tr.line)
+   880→        tr.line.geometry.dispose()
+   881→        this.tracers.splice(i, 1)
+   882→      }
+   883→    }
+   884→
+   885→    // ---- частицы ----
+   886→    for (let i = this.particles.length - 1; i >= 0; i--) {
+   887→      const p = this.particles[i]
+   888→      p.life -= dt
+   889→      p.vel.y -= p.grav * dt
+   890→      p.mesh.position.addScaledVector(p.vel, dt)
+   891→      const mat = p.mesh.material as THREE.MeshBasicMaterial
+   892→      mat.opacity = Math.max(0, p.life / p.maxLife)
+   893→      if (p.life <= 0) {
+   894→        this.scene.remove(p.mesh)
+   895→        p.mesh.geometry.dispose()
+   896→        this.particles.splice(i, 1)
+   897→      }
+   898→    }
+   899→
+   900→    // ---- облака дрейфуют, вода колышется ----
+   901→    for (const c of this.world.clouds.children) {
+   902→      c.position.x += (c.userData.speed ?? 2) * dt
+   903→      if (c.position.x > 1300) c.position.x = -1300
+   904→    }
+   905→    this.world.waterMesh.position.y = Math.sin(this.matchTime * 0.5) * 0.05
+   906→
+   907→    // ---- атмосферное: небо краснеет к концу ----
+   908→    const zoneK = Math.min(1, this.zone.phaseIndex / (ZONE_PHASES.length - 1))
+   909→    if (this.scene.background instanceof THREE.Color) {
+   910→      const dayC = new THREE.Color(0x9db8c9)
+   911→      const duskC = new THREE.Color(0xc98d6b)
+   912→      this.scene.background.copy(dayC).lerp(duskC, zoneK * 0.8)
+   913→      if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.scene.background as THREE.Color)
+   914→    }
+   915→
+   916→    // ---- HUD ----
+   917→    this.hitMarkerT = Math.max(0, this.hitMarkerT - dt)
+   918→    for (let i = this.damageDirs.length - 1; i >= 0; i--) {
+   919→      this.damageDirs[i].t -= dt * 0.5
+   920→      if (this.damageDirs[i].t <= 0) this.damageDirs.splice(i, 1)
+   921→    }
+   922→    this.hudTimer -= dt
+   923→    if (this.hudTimer <= 0) {
+   924→      this.hudTimer = 0.1
+   925→      this.callbacks.onHUD?.(this.hudState())
+   926→      this.callbacks.onLootPrompt?.(this.player.state === 'ground' ? this.nearestLootLabel() : null)
+   927→    }
+   928→
+   929→    if (!this.debugSkipRender) this.renderer.render(this.scene, this.camera)
+   930→    return true
+   931→  }
+   932→
+   933→  hudState(): HUDState {
+   934→    const w = this.player.activeWeapon()
+   935→    return {
+   936→      hp: Math.max(0, Math.round(this.player.hp)),
+   937→      boost: Math.round(this.player.boost),
+   938→      ammoMag: this.player.ammoInMag,
+   939→      ammoReserve: this.player.ammoReserve,
+   940→      weaponName: w.name,
+   941→      weaponCls: w.cls,
+   942→      alive: this.bots.aliveCount() + (this.player.state === 'dead' ? 0 : 1),
+   943→      kills: this.player.stats.kills,
+   944→      zoneLabel: this.zone.label(),
+   945→      state: this.player.state,
+   946→      reloading: this.player.reloadTimer > 0,
+   947→      healing: this.player.healTimer > 0,
+   948→      healProgress: this.player.healItemId ? 1 - this.player.healTimer / (HEALS[this.player.healItemId]?.useTime ?? 1) : 0,
+   949→      vestLevel: this.player.inv.vestLevel,
+   950→      helmetLevel: this.player.inv.helmetLevel,
+   951→      grenades: this.player.inv.grenades,
+   952→      planePrompt: this.phase === 'plane' && !this.planeJumped,
+   953→      altitude: Math.max(0, Math.round(this.player.pos.y - terrainHeight(this.player.pos.x, this.player.pos.z))),
+   954→      hitMarker: this.hitMarkerT,
+   955→      damageDirs: [...this.damageDirs],
+   956→      scoped: !!(w.scoped && this.player.ads && this.player.state === 'ground'),
+   957→      yaw: this.player.yaw,
+   958→    }
+   959→  }
+   960→
+   961→  isDisposed(): boolean { return this.disposed }
+   962→
+   963→  dispose() {
+   964→    this.disposed = true
+   965→    window.removeEventListener('resize', this.onResize)
+   966→    audio.stopAmbient()
+   967→    this.bots.dispose()
+   968→    this.plane?.dispose(this.scene)
+   969→    this.renderer.dispose()
+   970→    // очистка геометрий сцены
+   971→    this.scene.traverse(obj => {
+   972→      const mesh = obj as THREE.Mesh
+   973→      if (mesh.geometry) mesh.geometry.dispose()
+   974→    })
+   975→  }
+   976→}
+   977→
+   978→// ------------------------------------------------------------
+   979→// Утилиты
+   980→// ------------------------------------------------------------
+   981→function mulberryRandom(seed: number): () => number {
+   982→  let t = seed
+   983→  return function () {
+   984→    t += 0x6d2b79f5
+   985→    let r = Math.imul(t ^ (t >>> 15), 1 | t)
+   986→    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r)
+   987→    return ((r ^ (r >>> 14)) >>> 0) / 4294967296
+   988→  }
+   989→}
+   990→
+   991→function raySphere(origin: THREE.Vector3, dir: THREE.Vector3, center: THREE.Vector3, radius: number): number {
+   992→  const oc = center.clone().sub(origin)
+   993→  const t = oc.dot(dir)
+   994→  if (t < 0) return -1
+   995→  const d2 = oc.lengthSq() - t * t
+   996→  if (d2 > radius * radius) return -1
+   997→  return t - Math.sqrt(radius * radius - d2)
+   998→}
+   999→
+  1000→function raycastTerrain(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): { point: THREE.Vector3; dist: number } | null {
+  1001→  // шаг по лучу
+  1002→  const step = 2.5
+  1003→  let prevY = origin.y - terrainHeight(origin.x, origin.z)
+  1004→  for (let d = step; d <= maxDist; d += step) {
+  1005→    const p = origin.clone().addScaledVector(dir, d)
+  1006→    const dy = p.y - terrainHeight(p.x, p.z)
+  1007→    if (dy <= 0) {
+  1008→      // интерполяция
+  1009→      const k = prevY / (prevY - dy)
+  1010→      const hit = origin.clone().addScaledVector(dir, d - step + step * k)
+  1011→      return { point: hit, dist: d - step + step * k }
+  1012→    }
+  1013→    prevY = dy
+  1014→  }
+  1015→  return null
+  1016→}
+  1017→

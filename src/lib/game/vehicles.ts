@@ -1,0 +1,672 @@
+// ============================================================
+// Транспорт: полноприводные джипы и багги. Езда по рельефу,
+// столкновения, урон, взрыв, пыль из-под колёс, звук двигателя.
+// Ориентация: нос модели смотрит в локальный +Z (как у ботов)
+// ============================================================
+
+import * as THREE from 'three'
+import { terrainHeight, resolveCollisions, dynamicColliders, TOWNS_LAYOUT, ROAD_LINKS } from './world'
+import type { Collider, Town } from './world'
+import type { PlayerController } from './player'
+import type { Bot } from './bots'
+import type { GameAudio } from './audio'
+
+export type VehicleKind = 'jeep' | 'buggy'
+
+export interface Vehicle {
+  id: number
+  kind: VehicleKind
+  mesh: THREE.Group
+  pos: THREE.Vector3
+  yaw: number
+  speed: number          // м/с, + вперёд
+  steerVis: number
+  hp: number
+  maxHp: number
+  destroyed: boolean
+  occupied: boolean      // игрок за рулём
+  hitByPlayer: boolean
+  wheels: THREE.Object3D[]
+  frontSteer: THREE.Group[]
+  collider: Collider
+  maxSpeed: number
+  accel: number
+  steerRate: number
+  smokeT: number
+  dustT: number
+}
+
+export interface VehicleHooks {
+  onExplosion: (pos: THREE.Vector3, byPlayer: boolean) => void
+  onParticles: (pos: THREE.Vector3, color: number, count: number, speed: number) => void
+  onRunOver: (bot: Bot, dmg: number, byPlayer: boolean) => void
+  onPlayerCrash: (dmg: number) => void
+}
+
+const PAINTS = [0x5c6b4a, 0x8a7a56, 0x565a5e, 0x7a5a46, 0x4a5a62]
+
+// ------------------------------------------------------------
+// Колесо (пневматик + ступица), ось вдоль локального X
+// ------------------------------------------------------------
+function makeWheel(radius: number, width: number, hi: boolean): THREE.Group {
+  const g = new THREE.Group()
+  const tire = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, width, 12),
+    new THREE.MeshLambertMaterial({ color: 0x1f2022 }),
+  )
+  tire.rotation.z = Math.PI / 2
+  tire.castShadow = hi
+  g.add(tire)
+  const hub = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.48, radius * 0.48, width + 0.03, 8),
+    new THREE.MeshLambertMaterial({ color: 0x8f9296 }),
+  )
+  hub.rotation.z = Math.PI / 2
+  g.add(hub)
+  // болты-спицы на ступице
+  const boltMat = new THREE.MeshLambertMaterial({ color: 0x3a3d40 })
+  for (let i = 0; i < 4; i++) {
+    const bolt = new THREE.Mesh(new THREE.BoxGeometry(width + 0.05, radius * 0.7, 0.05), boltMat)
+    bolt.rotation.x = (i / 4) * Math.PI
+    g.add(bolt)
+  }
+  return g
+}
+
+// ------------------------------------------------------------
+// Джип (открытый, в духе армейского «козлика»)
+// ------------------------------------------------------------
+function buildJeep(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+  const g = new THREE.Group()
+  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+  const paintDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(paint).multiplyScalar(0.72) })
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2e3134 })
+  const metalMat = new THREE.MeshLambertMaterial({ color: 0x565b60 })
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0xa8c4d4, transparent: true, opacity: 0.45 })
+  const seatMat = new THREE.MeshLambertMaterial({ color: 0x3a3d33 })
+  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+  const tailMat = new THREE.MeshLambertMaterial({ color: 0x8a2820, emissive: 0x40100a })
+
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.castShadow = hi
+    m.receiveShadow = hi
+    g.add(m)
+    return m
+  }
+
+  // рама
+  box(0.14, 0.16, 3.7, darkMat, -0.42, 0.36, 0)
+  box(0.14, 0.16, 3.7, darkMat, 0.42, 0.36, 0)
+  // кузов-корыто
+  box(1.74, 0.5, 2.95, paintMat, 0, 0.72, -0.3)
+  // капот с боковинами
+  box(1.62, 0.1, 1.2, paintMat, 0, 1.02, 1.5)
+  box(0.12, 0.36, 1.2, paintDark, -0.78, 0.84, 1.5)
+  box(0.12, 0.36, 1.2, paintDark, 0.78, 0.84, 1.5)
+  // решётка + бамперы
+  box(1.5, 0.42, 0.1, darkMat, 0, 0.88, 2.13)
+  box(1.86, 0.16, 0.24, metalMat, 0, 0.5, 2.24)
+  box(1.86, 0.16, 0.24, metalMat, 0, 0.5, -2.24)
+  // крылья
+  box(0.36, 0.42, 1.05, paintDark, -0.88, 0.78, 1.5)
+  box(0.36, 0.42, 1.05, paintDark, 0.88, 0.78, 1.5)
+  box(0.36, 0.36, 0.95, paintDark, -0.88, 0.74, -1.4)
+  box(0.36, 0.36, 0.95, paintDark, 0.88, 0.74, -1.4)
+  // фары
+  for (const sx of [-0.55, 0.55]) {
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 10), lightMat)
+    hl.rotation.x = Math.PI / 2
+    hl.position.set(sx, 0.98, 2.2)
+    g.add(hl)
+  }
+  box(0.28, 0.14, 0.06, tailMat, -0.6, 0.86, -2.26)
+  box(0.28, 0.14, 0.06, tailMat, 0.6, 0.86, -2.26)
+  // салон: пол, сиденья, панель
+  box(1.6, 0.08, 1.95, darkMat, 0, 0.9, -0.25)
+  for (const sx of [-0.42, 0.42]) {
+    box(0.64, 0.16, 0.58, seatMat, sx, 1.06, 0.18)
+    const back = box(0.64, 0.6, 0.14, seatMat, sx, 1.42, -0.2)
+    back.rotation.x = -0.14
+  }
+  box(1.58, 0.34, 0.28, paintDark, 0, 1.24, 1.05)
+  // руль
+  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.03, 8, 16), darkMat)
+  sw.position.set(-0.42, 1.34, 0.72)
+  sw.rotation.x = -0.55
+  g.add(sw)
+  // лобовое стекло
+  box(1.56, 0.06, 0.06, metalMat, 0, 1.74, 1.02)
+  for (const sx of [-0.78, 0.78]) {
+    const post = box(0.07, 0.62, 0.07, metalMat, sx, 1.44, 1.06)
+    post.rotation.x = -0.1
+  }
+  const ws = box(1.5, 0.56, 0.04, glassMat, 0, 1.46, 1.1)
+  ws.rotation.x = -0.16
+  // каркас безопасности (открытый верх)
+  const post = (x: number, z: number, h: number, tilt = 0) => {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, h, 6), metalMat)
+    c.position.set(x, 0.9 + h / 2, z)
+    c.rotation.x = tilt
+    c.castShadow = hi
+    g.add(c)
+  }
+  post(-0.72, -0.75, 1.05, -0.08)
+  post(0.72, -0.75, 1.05, -0.08)
+  post(-0.72, -1.75, 0.82)
+  post(0.72, -1.75, 0.82)
+  for (const x of [-0.72, 0.72]) {
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.05, 6), metalMat)
+    rail.rotation.x = Math.PI / 2
+    rail.position.set(x, 1.94, -1.25)
+    g.add(rail)
+  }
+  const cross = (z: number, y: number) => {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.44, 6), metalMat)
+    c.rotation.z = Math.PI / 2
+    c.position.set(0, y, z)
+    g.add(c)
+  }
+  cross(-0.75, 1.94)
+  cross(-1.75, 1.7)
+  // запаска сзади
+  const spare = makeWheel(0.44, 0.3, hi)
+  spare.rotation.y = Math.PI / 2
+  spare.position.set(0, 0.98, -2.28)
+  g.add(spare)
+  // пороги
+  box(0.16, 0.12, 2.2, metalMat, -0.95, 0.55, 0)
+  box(0.16, 0.12, 2.2, metalMat, 0.95, 0.55, 0)
+  // канистра на корме
+  box(0.36, 0.42, 0.18, new THREE.MeshLambertMaterial({ color: 0x5a3a2a }), 0.55, 1.2, -1.95)
+
+  // колёса
+  const wheels: THREE.Object3D[] = []
+  const frontSteer: THREE.Group[] = []
+  const layout: [number, number, boolean][] = [
+    [-0.92, 1.32, true], [0.92, 1.32, true], [-0.92, -1.32, false], [0.92, -1.32, false],
+  ]
+  for (const [x, z, front] of layout) {
+    const w = makeWheel(0.46, 0.36, hi)
+    if (front) {
+      const sg = new THREE.Group()
+      sg.position.set(x, 0.46, z)
+      w.position.set(0, 0, 0)
+      sg.add(w)
+      g.add(sg)
+      frontSteer.push(sg)
+    } else {
+      w.position.set(x, 0.46, z)
+      g.add(w)
+    }
+    wheels.push(w)
+  }
+  return { group: g, wheels, frontSteer }
+}
+
+// ------------------------------------------------------------
+// Багги (открытый карт cross-country)
+// ------------------------------------------------------------
+function buildBuggy(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+  const g = new THREE.Group()
+  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2b2e30 })
+  const metalMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })
+  const seatMat = new THREE.MeshLambertMaterial({ color: 0x35382e })
+  const engMat = new THREE.MeshLambertMaterial({ color: 0x3a3f44 })
+
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.castShadow = hi
+    m.receiveShadow = hi
+    g.add(m)
+    return m
+  }
+
+  // днище и корпус
+  box(1.42, 0.14, 2.5, darkMat, 0, 0.5, -0.1)
+  box(1.5, 0.42, 2.2, paintMat, 0, 0.74, -0.15)
+  // острый нос
+  box(1.0, 0.3, 0.85, paintMat, 0, 0.66, 1.2)
+  box(0.5, 0.22, 0.5, paintMat, 0, 0.6, 1.7)
+  // боковые пороги-дуги
+  box(0.18, 0.16, 1.9, metalMat, -0.78, 0.62, -0.2)
+  box(0.18, 0.16, 1.9, metalMat, 0.78, 0.62, -0.2)
+  // сиденье пилота (центральное)
+  box(0.6, 0.18, 0.55, seatMat, 0, 1.0, 0.15)
+  const back = box(0.6, 0.78, 0.16, seatMat, 0, 1.42, -0.22)
+  back.rotation.x = -0.18
+  box(0.66, 0.1, 0.62, seatMat, 0, 1.82, -0.16)
+  // двигатель сзади
+  box(0.95, 0.5, 0.75, engMat, 0, 1.0, -1.15)
+  box(0.7, 0.2, 0.5, darkMat, 0, 1.32, -1.15)
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.6, 8), metalMat)
+  pipe.position.set(0.4, 1.6, -1.25)
+  pipe.rotation.z = 0.12
+  g.add(pipe)
+  // руль
+  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.028, 8, 16), darkMat)
+  sw.position.set(0, 1.28, 0.68)
+  sw.rotation.x = -0.6
+  g.add(sw)
+  // каркас безопасности
+  const post = (x: number, z: number, h: number, tilt = 0) => {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, h, 6), metalMat)
+    c.position.set(x, 0.95 + h / 2, z)
+    c.rotation.x = tilt
+    c.castShadow = hi
+    g.add(c)
+  }
+  post(-0.62, 0.72, 1.0, -0.22)
+  post(0.62, 0.72, 1.0, -0.22)
+  post(-0.62, -0.62, 1.0, 0.18)
+  post(0.62, -0.62, 1.0, 0.18)
+  for (const x of [-0.62, 0.62]) {
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.4, 6), metalMat)
+    rail.rotation.x = Math.PI / 2
+    rail.position.set(x, 1.9, 0.05)
+    g.add(rail)
+  }
+  const cross = (z: number, y: number) => {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.24, 6), metalMat)
+    c.rotation.z = Math.PI / 2
+    c.position.set(0, y, z)
+    g.add(c)
+  }
+  cross(0.7, 1.88)
+  cross(-0.62, 1.88)
+  // крылья-фендеры
+  box(0.3, 0.3, 0.9, paintMat, -0.85, 0.86, 1.05)
+  box(0.3, 0.3, 0.9, paintMat, 0.85, 0.86, 1.05)
+  box(0.34, 0.34, 1.0, paintMat, -0.88, 0.95, -1.0)
+  box(0.34, 0.34, 1.0, paintMat, 0.88, 0.95, -1.0)
+  // фара-искатель на дуге
+  const spot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.16, 10), new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 }))
+  spot.rotation.x = Math.PI / 2
+  spot.position.set(0, 1.98, 0.75)
+  g.add(spot)
+
+  // колёса: передние меньше, задние большие
+  const wheels: THREE.Object3D[] = []
+  const frontSteer: THREE.Group[] = []
+  const layout: [number, number, number, boolean][] = [
+    [-0.85, 1.05, 0.44, true], [0.85, 1.05, 0.44, true],
+    [-0.85, -1.0, 0.56, false], [0.85, -1.0, 0.56, false],
+  ]
+  for (const [x, z, r, front] of layout) {
+    const w = makeWheel(r, front ? 0.34 : 0.42, hi)
+    if (front) {
+      const sg = new THREE.Group()
+      sg.position.set(x, r, z)
+      sg.add(w)
+      g.add(sg)
+      frontSteer.push(sg)
+    } else {
+      w.position.set(x, r, z)
+      g.add(w)
+    }
+    wheels.push(w)
+  }
+  return { group: g, wheels, frontSteer }
+}
+
+// ------------------------------------------------------------
+// Луч против ориентированного бокса машины (OBB)
+// ------------------------------------------------------------
+export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vector3): number | null {
+  const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+  const ox = origin.x - v.pos.x
+  const oy = origin.y - (v.pos.y + 0.95)
+  const oz = origin.z - v.pos.z
+  const lx = ox * cosY - oz * sinY
+  const lz = ox * sinY + oz * cosY
+  const ly = oy
+  const dx = dir.x * cosY - dir.z * sinY
+  const dz = dir.x * sinY + dir.z * cosY
+  const dy = dir.y
+  const hx = v.kind === 'jeep' ? 1.0 : 0.88
+  const hz = v.kind === 'jeep' ? 2.25 : 1.7
+  const hy = 0.85
+  let tmin = 0, tmax = Infinity
+  const axes: [number, number, number][] = [[lx, dx, hx], [ly, dy, hy], [lz, dz, hz]]
+  for (const [o, d, h] of axes) {
+    if (Math.abs(d) < 1e-9) {
+      if (o < -h || o > h) return null
+      continue
+    }
+    let t1 = (-h - o) / d, t2 = (h - o) / d
+    if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
+    if (t1 > tmin) tmin = t1
+    if (t2 < tmax) tmax = t2
+    if (tmin > tmax) return null
+  }
+  return tmin > 0.2 ? tmin : null
+}
+
+// ------------------------------------------------------------
+// Менеджер транспорта
+// ------------------------------------------------------------
+export class VehicleManager {
+  vehicles: Vehicle[] = []
+  hooks: VehicleHooks | null = null
+  private scene: THREE.Scene
+  private audio: GameAudio
+  private hi: boolean
+  private nextId = 1
+
+  constructor(scene: THREE.Scene, rand: () => number, towns: Town[], audio: GameAudio, quality: 'low' | 'high') {
+    this.scene = scene
+    this.audio = audio
+    this.hi = quality === 'high'
+
+    // точки спавна вдоль дорог между локациями
+    const spots: THREE.Vector3[] = []
+    let guard = 0
+    while (spots.length < 8 && guard < 800) {
+      guard++
+      const [ai, bi] = ROAD_LINKS[Math.floor(rand() * ROAD_LINKS.length)]
+      const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+      const t = 0.16 + rand() * 0.68
+      const px = a.x + (b.x - a.x) * t + (rand() - 0.5) * 36
+      const pz = a.z + (b.z - a.z) * t + (rand() - 0.5) * 36
+      const y = terrainHeight(px, pz)
+      if (y < 2.3 || y > 32) continue
+      // не внутри здания
+      let bad = false
+      outer: for (const tn of towns) {
+        for (const bb of tn.buildings) {
+          if (Math.abs(px - bb.cx) < bb.w / 2 + 6 && Math.abs(pz - bb.cz) < bb.d / 2 + 6) { bad = true; break outer }
+        }
+      }
+      if (bad) continue
+      if (spots.some(s => Math.hypot(s.x - px, s.z - pz) < 110)) continue
+      spots.push(new THREE.Vector3(px, y, pz))
+    }
+    spots.forEach((s, i) => {
+      this.spawn(i % 3 === 1 ? 'buggy' : 'jeep', s, rand)
+    })
+  }
+
+  private spawn(kind: VehicleKind, pos: THREE.Vector3, rand: () => number): Vehicle {
+    const paint = PAINTS[Math.floor(rand() * PAINTS.length)]
+    const built = kind === 'jeep' ? buildJeep(paint, this.hi) : buildBuggy(paint, this.hi)
+    const yaw = rand() * Math.PI * 2
+    built.group.position.copy(pos)
+    built.group.rotation.y = yaw
+    this.scene.add(built.group)
+    const collider: Collider = { kind: 'box', cx: pos.x, cz: pos.z, y0: pos.y, y1: pos.y + 1.9, hx: 1.0, hz: 2.2, vehicle: true }
+    dynamicColliders.push(collider)
+    const v: Vehicle = {
+      id: this.nextId++,
+      kind,
+      mesh: built.group,
+      pos: pos.clone(),
+      yaw,
+      speed: 0,
+      steerVis: 0,
+      hp: kind === 'jeep' ? 110 : 75,
+      maxHp: kind === 'jeep' ? 110 : 75,
+      destroyed: false,
+      occupied: false,
+      hitByPlayer: false,
+      wheels: built.wheels,
+      frontSteer: built.frontSteer,
+      collider,
+      maxSpeed: kind === 'jeep' ? 23 : 29,
+      accel: kind === 'jeep' ? 6.8 : 8.6,
+      steerRate: kind === 'jeep' ? 1.8 : 2.15,
+      smokeT: 0,
+      dustT: 0,
+    }
+    this.vehicles.push(v)
+    return v
+  }
+
+  current(): Vehicle | null {
+    for (const v of this.vehicles) if (v.occupied) return v
+    return null
+  }
+
+  nearest(pos: THREE.Vector3, maxD: number): Vehicle | null {
+    let best: Vehicle | null = null
+    let bd = maxD * maxD
+    for (const v of this.vehicles) {
+      if (v.destroyed) continue
+      const d = (v.pos.x - pos.x) ** 2 + (v.pos.z - pos.z) ** 2
+      if (d < bd) { bd = d; best = v }
+    }
+    return best
+  }
+
+  enter(v: Vehicle, player: PlayerController): boolean {
+    if (v.destroyed || v.occupied) return false
+    v.occupied = true
+    v.hitByPlayer = true
+    player.driving = true
+    player.crouched = false
+    player.cancelActions()
+    this.audio.engineStart()
+    return true
+  }
+
+  exitPlayer(v: Vehicle, player: PlayerController) {
+    v.occupied = false
+    player.driving = false
+    const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+    // правый борт машины: right = (-cosY, sinY)
+    const ex = v.pos.x - cosY * 2.7
+    const ez = v.pos.z + sinY * 2.7
+    player.pos.set(ex, terrainHeight(ex, ez) + 0.05, ez)
+    this.audio.engineStop()
+  }
+
+  damage(v: Vehicle, dmg: number, byPlayer: boolean) {
+    if (v.destroyed) return
+    v.hp -= dmg
+    if (byPlayer) v.hitByPlayer = true
+  }
+
+  private explode(v: Vehicle) {
+    v.destroyed = true
+    v.hp = 0
+    v.speed = 0
+    this.hooks?.onExplosion(v.pos.clone().add(new THREE.Vector3(0, 1, 0)), v.hitByPlayer)
+    // обгоревший остов
+    v.mesh.traverse(o => {
+      const m = o as THREE.Mesh
+      if (m.material) {
+        const mats = Array.isArray(m.material) ? m.material : [m.material]
+        for (const mm of mats) {
+          if (mm instanceof THREE.MeshLambertMaterial) mm.color.multiplyScalar(0.28)
+        }
+      }
+    })
+  }
+
+  // позиция водительского места в мире
+  private seatWorld(v: Vehicle): THREE.Vector3 {
+    const lx = v.kind === 'jeep' ? -0.42 : 0
+    const lz = v.kind === 'jeep' ? 0.2 : 0.15
+    const ly = v.kind === 'jeep' ? 1.0 : 0.88
+    const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+    return new THREE.Vector3(
+      v.pos.x + lx * cosY + lz * sinY,
+      v.pos.y + ly,
+      v.pos.z - lx * sinY + lz * cosY,
+    )
+  }
+
+  update(dt: number, player: PlayerController, bots: Bot[]) {
+    for (const v of this.vehicles) {
+      // если игрок погиб или вышел из состояния — высаживаем
+      if (v.occupied && (player.state !== 'ground' || !player.driving)) {
+        this.exitPlayer(v, player)
+      }
+
+      let throttle = 0
+      let steerIn = 0
+      let braking = false
+      if (v.occupied && !v.destroyed) {
+        const k = player.keys
+        throttle = k['KeyW'] ? 1 : k['KeyS'] ? -1 : 0
+        steerIn = k['KeyA'] ? 1 : k['KeyD'] ? -1 : 0
+        braking = !!k['Space']
+      }
+
+      const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+
+      if (!v.destroyed) {
+        // ---- продольная динамика ----
+        if (braking) {
+          const s = Math.sign(v.speed)
+          v.speed -= s * Math.min(Math.abs(v.speed), 16 * dt)
+        } else if (throttle > 0) {
+          v.speed += v.accel * dt * Math.max(0.25, 1 - v.speed / v.maxSpeed)
+        } else if (throttle < 0) {
+          if (v.speed > 0.4) v.speed -= 18 * dt
+          else v.speed -= v.accel * 0.5 * dt
+        } else {
+          v.speed *= Math.exp(-0.55 * dt)
+          if (Math.abs(v.speed) < 0.15) v.speed = 0
+        }
+        v.speed = Math.max(-9, Math.min(v.maxSpeed, v.speed))
+
+        // вода сильно мешает ехать
+        const th = terrainHeight(v.pos.x, v.pos.z)
+        if (th < 0.35) v.speed *= Math.exp(-2.4 * dt)
+
+        // ---- руление ----
+        const sf = Math.max(-1, Math.min(1, v.speed / 9))
+        v.yaw += steerIn * v.steerRate * sf * dt
+        v.steerVis += (steerIn * 0.42 - v.steerVis) * Math.min(1, dt * 8)
+        fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+
+        // ---- движение подтактами + столкновения ----
+        const dist = v.speed * dt
+        const steps = Math.max(1, Math.min(10, Math.ceil(Math.abs(dist) / 0.5)))
+        for (let s = 0; s < steps; s++) {
+          v.pos.x += fwd.x * dist / steps
+          v.pos.z += fwd.z * dist / steps
+          // собственный коллайдер исключаем — иначе машина «уезжает» от себя
+          const res = resolveCollisions(v.pos, 1.3, 1.6, v.pos.y, v.collider)
+          if (res.hit) {
+            if (Math.abs(v.speed) > 6) {
+              const impact = Math.abs(v.speed)
+              v.hp -= (impact - 5) * 2.4
+              this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xd8c090, 8, 4)
+              this.audio.crash(impact)
+              if (v.occupied) this.hooks?.onPlayerCrash((impact - 6) * 1.1)
+              v.speed *= -0.25
+            } else {
+              v.speed = 0
+            }
+            break
+          }
+        }
+
+        // ---- уклон: в гору медленнее, под гору быстрее ----
+        const ahead = terrainHeight(v.pos.x + fwd.x * 2.2, v.pos.z + fwd.z * 2.2)
+        const slope = ahead - th
+        if (slope > 0.3 && v.speed > 0) v.speed = Math.max(0, v.speed - slope * 7 * dt)
+        else if (slope < -0.3 && v.speed > 0) v.speed = Math.min(v.maxSpeed, v.speed - slope * 3 * dt)
+
+        // ---- вертикаль ----
+        v.pos.y += (th - v.pos.y) * Math.min(1, dt * 9)
+      }
+
+      // ---- сбиваем ботов ----
+      if (Math.abs(v.speed) > 5) {
+        for (const b of bots) {
+          if (!b.alive) continue
+          const dx = b.pos.x - v.pos.x
+          const dz = b.pos.z - v.pos.z
+          if (dx * dx + dz * dz < 3.8) {
+            const dmg = 55 + Math.abs(v.speed) * 8
+            this.hooks?.onRunOver(b, dmg, v.occupied)
+            b.pos.x += fwd.x * 1.5
+            b.pos.z += fwd.z * 1.5
+            v.speed *= 0.82
+            this.audio.crash(Math.abs(v.speed))
+          }
+        }
+      }
+
+      // ---- визуал: наклон корпуса по рельефу ----
+      const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+      const hF = terrainHeight(v.pos.x + fwd.x * 1.4, v.pos.z + fwd.z * 1.4)
+      const hB = terrainHeight(v.pos.x - fwd.x * 1.4, v.pos.z - fwd.z * 1.4)
+      const hL = terrainHeight(v.pos.x + cosY * 0.9, v.pos.z - sinY * 0.9)
+      const hR = terrainHeight(v.pos.x - cosY * 0.9, v.pos.z + sinY * 0.9)
+      const k = Math.min(1, dt * 6)
+      v.mesh.rotation.x += (Math.atan2(hB - hF, 2.8) - v.mesh.rotation.x) * k
+      v.mesh.rotation.z += (Math.atan2(hL - hR, 1.8) - v.mesh.rotation.z) * k
+      v.mesh.position.copy(v.pos)
+      v.mesh.rotation.y = v.yaw
+
+      // колёса крутятся + передние поворачиваются
+      const roll = v.speed * dt / 0.46
+      for (const w of v.wheels) w.rotation.x += roll
+      for (const sg of v.frontSteer) sg.rotation.y = v.steerVis
+
+      // ---- пыль из-под колёс ----
+      if (Math.abs(v.speed) > 7) {
+        v.dustT -= dt
+        if (v.dustT <= 0) {
+          v.dustT = 0.13
+          for (const sx of [-0.9, 0.9]) {
+            const wx = v.pos.x - fwd.x * 1.3 + cosY * sx
+            const wz = v.pos.z - fwd.z * 1.3 - sinY * sx
+            this.hooks?.onParticles(new THREE.Vector3(wx, v.pos.y + 0.25, wz), 0x9a8a70, 2, 1.4)
+          }
+        }
+      }
+
+      // ---- дым: повреждена / горит ----
+      v.smokeT -= dt
+      if (v.smokeT <= 0) {
+        if (v.destroyed) {
+          v.smokeT = 0.3
+          this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(0, 1.4, 0.6)), 0x2a2a2a, 3, 1.1)
+        } else if (v.hp < 35) {
+          v.smokeT = 0.22
+          this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.6, 1.25, fwd.z * 1.6)), 0x666666, 2, 1.0)
+        }
+      }
+
+      // ---- взрыв ----
+      if (v.hp <= 0 && !v.destroyed) {
+        if (v.occupied) this.exitPlayer(v, player)
+        this.explode(v)
+      }
+
+      // ---- коллайдер (примерный AABB по курсу) ----
+      const c = v.collider
+      c.cx = v.pos.x
+      c.cz = v.pos.z
+      c.y0 = v.pos.y
+      c.y1 = v.pos.y + 1.9
+      const ac = Math.abs(cosY), as = Math.abs(sinY)
+      c.hx = 1.0 * ac + 2.2 * as
+      c.hz = 2.2 * ac + 1.0 * as
+
+      // ---- игрок в машине: сажаем за руль ----
+      if (v.occupied && !v.destroyed) {
+        const seat = this.seatWorld(v)
+        player.pos.copy(seat)
+        this.audio.engineUpdate(v.speed, Math.abs(throttle))
+      }
+    }
+  }
+
+  dispose() {
+    this.audio.engineStop()
+    for (const v of this.vehicles) {
+      this.scene.remove(v.mesh)
+      const i = dynamicColliders.indexOf(v.collider)
+      if (i >= 0) dynamicColliders.splice(i, 1)
+    }
+    this.vehicles.length = 0
+  }
+}

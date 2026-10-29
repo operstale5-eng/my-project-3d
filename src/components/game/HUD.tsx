@@ -116,6 +116,25 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
             g.fillText('✈', cx2 - 5, cy2 + 4)
           }
 
+          // транспорт
+          if (game.vehicles) {
+            for (const v of game.vehicles.vehicles) {
+              const [vx, vy] = toPx(v.pos.x, v.pos.z)
+              if (vx < -10 || vx > size + 10 || vy < -10 || vy > size + 10) continue
+              g.save()
+              g.translate(vx, vy)
+              g.rotate(Math.atan2(Math.cos(v.yaw), Math.sin(v.yaw)))
+              g.fillStyle = v.destroyed ? 'rgba(45,45,45,0.95)' : 'rgba(250,250,250,0.95)'
+              g.strokeStyle = 'rgba(0,0,0,0.7)'
+              g.lineWidth = 1
+              const vw = big ? 9 : 7
+              const vh = big ? 5 : 4
+              g.fillRect(-vw / 2, -vh / 2, vw, vh)
+              g.strokeRect(-vw / 2, -vh / 2, vw, vh)
+              g.restore()
+            }
+          }
+
           // игрок — стрелка
           const [plX, plY] = big ? toPx(game.player.pos.x, game.player.pos.z) : [size / 2, size / 2]
           g.save()
@@ -218,7 +237,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       )}
 
       {/* ------- Прицел ------- */}
-      {hud.state === 'ground' && !hud.scoped && (
+      {hud.state === 'ground' && !hud.scoped && !hud.driving && (
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
           <div className="relative w-8 h-8">
             <div className="absolute left-1/2 top-0 w-px h-2.5 bg-white/90 -translate-x-1/2" />
@@ -278,7 +297,24 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         ))}
       </div>
 
-      {/* ------- Подсказка лута ------- */}
+      {/* ------- Спидометр в машине ------- */}
+      {hud.driving && (
+        <div className="absolute bottom-5 right-5 z-10 text-right">
+          <div className="text-xs text-white/70 mb-0.5 tracking-widest">{hud.vehicleName}</div>
+          <div className="text-4xl font-bold leading-none">
+            {hud.speedKmh}<span className="text-base text-white/50"> км/ч</span>
+          </div>
+          <div className="h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border border-white/20">
+            <div className="h-full" style={{
+              width: `${hud.vehicleHp}%`,
+              background: hud.vehicleHp > 50 ? '#7dc95e' : hud.vehicleHp > 25 ? '#e8b830' : '#d03030',
+            }} />
+          </div>
+          <div className="text-[10px] text-white/60 mt-1.5">F — ВЫЙТИ · SPACE — ТОРМОЗ</div>
+        </div>
+      )}
+
+      {/* ------- Подсказка лута / дверей / машин ------- */}
       {lootPrompt && hud.state === 'ground' && (
         <div className="absolute left-1/2 top-[58%] -translate-x-1/2 z-10 bg-black/60 px-4 py-1.5 rounded border border-white/25 flex items-center gap-3">
           <span className="w-6 h-6 bg-white/15 border border-white/40 rounded text-center text-xs leading-6 font-bold">F</span>
@@ -349,7 +385,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       )}
 
       {/* ------- Оружие + боезапас ------- */}
-      {hud.state === 'ground' && (
+      {hud.state === 'ground' && !hud.driving && (
         <div className="absolute bottom-5 right-5 z-10 text-right">
           <div className="text-sm text-white/85 mb-0.5">{hud.weaponName}</div>
           <div className="text-3xl font-bold leading-none">
@@ -367,7 +403,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       )}
 
       {/* ------- Хоткеи лечения ------- */}
-      {hud.state === 'ground' && (
+      {hud.state === 'ground' && !hud.driving && (
         <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-10 flex gap-2 text-[10px] text-white/60">
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">7 бинт</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">8 аптечка</span>
