@@ -7,9 +7,10 @@ import * as THREE from 'three'
 import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
 import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
-import { terrainHeight, resolveCollisions, autoOpenDoorsNear } from './world'
+import { terrainHeight, resolveCollisions, autoOpenDoorsNear, raycastColliders } from './world'
 import type { Collider } from './world'
 import type { GameAudio } from './audio'
+import type { EffectsSystem } from './effects'
 import { buildWeaponModel } from './weapons3d'
 
 export type BotState = 'inplane' | 'freefall' | 'parachute' | 'loot' | 'roam' | 'tozone' | 'combat' | 'camp'
@@ -45,6 +46,8 @@ export interface Bot {
   flashMesh: THREE.Mesh | null
   jumpDist: number           // дистанция до точки, когда бот прыгает
   doorCheckT: number         // кулдаун автооткрытия дверей
+  lastSeenPos: THREE.Vector3 // где цель виделась в последний раз
+  noLosT: number             // сек с момента потери линии огня
 }
 
 export interface BotHitEvent {
@@ -54,32 +57,22 @@ export interface BotHitEvent {
   headshot: boolean
 }
 
-// Видимость: линия без зданий (грубая проверка, bbox-префильтр)
-const losBuffer: Collider[] = []
-export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, colliders: Collider[]): boolean {
-  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
-  const len = Math.sqrt(dx * dx + dy * dy + dz * dz)
+// Видимость: луч по сетке коллайдеров (стены, закрытые двери,
+// стволы деревьев, скалы) + рельеф. Сквозь стены не видно
+// и не летят пули — «вольхакинг» у ботов отключён.
+export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, _colliders: Collider[]): boolean {
+  void _colliders
+  const dir = b.clone().sub(a)
+  const len = dir.length()
   if (len < 0.5) return true
-  // префильтр: только коллайдеры в габаритах отрезка
-  const minX = Math.min(a.x, b.x) - 1, maxX = Math.max(a.x, b.x) + 1
-  const minZ = Math.min(a.z, b.z) - 1, maxZ = Math.max(a.z, b.z) + 1
-  losBuffer.length = 0
-  for (const c of colliders) {
-    if (c.kind !== 'box') continue
-    const hx = c.hx ?? 0, hz = c.hz ?? 0
-    if (c.cx + hx < minX || c.cx - hx > maxX) continue
-    if (c.cz + hz < minZ || c.cz - hz > maxZ) continue
-    losBuffer.push(c)
-  }
-  if (losBuffer.length === 0) return true
-  const steps = Math.min(24, Math.ceil(len / 8))
+  dir.divideScalar(len)
+  const wall = raycastColliders(a, dir, len)
+  if (wall && wall.dist < len - 0.6) return false
+  // рельеф: холмы перекрывают линию взгляда
+  const steps = Math.min(20, Math.ceil(len / 14))
   for (let i = 1; i < steps; i++) {
-    const t = i / steps
-    const x = a.x + dx * t, y = a.y + dy * t, z = a.z + dz * t
-    for (const c of losBuffer) {
-      if (y < c.y0 || y > c.y1) continue
-      if (Math.abs(x - c.cx) < (c.hx ?? 0) && Math.abs(z - c.cz) < (c.hz ?? 0)) return false
-    }
+    const t = (i / steps) * len
+    if (a.y + dir.y * t < terrainHeight(a.x + dir.x * t, a.z + dir.z * t) + 0.12) return false
   }
   return true
 }
@@ -307,7 +300,8 @@ export class BotManager {
   inPlanePose: ((bot: Bot) => { pos: THREE.Vector3; yaw: number }) | null = null
 
   private staggerIdx = 0
-  private tracers: { line: THREE.Line; life: number }[] = []
+  /** Общая система эффектов (трассеры, декали) — назначается игрой */
+  effects: EffectsSystem | null = null
 
   constructor(
     scene: THREE.Scene,
@@ -368,6 +362,8 @@ export class BotManager {
         flashMesh: null,
         jumpDist: 85 + rand() * 65,
         doorCheckT: Math.random() * 0.5,
+        lastSeenPos: new THREE.Vector3(),
+        noLosT: 0,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
       const fl = gunObj?.getObjectByName('flash')
@@ -456,20 +452,6 @@ export class BotManager {
         default: this.updateGround(bot, dt, playerDamageFn); break
       }
       this.syncMesh(bot, dt)
-    }
-
-    // трассеры ботов
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const tr = this.tracers[i]
-      tr.life -= dt
-      const mat = tr.line.material as THREE.LineBasicMaterial
-      mat.opacity = Math.max(0, tr.life / 0.09) * 0.85
-      if (tr.life <= 0) {
-        this.scene.remove(tr.line)
-        tr.line.geometry.dispose()
-        mat.dispose()
-        this.tracers.splice(i, 1)
-      }
     }
   }
 
@@ -637,8 +619,9 @@ export class BotManager {
   }
 
   private combatMove(bot: Bot, dt: number) {
-    // страф вокруг цели
-    const targetPos = this.targetPos(bot)
+    // идём к последней замеченной точке цели — сквозь стены не «читерим»
+    const live = this.targetPos(bot)
+    const targetPos = bot.lastSeenPos.lengthSq() > 0.01 ? bot.lastSeenPos : live
     if (!targetPos) { bot.state = 'roam'; return }
     const dx = targetPos.x - bot.pos.x
     const dz = targetPos.z - bot.pos.z
@@ -730,6 +713,29 @@ export class BotManager {
       if (!w || w.cls === 'melee') return
       const targetPos = this.targetPos(bot)
       if (!targetPos) return
+
+      // ---- линия огня: СКВОЗЬ СТЕНЫ БОТЫ НЕ СТРЕЛЯЮТ ----
+      const eyeTarget = new THREE.Vector3(
+        targetPos.x,
+        targetPos.y + (bot.target === 'player' ? 1.5 : 1.4),
+        targetPos.z,
+      )
+      if (lineOfSight(eyeBot, eyeTarget, this.colliders)) {
+        bot.noLosT = 0
+        bot.lastSeenPos.copy(targetPos)
+      } else {
+        bot.noLosT += Math.max(w.rof, 0.12)
+        // долго не видим — бросаем погоню, идём проверять последнюю точку
+        if (bot.noLosT > 3.5) {
+          bot.target = null
+          bot.state = 'roam'
+          bot.stateTimer = 14
+          bot.waypoint = bot.lastSeenPos.clone()
+          return
+        }
+        return // ждать, пока цель снова покажется
+      }
+
       const dist = eyeBot.distanceTo(targetPos)
       if (dist > w.range * 1.15) return
       // очередь
@@ -746,18 +752,27 @@ export class BotManager {
       const distToPlayer = eyeBot.distanceTo(this.playerPos)
       this.audio.gunshot(w.cls, distToPlayer, relDir)
 
-      // вспышка на дуле + трассер (виден и между ботами)
+      // ---- точка прицеливания с ошибкой + стена на пути пули ----
       bot.flashT = 0.07
-      const tp = this.targetPos(bot)
-      if (tp) {
-        const fx = Math.sin(bot.yaw), fz = Math.cos(bot.yaw)
-        const muzzle = new THREE.Vector3(bot.pos.x + fx * 0.55, bot.pos.y + 1.32, bot.pos.z + fz * 0.55)
-        const to = new THREE.Vector3(
-          tp.x + (Math.random() - 0.5) * 2.4,
-          tp.y + 1.1 + (Math.random() - 0.5) * 1.6,
-          tp.z + (Math.random() - 0.5) * 2.4,
-        )
-        this.spawnTracer(muzzle, to)
+      const fx = Math.sin(bot.yaw), fz = Math.cos(bot.yaw)
+      const muzzle = new THREE.Vector3(bot.pos.x + fx * 0.55, bot.pos.y + 1.32, bot.pos.z + fz * 0.55)
+      const aim = new THREE.Vector3(
+        targetPos.x + (Math.random() - 0.5) * 2.4,
+        targetPos.y + 1.1 + (Math.random() - 0.5) * 1.6,
+        targetPos.z + (Math.random() - 0.5) * 2.4,
+      )
+      const shotDir = aim.clone().sub(muzzle)
+      const aimDist = shotDir.length()
+      if (aimDist > 0.5) {
+        shotDir.divideScalar(aimDist)
+        const wallHit = raycastColliders(muzzle, shotDir, aimDist)
+        if (wallHit && wallHit.dist < aimDist - 0.15) {
+          // пуля застряла в стене: трассер до стены, урона нет
+          this.spawnTracer(muzzle, wallHit.point)
+          this.effects?.impact(wallHit.point, wallHit.normal, 'wall')
+          return
+        }
+        this.spawnTracer(muzzle, aim)
       }
 
       // вероятность попадания (по ботам — ниже: цели маневрируют)
@@ -793,6 +808,8 @@ export class BotManager {
             t.state = 'combat'
             t.stateTimer = 8 + Math.random() * 8
             t.reactTimer = this.difficulty.reaction * 0.8
+            t.lastSeenPos.copy(bot.pos)
+            t.noLosT = 0
           }
           if (t.hp > 0 && t.hp < 50 && Math.random() < 0.4) {
             t.state = 'tozone'
@@ -834,13 +851,9 @@ export class BotManager {
     this.onBotDeath?.(bot, killerName)
   }
 
-  // трассер выстрела бота (виден и между ботами)
+  // трассер выстрела бота — через общую систему эффектов
   private spawnTracer(from: THREE.Vector3, to: THREE.Vector3) {
-    const geo = new THREE.BufferGeometry().setFromPoints([from, to])
-    const mat = new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.85 })
-    const line = new THREE.Line(geo, mat)
-    this.scene.add(line)
-    this.tracers.push({ line, life: 0.09 })
+    this.effects?.spawnTracer(from, to)
   }
 
   // Урон боту от игрока
@@ -856,6 +869,9 @@ export class BotManager {
       bot.stateTimer = 10
       bot.reactTimer = this.difficulty.reaction * 0.5
     }
+    // знают, откуда прилетело: обновляют последнюю позицию игрока
+    bot.lastSeenPos.copy(this.playerPos)
+    bot.noLosT = 0
     if (bot.hp <= 0) {
       this.killBot(bot, killerName, WEAPONS[bot.weaponId]?.name ?? '')
       return { killed: true, actual }
@@ -952,11 +968,5 @@ export class BotManager {
 
   dispose() {
     for (const b of this.bots) this.scene.remove(b.mesh)
-    for (const tr of this.tracers) {
-      this.scene.remove(tr.line)
-      tr.line.geometry.dispose()
-      ;(tr.line.material as THREE.LineBasicMaterial).dispose()
-    }
-    this.tracers.length = 0
   }
 }

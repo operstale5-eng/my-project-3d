@@ -104,17 +104,22 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
                 <div>
                   <div className="text-[11px] text-white/40 tracking-widest mb-1.5">ГРАФИКА</div>
                   <div className="flex gap-2">
-                    {(['low', 'high'] as const).map(q => (
+                    {(['low', 'high', 'ultra'] as const).map(q => (
                       <button
                         key={q}
                         onClick={() => setSettings({ quality: q })}
                         className={`flex-1 py-2 rounded text-xs font-bold border transition-colors ${settings.quality === q
-                          ? 'bg-yellow-500/20 border-yellow-500 text-yellow-300'
+                          ? q === 'ultra'
+                            ? 'bg-yellow-500/25 border-yellow-400 text-yellow-200 shadow-[0_0_14px_rgba(220,160,30,0.25)]'
+                            : 'bg-yellow-500/20 border-yellow-500 text-yellow-300'
                           : 'bg-black/40 border-white/15 text-white/60 hover:border-white/40'}`}
                       >
-                        {q === 'low' ? 'БЫСТРАЯ (PUBG LITE)' : 'ВЫСОКАЯ'}
+                        {q === 'low' ? 'БЫСТРАЯ' : q === 'high' ? 'ВЫСОКАЯ' : 'УЛЬТРА'}
                       </button>
                     ))}
+                  </div>
+                  <div className="text-[10px] text-white/35 mt-1.5">
+                    УЛЬТРА: ACES-кинематографичность, мягкие тени 4K, bloom-свечение, PBR-оружие, текстуры зданий, больше растительности
                   </div>
                 </div>
 

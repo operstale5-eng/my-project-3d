@@ -240,12 +240,12 @@ export class Airdrop {
     this.beam.position.set(x, groundY + 80, z)
     scene.add(this.beam)
 
-    // топовый лут
-    const topWeapons = ['kar98', 'sks', 'm416', 'akm']
+    // топовый лут: шанс на тяжёлую снайперку «Арктика»
+    const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm']
     const wid = topWeapons[Math.floor(rand() * topWeapons.length)]
     this.contents.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: WEAPONS[wid] })
     const w = WEAPONS[wid]
-    if (w.ammo) this.contents.push({ kind: 'ammo', id: w.ammo, amount: 40 })
+    if (w.ammo) this.contents.push({ kind: 'ammo', id: w.ammo, amount: w.ammo === '300mag' ? 20 : 40 })
     this.contents.push({ kind: 'vest', id: 'vest3', amount: 0 })
     this.contents.push({ kind: 'helmet', id: 'helm3', amount: 0 })
     this.contents.push({ kind: 'heal', id: 'medkit', amount: 1 })

@@ -1,0 +1,284 @@
+// ============================================================
+// Система эффектов: летящие трассеры-«штрихи», декали попаданий,
+// дымовые спрайты, огненные кольца взрыва, импульсные источники
+// света (дуло/взрыв). Одна подсистема на весь матч.
+// ============================================================
+
+import * as THREE from 'three'
+import { getSmokeTexture, getDecalTexture } from './textures'
+
+type Quality = 'low' | 'high' | 'ultra'
+
+interface BulletStreak {
+  mesh: THREE.Mesh
+  dir: THREE.Vector3
+  speed: number
+  remain: number
+}
+
+interface Decal { mesh: THREE.Mesh; life: number; mat: THREE.MeshBasicMaterial }
+interface Smoke { sprite: THREE.Sprite; vel: THREE.Vector3; life: number; maxLife: number; grow: number; baseOp: number }
+interface Ring { mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number; mat: THREE.MeshBasicMaterial }
+interface FlashLight { light: THREE.PointLight; life: number; maxLife: number; peak: number }
+
+const MAX_BULLETS = 90
+const MAX_DECALS = 56
+
+export class EffectsSystem {
+  private scene: THREE.Scene
+  private quality: Quality
+
+  private bullets: BulletStreak[] = []
+  private decals: Decal[] = []
+  private smokes: Smoke[] = []
+  private rings: Ring[] = []
+  private flashes: FlashLight[] = []
+
+  // общие ресурсы
+  private bulletGeo = new THREE.CylinderGeometry(0.024, 0.024, 1, 4)
+  private bulletMat = new THREE.MeshBasicMaterial({
+    color: 0xffdf9a, transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+  })
+  private decalGeo = new THREE.PlaneGeometry(0.42, 0.42)
+  private ringGeo = new THREE.RingGeometry(0.86, 1, 28)
+  private ringMatProto = new THREE.MeshBasicMaterial({
+    color: 0xffb347, transparent: true, opacity: 0.55, side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+  })
+  private smokeMatProto = new THREE.SpriteMaterial({
+    map: getSmokeTexture(), transparent: true, opacity: 0.5, depthWrite: false,
+  })
+
+  constructor(scene: THREE.Scene, quality: Quality) {
+    this.scene = scene
+    this.quality = quality
+    void this.quality
+  }
+
+  // ------------------------------------------------------------
+  // Трассер: быстрый светящийся «штрих», летящий от дула к цели
+  // ------------------------------------------------------------
+  spawnTracer(from: THREE.Vector3, to: THREE.Vector3) {
+    if (this.bullets.length >= MAX_BULLETS) return
+    const dir = to.clone().sub(from)
+    const dist = dir.length()
+    if (dist < 1) return
+    dir.divideScalar(dist)
+    const streak = Math.min(10, dist * 0.5)
+    const mesh = new THREE.Mesh(this.bulletGeo, this.bulletMat)
+    mesh.scale.set(1, streak, 1)
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
+    mesh.position.copy(from).addScaledVector(dir, streak / 2)
+    this.scene.add(mesh)
+    this.bullets.push({
+      mesh, dir,
+      speed: 400,
+      remain: dist - streak / 2,
+    })
+  }
+
+  // ------------------------------------------------------------
+  // Попадание: декаль + пыль/искры
+  // ------------------------------------------------------------
+  impact(point: THREE.Vector3, normal: THREE.Vector3, kind: 'wall' | 'ground' | 'metal') {
+    // декаль (кроме металла машин — они уезжают)
+    if (kind !== 'metal' && this.decals.length < MAX_DECALS) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: getDecalTexture(), transparent: true, opacity: 0.85,
+        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4,
+      })
+      const mesh = new THREE.Mesh(this.decalGeo, mat)
+      mesh.position.copy(point).addScaledVector(normal, 0.025)
+      mesh.lookAt(point.clone().add(normal))
+      mesh.rotation.z = Math.random() * Math.PI * 2
+      const s = 0.8 + Math.random() * 0.5
+      mesh.scale.set(s, s, 1)
+      this.scene.add(mesh)
+      this.decals.push({ mesh, life: 22, mat })
+    }
+    // пыль
+    const dustCol = kind === 'metal' ? 0xd8b840 : kind === 'ground' ? 0x8a7a5c : 0x9a9088
+    this.puff(point, normal, dustCol, kind === 'metal' ? 4 : 3, 1.6)
+  }
+
+  // маленькое облачко частиц-спрайтов
+  puff(at: THREE.Vector3, normal: THREE.Vector3, color: number, count: number, speed: number) {
+    for (let i = 0; i < count; i++) {
+      const mat = this.smokeMatProto.clone()
+      mat.color = new THREE.Color(color)
+      mat.opacity = 0.4
+      const sprite = new THREE.Sprite(mat)
+      sprite.position.copy(at)
+      sprite.scale.setScalar(0.3 + Math.random() * 0.25)
+      const vel = normal.clone().multiplyScalar(speed * (0.5 + Math.random() * 0.5))
+      vel.x += (Math.random() - 0.5) * speed
+      vel.y += Math.random() * speed * 0.6
+      vel.z += (Math.random() - 0.5) * speed
+      this.scene.add(sprite)
+      this.smokes.push({ sprite, vel, life: 0.5 + Math.random() * 0.3, maxLife: 0.8, grow: 1.6, baseOp: 0.4 })
+    }
+  }
+
+  // ------------------------------------------------------------
+  // Вспышка на дуле игрока (импульсный свет)
+  // ------------------------------------------------------------
+  private muzzleLight: THREE.PointLight | null = null
+  private muzzleT = 0
+  muzzleFlash(pos: THREE.Vector3, dir: THREE.Vector3) {
+    if (!this.muzzleLight) {
+      this.muzzleLight = new THREE.PointLight(0xffc86e, 0, 22, 1.8)
+      this.scene.add(this.muzzleLight)
+    }
+    this.muzzleLight.position.copy(pos).addScaledVector(dir, 1.1)
+    this.muzzleLight.intensity = 26
+    this.muzzleT = 0.06
+  }
+
+  // ------------------------------------------------------------
+  // Взрыв: кольцо ударной волны + огненный дым + вспышка света
+  // ------------------------------------------------------------
+  explosion(pos: THREE.Vector3, radius: number) {
+    // кольцо
+    const mat = this.ringMatProto.clone()
+    const mesh = new THREE.Mesh(this.ringGeo, mat)
+    mesh.rotation.x = -Math.PI / 2
+    mesh.position.copy(pos).add(new THREE.Vector3(0, 0.25, 0))
+    mesh.scale.setScalar(0.5)
+    this.scene.add(mesh)
+    this.rings.push({ mesh, life: 0.5, maxLife: 0.5, maxScale: radius * 1.9, mat })
+
+    // клубы огня/дыма
+    for (let i = 0; i < 10; i++) {
+      const mat2 = this.smokeMatProto.clone()
+      const hot = i < 5
+      mat2.color = new THREE.Color(hot ? 0xff9a33 : 0x3a3835)
+      mat2.opacity = hot ? 0.85 : 0.6
+      const sprite = new THREE.Sprite(mat2)
+      sprite.position.copy(pos).add(new THREE.Vector3(
+        (Math.random() - 0.5) * radius * 0.5,
+        0.4 + Math.random() * 1.4,
+        (Math.random() - 0.5) * radius * 0.5,
+      ))
+      sprite.scale.setScalar(hot ? 1.6 + Math.random() * 1.2 : 2.2 + Math.random() * 2)
+      const vel = new THREE.Vector3(
+        (Math.random() - 0.5) * 3.4,
+        2.2 + Math.random() * 3.4,
+        (Math.random() - 0.5) * 3.4,
+      )
+      this.scene.add(sprite)
+      this.smokes.push({
+        sprite, vel,
+        life: hot ? 0.55 + Math.random() * 0.3 : 1.7 + Math.random() * 0.9,
+        maxLife: 2.4,
+        grow: hot ? 4 : 2.4,
+        baseOp: hot ? 0.85 : 0.6,
+      })
+    }
+
+    // импульсный свет (пул из 4)
+    let fl = this.flashes.find(f => f.life <= 0)
+    if (!fl && this.flashes.length < 4) {
+      fl = { light: new THREE.PointLight(0xffa050, 0, radius * 6, 1.6), life: 0, maxLife: 0.3, peak: 90 }
+      this.scene.add(fl.light)
+      this.flashes.push(fl)
+    }
+    if (fl) {
+      fl.light.position.copy(pos).add(new THREE.Vector3(0, 1.6, 0))
+      fl.light.intensity = fl.peak
+      fl.life = fl.maxLife
+    }
+  }
+
+  // ------------------------------------------------------------
+  update(dt: number) {
+    // трассеры
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i]
+      const step = Math.min(b.speed * dt, b.remain)
+      b.mesh.position.addScaledVector(b.dir, step)
+      b.remain -= step
+      if (b.remain <= 0) {
+        this.scene.remove(b.mesh)
+        this.bullets.splice(i, 1)
+      }
+    }
+
+    // декали — медленное исчезновение
+    for (let i = this.decals.length - 1; i >= 0; i--) {
+      const d = this.decals[i]
+      d.life -= dt
+      if (d.life < 5) d.mat.opacity = Math.max(0, d.life / 5) * 0.85
+      if (d.life <= 0) {
+        this.scene.remove(d.mesh)
+        d.mat.dispose()
+        this.decals.splice(i, 1)
+      }
+    }
+
+    // дым
+    for (let i = this.smokes.length - 1; i >= 0; i--) {
+      const s = this.smokes[i]
+      s.life -= dt
+      s.vel.y += 1.2 * dt // клубы всплывают
+      s.vel.multiplyScalar(1 - Math.min(1, dt * 1.1))
+      s.sprite.position.addScaledVector(s.vel, dt)
+      const k = 1 + s.grow * dt
+      s.sprite.scale.x *= k; s.sprite.scale.y *= k
+      const t = Math.max(0, s.life / s.maxLife)
+      ;(s.sprite.material as THREE.SpriteMaterial).opacity = t * s.baseOp
+      if (s.life <= 0) {
+        this.scene.remove(s.sprite)
+        ;(s.sprite.material as THREE.SpriteMaterial).dispose()
+        this.smokes.splice(i, 1)
+      }
+    }
+
+    // кольца взрыва
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i]
+      r.life -= dt
+      const t = 1 - r.life / r.maxLife
+      r.mesh.scale.setScalar(0.5 + t * r.maxScale)
+      r.mat.opacity = 0.55 * (1 - t) ** 1.5
+      if (r.life <= 0) {
+        this.scene.remove(r.mesh)
+        r.mat.dispose()
+        this.rings.splice(i, 1)
+      }
+    }
+
+    // импульсные источники
+    for (const f of this.flashes) {
+      if (f.life > 0) {
+        f.life -= dt
+        f.light.intensity = Math.max(0, f.life / f.maxLife) * f.peak
+      }
+    }
+    if (this.muzzleLight && this.muzzleT > 0) {
+      this.muzzleT -= dt
+      this.muzzleLight.intensity = Math.max(0, this.muzzleT / 0.06) * 26
+      if (this.muzzleT <= 0) this.muzzleLight.intensity = 0
+    }
+  }
+
+  dispose() {
+    for (const b of this.bullets) this.scene.remove(b.mesh)
+    for (const d of this.decals) { this.scene.remove(d.mesh); d.mat.dispose() }
+    for (const s of this.smokes) { this.scene.remove(s.sprite); (s.sprite.material as THREE.SpriteMaterial).dispose() }
+    for (const r of this.rings) { this.scene.remove(r.mesh); r.mat.dispose() }
+    for (const f of this.flashes) this.scene.remove(f.light)
+    if (this.muzzleLight) this.scene.remove(this.muzzleLight)
+    this.bullets.length = 0
+    this.decals.length = 0
+    this.smokes.length = 0
+    this.rings.length = 0
+    this.flashes.length = 0
+    this.bulletGeo.dispose()
+    this.bulletMat.dispose()
+    this.decalGeo.dispose()
+    this.ringGeo.dispose()
+    this.ringMatProto.dispose()
+    this.smokeMatProto.dispose()
+  }
+}

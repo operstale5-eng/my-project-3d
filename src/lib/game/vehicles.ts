@@ -356,10 +356,10 @@ export class VehicleManager {
   private hi: boolean
   private nextId = 1
 
-  constructor(scene: THREE.Scene, rand: () => number, towns: Town[], audio: GameAudio, quality: 'low' | 'high') {
+  constructor(scene: THREE.Scene, rand: () => number, towns: Town[], audio: GameAudio, quality: 'low' | 'high' | 'ultra') {
     this.scene = scene
     this.audio = audio
-    this.hi = quality === 'high'
+    this.hi = quality !== 'low'
 
     // точки спавна вдоль дорог между локациями
     const spots: THREE.Vector3[] = []

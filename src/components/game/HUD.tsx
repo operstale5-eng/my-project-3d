@@ -219,6 +219,27 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none font-mono text-white">
+      {/* ------- Кинематографичная виньетка ------- */}
+      <div className="absolute inset-0" style={{
+        background: 'radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,0.26) 100%)',
+      }} />
+
+      {/* ------- Цифры урона у прицела ------- */}
+      {hud.state === 'ground' && hud.hitDmg > 0 && hud.hitMarker > 0 && (
+        <div
+          key={`${hud.hitDmg}-${Math.round(hud.hitMarker * 100)}`}
+          className="absolute left-1/2 top-1/2 z-20 font-bold text-lg dmg-float"
+          style={{
+            transform: 'translate(-50%, -130%)',
+            color: hud.hitKill ? '#ff5a5a' : '#ffe9a0',
+            textShadow: '0 1px 3px rgba(0,0,0,0.9)',
+            opacity: Math.min(1, hud.hitMarker * 4),
+          }}
+        >
+          {hud.hitKill ? `☠ ${hud.hitDmg}` : hud.hitDmg}
+        </div>
+      )}
+
       {/* ------- Снайперский прицел ------- */}
       {hud.scoped && (
         <div className="absolute inset-0 z-30">
@@ -423,6 +444,14 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           </div>
         </div>
       )}
+
+      <style>{`
+        @keyframes dmgFloat {
+          0% { margin-top: 0; }
+          100% { margin-top: -14px; }
+        }
+        .dmg-float { animation: dmgFloat 0.3s ease-out; }
+      `}</style>
     </div>
   )
 }

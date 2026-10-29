@@ -17,6 +17,12 @@ import { PlayerController } from './player'
 import { VehicleManager, raycastVehicle } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { audio } from './audio'
+import { EffectsSystem } from './effects'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 
 export type GamePhase = 'plane' | 'playing' | 'over'
 export type MatchResult = { win: boolean; place: number; kills: number; damage: number; time: number; killer: string } | null
@@ -25,7 +31,7 @@ export interface GameSettings {
   sensitivity: number
   fov: number
   volume: number
-  quality: 'low' | 'high'
+  quality: 'low' | 'high' | 'ultra'
   difficulty: string
   botCount: number
 }
@@ -54,6 +60,8 @@ export interface HUDState {
   planePrompt: boolean
   altitude: number
   hitMarker: number
+  hitDmg: number
+  hitKill: boolean
   damageDirs: { dir: number; t: number }[]
   scoped: boolean
   yaw: number
@@ -298,9 +306,8 @@ class Plane {
 }
 
 // ------------------------------------------------------------
-// Трассеры и частицы
+// Частицы и гранаты
 // ------------------------------------------------------------
-interface Tracer { line: THREE.Line; life: number }
 interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; grav: number }
 interface GrenadeEntity { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; fromPlayer: boolean }
 
@@ -327,10 +334,14 @@ export class Game {
   playerKiller = ''
   hudTimer = 0
   hitMarkerT = 0
+  hitDmgVal = 0
+  hitKillFlag = false
   damageDirs: { dir: number; t: number }[] = []
   killFeedLocal: KillFeedEntry[] = []
 
-  private tracers: Tracer[] = []
+  private effects!: EffectsSystem
+  private composer: EffectComposer | null = null
+  private bloomPass: UnrealBloomPass | null = null
   private particles: Particle[] = []
   private grenades: GrenadeEntity[] = []
   private sunLight!: THREE.DirectionalLight
@@ -349,36 +360,72 @@ export class Game {
     this.callbacks = callbacks
     this.rand = mulberryRandom(20261024 + Math.floor(Math.random() * 100000))
 
-    // ---------- рендерер ----------
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.quality === 'high' })
+    // ---------- рендерер (УЛЬТРА: ACES-тонмаппинг, мягкие тени, bloom) ----------
+    const ultra = settings.quality === 'ultra'
+    const hiQ = settings.quality !== 'low'
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ })
     this.renderer.setSize(window.innerWidth, window.innerHeight)
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'high' ? 2 : 1))
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, ultra ? 2 : hiQ ? 2 : 1))
+    // раньше shadowMap вообще не включался — тени не рисовались вовсе
+    this.renderer.shadowMap.enabled = hiQ
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    if (hiQ) {
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+      this.renderer.toneMappingExposure = ultra ? 1.3 : 1.22
+    }
 
     // ---------- сцена ----------
     this.scene = new THREE.Scene()
     const skyColor = new THREE.Color(0x9db8c9)
     this.scene.background = skyColor
-    this.scene.fog = new THREE.Fog(skyColor, 120, settings.quality === 'high' ? 900 : 600)
+    this.scene.fog = new THREE.Fog(skyColor, 140, ultra ? 1150 : hiQ ? 950 : 620)
 
     this.camera = new THREE.PerspectiveCamera(settings.fov, window.innerWidth / window.innerHeight, 0.1, 3000)
 
-    this.ambientLight = new THREE.HemisphereLight(0xdfeaf2, 0x6b7a5a, 0.85)
+    this.ambientLight = new THREE.HemisphereLight(0xdfeaf2, 0x6b7a5a, hiQ ? 1.05 : 0.85)
     this.scene.add(this.ambientLight)
-    this.sunLight = new THREE.DirectionalLight(0xfff2dd, 1.35)
+    this.sunLight = new THREE.DirectionalLight(0xfff2dd, ultra ? 1.8 : hiQ ? 1.6 : 1.35)
     this.sunLight.position.set(300, 500, 200)
-    if (settings.quality === 'high') {
+    if (hiQ) {
       this.sunLight.castShadow = true
-      this.sunLight.shadow.mapSize.set(2048, 2048)
-      this.sunLight.shadow.camera.left = -120
-      this.sunLight.shadow.camera.right = 120
-      this.sunLight.shadow.camera.top = 120
-      this.sunLight.shadow.camera.bottom = -120
+      this.sunLight.shadow.mapSize.set(ultra ? 4096 : 2048, ultra ? 4096 : 2048)
+      const ext = ultra ? 170 : 120
+      this.sunLight.shadow.camera.left = -ext
+      this.sunLight.shadow.camera.right = ext
+      this.sunLight.shadow.camera.top = ext
+      this.sunLight.shadow.camera.bottom = -ext
+      this.sunLight.shadow.camera.far = 700
+      this.sunLight.shadow.bias = -0.0002
+      this.sunLight.shadow.normalBias = 0.08
     }
     this.scene.add(this.sunLight)
     this.scene.add(this.sunLight.target)
 
+    // IBL-окружение: металл оружия и оптика бликуют (PBR)
+    if (hiQ) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer)
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+      this.scene.environmentIntensity = 0.5
+      pmrem.dispose()
+    }
+
     // ---------- мир ----------
     this.world = buildWorld(this.scene, settings.quality)
+
+    // ---------- система эффектов (трассеры, декали, взрывы, свет) ----------
+    this.effects = new EffectsSystem(this.scene, settings.quality)
+
+    // ---------- пост-обработка (только УЛЬТРА): bloom ----------
+    if (ultra) {
+      this.composer = new EffectComposer(this.renderer)
+      this.composer.addPass(new RenderPass(this.scene, this.camera))
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        0.38, 0.55, 0.86,
+      )
+      this.composer.addPass(this.bloomPass)
+      this.composer.addPass(new OutputPass())
+    }
 
     // ---------- системы ----------
     this.loot = new LootManager(this.scene, this.rand)
@@ -386,6 +433,7 @@ export class Game {
     this.zone = new ZoneManager(this.scene, this.rand)
     this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, settings.botCount)
     this.bots.assignDrops(this.world.towns, this.rand)
+    this.bots.effects = this.effects
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
     this.vehicles.hooks = {
       onExplosion: (pos, byPlayer) => this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ'),
@@ -482,6 +530,7 @@ export class Game {
     this.camera.aspect = window.innerWidth / window.innerHeight
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(window.innerWidth, window.innerHeight)
+    this.composer?.setSize(window.innerWidth, window.innerHeight)
   }
 
   // ------------------------------------------------------------
@@ -578,13 +627,15 @@ export class Game {
           head = isHead
         }
       }
-      // стены и закрытые двери — пули сквозь них не летят
+      // стены, закрытые двери, стволы, скалы — пули сквозь них не летят
       const wallHit = raycastColliders(origin, d, hitDist)
+      let hitWall: ReturnType<typeof raycastColliders> = null
       if (wallHit && wallHit.dist < hitDist) {
         hitDist = wallHit.dist
         hitPoint = wallHit.point
         hitBot = null
         head = false
+        hitWall = wallHit
       }
       // транспорт (OBB)
       if (fromPlayer) {
@@ -596,13 +647,17 @@ export class Game {
             hitBot = null
             head = false
             hitVehicle = v
+            hitWall = null
           }
         }
       }
-      // трассер
-      this.spawnTracer(origin, hitPoint)
+      // трассер-«штрих» летит от дула + импульсный свет
+      const muzzle = origin.clone().addScaledVector(d, 0.9)
+      this.effects.spawnTracer(muzzle, hitPoint)
+      if (fromPlayer) this.effects.muzzleFlash(origin, d)
       if (hitVehicle) {
         this.vehicles.damage(hitVehicle, w.damage * 1.6, true)
+        this.effects.impact(hitPoint, d.clone().negate(), 'metal')
         this.spawnParticles(hitPoint, 0xd8b840, 4, 2)
         audio.metalHit()
       } else if (hitBot) {
@@ -618,14 +673,19 @@ export class Game {
             this.checkMatchEnd()
           }
           audio.hitmarker()
-          this.hitMarkerT = 0.25
+          this.hitMarkerT = 0.3
+          this.hitDmgVal = Math.round(res.actual)
+          this.hitKillFlag = res.killed
           this.spawnParticles(hitPoint, 0xa02020, 5, 0.7)
         } else {
           // бот стреляет в игрока — обрабатывается снаружи
         }
+      } else if (hitWall) {
+        // след от пули на стене + пыль
+        this.effects.impact(hitWall.point, hitWall.normal, 'wall')
       } else {
-        // пыль от попадания
-        this.spawnParticles(hitPoint, 0x9a8a70, 4, 0.5)
+        // пыль от попадания в землю
+        this.effects.impact(hitPoint, UP_NORMAL, 'ground')
       }
     }
   }
@@ -648,19 +708,13 @@ export class Game {
             this.checkMatchEnd()
           }
           audio.hitmarker()
-          this.hitMarkerT = 0.25
+          this.hitMarkerT = 0.3
+          this.hitDmgVal = Math.round(res.actual)
+          this.hitKillFlag = res.killed
           return
         }
       }
     }
-  }
-
-  private spawnTracer(from: THREE.Vector3, to: THREE.Vector3) {
-    const geo = new THREE.BufferGeometry().setFromPoints([from, to])
-    const mat = new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.85 })
-    const line = new THREE.Line(geo, mat)
-    this.scene.add(line)
-    this.tracers.push({ line, life: 0.09 })
   }
 
   private spawnParticles(at: THREE.Vector3, color: number, count: number, speed: number) {
@@ -681,9 +735,10 @@ export class Game {
 
   private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА') {
     audio.explosion(at.distanceTo(this.player.eyePos()))
-    // вспышка
-    this.spawnParticles(at, 0xffaa33, 14, 6)
-    this.spawnParticles(at, 0x333333, 10, 3)
+    // УЛЬТРА-взрыв: ударная волна, огненные клубы, вспышка света
+    this.effects.explosion(at, radius)
+    this.spawnParticles(at, 0xffaa33, 10, 6)
+    this.spawnParticles(at, 0x333333, 6, 3)
     // урон игроку
     const pd = at.distanceTo(this.player.eyePos())
     if (pd < radius && this.player.state === 'ground') {
@@ -977,18 +1032,8 @@ export class Game {
     }
     if (this.airdrop) this.airdrop.update(dt, terrainHeight(this.airdrop.pos.x, this.airdrop.pos.z))
 
-    // ---- трассеры ----
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const tr = this.tracers[i]
-      tr.life -= dt
-      const mat = tr.line.material as THREE.LineBasicMaterial
-      mat.opacity = Math.max(0, tr.life / 0.09) * 0.85
-      if (tr.life <= 0) {
-        this.scene.remove(tr.line)
-        tr.line.geometry.dispose()
-        this.tracers.splice(i, 1)
-      }
-    }
+    // ---- эффекты (трассеры, декали, дым, вспышки, кольца) ----
+    this.effects.update(dt)
 
     // ---- частицы ----
     for (let i = this.particles.length - 1; i >= 0; i--) {
@@ -1041,7 +1086,10 @@ export class Game {
       this.callbacks.onLootPrompt?.(this.interactLabel())
     }
 
-    if (!this.debugSkipRender) this.renderer.render(this.scene, this.camera)
+    if (!this.debugSkipRender) {
+      if (this.composer) this.composer.render(dt)
+      else this.renderer.render(this.scene, this.camera)
+    }
     return true
   }
 
@@ -1068,6 +1116,8 @@ export class Game {
       planePrompt: this.phase === 'plane' && !this.planeJumped,
       altitude: Math.max(0, Math.round(this.player.pos.y - terrainHeight(this.player.pos.x, this.player.pos.z))),
       hitMarker: this.hitMarkerT,
+      hitDmg: this.hitMarkerT > 0 ? this.hitDmgVal : 0,
+      hitKill: this.hitKillFlag && this.hitMarkerT > 0,
       damageDirs: [...this.damageDirs],
       scoped: !!(w.scoped && this.player.ads && this.player.state === 'ground' && !this.player.driving),
       yaw: this.player.yaw,
@@ -1086,7 +1136,9 @@ export class Game {
     audio.stopAmbient()
     this.vehicles.dispose()
     this.bots.dispose()
+    this.effects.dispose()
     this.plane?.dispose(this.scene)
+    this.composer?.dispose()
     this.renderer.dispose()
     // очистка геометрий сцены
     this.scene.traverse(obj => {
@@ -1099,6 +1151,8 @@ export class Game {
 // ------------------------------------------------------------
 // Утилиты
 // ------------------------------------------------------------
+const UP_NORMAL = new THREE.Vector3(0, 1, 0)
+
 function mulberryRandom(seed: number): () => number {
   let t = seed
   return function () {

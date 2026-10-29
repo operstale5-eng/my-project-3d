@@ -8,6 +8,10 @@
 import * as THREE from 'three'
 import { createNoise2D } from 'simplex-noise'
 import { MAP_SIZE, ISLAND_RADIUS, type LootTier } from './constants'
+import {
+  makeBrickTexture, makePlankTexture, makePlasterTexture, makeMetalTexture,
+  makeShingleTexture, makeConcreteTexture, makeGroundDetailTexture, applyWorldTexture,
+} from './textures'
 
 export interface Collider {
   kind: 'box' | 'cylinder'
@@ -292,18 +296,21 @@ export interface WorldData {
   clouds: THREE.Group
 }
 
-export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldData {
+export type WorldQuality = 'low' | 'high' | 'ultra'
+
+export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData {
   const colliders: Collider[] = []
   const lootSpots: LootSpot[] = []
   const towns = generateTowns()
-  const hi = quality === 'high'
+  const hi = quality !== 'low'
+  const ultra = quality === 'ultra'
 
   // сброс динамических состояний (новый матч)
   DOORS.length = 0
   dynamicColliders.length = 0
 
   // ---------- Рельеф ----------
-  const SEG = hi ? 176 : 112
+  const SEG = ultra ? 208 : hi ? 176 : 112
   const geo = new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE, SEG, SEG)
   geo.rotateX(-Math.PI / 2)
   const pos = geo.attributes.position as THREE.BufferAttribute
@@ -334,6 +341,8 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
   geo.computeVertexNormals()
   const terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true })
+  // УЛЬТРА-детализация: мелкое зерно земли в мировой проекции
+  applyWorldTexture(terrainMat, makeGroundDetailTexture(), 0.06, 0.24, 'xz')
   const terrainMesh = new THREE.Mesh(geo, terrainMat)
   terrainMesh.receiveShadow = hi
   scene.add(terrainMesh)
@@ -381,6 +390,9 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
             cos(vWavePos.z * 1.2 + uTime * 1.9) * 0.14 + cos((vWavePos.x - vWavePos.z) * 0.9 + uTime * 1.2) * 0.10 + m2 * 0.20
           );
           normal = normalize(normal + rip);
+          // френель: у горизонта вода отражает небо
+          float fres = pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 3.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.56, 0.72), fres * 0.55);
         }`)
   }
   const waterMesh = new THREE.Mesh(waterGeo, waterMat)
@@ -462,6 +474,8 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   const roads = new THREE.Group()
   const roadMat = new THREE.MeshLambertMaterial({ color: 0x55503f })
   const roadMat2 = new THREE.MeshLambertMaterial({ color: 0x5d584a })
+  applyWorldTexture(roadMat, makeConcreteTexture(), 0.3, 0.4, 'xz')
+  applyWorldTexture(roadMat2, makeConcreteTexture(), 0.34, 0.45, 'xz')
   const dashGeo = new THREE.PlaneGeometry(2.6, 0.3)
   dashGeo.rotateX(-Math.PI / 2)
   const dashMat = new THREE.MeshLambertMaterial({ color: 0xc4bda8 })
@@ -515,6 +529,23 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   const concreteFloorMat = new THREE.MeshLambertMaterial({ color: 0x74777b })
   const seamMat = new THREE.MeshLambertMaterial({ color: 0x6e523a })
   const boxGeo = new THREE.BoxGeometry(1, 1, 1)
+
+  // ---- УЛЬТРА-текстуры: процедурные, трипланарные в мировых
+  // координатах — кирпич/доски/металл везде реального размера ----
+  applyWorldTexture(wallMats.house, makePlasterTexture(), 0.14, 0.55)
+  applyWorldTexture(wallMats.house2, makePlankTexture(), 0.35, 0.5)
+  applyWorldTexture(wallMats.twostory, makeBrickTexture(), 0.42, 0.62)
+  applyWorldTexture(wallMats.warehouse, makeMetalTexture(), 0.28, 0.62)
+  applyWorldTexture(wallMats.shed, makePlankTexture(), 0.32, 0.5)
+  applyWorldTexture(wallMats.barn, makePlankTexture(), 0.26, 0.55)
+  applyWorldTexture(wallMats.ruin, makeBrickTexture(), 0.4, 0.6)
+  applyWorldTexture(roofMats.house, makeShingleTexture(), 0.5, 0.6)
+  applyWorldTexture(roofMats.barn, makePlankTexture(), 0.3, 0.55)
+  applyWorldTexture(roofMats.warehouse, makeMetalTexture(), 0.24, 0.6)
+  applyWorldTexture(roofMats.ruin, makeConcreteTexture(), 0.24, 0.45)
+  applyWorldTexture(foundationMat, makeConcreteTexture(), 0.22, 0.5)
+  applyWorldTexture(woodFloorMat, makePlankTexture(), 0.34, 0.75)
+  applyWorldTexture(concreteFloorMat, makeConcreteTexture(), 0.26, 0.55)
 
   // декоративная планка-наличник (без коллайдера)
   function addTrim(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) {
@@ -1662,8 +1693,8 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   powerLineAlong(3, 4)  // Железногорск — Центральный
 
   // ---------- Деревья (инстансинг: ели + лиственные) ----------
-  const coniferCount = hi ? 850 : 480
-  const decidCount = hi ? 380 : 200
+  const coniferCount = ultra ? 1050 : hi ? 850 : 480
+  const decidCount = ultra ? 470 : hi ? 380 : 200
   const trunkGeo = new THREE.CylinderGeometry(0.28, 0.4, 4.2, 5)
   const crownGeo = new THREE.ConeGeometry(2.4, 6, 6)
   const trunkGeo2 = new THREE.CylinderGeometry(0.3, 0.42, 3.6, 5)
@@ -1689,6 +1720,7 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   function placeTrees(count: number, trunkG: THREE.BufferGeometry, crownG: THREE.BufferGeometry, crownM: THREE.Material, trunkH: number, crownLift: number) {
     const trunks = new THREE.InstancedMesh(trunkG, trunkMat, count)
     const crowns = new THREE.InstancedMesh(crownG, crownM, count)
+    const cCol = new THREE.Color()
     let placed = 0
     let guard = 0
     while (placed < count && guard < count * 8) {
@@ -1704,6 +1736,9 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
       m4.makeScale(s, s * (0.9 + Math.random() * 0.25), s).setPosition(x, h + trunkH * s + crownLift * s, z)
       crowns.setMatrixAt(placed, m4)
       colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: h, y1: h + 5, r: 0.45 * s + 0.15 })
+      // вариация оттенка крон — лес не «пластиковый»
+      cCol.setHSL(0.28 + (Math.random() - 0.5) * 0.05, 0.32, 0.62 + Math.random() * 0.36)
+      crowns.setColorAt(placed, cCol)
       placed++
     }
     trunks.count = placed
@@ -1716,10 +1751,11 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
   placeTrees(decidCount, trunkGeo2, crownGeo2, crownMat2, 3.6, 1.4)
 
   // ---------- Кусты ----------
-  const bushCount = hi ? 260 : 120
+  const bushCount = ultra ? 380 : hi ? 260 : 120
   const bushGeo = new THREE.SphereGeometry(1.05, 7, 5)
   const bushMat = new THREE.MeshLambertMaterial({ color: 0x3a5230 })
   const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount)
+  const bushCol = new THREE.Color()
   let placedBush = 0
   let guard = 0
   while (placedBush < bushCount && guard < bushCount * 8) {
@@ -1731,17 +1767,20 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
     const s = 0.7 + Math.random() * 0.9
     m4.makeScale(s, s * 0.65, s).setPosition(x, h + 0.55 * s, z)
     bushes.setMatrixAt(placedBush, m4)
+    bushCol.setHSL(0.3 + (Math.random() - 0.5) * 0.06, 0.34, 0.6 + Math.random() * 0.4)
+    bushes.setColorAt(placedBush, bushCol)
     placedBush++
   }
   bushes.count = placedBush
   scene.add(bushes)
 
-  // ---------- Трава (только high) ----------
+  // ---------- Трава (только high/ultra) ----------
   if (hi) {
-    const grassCount = 1400
+    const grassCount = ultra ? 2600 : 1400
     const grassGeo = new THREE.ConeGeometry(0.14, 0.5, 4)
     const grassMat = new THREE.MeshLambertMaterial({ color: 0x517043 })
     const grass = new THREE.InstancedMesh(grassGeo, grassMat, grassCount)
+    const grassCol = new THREE.Color()
     let placedGrass = 0
     let gguard = 0
     while (placedGrass < grassCount && gguard < grassCount * 5) {
@@ -1753,6 +1792,8 @@ export function buildWorld(scene: THREE.Scene, quality: 'low' | 'high'): WorldDa
       const s = 0.7 + Math.random() * 0.8
       m4.makeScale(s, s, s).setPosition(x, h + 0.25 * s, z)
       grass.setMatrixAt(placedGrass, m4)
+      grassCol.setHSL(0.26 + (Math.random() - 0.5) * 0.07, 0.35, 0.62 + Math.random() * 0.38)
+      grass.setColorAt(placedGrass, grassCol)
       placedGrass++
     }
     grass.count = placedGrass
@@ -2027,15 +2068,63 @@ function rayBoxT(o: THREE.Vector3, d: THREE.Vector3, c: Collider): number | null
   return tmin > 0 ? tmin : 0.01
 }
 
+export interface RayHit {
+  point: THREE.Vector3
+  dist: number
+  normal: THREE.Vector3
+  collider: Collider
+}
+
+// луч против вертикального цилиндра (стволы, бочки, столбы, скалы)
+function rayCylinderT(o: THREE.Vector3, d: THREE.Vector3, c: Collider): number | null {
+  const r = c.r ?? 0.1
+  const ox = o.x - c.cx, oz = o.z - c.cz
+  const a = d.x * d.x + d.z * d.z
+  if (a < 1e-10) {
+    if (ox * ox + oz * oz > r * r) return null
+    if (o.y < c.y0 || o.y > c.y1) return null
+    return 0.01
+  }
+  const b = 2 * (ox * d.x + oz * d.z)
+  const cc = ox * ox + oz * oz - r * r
+  const disc = b * b - 4 * a * cc
+  if (disc < 0) return null
+  const sq = Math.sqrt(disc)
+  let t = (-b - sq) / (2 * a)
+  if (t < 0) t = (-b + sq) / (2 * a)
+  if (t < 0) return null
+  const y = o.y + d.y * t
+  if (y < c.y0 || y > c.y1) return null
+  return t
+}
+
+// нормаль в точке попадания (по ближайшей грани бокса / радиально для цилиндра)
+function hitNormal(c: Collider, point: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 {
+  if (c.kind === 'cylinder') {
+    const n = new THREE.Vector3(point.x - c.cx, 0, point.z - c.cz)
+    if (n.lengthSq() < 1e-8) n.set(-dir.x, 0, -dir.z)
+    return n.normalize()
+  }
+  const hx = c.hx ?? 0.1, hz = c.hz ?? 0.1
+  const hY = (c.y1 - c.y0) || 1
+  const rx = (point.x - c.cx) / hx
+  const ry = (point.y - c.y0) / hY * 2 - 1
+  const rz = (point.z - c.cz) / hz
+  const ax = Math.abs(rx), ay = Math.abs(ry), az = Math.abs(rz)
+  if (ay >= ax && ay >= az) return new THREE.Vector3(0, ry >= 0 ? 1 : -1, 0)
+  if (ax >= az) return new THREE.Vector3(rx >= 0 ? 1 : -1, 0, 0)
+  return new THREE.Vector3(0, 0, rz >= 0 ? 1 : -1)
+}
+
 export function raycastColliders(
   origin: THREE.Vector3,
   dir: THREE.Vector3,
   maxDist: number,
-): { point: THREE.Vector3; dist: number } | null {
+): RayHit | null {
   const limit = Math.min(maxDist, 620)
   const seen = new Set<Collider>()
   let bestT = limit
-  let found = false
+  let bestC: Collider | null = null
   const step = 12
   for (let d = 0; d <= limit + step; d += step) {
     const cd = Math.min(d, limit)
@@ -2046,17 +2135,18 @@ export function raycastColliders(
       const c = cell[i]
       if (seen.has(c)) continue
       seen.add(c)
-      const t = rayBoxT(origin, dir, c)
-      if (t !== null && t < bestT) { bestT = t; found = true }
+      const t = c.kind === 'cylinder' ? rayCylinderT(origin, dir, c) : rayBoxT(origin, dir, c)
+      if (t !== null && t < bestT) { bestT = t; bestC = c }
     }
-    if (found && bestT < d) break
+    if (bestC && bestT < d) break
   }
   // динамические: закрытые двери (машины — через OBB отдельно)
   for (const c of dynamicColliders) {
     if (c.vehicle) continue
     const t = rayBoxT(origin, dir, c)
-    if (t !== null && t < bestT) { bestT = t; found = true }
+    if (t !== null && t < bestT) { bestT = t; bestC = c }
   }
-  if (!found) return null
-  return { point: origin.clone().addScaledVector(dir, bestT), dist: bestT }
+  if (!bestC) return null
+  const point = origin.clone().addScaledVector(dir, bestT)
+  return { point, dist: bestT, normal: hitNormal(bestC, point, dir), collider: bestC }
 }

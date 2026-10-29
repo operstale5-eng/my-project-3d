@@ -7,28 +7,31 @@
 import * as THREE from 'three'
 
 // ------------------------------------------------------------
-// Общие материалы
+// Общие материалы (PBR: металл/шероховатость + окружение)
 // ------------------------------------------------------------
-const matCache = new Map<number, THREE.MeshLambertMaterial>()
-function M(color: number): THREE.MeshLambertMaterial {
-  let m = matCache.get(color)
+const matCache = new Map<number, THREE.MeshStandardMaterial>()
+function M(color: number, metalness = 0.15, roughness = 0.72): THREE.MeshStandardMaterial {
+  const key = color * 1000 + Math.round(metalness * 100) + Math.round(roughness * 100) * 100000
+  let m = matCache.get(key)
   if (!m) {
-    m = new THREE.MeshLambertMaterial({ color })
-    matCache.set(color, m)
+    m = new THREE.MeshStandardMaterial({ color, metalness, roughness })
+    matCache.set(key, m)
   }
   return m
 }
 
 const MAT = {
-  gunmetal: M(0x2a2c2e),   // воронёная сталь
-  steel: M(0x43464a),      // светлый металл
-  polymer: M(0x303336),    // полимер чёрный
-  polymerTan: M(0x8a7a5c), // полимер песочный
-  wood: M(0x7a4a26),       // дерево светлое
-  woodDark: M(0x5c3a1e),   // дерево тёмное
-  brass: M(0x9a7c3a),      // латунь/патроны
-  glass: M(0x1a3a5c),      // оптика
-  rubber: M(0x1c1c1c),     // резина
+  gunmetal: M(0x2a2c2e, 0.55, 0.42),   // воронёная сталь
+  steel: M(0x43464a, 0.6, 0.38),       // светлый металл
+  polymer: M(0x303336, 0.06, 0.82),    // полимер чёрный
+  polymerTan: M(0x8a7a5c, 0.06, 0.8),  // полимер песочный
+  wood: M(0x7a4a26, 0.03, 0.58),       // дерево светлое
+  woodDark: M(0x5c3a1e, 0.03, 0.58),   // дерево тёмное
+  brass: M(0x9a7c3a, 0.7, 0.35),       // латунь/патроны
+  glass: M(0x1a3a5c, 0.5, 0.18),       // оптика
+  rubber: M(0x1c1c1c, 0.0, 0.9),       // резина
+  olive: M(0x4a5240, 0.12, 0.7),       // оливковый полимер
+  oliveDark: M(0x39402f, 0.12, 0.72),  // тёмный олива
 }
 
 function box(parent: THREE.Object3D, mat: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, rot?: [number?, number?, number?]) {
@@ -290,6 +293,53 @@ function buildP92(): THREE.Group {
 }
 
 // ------------------------------------------------------------
+// АВМ-М «АРКТИКА» — тяжёлая снайперка .300 (аирдроп)
+// ------------------------------------------------------------
+function buildAWM(): THREE.Group {
+  const g = new THREE.Group()
+  // ствольная коробка
+  box(g, MAT.oliveDark, 0.06, 0.075, 0.34, 0, 0.02, 0.06)
+  // длинный ствол
+  cyl(g, MAT.gunmetal, 0.013, 0.72, 0, 0.02, -0.44)
+  // массивный дульный тормоз
+  cyl(g, MAT.gunmetal, 0.022, 0.09, 0, 0.02, -0.83)
+  box(g, MAT.gunmetal, 0.05, 0.03, 0.05, 0, 0.02, -0.85)
+  // цевьё-труба с прорезями
+  cyl(g, MAT.olive, 0.026, 0.5, 0, 0.02, -0.28)
+  for (let i = 0; i < 5; i++) box(g, MAT.oliveDark, 0.056, 0.008, 0.05, 0, 0.02, -0.14 - i * 0.09)
+  // рукоять
+  box(g, MAT.olive, 0.042, 0.115, 0.055, 0, -0.09, 0.16, [0.26, 0, 0])
+  // магазин
+  box(g, MAT.oliveDark, 0.04, 0.11, 0.07, 0, -0.085, 0.03)
+  // спусковая скоба
+  box(g, MAT.gunmetal, 0.03, 0.008, 0.07, 0, -0.062, 0.08)
+  // приклад с щекой и затыльником
+  box(g, MAT.olive, 0.05, 0.095, 0.3, 0, -0.015, 0.4, [0.06, 0, 0])
+  box(g, MAT.oliveDark, 0.046, 0.045, 0.16, 0, 0.045, 0.36)
+  box(g, MAT.rubber, 0.054, 0.115, 0.02, 0, -0.02, 0.56)
+  // ручка затвора
+  const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.07, 6), MAT.steel)
+  bolt.rotation.z = Math.PI / 2.4
+  bolt.position.set(0.055, 0.03, 0.14)
+  g.add(bolt)
+  // большая оптика: труба + объектив + окуляр + кольца
+  cyl(g, MAT.gunmetal, 0.026, 0.3, 0, 0.1, 0.05, 'z')
+  cyl(g, MAT.gunmetal, 0.032, 0.045, 0, 0.1, -0.11, 'z')
+  cyl(g, MAT.gunmetal, 0.027, 0.04, 0, 0.1, 0.21, 'z')
+  cyl(g, MAT.glass, 0.028, 0.008, 0, 0.1, -0.135, 'z')
+  cyl(g, MAT.glass, 0.023, 0.008, 0, 0.1, 0.232, 'z')
+  box(g, MAT.gunmetal, 0.014, 0.045, 0.014, 0, 0.065, -0.02)
+  box(g, MAT.gunmetal, 0.014, 0.045, 0.014, 0, 0.065, 0.12)
+  // барабан параллакса сбоку
+  cyl(g, MAT.gunmetal, 0.014, 0.02, 0.026, 0.1, 0.05, 'x')
+  // сложенные сошки
+  box(g, MAT.gunmetal, 0.012, 0.02, 0.24, -0.022, -0.028, -0.3, [0, 0.35, 0.12])
+  box(g, MAT.gunmetal, 0.012, 0.02, 0.24, 0.022, -0.028, -0.3, [0, -0.35, -0.12])
+  addFlash(g, -0.89)
+  return g
+}
+
+// ------------------------------------------------------------
 // Кулаки (viewmodel)
 // ------------------------------------------------------------
 function buildFists(): THREE.Group {
@@ -312,7 +362,7 @@ function buildFists(): THREE.Group {
 const BUILDERS: Record<string, () => THREE.Group> = {
   m416: buildM416, akm: buildAKM, kar98: buildKar98, sks: buildSKS,
   ump: buildUMP, uzi: buildUzi, s686: buildS686, p92: buildP92,
-  fists: buildFists,
+  awm: buildAWM, fists: buildFists,
 }
 
 /** Построить модель оружия (новый экземпляр). Дуло в -Z. */
@@ -326,6 +376,7 @@ export function buildWeaponModel(id: string): THREE.Group {
 /** Длина ствола по Z (для позиционирования вспышки/ручек ботов) */
 export function weaponLength(id: string): number {
   switch (id) {
+    case 'awm': return 1.55
     case 'kar98': return 1.3
     case 'sks': return 1.2
     case 'm416': return 1.45

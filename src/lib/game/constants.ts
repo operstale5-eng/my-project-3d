@@ -75,6 +75,11 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 79, headMul: 2.5, rof: 1.9, magSize: 5, reloadTime: 4.0,
     bulletSpeed: 760, adsZoom: 4.5, spread: 0.001, recoil: 0.03, range: 500, tier: 'military', scoped: true,
   },
+  awm: {
+    id: 'awm', name: 'АВМ-М «АРКТИКА»', cls: 'sniper', ammo: '300mag',
+    damage: 108, headMul: 2.5, rof: 1.85, magSize: 5, reloadTime: 4.6,
+    bulletSpeed: 910, adsZoom: 6, spread: 0.0009, recoil: 0.034, range: 600, tier: 'military', scoped: true,
+  },
 }
 
 export const AMMO_NAMES: Record<AmmoType, string> = {
@@ -227,10 +232,12 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'akm', weight: 14 },
     { kind: 'weapon', id: 'sks', weight: 10 },
     { kind: 'weapon', id: 'kar98', weight: 9 },
+    { kind: 'weapon', id: 'awm', weight: 3 },
     { kind: 'weapon', id: 'ump', weight: 6 },
     { kind: 'ammo', id: '556', weight: 22 },
     { kind: 'ammo', id: '762', weight: 22 },
     { kind: 'ammo', id: '45acp', weight: 6 },
+    { kind: 'ammo', id: '300mag', weight: 6 },
     { kind: 'heal', id: 'firstaid', weight: 14 },
     { kind: 'heal', id: 'medkit', weight: 6 },
     { kind: 'heal', id: 'painkiller', weight: 10 },
@@ -251,6 +258,7 @@ export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
 export const WEAPON_COLORS: Record<string, number> = {
   p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
+  awm: 0x9aa88c,
 }
 
 export const RARITY_COLORS: Record<LootTier, string> = {
