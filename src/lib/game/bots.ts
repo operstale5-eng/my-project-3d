@@ -41,6 +41,9 @@ export interface Bot {
   lootTimer: number
   kills: number
   deathTime: number
+  flashT: number            // таймер вспышки на дуле
+  flashMesh: THREE.Mesh | null
+  jumpDist: number           // дистанция до точки, когда бот прыгает
 }
 
 export interface BotHitEvent {
@@ -82,9 +85,9 @@ export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, colliders: Colli
 
 // ------------------------------------------------------------
 // Модель бойца (суставный low-poly персонаж ~1.85 м):
-// торс, голова со шлемом/кепкой, жилет с подсумками, рюкзак со скаткой,
-// ноги с коленями и руки с локтями — всё анимируется при ходьбе.
-// Ориентация: смотрит в локальный +Z
+// округлая голова с ушами/носом, перчатки, наколенники, налокотники,
+// жилет с подсумками, рюкзак со скаткой, ремень с кобурой —
+// всё анимируется при ходьбе. Ориентация: смотрит в локальный +Z
 // ------------------------------------------------------------
 function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string): THREE.Group {
   const g = new THREE.Group()
@@ -96,9 +99,13 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
   const pantsMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(camo).offsetHSL(0, -0.06, -0.07) })
   const skinMat = new THREE.MeshLambertMaterial({ color: 0xc9a184 })
   const bootMat = new THREE.MeshLambertMaterial({ color: 0x2b2723 })
+  const soleMat = new THREE.MeshLambertMaterial({ color: 0x1a1714 })
   const darkMat = new THREE.MeshLambertMaterial({ color: 0x33372e })
+  const gloveMat = new THREE.MeshLambertMaterial({ color: 0x3a3d33 })
+  const padMat = new THREE.MeshLambertMaterial({ color: 0x2e3128 })
   const packMat = new THREE.MeshLambertMaterial({ color: 0x4d4a36 })
   const packMat2 = new THREE.MeshLambertMaterial({ color: 0x5d5942 })
+  const strapMat = new THREE.MeshLambertMaterial({ color: 0x26241e })
 
   const box = (w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
@@ -111,10 +118,12 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
   g.add(box(0.46, 0.35, 0.27, bodyMat, 0, 1.36, 0))
   g.add(box(0.42, 0.24, 0.25, bodyMat, 0, 1.08, 0))
   g.add(box(0.44, 0.2, 0.26, pantsMat, 0, 0.94, 0))
-  g.add(box(0.47, 0.07, 0.28, darkMat, 0, 0.86, 0))
-  // плечи
+  g.add(box(0.47, 0.07, 0.28, strapMat, 0, 0.86, 0))
+  // плечи (скруглённые накладки)
   g.add(box(0.15, 0.17, 0.25, bodyMat, -0.28, 1.47, 0))
   g.add(box(0.15, 0.17, 0.25, bodyMat, 0.28, 1.47, 0))
+  g.add(box(0.19, 0.05, 0.27, padMat, -0.28, 1.55, 0))
+  g.add(box(0.19, 0.05, 0.27, padMat, 0.28, 1.55, 0))
   // воротник
   g.add(box(0.3, 0.09, 0.24, bodyMat, 0, 1.56, 0))
 
@@ -123,51 +132,82 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
   const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.34, 8), packMat2)
   roll.rotation.z = Math.PI / 2
   roll.position.set(0, 1.48, -0.23)
+  roll.castShadow = true
   g.add(roll)
   g.add(box(0.12, 0.16, 0.1, packMat2, 0.2, 0.82, -0.16))
+  // лямки рюкзака спереди
+  g.add(box(0.06, 0.34, 0.03, strapMat, -0.13, 1.3, 0.145))
+  g.add(box(0.06, 0.34, 0.03, strapMat, 0.13, 1.3, 0.145))
 
-  // ---- голова: шея, лицо (полоса глаз + нос) ----
+  // ---- голова: шея + округлый череп с лицом ----
   g.add(box(0.12, 0.1, 0.12, skinMat, 0, 1.57, 0))
-  g.add(box(0.24, 0.28, 0.26, skinMat, 0, 1.74, 0))
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.155, 12, 10), skinMat)
+  skull.scale.set(0.95, 1.05, 1.0)
+  skull.position.set(0, 1.75, 0)
+  skull.castShadow = true
+  g.add(skull)
+  // подбородок/челюсть
+  g.add(box(0.16, 0.09, 0.13, skinMat, 0, 1.65, 0.05))
+  // полоса глаз + брови
   g.add(box(0.245, 0.05, 0.09, darkMat, 0, 1.77, 0.1))
+  g.add(box(0.25, 0.025, 0.05, strapMat, 0, 1.81, 0.09))
+  // нос
   g.add(box(0.04, 0.06, 0.05, skinMat, 0, 1.73, 0.14))
+  // уши
+  g.add(box(0.03, 0.07, 0.05, skinMat, -0.15, 1.75, 0))
+  g.add(box(0.03, 0.07, 0.05, skinMat, 0.15, 1.75, 0))
 
   // головной убор по уровню шлема
   if (helmetLevel > 0) {
     const helmColors = [null, 0x6b6b6b, 0x55606a, 0x3a4550]
     const helmMat = new THREE.MeshLambertMaterial({ color: helmColors[helmetLevel]! })
     const helm = new THREE.Mesh(new THREE.SphereGeometry(0.185, 12, 8, 0, Math.PI * 2, 0, Math.PI / 1.8), helmMat)
-    helm.position.y = 1.83
+    helm.position.y = 1.84
     helm.castShadow = true
     g.add(helm)
     g.add(box(0.25, 0.05, 0.28, helmMat, 0, 1.77, 0.02))
     if (helmetLevel >= 2) {
-      // наушники
-      g.add(box(0.06, 0.12, 0.14, helmMat, -0.14, 1.76, 0))
-      g.add(box(0.06, 0.12, 0.14, helmMat, 0.14, 1.76, 0))
+      // наушники-гарнитура
+      g.add(box(0.06, 0.12, 0.14, helmMat, -0.15, 1.76, 0))
+      g.add(box(0.06, 0.12, 0.14, helmMat, 0.15, 1.76, 0))
+      g.add(box(0.03, 0.03, 0.1, strapMat, 0.16, 1.82, 0.08))
     }
     if (helmetLevel === 3) {
       // визор
       g.add(box(0.22, 0.06, 0.06, new THREE.MeshLambertMaterial({ color: 0x1a2620 }), 0, 1.79, 0.15))
     }
   } else {
-    g.add(box(0.27, 0.09, 0.28, new THREE.MeshLambertMaterial({ color: 0x4a523c }), 0, 1.9, 0))
+    // кепка/панама
+    g.add(box(0.28, 0.09, 0.28, new THREE.MeshLambertMaterial({ color: 0x4a523c }), 0, 1.9, 0))
     g.add(box(0.24, 0.03, 0.13, new THREE.MeshLambertMaterial({ color: 0x3a4230 }), 0, 1.87, 0.19))
   }
 
-  // ---- бронежилет по уровню ----
+  // ---- бронежилет по уровню + базовая разгрузка всем ----
   if (vestLevel > 0) {
     const vestColors = [null, 0x777766, 0x555f55, 0x3d4a3d]
     const vestMat = new THREE.MeshLambertMaterial({ color: vestColors[vestLevel]! })
     g.add(box(0.52, 0.4, 0.34, vestMat, 0, 1.3, 0))
+    // подсумки на груди
     g.add(box(0.13, 0.17, 0.06, vestMat, -0.13, 1.24, 0.19))
     g.add(box(0.13, 0.17, 0.06, vestMat, 0.13, 1.24, 0.19))
     if (vestLevel >= 2) {
       g.add(box(0.1, 0.13, 0.05, vestMat, 0, 1.4, 0.19))
+      // плечевые накладки
       g.add(box(0.17, 0.1, 0.22, vestMat, -0.28, 1.51, 0))
       g.add(box(0.17, 0.1, 0.22, vestMat, 0.28, 1.51, 0))
     }
+    if (vestLevel === 3) {
+      // дополнительных подсумка сбоку
+      g.add(box(0.08, 0.14, 0.05, vestMat, 0.24, 1.1, 0.18))
+    }
+  } else {
+    // лёгкая разгрузка: ремень с подсумками и кобурой
+    g.add(box(0.5, 0.2, 0.31, darkMat, 0, 1.22, 0))
+    g.add(box(0.12, 0.14, 0.05, darkMat, -0.12, 1.2, 0.17))
+    g.add(box(0.12, 0.14, 0.05, darkMat, 0.12, 1.2, 0.17))
   }
+  // кобура на бедре (у всех)
+  g.add(box(0.09, 0.16, 0.07, strapMat, 0.26, 0.78, 0.02))
 
   // ---- ноги: бедро + голень с коленом (пивоты для анимации) ----
   function makeLeg(side: number, name: string, shinName: string): THREE.Group {
@@ -175,11 +215,17 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
     leg.position.set(side * 0.125, 0.92, 0)
     leg.name = name
     leg.add(box(0.17, 0.46, 0.2, pantsMat, 0, -0.23, 0))
+    // подсумок на бедре
+    leg.add(box(0.07, 0.12, 0.12, strapMat, side * 0.1, -0.2, 0.09))
     const shin = new THREE.Group()
     shin.position.set(0, -0.46, 0)
     shin.name = shinName
     shin.add(box(0.15, 0.42, 0.17, pantsMat, 0, -0.21, 0))
+    // наколенник
+    shin.add(box(0.16, 0.12, 0.05, padMat, 0, -0.02, 0.1))
+    // ботинок с подошвой и носком
     shin.add(box(0.17, 0.12, 0.29, bootMat, 0, -0.4, 0.05))
+    shin.add(box(0.18, 0.035, 0.31, soleMat, 0, -0.465, 0.05))
     leg.add(shin)
     return leg
   }
@@ -196,7 +242,11 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
     fore.position.set(0, -0.33, 0)
     fore.name = foreName
     fore.add(box(0.11, 0.3, 0.13, bodyMat, 0, -0.14, 0))
-    fore.add(box(0.09, 0.1, 0.12, skinMat, 0, -0.3, 0.02))
+    // налокотник
+    fore.add(box(0.12, 0.1, 0.05, padMat, 0, -0.04, -0.075))
+    // перчатка с манжетой
+    fore.add(box(0.095, 0.1, 0.12, gloveMat, 0, -0.3, 0.02))
+    fore.add(box(0.105, 0.045, 0.13, strapMat, 0, -0.26, 0.02))
     arm.add(fore)
     return arm
   }
@@ -252,7 +302,11 @@ export class BotManager {
   onBotDeath?: (bot: Bot, killer: string) => void
   onPlayerDamaged?: (damage: number, fromDir: number, attacker: string, weaponId: string, headshot: boolean) => void
 
+  /** Поза бота внутри самолёта (позиция+yaw), пока он не прыгнул */
+  inPlanePose: ((bot: Bot) => { pos: THREE.Vector3; yaw: number }) | null = null
+
   private staggerIdx = 0
+  private tracers: { line: THREE.Line; life: number }[] = []
 
   constructor(
     scene: THREE.Scene,
@@ -309,7 +363,13 @@ export class BotManager {
         lootTimer: 0,
         kills: 0,
         deathTime: 0,
+        flashT: 0,
+        flashMesh: null,
+        jumpDist: 85 + rand() * 65,
       }
+      const gunObj = bot.mesh.getObjectByName('gun')
+      const fl = gunObj?.getObjectByName('flash')
+      bot.flashMesh = fl instanceof THREE.Mesh ? fl : null
       bot.mesh.visible = false
       scene.add(bot.mesh)
       this.bots.push(bot)
@@ -348,12 +408,17 @@ export class BotManager {
   }
 
   // Прыжок из самолёта (когда самолёт ближе к точке) — с задней рампы
-  jumpIfClose(bot: Bot, planeX: number, planeZ: number, planeT: number, dirX = 0, dirZ = 0) {
+  jumpIfClose(bot: Bot, planeX: number, planeZ: number, exit: THREE.Vector3, planeT: number) {
     if (bot.state !== 'inplane') return
     const d = Math.hypot(planeX - bot.landingSpot.x, planeZ - bot.landingSpot.z)
-    if (d < 120 || planeT > 0.82) {
+    if (d < bot.jumpDist || planeT > 0.82) {
       bot.state = 'freefall'
-      bot.pos.set(planeX - dirX * 11, 380, planeZ - dirZ * 11)
+      // вылетаем с рампы с небольшим разбросом по ширине
+      bot.pos.set(
+        exit.x + (Math.random() - 0.5) * 2.2,
+        exit.y + 0.4,
+        exit.z + (Math.random() - 0.5) * 2.2,
+      )
       bot.mesh.visible = true
       bot.stateTimer = 0
     }
@@ -374,12 +439,35 @@ export class BotManager {
     for (const bot of this.bots) {
       if (!bot.alive) { this.updateDeathAnim(bot, dt); continue }
       switch (bot.state) {
-        case 'inplane': break
+        case 'inplane': {
+          // бот сидит/стоит в грузовом отсеке самолёта
+          if (this.inPlanePose) {
+            const p = this.inPlanePose(bot)
+            bot.pos.copy(p.pos)
+            bot.yaw = p.yaw
+            bot.mesh.visible = true
+          }
+          break
+        }
         case 'freefall': this.updateFreefall(bot, dt); break
         case 'parachute': this.updateParachute(bot, dt); break
         default: this.updateGround(bot, dt, playerDamageFn); break
       }
       this.syncMesh(bot, dt)
+    }
+
+    // трассеры ботов
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const tr = this.tracers[i]
+      tr.life -= dt
+      const mat = tr.line.material as THREE.LineBasicMaterial
+      mat.opacity = Math.max(0, tr.life / 0.09) * 0.85
+      if (tr.life <= 0) {
+        this.scene.remove(tr.line)
+        tr.line.geometry.dispose()
+        mat.dispose()
+        this.tracers.splice(i, 1)
+      }
     }
   }
 
@@ -649,6 +737,20 @@ export class BotManager {
       const distToPlayer = eyeBot.distanceTo(this.playerPos)
       this.audio.gunshot(w.cls, distToPlayer, relDir)
 
+      // вспышка на дуле + трассер (виден и между ботами)
+      bot.flashT = 0.07
+      const tp = this.targetPos(bot)
+      if (tp) {
+        const fx = Math.sin(bot.yaw), fz = Math.cos(bot.yaw)
+        const muzzle = new THREE.Vector3(bot.pos.x + fx * 0.55, bot.pos.y + 1.32, bot.pos.z + fz * 0.55)
+        const to = new THREE.Vector3(
+          tp.x + (Math.random() - 0.5) * 2.4,
+          tp.y + 1.1 + (Math.random() - 0.5) * 1.6,
+          tp.z + (Math.random() - 0.5) * 2.4,
+        )
+        this.spawnTracer(muzzle, to)
+      }
+
       // вероятность попадания (по ботам — ниже: цели маневрируют)
       const errBase = this.difficulty.aimError
       const distFactor = Math.min(1.6, dist / 60)
@@ -718,8 +820,18 @@ export class BotManager {
     bot.deathTime = performance.now()
     const ch = bot.mesh.getObjectByName('chute')
     if (ch) ch.visible = false
+    if (bot.flashMesh) (bot.flashMesh.material as THREE.MeshBasicMaterial).opacity = 0
     this.onKillFeed?.(killerName, bot.name, weaponName)
     this.onBotDeath?.(bot, killerName)
+  }
+
+  // трассер выстрела бота (виден и между ботами)
+  private spawnTracer(from: THREE.Vector3, to: THREE.Vector3) {
+    const geo = new THREE.BufferGeometry().setFromPoints([from, to])
+    const mat = new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.85 })
+    const line = new THREE.Line(geo, mat)
+    this.scene.add(line)
+    this.tracers.push({ line, life: 0.09 })
   }
 
   // Урон боту от игрока
@@ -764,7 +876,25 @@ export class BotManager {
       o.rotation[axis] += (target - o.rotation[axis]) * k
     }
 
-    if (bot.state === 'freefall') {
+    if (bot.state === 'inplane') {
+      // в самолёте: сидим на лавке (первые 14) или стоим в проходе
+      if (bot.id < 14) {
+        lerpA(legL, 'x', -1.45); lerpA(legR, 'x', -1.45)
+        lerpA(legL, 'z', 0.06); lerpA(legR, 'z', -0.06)
+        lerpA(shinL, 'x', 1.35); lerpA(shinR, 'x', 1.35)
+        lerpA(armL, 'x', -0.5); lerpA(armR, 'x', -0.5)
+        lerpA(armL, 'z', 0.22); lerpA(armR, 'z', -0.22)
+        lerpA(foreL, 'x', -0.95); lerpA(foreR, 'x', -0.95)
+      } else {
+        // стоит в проходе, держит оружие у груди
+        lerpA(legL, 'x', -0.07); lerpA(legR, 'x', 0.07)
+        lerpA(legL, 'z', 0.04); lerpA(legR, 'z', -0.04)
+        lerpA(shinL, 'x', -0.07); lerpA(shinR, 'x', -0.07)
+        lerpA(armL, 'x', -1.05); lerpA(armR, 'x', -0.75)
+        lerpA(armL, 'z', 0.35); lerpA(armR, 'z', -0.25)
+        lerpA(foreL, 'x', -0.6); lerpA(foreR, 'x', -0.85)
+      }
+    } else if (bot.state === 'freefall') {
       // поза «звёздочка» в свободном падении
       lerpA(legL, 'x', 0.45); lerpA(legR, 'x', -0.3)
       lerpA(legL, 'z', 0.3); lerpA(legR, 'z', -0.3)
@@ -795,9 +925,29 @@ export class BotManager {
       lerpA(foreL, 'x', -0.6); lerpA(foreR, 'x', -0.85)
     }
     bot.speedNow = Math.max(0, bot.speedNow - dt * 8)
+
+    // вспышка на дуле бота
+    if (bot.flashMesh) {
+      const fm = bot.flashMesh.material as THREE.MeshBasicMaterial
+      if (bot.flashT > 0) {
+        bot.flashT -= dt
+        fm.opacity = 0.95
+        bot.flashMesh.scale.setScalar(2.2 + Math.random() * 1.6)
+        bot.flashMesh.rotation.z += 2.5
+      } else if (fm.opacity > 0) {
+        fm.opacity = 0
+        bot.flashMesh.scale.setScalar(1)
+      }
+    }
   }
 
   dispose() {
     for (const b of this.bots) this.scene.remove(b.mesh)
+    for (const tr of this.tracers) {
+      this.scene.remove(tr.line)
+      tr.line.geometry.dispose()
+      ;(tr.line.material as THREE.LineBasicMaterial).dispose()
+    }
+    this.tracers.length = 0
   }
 }

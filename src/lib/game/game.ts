@@ -243,6 +243,24 @@ class Plane {
     return this.localToWorld(2.2, -0.25, 0)
   }
 
+  // поза бота внутри салона: первые 14 — на лавках (сидя),
+  // остальные — стоят в проходе лицом к рампе
+  seatPose(i: number): { pos: THREE.Vector3; yaw: number } {
+    const th = this.mesh.rotation.y
+    if (i < 14) {
+      const side = i % 2 === 0 ? -1.62 : 1.62
+      const row = Math.floor(i / 2)
+      const x = -4.3 + row * 1.95
+      // лицом к проходу (внутрь салона)
+      return { pos: this.localToWorld(x, -1.22, side), yaw: i % 2 === 0 ? th : th + Math.PI }
+    }
+    const j = i - 14
+    const x = -5.4 + (j % 8) * 1.6
+    const z = Math.floor(j / 8) % 2 === 0 ? -0.55 : 0.55
+    // стоят в проходе, лицом к рампе (хвост)
+    return { pos: this.localToWorld(x, -1.83, z), yaw: th + Math.PI / 2 }
+  }
+
   // точка выхода с рампы (снаружи, за кормой)
   rampExit(): THREE.Vector3 {
     return this.localToWorld(11.5, -2.4, 0)
@@ -412,6 +430,8 @@ export class Game {
     // ---------- самолёт ----------
     this.plane = new Plane(this.scene, this.rand)
     this.phase = 'plane'
+    // боты сидят/стоят в салоне, пока самолёт летит
+    this.bots.inPlanePose = (bot) => this.plane!.seatPose(bot.id)
     // игрок стоит в грузовом отсеке и смотрит в сторону открытой рампы
     const pd = this.plane.dir()
     this.player.yaw = Math.atan2(pd.x, pd.y)
@@ -572,16 +592,6 @@ export class Game {
         }
       }
     }
-  }
-
-  // Бот стреляет по игроку (визуал трассера к игроку)
-  botTracerToPlayer(bot: Bot) {
-    const from = new THREE.Vector3(bot.pos.x, bot.pos.y + 1.5, bot.pos.z)
-    const to = this.player.eyePos()
-    to.x += (Math.random() - 0.5) * 1.5
-    to.y += (Math.random() - 0.5) * 1.5
-    to.z += (Math.random() - 0.5) * 1.5
-    this.spawnTracer(from, to)
   }
 
   private spawnTracer(from: THREE.Vector3, to: THREE.Vector3) {
@@ -769,8 +779,8 @@ export class Game {
       const p = this.plane.pos()
       this.callbacks.onPlaneUpdate?.(this.plane.t, p.x, p.z)
       // боты прыгают с рампы, когда самолёт ближе к их точке
-      const pd = this.plane.dir()
-      for (const b of this.bots.bots) this.bots.jumpIfClose(b, p.x, p.z, this.plane.t, pd.x, pd.y)
+      const exit = this.plane.rampExit()
+      for (const b of this.bots.bots) this.bots.jumpIfClose(b, p.x, p.z, exit, this.plane.t)
       // камера ВНУТРИ грузового отсека, пока игрок не прыгнул
       if (this.phase === 'plane' && !this.planeJumped) {
         const anchor = this.plane.camAnchor()
@@ -841,9 +851,6 @@ export class Game {
     this.bots.listenerYaw = this.player.yaw
     const dmgFn = (dmg: number, dir: number, attacker: string, weaponId: string, headshot: boolean) => {
       this.bots.onPlayerDamaged?.(dmg, dir, attacker, weaponId, headshot)
-      // трассер к игроку
-      const shooter = this.bots.bots.find(b => b.name === attacker)
-      if (shooter) this.botTracerToPlayer(shooter)
     }
     this.bots.update(dt, this.player.pos, this.player.state !== 'dead', dmgFn)
 
@@ -889,6 +896,13 @@ export class Game {
         this.particles.splice(i, 1)
       }
     }
+
+    // ---- облака дрейфуют, вода колышется ----
+    for (const c of this.world.clouds.children) {
+      c.position.x += (c.userData.speed ?? 2) * dt
+      if (c.position.x > 1300) c.position.x = -1300
+    }
+    this.world.waterMesh.position.y = Math.sin(this.matchTime * 0.5) * 0.05
 
     // ---- атмосферное: небо краснеет к концу ----
     const zoneK = Math.min(1, this.zone.phaseIndex / (ZONE_PHASES.length - 1))
