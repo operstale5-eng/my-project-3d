@@ -69,6 +69,8 @@ export interface HUDState {
   speedKmh: number
   vehicleHp: number
   vehicleName: string
+  fps: number
+  renderPct: number
 }
 
 // ------------------------------------------------------------
@@ -355,6 +357,18 @@ export class Game {
   private playerChute!: THREE.Group
   debugSkipRender = false // для тестов: считать логику без отрисовки
 
+  // ---- ОПТИМИЗАЦИЯ: пул частиц (без аллокаций на каждый взрыв) ----
+  private particlePool: Particle[] = []
+  private poolGeos: THREE.SphereGeometry[] = []
+
+  // ---- АДАПТИВНОЕ РАЗРЕШЕНИЕ: стабильный ФПС ----
+  private basePixelRatio = 1
+  private renderScale = 1
+  private fpsAvg = 60
+  private scaleTimer = 0
+  private lootCullTimer = 0
+  private frameTimes: number[] = []
+
   constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
     this.settings = settings
     this.callbacks = callbacks
@@ -365,7 +379,8 @@ export class Game {
     const hiQ = settings.quality !== 'low'
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ })
     this.renderer.setSize(window.innerWidth, window.innerHeight)
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, ultra ? 2 : hiQ ? 2 : 1))
+    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, ultra ? 2 : hiQ ? 2 : 1)
+    this.renderer.setPixelRatio(this.basePixelRatio)
     // раньше shadowMap вообще не включался — тени не рисовались вовсе
     this.renderer.shadowMap.enabled = hiQ
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -389,14 +404,16 @@ export class Game {
     if (hiQ) {
       this.sunLight.castShadow = true
       this.sunLight.shadow.mapSize.set(ultra ? 4096 : 2048, ultra ? 4096 : 2048)
-      const ext = ultra ? 170 : 120
+      // компактнее фрустум — выше плотность текселей и меньше
+      // «просвечивания» света сквозь стены и аки
+      const ext = ultra ? 150 : 105
       this.sunLight.shadow.camera.left = -ext
       this.sunLight.shadow.camera.right = ext
       this.sunLight.shadow.camera.top = ext
       this.sunLight.shadow.camera.bottom = -ext
       this.sunLight.shadow.camera.far = 700
-      this.sunLight.shadow.bias = -0.0002
-      this.sunLight.shadow.normalBias = 0.08
+      this.sunLight.shadow.bias = -0.00035
+      this.sunLight.shadow.normalBias = 0.11
     }
     this.scene.add(this.sunLight)
     this.scene.add(this.sunLight.target)
@@ -435,6 +452,26 @@ export class Game {
     this.bots.assignDrops(this.world.towns, this.rand)
     this.bots.effects = this.effects
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
+
+    // ---------- ОПТИМИЗАЦИЯ: пул частиц ----------
+    // 140 мешей создаётся один раз и переиспользуется:
+    // взрывы больше не аллоцируют геометрию/материалы на лету
+    // (раньше это давало фризы и «дёрганья» GC при бомбардировке)
+    {
+      const POOL = 140
+      for (let i = 0; i < 3; i++) {
+        this.poolGeos.push(new THREE.SphereGeometry(0.06 + i * 0.025, 4, 3))
+      }
+      for (let i = 0; i < POOL; i++) {
+        const geo = this.poolGeos[i % 3]
+        const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 })
+        const mesh = new THREE.Mesh(geo, mat)
+        mesh.visible = false
+        mesh.frustumCulled = false
+        this.scene.add(mesh)
+        this.particlePool.push({ mesh, vel: new THREE.Vector3(), life: 0, maxLife: 0.8, grav: 6 })
+      }
+    }
     this.vehicles.hooks = {
       onExplosion: (pos, byPlayer) => this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ'),
       onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
@@ -531,6 +568,14 @@ export class Game {
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     this.composer?.setSize(window.innerWidth, window.innerHeight)
+    this.applyRenderScale()
+  }
+
+  // применить текущий масштаб рендера (адаптивное разрешение)
+  private applyRenderScale() {
+    const pr = this.basePixelRatio * this.renderScale
+    this.renderer.setPixelRatio(pr)
+    this.composer?.setPixelRatio(pr)
   }
 
   // ------------------------------------------------------------
@@ -719,17 +764,23 @@ export class Game {
 
   private spawnParticles(at: THREE.Vector3, color: number, count: number, speed: number) {
     for (let i = 0; i < count; i++) {
-      const geo = new THREE.SphereGeometry(0.06 + Math.random() * 0.05, 4, 3)
-      const mat = new THREE.MeshBasicMaterial({ color, transparent: true })
-      const m = new THREE.Mesh(geo, mat)
-      m.position.copy(at)
-      const vel = new THREE.Vector3(
+      // из пула — без аллокаций геометрий/материалов на лету
+      const p = this.particlePool.pop()
+      if (!p) break // пул исчерпан — лишние частицы просто не рисуем
+      const mat = p.mesh.material as THREE.MeshBasicMaterial
+      mat.color.setHex(color)
+      mat.opacity = 1
+      p.mesh.position.copy(at)
+      p.mesh.visible = true
+      p.vel.set(
         (Math.random() - 0.5) * speed,
         Math.random() * speed * 0.8,
         (Math.random() - 0.5) * speed,
       )
-      this.scene.add(m)
-      this.particles.push({ mesh: m, vel, life: 0.5 + Math.random() * 0.3, maxLife: 0.8, grav: 6 })
+      p.life = 0.5 + Math.random() * 0.3
+      p.maxLife = 0.8
+      p.grav = 6
+      this.particles.push(p)
     }
   }
 
@@ -928,9 +979,38 @@ export class Game {
   // ------------------------------------------------------------
   update(): boolean {
     if (this.disposed) return false
-    const dt = Math.min(0.05, this.clock.getDelta())
+    const rawDt = this.clock.getDelta()
+    const dt = Math.min(0.05, rawDt)
     if (dt <= 0) return true
     this.matchTime += dt
+
+    // ---- ФПС + адаптивное разрешение (стабильный фреймрейт) ----
+    // скользящее окно ~60 кадров; единичные фризы (>0.5 c — загрузки,
+    // сборка мусора) в замер не попадают, чтобы счётчик и автокачество
+    // не «дёргались» от разовых рывков
+    if (rawDt > 0.0001 && rawDt < 0.5) {
+      this.frameTimes.push(rawDt)
+      if (this.frameTimes.length > 60) this.frameTimes.shift()
+      let sum = 0
+      for (const t of this.frameTimes) sum += t
+      this.fpsAvg = this.frameTimes.length / sum
+    }
+    this.scaleTimer -= dt
+    if (this.scaleTimer <= 0 && !this.debugSkipRender) {
+      if (this.fpsAvg < 47 && this.renderScale > 0.55) {
+        // проседает — снижаем разрешение рендера (плавность важнее)
+        this.renderScale = Math.max(0.55, this.renderScale - 0.1)
+        this.applyRenderScale()
+        this.scaleTimer = 2.5
+      } else if (this.fpsAvg > 58 && this.renderScale < 1) {
+        // запас есть — возвращаем качество
+        this.renderScale = Math.min(1, this.renderScale + 0.06)
+        this.applyRenderScale()
+        this.scaleTimer = 2.0
+      } else {
+        this.scaleTimer = 0.75
+      }
+    }
 
     // ---- самолёт (летит независимо от фазы, пока активен) ----
     if (this.plane && this.plane.active) {
@@ -983,11 +1063,12 @@ export class Game {
     // в самолёте оружие убрано
     this.player.viewModel.visible = this.player.state !== 'plane'
 
-    // FOV (ADS)
+    // FOV (ADS + лёгкий разгон на спринте)
     const w = this.player.activeWeapon()
+    const sprintFov = this.player.sprinting && this.player.state === 'ground' && !this.player.driving ? 5 : 0
     const targetFov = this.player.ads && this.player.state === 'ground' && !this.player.driving
       ? this.settings.fov / w.adsZoom
-      : this.settings.fov
+      : this.settings.fov + sprintFov
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12)
     this.camera.updateProjectionMatrix()
 
@@ -1021,6 +1102,13 @@ export class Game {
     this.updateGrenades(dt)
     this.updateRedZoneBombs(dt)
 
+    // ---- отсечение дальнего лута (раз в 0.25 с — дёшево) ----
+    this.lootCullTimer -= dt
+    if (this.lootCullTimer <= 0) {
+      this.lootCullTimer = 0.25
+      this.loot.update(this.player.pos)
+    }
+
     // ---- аирдроп ----
     if (!this.airdropDone && this.zone.phaseIndex >= 2) {
       this.airdropDone = true
@@ -1035,7 +1123,7 @@ export class Game {
     // ---- эффекты (трассеры, декали, дым, вспышки, кольца) ----
     this.effects.update(dt)
 
-    // ---- частицы ----
+    // ---- частицы (пул: умершие возвращаются в пул) ----
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i]
       p.life -= dt
@@ -1044,9 +1132,9 @@ export class Game {
       const mat = p.mesh.material as THREE.MeshBasicMaterial
       mat.opacity = Math.max(0, p.life / p.maxLife)
       if (p.life <= 0) {
-        this.scene.remove(p.mesh)
-        p.mesh.geometry.dispose()
+        p.mesh.visible = false
         this.particles.splice(i, 1)
+        this.particlePool.push(p)
       }
     }
 
@@ -1125,6 +1213,8 @@ export class Game {
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
       vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : 'БАГГИ «ШИЛО»') : '',
+      fps: Math.round(this.fpsAvg),
+      renderPct: Math.round(this.renderScale * 100),
     }
   }
 

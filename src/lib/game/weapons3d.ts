@@ -5,6 +5,7 @@
 // ============================================================
 
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 // ------------------------------------------------------------
 // Общие материалы (PBR: металл/шероховатость + окружение)
@@ -365,11 +366,65 @@ const BUILDERS: Record<string, () => THREE.Group> = {
   awm: buildAWM, fists: buildFists,
 }
 
+// ------------------------------------------------------------
+// ОПТИМИЗАЦИЯ: склейка всех мешей модели (кроме вспышки) в
+// ОДИН меш с группами по материалам. Прототип кэшируется —
+// клоны делят геометрию и материалы (20 мешей → ~6 draw calls).
+// ------------------------------------------------------------
+function mergeWeaponMeshes(g: THREE.Group) {
+  g.updateMatrixWorld(true)
+  const flash = g.getObjectByName('flash') as THREE.Mesh | null
+  const parts: THREE.Mesh[] = []
+  g.traverse(o => {
+    const m = o as THREE.Mesh
+    if ((m as unknown as { isMesh?: boolean }).isMesh && m !== flash) parts.push(m)
+  })
+  if (parts.length <= 1) return
+  // группируем геометрии по материалу
+  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>()
+  for (const m of parts) {
+    const cg = m.geometry.clone().applyMatrix4(m.matrixWorld)
+    if (!cg.index) cg.setIndex(Array.from({ length: cg.attributes.position.count }, (_, i) => i))
+    if (!cg.attributes.uv) {
+      cg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cg.attributes.position.count * 2), 2))
+    }
+    const list = byMat.get(m.material as THREE.Material)
+    if (list) list.push(cg)
+    else byMat.set(m.material as THREE.Material, [cg])
+  }
+  const mats: THREE.Material[] = []
+  const geos: THREE.BufferGeometry[] = []
+  for (const [mat, list] of byMat) {
+    geos.push(list.length === 1 ? list[0] : mergeGeometries(list, false)!)
+    mats.push(mat)
+  }
+  const mergedGeo = mergeGeometries(geos, true)!
+  const mesh = new THREE.Mesh(mergedGeo, mats)
+  mesh.name = 'merged'
+  g.add(mesh)
+  for (const m of parts) {
+    m.parent?.remove(m)
+    m.geometry.dispose()
+  }
+}
+
+const weaponProtoCache = new Map<string, THREE.Group>()
+
 /** Построить модель оружия (новый экземпляр). Дуло в -Z. */
 export function buildWeaponModel(id: string): THREE.Group {
-  const b = BUILDERS[id]
-  const model = b ? b() : buildM416()
+  let proto = weaponProtoCache.get(id)
+  if (!proto) {
+    const b = BUILDERS[id]
+    proto = b ? b() : buildM416()
+    proto.name = `weapon_${id}`
+    mergeWeaponMeshes(proto)
+    weaponProtoCache.set(id, proto)
+  }
+  const model = proto.clone()
   model.name = `weapon_${id}`
+  // вспышке — собственный материал (opacity анимируется у каждого владельца)
+  const fl = model.getObjectByName('flash') as THREE.Mesh | null
+  if (fl && fl.material) fl.material = (fl.material as THREE.Material).clone()
   return model
 }
 

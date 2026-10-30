@@ -12,6 +12,7 @@ import type { Collider } from './world'
 import type { GameAudio } from './audio'
 import type { EffectsSystem } from './effects'
 import { buildWeaponModel } from './weapons3d'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export type BotState = 'inplane' | 'freefall' | 'parachute' | 'loot' | 'roam' | 'tozone' | 'combat' | 'camp'
 
@@ -78,169 +79,176 @@ export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, _colliders: Coll
 }
 
 // ------------------------------------------------------------
-// Модель бойца (суставный low-poly персонаж ~1.85 м):
-// округлая голова с ушами/носом, перчатки, наколенники, налокотники,
-// жилет с подсумками, рюкзак со скаткой, ремень с кобурой —
-// всё анимируется при ходьбе. Ориентация: смотрит в локальный +Z
+// Модель бойца (суставный low-poly персонаж ~1.85 м).
+// ОПТИМИЗАЦИЯ: статичные части тела склеены в ОДИН меш,
+// конечности — по одному мешу на сустав, цвет через vertex
+// colors (один материал на всех ботов — нет переключений
+// материалов при отрисовке). Ориентация: смотрит в локальный +Z
 // ------------------------------------------------------------
+
+// ЕДИНСТВЕННЫЙ материал тел всех ботов
+const BOT_BODY_MAT = new THREE.MeshLambertMaterial({ vertexColors: true })
+
+// геометрия с запечённым трансформом + vertex color
+function coloredPart(
+  geo: THREE.BufferGeometry, color: THREE.Color,
+  x = 0, y = 0, z = 0, rot?: [number, number, number],
+): THREE.BufferGeometry {
+  const m = new THREE.Matrix4()
+  if (rot) m.makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+  m.setPosition(x, y, z)
+  geo.applyMatrix4(m)
+  const n = geo.attributes.position.count
+  const col = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) {
+    col[i * 3] = color.r; col[i * 3 + 1] = color.g; col[i * 3 + 2] = color.b
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  return geo
+}
+
+const _c = new THREE.Color()
+const pBox = (w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, rot?: [number, number, number]) =>
+  coloredPart(new THREE.BoxGeometry(w, h, d), _c.set(color).clone(), x, y, z, rot)
+const pSph = (r: number, color: number, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, half = false) => {
+  const g = new THREE.SphereGeometry(r, 12, 10, 0, Math.PI * 2, 0, half ? Math.PI / 1.8 : Math.PI)
+  g.scale(sx, sy, sz)
+  return coloredPart(g, _c.set(color).clone(), x, y, z)
+}
+const pCyl = (r: number, len: number, color: number, x = 0, y = 0, z = 0, axis: 'x' | 'z' = 'z') => {
+  const g = new THREE.CylinderGeometry(r, r, len, 8)
+  g.rotateX(axis === 'z' ? Math.PI / 2 : 0)
+  if (axis === 'x') g.rotateZ(Math.PI / 2)
+  return coloredPart(g, _c.set(color).clone(), x, y, z)
+}
+
+function mergedMesh(geos: THREE.BufferGeometry[]): THREE.Mesh {
+  const g = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)!
+  const mesh = new THREE.Mesh(g, BOT_BODY_MAT)
+  mesh.castShadow = true
+  return mesh
+}
+
 function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string): THREE.Group {
   const g = new THREE.Group()
 
-  // ---- материалы (случайный камуфляж) ----
+  // ---- цвета (случайный камуфляж — запекается в vertex colors) ----
   const camoColors = [0x5a6b48, 0x6b6b52, 0x54604a, 0x7d7050, 0x4f5a44, 0x6a5f47]
   const camo = camoColors[Math.floor(Math.random() * camoColors.length)]
-  const bodyMat = new THREE.MeshLambertMaterial({ color: camo })
-  const pantsMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(camo).offsetHSL(0, -0.06, -0.07) })
-  const skinMat = new THREE.MeshLambertMaterial({ color: 0xc9a184 })
-  const bootMat = new THREE.MeshLambertMaterial({ color: 0x2b2723 })
-  const soleMat = new THREE.MeshLambertMaterial({ color: 0x1a1714 })
-  const darkMat = new THREE.MeshLambertMaterial({ color: 0x33372e })
-  const gloveMat = new THREE.MeshLambertMaterial({ color: 0x3a3d33 })
-  const padMat = new THREE.MeshLambertMaterial({ color: 0x2e3128 })
-  const packMat = new THREE.MeshLambertMaterial({ color: 0x4d4a36 })
-  const packMat2 = new THREE.MeshLambertMaterial({ color: 0x5d5942 })
-  const strapMat = new THREE.MeshLambertMaterial({ color: 0x26241e })
+  const cBody = new THREE.Color(camo)
+  const cPants = new THREE.Color(camo).offsetHSL(0, -0.06, -0.07)
+  const cSkin = new THREE.Color(0xc9a184)
+  const cBoot = 0x2b2723, cSole = 0x1a1714, cDark = 0x33372e
+  const cGlove = 0x3a3d33, cPad = 0x2e3128
+  const cPack = 0x4d4a36, cPack2 = 0x5d5942, cStrap = 0x26241e
 
-  const box = (w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
-    m.position.set(x, y, z)
-    m.castShadow = true
-    return m
-  }
-
-  // ---- торс: грудь + живот + таз + пояс + воротник ----
-  g.add(box(0.46, 0.35, 0.27, bodyMat, 0, 1.36, 0))
-  g.add(box(0.42, 0.24, 0.25, bodyMat, 0, 1.08, 0))
-  g.add(box(0.44, 0.2, 0.26, pantsMat, 0, 0.94, 0))
-  g.add(box(0.47, 0.07, 0.28, strapMat, 0, 0.86, 0))
-  // плечи (скруглённые накладки)
-  g.add(box(0.15, 0.17, 0.25, bodyMat, -0.28, 1.47, 0))
-  g.add(box(0.15, 0.17, 0.25, bodyMat, 0.28, 1.47, 0))
-  g.add(box(0.19, 0.05, 0.27, padMat, -0.28, 1.55, 0))
-  g.add(box(0.19, 0.05, 0.27, padMat, 0.28, 1.55, 0))
-  // воротник
-  g.add(box(0.3, 0.09, 0.24, bodyMat, 0, 1.56, 0))
-
-  // ---- рюкзак со скаткой и флягой ----
-  g.add(box(0.36, 0.44, 0.2, packMat, 0, 1.22, -0.23))
-  const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.34, 8), packMat2)
-  roll.rotation.z = Math.PI / 2
-  roll.position.set(0, 1.48, -0.23)
-  roll.castShadow = true
-  g.add(roll)
-  g.add(box(0.12, 0.16, 0.1, packMat2, 0.2, 0.82, -0.16))
-  // лямки рюкзака спереди
-  g.add(box(0.06, 0.34, 0.03, strapMat, -0.13, 1.3, 0.145))
-  g.add(box(0.06, 0.34, 0.03, strapMat, 0.13, 1.3, 0.145))
-
-  // ---- голова: шея + округлый череп с лицом ----
-  g.add(box(0.12, 0.1, 0.12, skinMat, 0, 1.57, 0))
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.155, 12, 10), skinMat)
-  skull.scale.set(0.95, 1.05, 1.0)
-  skull.position.set(0, 1.75, 0)
-  skull.castShadow = true
-  g.add(skull)
-  // подбородок/челюсть
-  g.add(box(0.16, 0.09, 0.13, skinMat, 0, 1.65, 0.05))
-  // полоса глаз + брови
-  g.add(box(0.245, 0.05, 0.09, darkMat, 0, 1.77, 0.1))
-  g.add(box(0.25, 0.025, 0.05, strapMat, 0, 1.81, 0.09))
-  // нос
-  g.add(box(0.04, 0.06, 0.05, skinMat, 0, 1.73, 0.14))
-  // уши
-  g.add(box(0.03, 0.07, 0.05, skinMat, -0.15, 1.75, 0))
-  g.add(box(0.03, 0.07, 0.05, skinMat, 0.15, 1.75, 0))
-
+  // ================= СТАТИЧНОЕ ТЕЛО (всё в 1 меш) =================
+  const body: THREE.BufferGeometry[] = []
+  // торс: грудь + живот + таз + пояс + воротник
+  body.push(pBox(0.46, 0.35, 0.27, camo, 0, 1.36, 0))
+  body.push(pBox(0.42, 0.24, 0.25, camo, 0, 1.08, 0))
+  body.push(pBox(0.44, 0.2, 0.26, cPants.getHex(), 0, 0.94, 0))
+  body.push(pBox(0.47, 0.07, 0.28, cStrap, 0, 0.86, 0))
+  // плечи + накладки
+  body.push(pBox(0.15, 0.17, 0.25, camo, -0.28, 1.47, 0))
+  body.push(pBox(0.15, 0.17, 0.25, camo, 0.28, 1.47, 0))
+  body.push(pBox(0.19, 0.05, 0.27, cPad, -0.28, 1.55, 0))
+  body.push(pBox(0.19, 0.05, 0.27, cPad, 0.28, 1.55, 0))
+  body.push(pBox(0.3, 0.09, 0.24, camo, 0, 1.56, 0))
+  // рюкзак со скаткой и флягой + лямки
+  body.push(pBox(0.36, 0.44, 0.2, cPack, 0, 1.22, -0.23))
+  body.push(pCyl(0.09, 0.34, cPack2, 0, 1.48, -0.23, 'x'))
+  body.push(pBox(0.12, 0.16, 0.1, cPack2, 0.2, 0.82, -0.16))
+  body.push(pBox(0.06, 0.34, 0.03, cStrap, -0.13, 1.3, 0.145))
+  body.push(pBox(0.06, 0.34, 0.03, cStrap, 0.13, 1.3, 0.145))
+  // голова: шея + череп + челюсть + глаза + брови + нос + уши
+  body.push(pBox(0.12, 0.1, 0.12, cSkin.getHex(), 0, 1.57, 0))
+  body.push(pSph(0.155, cSkin.getHex(), 0, 1.75, 0, 0.95, 1.05, 1.0))
+  body.push(pBox(0.16, 0.09, 0.13, cSkin.getHex(), 0, 1.65, 0.05))
+  body.push(pBox(0.245, 0.05, 0.09, cDark, 0, 1.77, 0.1))
+  body.push(pBox(0.25, 0.025, 0.05, cStrap, 0, 1.81, 0.09))
+  body.push(pBox(0.04, 0.06, 0.05, cSkin.getHex(), 0, 1.73, 0.14))
+  body.push(pBox(0.03, 0.07, 0.05, cSkin.getHex(), -0.15, 1.75, 0))
+  body.push(pBox(0.03, 0.07, 0.05, cSkin.getHex(), 0.15, 1.75, 0))
   // головной убор по уровню шлема
   if (helmetLevel > 0) {
-    const helmColors = [null, 0x6b6b6b, 0x55606a, 0x3a4550]
-    const helmMat = new THREE.MeshLambertMaterial({ color: helmColors[helmetLevel]! })
-    const helm = new THREE.Mesh(new THREE.SphereGeometry(0.185, 12, 8, 0, Math.PI * 2, 0, Math.PI / 1.8), helmMat)
-    helm.position.y = 1.84
-    helm.castShadow = true
-    g.add(helm)
-    g.add(box(0.25, 0.05, 0.28, helmMat, 0, 1.77, 0.02))
+    const helmColors = [0, 0x6b6b6b, 0x55606a, 0x3a4550]
+    const hc = helmColors[helmetLevel]!
+    body.push(pSph(0.185, hc, 0, 1.84, 0, 1, 1, 1, true))
+    body.push(pBox(0.25, 0.05, 0.28, hc, 0, 1.77, 0.02))
     if (helmetLevel >= 2) {
-      // наушники-гарнитура
-      g.add(box(0.06, 0.12, 0.14, helmMat, -0.15, 1.76, 0))
-      g.add(box(0.06, 0.12, 0.14, helmMat, 0.15, 1.76, 0))
-      g.add(box(0.03, 0.03, 0.1, strapMat, 0.16, 1.82, 0.08))
+      body.push(pBox(0.06, 0.12, 0.14, hc, -0.15, 1.76, 0))
+      body.push(pBox(0.06, 0.12, 0.14, hc, 0.15, 1.76, 0))
+      body.push(pBox(0.03, 0.03, 0.1, cStrap, 0.16, 1.82, 0.08))
     }
-    if (helmetLevel === 3) {
-      // визор
-      g.add(box(0.22, 0.06, 0.06, new THREE.MeshLambertMaterial({ color: 0x1a2620 }), 0, 1.79, 0.15))
-    }
+    if (helmetLevel === 3) body.push(pBox(0.22, 0.06, 0.06, 0x1a2620, 0, 1.79, 0.15))
   } else {
-    // кепка/панама
-    g.add(box(0.28, 0.09, 0.28, new THREE.MeshLambertMaterial({ color: 0x4a523c }), 0, 1.9, 0))
-    g.add(box(0.24, 0.03, 0.13, new THREE.MeshLambertMaterial({ color: 0x3a4230 }), 0, 1.87, 0.19))
+    body.push(pBox(0.28, 0.09, 0.28, 0x4a523c, 0, 1.9, 0))
+    body.push(pBox(0.24, 0.03, 0.13, 0x3a4230, 0, 1.87, 0.19))
   }
-
-  // ---- бронежилет по уровню + базовая разгрузка всем ----
+  // бронежилет по уровню + базовая разгрузка
   if (vestLevel > 0) {
-    const vestColors = [null, 0x777766, 0x555f55, 0x3d4a3d]
-    const vestMat = new THREE.MeshLambertMaterial({ color: vestColors[vestLevel]! })
-    g.add(box(0.52, 0.4, 0.34, vestMat, 0, 1.3, 0))
-    // подсумки на груди
-    g.add(box(0.13, 0.17, 0.06, vestMat, -0.13, 1.24, 0.19))
-    g.add(box(0.13, 0.17, 0.06, vestMat, 0.13, 1.24, 0.19))
+    const vestColors = [0, 0x777766, 0x555f55, 0x3d4a3d]
+    const vc = vestColors[vestLevel]!
+    body.push(pBox(0.52, 0.4, 0.34, vc, 0, 1.3, 0))
+    body.push(pBox(0.13, 0.17, 0.06, vc, -0.13, 1.24, 0.19))
+    body.push(pBox(0.13, 0.17, 0.06, vc, 0.13, 1.24, 0.19))
     if (vestLevel >= 2) {
-      g.add(box(0.1, 0.13, 0.05, vestMat, 0, 1.4, 0.19))
-      // плечевые накладки
-      g.add(box(0.17, 0.1, 0.22, vestMat, -0.28, 1.51, 0))
-      g.add(box(0.17, 0.1, 0.22, vestMat, 0.28, 1.51, 0))
+      body.push(pBox(0.1, 0.13, 0.05, vc, 0, 1.4, 0.19))
+      body.push(pBox(0.17, 0.1, 0.22, vc, -0.28, 1.51, 0))
+      body.push(pBox(0.17, 0.1, 0.22, vc, 0.28, 1.51, 0))
     }
-    if (vestLevel === 3) {
-      // дополнительных подсумка сбоку
-      g.add(box(0.08, 0.14, 0.05, vestMat, 0.24, 1.1, 0.18))
-    }
+    if (vestLevel === 3) body.push(pBox(0.08, 0.14, 0.05, vc, 0.24, 1.1, 0.18))
   } else {
-    // лёгкая разгрузка: ремень с подсумками и кобурой
-    g.add(box(0.5, 0.2, 0.31, darkMat, 0, 1.22, 0))
-    g.add(box(0.12, 0.14, 0.05, darkMat, -0.12, 1.2, 0.17))
-    g.add(box(0.12, 0.14, 0.05, darkMat, 0.12, 1.2, 0.17))
+    body.push(pBox(0.5, 0.2, 0.31, cDark, 0, 1.22, 0))
+    body.push(pBox(0.12, 0.14, 0.05, cDark, -0.12, 1.2, 0.17))
+    body.push(pBox(0.12, 0.14, 0.05, cDark, 0.12, 1.2, 0.17))
   }
-  // кобура на бедре (у всех)
-  g.add(box(0.09, 0.16, 0.07, strapMat, 0.26, 0.78, 0.02))
+  // кобура на бедре
+  body.push(pBox(0.09, 0.16, 0.07, cStrap, 0.26, 0.78, 0.02))
+  g.add(mergedMesh(body))
 
-  // ---- ноги: бедро + голень с коленом (пивоты для анимации) ----
+  // ================= НОГИ (бедро+голень — по 1 мешу на сустав) =================
   function makeLeg(side: number, name: string, shinName: string): THREE.Group {
     const leg = new THREE.Group()
     leg.position.set(side * 0.125, 0.92, 0)
     leg.name = name
-    leg.add(box(0.17, 0.46, 0.2, pantsMat, 0, -0.23, 0))
-    // подсумок на бедре
-    leg.add(box(0.07, 0.12, 0.12, strapMat, side * 0.1, -0.2, 0.09))
+    const thigh = mergedMesh([
+      pBox(0.17, 0.46, 0.2, cPants.getHex(), 0, -0.23, 0),
+      pBox(0.07, 0.12, 0.12, cStrap, side * 0.1, -0.2, 0.09),
+    ])
+    leg.add(thigh)
     const shin = new THREE.Group()
     shin.position.set(0, -0.46, 0)
     shin.name = shinName
-    shin.add(box(0.15, 0.42, 0.17, pantsMat, 0, -0.21, 0))
-    // наколенник
-    shin.add(box(0.16, 0.12, 0.05, padMat, 0, -0.02, 0.1))
-    // ботинок с подошвой и носком
-    shin.add(box(0.17, 0.12, 0.29, bootMat, 0, -0.4, 0.05))
-    shin.add(box(0.18, 0.035, 0.31, soleMat, 0, -0.465, 0.05))
+    shin.add(mergedMesh([
+      pBox(0.15, 0.42, 0.17, cPants.getHex(), 0, -0.21, 0),
+      pBox(0.16, 0.12, 0.05, cPad, 0, -0.02, 0.1),
+      pBox(0.17, 0.12, 0.29, cBoot, 0, -0.4, 0.05),
+      pBox(0.18, 0.035, 0.31, cSole, 0, -0.465, 0.05),
+    ]))
     leg.add(shin)
     return leg
   }
-  g.add(makeLeg(-1, 'legL', 'shinL'))
-  g.add(makeLeg(1, 'legR', 'shinR'))
+  const legL = makeLeg(-1, 'legL', 'shinL')
+  const legR = makeLeg(1, 'legR', 'shinR')
+  g.add(legL, legR)
 
-  // ---- руки: плечо + предплечье с локтем (держат оружие) ----
+  // ================= РУКИ (плечо+предплечье — по 1 мешу) =================
   function makeArm(side: number, name: string, foreName: string): THREE.Group {
     const arm = new THREE.Group()
     arm.position.set(side * 0.3, 1.44, 0.02)
     arm.name = name
-    arm.add(box(0.13, 0.34, 0.16, bodyMat, 0, -0.16, 0))
+    arm.add(mergedMesh([pBox(0.13, 0.34, 0.16, camo, 0, -0.16, 0)]))
     const fore = new THREE.Group()
     fore.position.set(0, -0.33, 0)
     fore.name = foreName
-    fore.add(box(0.11, 0.3, 0.13, bodyMat, 0, -0.14, 0))
-    // налокотник
-    fore.add(box(0.12, 0.1, 0.05, padMat, 0, -0.04, -0.075))
-    // перчатка с манжетой
-    fore.add(box(0.095, 0.1, 0.12, gloveMat, 0, -0.3, 0.02))
-    fore.add(box(0.105, 0.045, 0.13, strapMat, 0, -0.26, 0.02))
+    fore.add(mergedMesh([
+      pBox(0.11, 0.3, 0.13, camo, 0, -0.14, 0),
+      pBox(0.12, 0.1, 0.05, cPad, 0, -0.04, -0.075),
+      pBox(0.095, 0.1, 0.12, cGlove, 0, -0.3, 0.02),
+      pBox(0.105, 0.045, 0.13, cStrap, 0, -0.26, 0.02),
+    ]))
     arm.add(fore)
     return arm
   }
@@ -255,7 +263,7 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
   if (foreR) foreR.rotation.x = -0.85
   g.add(armL, armR)
 
-  // ---- оружие в руках (смотрит в +Z) ----
+  // ---- оружие в руках (смотрит в +Z; модель уже слита в 1 меш) ----
   const gun = buildWeaponModel(weaponId)
   gun.scale.setScalar(0.95)
   gun.rotation.y = Math.PI // модель смотрит в -Z → разворачиваем
@@ -279,6 +287,12 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
   chute.visible = false
   g.add(chute)
 
+  // кэш ссылок на части рига (без getObjectByName каждый кадр)
+  g.userData.rig = {
+    legL, legR,
+    shinL: legL.getObjectByName('shinL'), shinR: legR.getObjectByName('shinR'),
+    armL, armR, foreL, foreR, chute,
+  }
   return g
 }
 
@@ -434,8 +448,22 @@ export class BotManager {
     this.playerPos.copy(playerPos)
     this.playerAlive = playerAlive
 
+    // ОПТИМИЗАЦИЯ: дальних ботов не рисуем (туман всё равно скрывает,
+    // а вот draw calls и тени экономим). Порог — чуть меньше дальности
+    // тумана на минималке; в самолёте/при десанте все рядом.
+    const cullDistSq = 480 * 480
     for (const bot of this.bots) {
-      if (!bot.alive) { this.updateDeathAnim(bot, dt); continue }
+      if (!bot.alive) {
+        const dx0 = bot.pos.x - playerPos.x
+        const dz0 = bot.pos.z - playerPos.z
+        bot.mesh.visible = bot.deathTime > 0 && dx0 * dx0 + dz0 * dz0 < cullDistSq
+        this.updateDeathAnim(bot, dt)
+        continue
+      }
+      const dx = bot.pos.x - playerPos.x
+      const dz = bot.pos.z - playerPos.z
+      const near = bot.state === 'inplane' || dx * dx + dz * dz < cullDistSq
+      bot.mesh.visible = near
       switch (bot.state) {
         case 'inplane': {
           // бот сидит/стоит в грузовом отсеке самолёта
@@ -844,8 +872,8 @@ export class BotManager {
     bot.hp = 0
     bot.target = null
     bot.deathTime = performance.now()
-    const ch = bot.mesh.getObjectByName('chute')
-    if (ch) ch.visible = false
+    const rig = bot.mesh.userData.rig as { chute?: THREE.Object3D } | undefined
+    if (rig?.chute) rig.chute.visible = false
     if (bot.flashMesh) (bot.flashMesh.material as THREE.MeshBasicMaterial).opacity = 0
     this.onKillFeed?.(killerName, bot.name, weaponName)
     this.onBotDeath?.(bot, killerName)
@@ -882,17 +910,26 @@ export class BotManager {
   private syncMesh(bot: Bot, dt: number) {
     bot.mesh.position.copy(bot.pos)
     bot.mesh.rotation.y = bot.yaw
-    const chute = bot.mesh.getObjectByName('chute')
-    if (chute) chute.visible = bot.state === 'parachute'
+    const rig = bot.mesh.userData.rig as {
+      legL?: THREE.Object3D; legR?: THREE.Object3D
+      shinL?: THREE.Object3D; shinR?: THREE.Object3D
+      armL?: THREE.Object3D; armR?: THREE.Object3D
+      foreL?: THREE.Object3D; foreR?: THREE.Object3D
+      chute?: THREE.Object3D
+    } | undefined
 
-    const legL = bot.mesh.getObjectByName('legL')
-    const legR = bot.mesh.getObjectByName('legR')
-    const shinL = bot.mesh.getObjectByName('shinL')
-    const shinR = bot.mesh.getObjectByName('shinR')
-    const armL = bot.mesh.getObjectByName('armL')
-    const armR = bot.mesh.getObjectByName('armR')
-    const foreL = bot.mesh.getObjectByName('foreL')
-    const foreR = bot.mesh.getObjectByName('foreR')
+    if (rig?.chute) rig.chute.visible = bot.state === 'parachute'
+    // дальний бот не виден — анимацию поз можно не гнать (экономия CPU)
+    if (!bot.mesh.visible) return
+
+    const legL = rig?.legL
+    const legR = rig?.legR
+    const shinL = rig?.shinL
+    const shinR = rig?.shinR
+    const armL = rig?.armL
+    const armR = rig?.armR
+    const foreL = rig?.foreL
+    const foreR = rig?.foreR
 
     // плавный переход между позами
     const k = Math.min(1, dt * 10)

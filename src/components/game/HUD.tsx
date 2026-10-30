@@ -224,6 +224,16 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         background: 'radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,0.26) 100%)',
       }} />
 
+      {/* ------- Счётчик ФПС + масштаб рендера ------- */}
+      <div className="absolute top-3 left-3 z-10 bg-black/45 px-2.5 py-1 rounded border border-white/15 text-[11px] leading-4">
+        <span className={hud.fps >= 50 ? 'text-green-400 font-bold' : hud.fps >= 30 ? 'text-yellow-300 font-bold' : 'text-red-400 font-bold'}>
+          {hud.fps} FPS
+        </span>
+        {hud.renderPct < 100 && (
+          <span className="text-white/50"> · рендер {hud.renderPct}%</span>
+        )}
+      </div>
+
       {/* ------- Цифры урона у прицела ------- */}
       {hud.state === 'ground' && hud.hitDmg > 0 && hud.hitMarker > 0 && (
         <div

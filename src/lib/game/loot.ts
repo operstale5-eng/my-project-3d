@@ -68,9 +68,12 @@ export function lootLabel(item: LootItem): string {
 }
 
 // ------------------------------------------------------------
-// Визуал лута: оружие — детализированные модели, прочее — боксы
+// Визуал лута: оружие — слитые модели из кэша, прочее — боксы.
+// ОПТИМИЗАЦИЯ: геометрия кольца-подсветки — общая на весь лут,
+// вспышка на дуле скрыта, дальний лут не рисуется.
 // ------------------------------------------------------------
 const lootGeo = new THREE.BoxGeometry(0.55, 0.35, 0.3)
+const lootRingGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.02, 14)
 
 export class LootManager {
   entities: LootEntity[] = []
@@ -125,11 +128,14 @@ export class LootManager {
   spawn(item: LootItem, x: number, y: number, z: number, tier: LootTier = 'common'): LootEntity {
     let mesh: THREE.Object3D
     if (item.kind === 'weapon') {
-      // детализированная модель оружия, лежащая на боку
+      // детализированная модель оружия (уже склеена в 1 меш), лежит на боку
       const g = new THREE.Group()
       const wm = buildWeaponModel(item.id)
       wm.rotation.z = Math.PI / 2
       wm.position.y = 0.14
+      // вспышка луту не нужна — прячем (минус draw call с каждого)
+      const fl = wm.getObjectByName('flash') as THREE.Mesh | null
+      if (fl) fl.visible = false
       g.add(wm)
       const scale = item.id === 'p92' || item.id === 'uzi' ? 1.15 : 1.0
       wm.scale.setScalar(scale)
@@ -141,8 +147,8 @@ export class LootManager {
       box.rotation.y = this.rand() * Math.PI * 2
       mesh = box
     }
-    // кольцо-подсветка редкости
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.02, 14), this.ringMat(tier))
+    // кольцо-подсветка редкости (общая геометрия)
+    const ring = new THREE.Mesh(lootRingGeo, this.ringMat(tier))
     ring.position.y = 0.03
     mesh.add(ring)
     mesh.position.set(x, y + 0.18, z)
@@ -150,6 +156,18 @@ export class LootManager {
     const e: LootEntity = { item, pos: mesh.position.clone(), mesh, alive: true, tier }
     this.entities.push(e)
     return e
+  }
+
+  // ОПТИМИЗАЦИЯ: дальний лут не рисуем — на дистанции он всё равно
+  // неразличим, а каждый предмет = draw calls (модель + кольцо)
+  update(playerPos: THREE.Vector3) {
+    const maxD2 = 270 * 270
+    for (const e of this.entities) {
+      if (!e.alive) continue
+      const dx = e.pos.x - playerPos.x
+      const dz = e.pos.z - playerPos.z
+      e.mesh.visible = dx * dx + dz * dz < maxD2
+    }
   }
 
   // Содержимое ящика смерти
@@ -172,7 +190,7 @@ export class LootManager {
   spawnDeathCrate(x: number, y: number, z: number, contents: LootItem[]) {
     // коричневый ящик + предметы рядом
     const crateGeo = new THREE.BoxGeometry(1.1, 0.8, 0.7)
-    const crateMat = new THREE.MeshLambertMaterial({ color: 0x7a5c38 })
+    const crateMat = this.mat(0x7a5c38)
     const crate = new THREE.Mesh(crateGeo, crateMat)
     crate.position.set(x, y + 0.4, z)
     crate.rotation.y = this.rand() * Math.PI
