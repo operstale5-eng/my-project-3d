@@ -49,6 +49,8 @@ export interface Bot {
   doorCheckT: number         // кулдаун автооткрытия дверей
   lastSeenPos: THREE.Vector3 // где цель виделась в последний раз
   noLosT: number             // сек с момента потери линии огня
+  healT: number              // лечение аптечкой (сек); >0 — стоит на месте
+  stepDist: number           // пройдено с последнего шага (для звука)
 }
 
 export interface BotHitEvent {
@@ -76,6 +78,23 @@ export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, _colliders: Coll
     if (a.y + dir.y * t < terrainHeight(a.x + dir.x * t, a.z + dir.z * t) + 0.12) return false
   }
   return true
+}
+
+// отрезок a-b проходит сквозь дымовую завесу?
+function smokeBlocked(a: THREE.Vector3, b: THREE.Vector3, smokes: { x: number; y: number; z: number; r: number }[]): boolean {
+  for (const s of smokes) {
+    // расстояние от центра дыма до отрезка (проекция)
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z
+    const apx = s.x - a.x, apy = s.y - a.y, apz = s.z - a.z
+    const len2 = abx * abx + aby * aby + abz * abz
+    let t = len2 > 0 ? (apx * abx + apy * aby + apz * abz) / len2 : 0
+    t = Math.max(0, Math.min(1, t))
+    const dx = apx - abx * t
+    const dy = apy - aby * t
+    const dz = apz - abz * t
+    if (dx * dx + dy * dy + dz * dz < s.r * s.r) return true
+  }
+  return false
 }
 
 // ------------------------------------------------------------
@@ -317,6 +336,9 @@ export class BotManager {
   /** Общая система эффектов (трассеры, декали) — назначается игрой */
   effects: EffectsSystem | null = null
 
+  /** Активные дымовые завесы: сквозь них боты не видят и не стреляют */
+  smokeZones: { x: number; y: number; z: number; r: number }[] = []
+
   constructor(
     scene: THREE.Scene,
     zone: ZoneManager,
@@ -378,6 +400,8 @@ export class BotManager {
         doorCheckT: Math.random() * 0.5,
         lastSeenPos: new THREE.Vector3(),
         noLosT: 0,
+        healT: 0,
+        stepDist: 0,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
       const fl = gunObj?.getObjectByName('flash')
@@ -547,6 +571,18 @@ export class BotManager {
       if (bot.hp <= 0) { this.killBot(bot, 'СИНЯЯ ЗОНА', 'зона'); return }
     }
 
+    // --- лечение: раненый бот перевязывается, если его не атакуют ---
+    if (bot.healT > 0) {
+      bot.healT -= dt
+      bot.speedNow = 0
+      if (bot.healT <= 0) bot.hp = Math.min(100, bot.hp + 45)
+      return // во время перевязки бот пассивен и стоит на месте
+    }
+    if (bot.hp < 45 && bot.target === null && bot.state !== 'combat' && Math.random() < dt * 0.22) {
+      bot.healT = 3.5
+      return
+    }
+
     // --- стрельба по игроку и другим ботам (стаггер) ---
     bot.aimTimer -= dt
     bot.reactTimer -= dt
@@ -644,6 +680,13 @@ export class BotManager {
     bot.yaw = Math.atan2(dx, dz)
     bot.speedNow = speed
     bot.legsPhase += dt * speed * 1.8
+    // шаги слышны игроку, если бот рядом
+    bot.stepDist += dist
+    if (bot.stepDist > 2.3) {
+      bot.stepDist = 0
+      const d = bot.pos.distanceTo(this.playerPos)
+      if (d < 32) this.audio.footstepFar(d, this.soundDir(bot))
+    }
   }
 
   private combatMove(bot: Bot, dt: number) {
@@ -673,6 +716,13 @@ export class BotManager {
     bot.pos.y = terrainHeight(bot.pos.x, bot.pos.z)
     bot.speedNow = speed
     bot.legsPhase += dt * 5
+    // шаги в бою тоже слышны
+    bot.stepDist += speed * dt
+    if (bot.stepDist > 2.3) {
+      bot.stepDist = 0
+      const d = bot.pos.distanceTo(this.playerPos)
+      if (d < 32) this.audio.footstepFar(d, this.soundDir(bot))
+    }
   }
 
   private targetPos(bot: Bot): THREE.Vector3 | null {
@@ -706,7 +756,7 @@ export class BotManager {
         const d = eyeBot.distanceTo(this.playerPos)
         if (d < 160) {
           const eyePlayer = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.5, this.playerPos.z)
-          if (lineOfSight(eyeBot, eyePlayer, this.colliders)) { bestD = d; bestTarget = 'player' }
+          if (this.los(eyeBot, eyePlayer)) { bestD = d; bestTarget = 'player' }
         }
       }
       // другие боты (ближайшие кандидаты, меньший радиус — темп матча)
@@ -715,7 +765,7 @@ export class BotManager {
         if (other.state === 'inplane' || other.state === 'freefall' || other.state === 'parachute') continue
         const d = eyeBot.distanceTo(other.pos)
         if (d < bestD && d < 55) {
-          if (lineOfSight(eyeBot, new THREE.Vector3(other.pos.x, other.pos.y + 1.4, other.pos.z), this.colliders)) {
+          if (this.los(eyeBot, new THREE.Vector3(other.pos.x, other.pos.y + 1.4, other.pos.z))) {
             bestD = d; bestTarget = other.id
           }
         }
@@ -742,13 +792,13 @@ export class BotManager {
       const targetPos = this.targetPos(bot)
       if (!targetPos) return
 
-      // ---- линия огня: СКВОЗЬ СТЕНЫ БОТЫ НЕ СТРЕЛЯЮТ ----
+      // ---- линия огня: СКВОЗЬ СТЕНЫ И ДЫМ БОТЫ НЕ СТРЕЛЯЮТ ----
       const eyeTarget = new THREE.Vector3(
         targetPos.x,
         targetPos.y + (bot.target === 'player' ? 1.5 : 1.4),
         targetPos.z,
       )
-      if (lineOfSight(eyeBot, eyeTarget, this.colliders)) {
+      if (this.los(eyeBot, eyeTarget)) {
         bot.noLosT = 0
         bot.lastSeenPos.copy(targetPos)
       } else {
@@ -865,6 +915,13 @@ export class BotManager {
 
   listenerYaw = 0
 
+  // полная проверка видимости: стены/рельеф + дымовые завесы
+  private los(a: THREE.Vector3, b: THREE.Vector3): boolean {
+    if (!lineOfSight(a, b, this.colliders)) return false
+    if (this.smokeZones.length > 0 && smokeBlocked(a, b, this.smokeZones)) return false
+    return true
+  }
+
   // ------------------------------------------------------------
   killBot(bot: Bot, killerName: string, weaponName: string) {
     if (!bot.alive) return
@@ -890,6 +947,7 @@ export class BotManager {
     const red = headshot ? [0, 0.3, 0.4, 0.55][bot.helmetLevel] : [0, 0.3, 0.4, 0.55][bot.vestLevel]
     const actual = damage * (1 - red)
     bot.hp -= actual
+    bot.healT = 0 // перевязку прерывает попадание — бот отвечает огнём
     // агримся на игрока
     if (bot.target === null) {
       bot.target = 'player'

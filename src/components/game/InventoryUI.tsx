@@ -20,6 +20,7 @@ interface InvSnapshot {
   ammo: Record<string, number>
   heals: Record<string, number>
   grenades: number
+  smokes: number
   vestLevel: number
   helmetLevel: number
   kills: number
@@ -43,6 +44,7 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
         ammo: { ...p.inv.ammo },
         heals: { ...p.inv.heals },
         grenades: p.inv.grenades,
+        smokes: p.inv.smokes,
         vestLevel: p.inv.vestLevel,
         helmetLevel: p.inv.helmetLevel,
         kills: p.stats.kills,
@@ -124,6 +126,10 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
               <div className={`flex justify-between text-sm px-2 py-1 rounded ${inv.grenades > 0 ? 'bg-white/5' : 'opacity-30'}`}>
                 <span>Граната <span className="text-white/40 text-[10px] ml-2">[G]</span></span>
                 <span className="font-bold">{inv.grenades}</span>
+              </div>
+              <div className={`flex justify-between text-sm px-2 py-1 rounded ${inv.smokes > 0 ? 'bg-white/5' : 'opacity-30'}`}>
+                <span>Дымовая граната <span className="text-white/40 text-[10px] ml-2">[H]</span></span>
+                <span className="font-bold">{inv.smokes}</span>
               </div>
             </div>
           </div>

@@ -21,6 +21,7 @@ export interface PlayerInventory {
   ammo: Record<AmmoType, number>
   heals: Record<string, number>
   grenades: number
+  smokes: number
   vestLevel: number   // 0..3
   helmetLevel: number
 }
@@ -58,6 +59,7 @@ export class PlayerController {
     ammo: { '9mm': 0, '45acp': 0, '556': 0, '762': 0, '12g': 0, '300mag': 0 },
     heals: { bandage: 0, firstaid: 0, medkit: 0, energy: 0, painkiller: 0 },
     grenades: 0,
+    smokes: 0,
     vestLevel: 0,
     helmetLevel: 0,
   }
@@ -547,6 +549,10 @@ export class PlayerController {
       case 'grenade': {
         this.inv.grenades += item.amount
         return `Граната +${item.amount}`
+      }
+      case 'smoke': {
+        this.inv.smokes += item.amount
+        return `Дымовая +${item.amount}`
       }
     }
   }

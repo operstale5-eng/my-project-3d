@@ -42,7 +42,7 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
 
       {/* верхняя полоса */}
       <header className="relative z-10 flex items-center justify-between px-6 py-3 border-b border-white/10">
-        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v1.0</div>
+        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v6.0</div>
         <div className="text-xs text-white/50">
           <span className="text-green-400">●</span> ЛОКАЛЬНЫЙ РЕЖИМ · БЕЗ СЕТИ
         </div>
@@ -219,7 +219,9 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
             <div className="bg-black/40 border border-white/15 rounded-lg p-4 text-xs text-white/60 leading-relaxed">
               <span className="text-yellow-200 font-bold">Как играть: </span>
               прыгните с самолёта (F), приземлитесь в городе, соберите оружие и броню (F).
-              Оставайтесь внутри синего круга — вне его идёт урон. Последний выживший
+              Оставайтесь внутри синего круга — вне его идёт урон. G — осколочная граната,
+              H — дымовая завеса (укрытие от ботов). В некоторых матчах идёт дождь с грозой.
+              После гибели можно наблюдать за боем до победителя. Последний выживший
               получает куриный ужин. Матч рассчитан на ~12-15 минут.
             </div>
           </div>

@@ -31,6 +31,7 @@ export default function GameShell() {
   const mapOpen = useGameStore(s => s.mapOpen)
   const paused = useGameStore(s => s.paused)
   const result = useGameStore(s => s.result)
+  const setSpectating = useGameStore(s => s.setSpectating)
   const setPaused = useGameStore(s => s.setPaused)
   const settings = useGameStore(s => s.settings)
   const setSettings = useGameStore(s => s.setSettings)
@@ -63,12 +64,13 @@ export default function GameShell() {
       gameRef.current = null
     }
     setResult(null)
+    setSpectating(false)
     setInventoryOpen(false)
     setMapOpen(false)
     setPaused(false)
     setGameKey(k => k + 1)
     setScreen('game')
-  }, [setScreen, setResult, setInventoryOpen, setMapOpen, setPaused])
+  }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused])
 
   // ------------------------------------------------------------
   // Создание игры + игровой цикл (один эффект — без setState внутри)
@@ -81,6 +83,12 @@ export default function GameShell() {
       onKillFeed: e => addKill(e),
       onMatchEnd: r => { setResult(r); recordResult(r) },
       onLootPrompt: p => setLootPrompt(p),
+      onSpectateEnd: () => {
+        // матч в наблюдении закончился — показываем итог с победителем
+        setSpectating(false)
+        const g = gameRef.current
+        if (g?.result) setResult(g.result)
+      },
     })
     gameRef.current = game
     game.start()
@@ -89,7 +97,9 @@ export default function GameShell() {
       const g = gameRef.current
       if (g && !g.isDisposed()) {
         const st = useGameStore.getState()
-        const anyUi = st.inventoryOpen || st.mapOpen || st.paused || st.result !== null
+        // в режиме наблюдателя матч жив — ввод игрока отключён, но ESC работает
+        const anyUi = st.inventoryOpen || st.mapOpen || st.paused
+          || (st.result !== null && !st.spectating)
         if (anyUi) {
           g.player.keys = {}
           g.player.firing = false
@@ -136,6 +146,11 @@ export default function GameShell() {
         if (!cur) document.exitPointerLock?.()
         return
       }
+      // в режиме наблюдателя F переключает ботов
+      if (gameRef.current?.spectating) {
+        if (e.code === 'KeyF') gameRef.current.cycleSpectate()
+        return
+      }
       if (anyUi) return
 
       g.player.keys[e.code] = true
@@ -158,6 +173,7 @@ export default function GameShell() {
       if (e.code === 'Digit3') g.player.switchSlot(2)
       if (e.code === 'Digit4') g.player.switchSlot(3)
       if (e.code === 'KeyG') g.throwGrenade()
+      if (e.code === 'KeyH') g.throwSmoke()
       if (e.code === 'Digit7') g.player.useHeal('bandage')
       if (e.code === 'Digit8') g.player.useHeal('firstaid')
       if (e.code === 'Digit9') g.player.useHeal('energy')
@@ -262,6 +278,7 @@ export default function GameShell() {
       gameRef.current = null
     }
     setResult(null)
+    setSpectating(false)
     setPaused(false)
     setInventoryOpen(false)
     setMapOpen(false)
@@ -337,7 +354,10 @@ export default function GameShell() {
             </div>
           )}
 
-          <EndScreen onLobby={exitToLobby} />
+          <EndScreen onLobby={exitToLobby} onSpectate={() => {
+            gameRef.current?.startSpectate()
+            setSpectating(true)
+          }} />
 
           {/* Затемнение при открытом UI */}
           {(inventoryOpen || mapOpen) && !paused && <div className="absolute inset-0 bg-black/40 z-[35]" />}

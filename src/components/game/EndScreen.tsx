@@ -1,14 +1,16 @@
 // ============================================================
-// Экран конца матча: победа / поражение + статистика
+// Экран конца матча: победа / поражение + статистика.
+// После смерти можно продолжить смотреть матч (режим наблюдателя).
 // ============================================================
 
 'use client'
 
 import { useGameStore } from '@/store/gameStore'
 
-export default function EndScreen({ onLobby }: { onLobby: () => void }) {
+export default function EndScreen({ onLobby, onSpectate }: { onLobby: () => void; onSpectate: () => void }) {
   const result = useGameStore(s => s.result)
-  if (!result) return null
+  const spectating = useGameStore(s => s.spectating)
+  if (!result || spectating) return null
 
   const win = result.win
 
@@ -36,10 +38,16 @@ export default function EndScreen({ onLobby }: { onLobby: () => void }) {
               Место <span className="text-yellow-300 font-bold">#{result.place}</span> из 30
             </div>
             {result.killer && (
-              <div className="text-sm text-red-300/90 mb-6">
+              <div className="text-sm text-red-300/90 mb-2">
                 Вас устранил: <b>{result.killer}</b>
               </div>
             )}
+            {result.winner && (
+              <div className="text-sm text-yellow-200/95 mb-2">
+                Победитель матча: <b>{result.winner}</b>
+              </div>
+            )}
+            <div className="mb-6" />
           </>
         )}
 
@@ -58,12 +66,22 @@ export default function EndScreen({ onLobby }: { onLobby: () => void }) {
           </div>
         </div>
 
-        <button
-          onClick={onLobby}
-          className="px-10 py-3 bg-yellow-500 hover:bg-yellow-400 active:bg-yellow-600 text-black font-bold text-lg rounded-lg tracking-wider transition-colors"
-        >
-          В ЛОББИ
-        </button>
+        <div className="flex gap-3 justify-center">
+          {!win && !result.winner && (
+            <button
+              onClick={onSpectate}
+              className="px-6 py-3 bg-white/10 hover:bg-white/20 active:bg-white/25 border border-white/30 text-white font-bold text-base rounded-lg tracking-wider transition-colors"
+            >
+              НАБЛЮДАТЬ ЗА МАТЧОМ
+            </button>
+          )}
+          <button
+            onClick={onLobby}
+            className="px-10 py-3 bg-yellow-500 hover:bg-yellow-400 active:bg-yellow-600 text-black font-bold text-lg rounded-lg tracking-wider transition-colors"
+          >
+            В ЛОББИ
+          </button>
+        </div>
       </div>
     </div>
   )

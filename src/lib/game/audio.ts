@@ -184,6 +184,93 @@ export class GameAudio {
     src.start(t)
   }
 
+  // чужие шаги — с панорамой и затуханием от дистанции
+  footstepFar(dist: number, dir: number) {
+    if (!this.ctx || !this.master || dist > 32) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.07)
+    if (!src.buffer) return
+    const { pan } = this.panFromDir(dir, dist)
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'; lp.frequency.value = 430
+    const g = ctx.createGain()
+    const vol = 0.22 * Math.max(0, 1 - dist / 32)
+    g.gain.setValueAtTime(vol, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.07)
+    const panner = ctx.createStereoPanner()
+    panner.pan.value = pan * 0.85
+    src.connect(lp); lp.connect(g); g.connect(panner); panner.connect(this.master)
+    src.start(t)
+  }
+
+  // шипение дымовой гранаты
+  smokeHiss() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(2.4)
+    if (!src.buffer) return
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.setValueAtTime(2600, t)
+    lp.frequency.exponentialRampToValueAtTime(500, t + 2.2)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.2, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 2.3)
+    src.connect(lp); lp.connect(g); g.connect(this.master)
+    src.start(t)
+  }
+
+  // ---------------- Дождь и гром ----------------
+  private rainNodes: { src: AudioBufferSourceNode; gain: GainNode } | null = null
+
+  startRain() {
+    if (!this.ctx || !this.master || this.rainNodes) return
+    const ctx = this.ctx
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(3)
+    if (!src.buffer) return
+    src.loop = true
+    const hp = ctx.createBiquadFilter()
+    hp.type = 'highpass'; hp.frequency.value = 400
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'; lp.frequency.value = 1500
+    const g = ctx.createGain()
+    g.gain.value = 0
+    g.gain.setTargetAtTime(0.085, ctx.currentTime, 0.9)
+    src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(this.master)
+    src.start()
+    this.rainNodes = { src, gain: g }
+  }
+
+  stopRain() {
+    if (!this.rainNodes) return
+    try { this.rainNodes.src.stop() } catch { /* noop */ }
+    try { this.rainNodes.src.disconnect() } catch { /* noop */ }
+    try { this.rainNodes.gain.disconnect() } catch { /* noop */ }
+    this.rainNodes = null
+  }
+
+  thunder(dist = 0) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(2.6)
+    if (!src.buffer) return
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.setValueAtTime(dist < 300 ? 480 : 220, t)
+    lp.frequency.exponentialRampToValueAtTime(35, t + 2.2)
+    const g = ctx.createGain()
+    const vol = 0.6 / (1 + dist * 0.002)
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.12)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 2.4)
+    src.connect(lp); lp.connect(g); g.connect(this.master)
+    src.start(t)
+  }
+
   zoneWarning() {
     this.tone(520, 0.25, 0.22, 'sine')
     setTimeout(() => this.tone(440, 0.35, 0.22, 'sine'), 300)

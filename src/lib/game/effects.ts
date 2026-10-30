@@ -17,7 +17,16 @@ interface BulletStreak {
 }
 
 interface Decal { mesh: THREE.Mesh; life: number; mat: THREE.MeshBasicMaterial }
-interface Smoke { sprite: THREE.Sprite; vel: THREE.Vector3; life: number; maxLife: number; grow: number; baseOp: number }
+interface Smoke {
+  sprite: THREE.Sprite
+  vel: THREE.Vector3
+  life: number
+  maxLife: number
+  grow: number
+  baseOp: number
+  cloud?: boolean       // режим «дымовой гранаты»: разгорается и держится
+  targetScale?: number  // предельный размер клуба
+}
 interface Ring { mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number; mat: THREE.MeshBasicMaterial }
 interface FlashLight { light: THREE.PointLight; life: number; maxLife: number; peak: number }
 
@@ -121,6 +130,42 @@ export class EffectsSystem {
   }
 
   // ------------------------------------------------------------
+  // Дымовая граната: плотная завеса ~16 клубов на ~18 сек.
+  // Быстро разгорается, держится, затем тает.
+  // ------------------------------------------------------------
+  smokeCloud(pos: THREE.Vector3) {
+    const N = 16
+    for (let i = 0; i < N; i++) {
+      const mat = this.smokeMatProto.clone()
+      mat.color = new THREE.Color(0xc9cdd2)
+      mat.opacity = 0
+      const sprite = new THREE.Sprite(mat)
+      sprite.position.copy(pos).add(new THREE.Vector3(
+        (Math.random() - 0.5) * 4,
+        0.3 + Math.random() * 2.6,
+        (Math.random() - 0.5) * 4,
+      ))
+      const s0 = 1.4 + Math.random() * 1.2
+      sprite.scale.set(s0, s0, 1)
+      this.scene.add(sprite)
+      this.smokes.push({
+        sprite,
+        vel: new THREE.Vector3(
+          (Math.random() - 0.5) * 0.4,
+          0.12 + Math.random() * 0.18,
+          (Math.random() - 0.5) * 0.4,
+        ),
+        life: 15 + Math.random() * 4,
+        maxLife: 19,
+        grow: 0,
+        baseOp: 0.55 + Math.random() * 0.15,
+        cloud: true,
+        targetScale: 7 + Math.random() * 3.5,
+      })
+    }
+  }
+
+  // ------------------------------------------------------------
   // Вспышка на дуле игрока (импульсный свет)
   // ------------------------------------------------------------
   private muzzleLight: THREE.PointLight | null = null
@@ -220,13 +265,27 @@ export class EffectsSystem {
     for (let i = this.smokes.length - 1; i >= 0; i--) {
       const s = this.smokes[i]
       s.life -= dt
-      s.vel.y += 1.2 * dt // клубы всплывают
-      s.vel.multiplyScalar(1 - Math.min(1, dt * 1.1))
-      s.sprite.position.addScaledVector(s.vel, dt)
-      const k = 1 + s.grow * dt
-      s.sprite.scale.x *= k; s.sprite.scale.y *= k
-      const t = Math.max(0, s.life / s.maxLife)
-      ;(s.sprite.material as THREE.SpriteMaterial).opacity = t * s.baseOp
+      if (s.cloud) {
+        // дымовая граната: клуб дорастает до предела и держится
+        if (s.targetScale !== undefined) {
+          const k = Math.min(1, dt * 0.45)
+          s.sprite.scale.x += (s.targetScale - s.sprite.scale.x) * k
+          s.sprite.scale.y += (s.targetScale - s.sprite.scale.y) * k
+        }
+        s.sprite.position.addScaledVector(s.vel, dt)
+        const age = s.maxLife - s.life
+        const fadeIn = Math.min(1, age / 1.4)
+        const fadeOut = Math.min(1, s.life / 4)
+        ;(s.sprite.material as THREE.SpriteMaterial).opacity = Math.min(fadeIn, fadeOut) * s.baseOp
+      } else {
+        s.vel.y += 1.2 * dt // клубы всплывают
+        s.vel.multiplyScalar(1 - Math.min(1, dt * 1.1))
+        s.sprite.position.addScaledVector(s.vel, dt)
+        const k = 1 + s.grow * dt
+        s.sprite.scale.x *= k; s.sprite.scale.y *= k
+        const t = Math.max(0, s.life / s.maxLife)
+        ;(s.sprite.material as THREE.SpriteMaterial).opacity = t * s.baseOp
+      }
       if (s.life <= 0) {
         this.scene.remove(s.sprite)
         ;(s.sprite.material as THREE.SpriteMaterial).dispose()

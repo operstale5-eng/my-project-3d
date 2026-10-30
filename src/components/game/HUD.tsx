@@ -224,7 +224,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         background: 'radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,0.26) 100%)',
       }} />
 
-      {/* ------- Счётчик ФПС + масштаб рендера ------- */}
+      {/* ------- Счётчик ФПС + масштаб рендера + погода ------- */}
       <div className="absolute top-3 left-3 z-10 bg-black/45 px-2.5 py-1 rounded border border-white/15 text-[11px] leading-4">
         <span className={hud.fps >= 50 ? 'text-green-400 font-bold' : hud.fps >= 30 ? 'text-yellow-300 font-bold' : 'text-red-400 font-bold'}>
           {hud.fps} FPS
@@ -232,7 +232,22 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         {hud.renderPct < 100 && (
           <span className="text-white/50"> · рендер {hud.renderPct}%</span>
         )}
+        {hud.rain && (
+          <span className="text-sky-300/80"> · ДОЖДЬ</span>
+        )}
       </div>
+
+      {/* ------- Баннер режима наблюдателя ------- */}
+      {hud.spectating && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 text-center">
+          <div className="bg-black/60 px-4 py-1.5 rounded border border-white/25 flex items-center gap-3">
+            <span className="text-red-300 font-bold text-sm tracking-widest">НАБЛЮДЕНИЕ</span>
+            <span className="text-white/90 text-sm font-bold">{hud.spectateName}</span>
+            <span className="text-white/40 text-[10px]">{hud.alive} В ЖИВЫХ</span>
+          </div>
+          <div className="text-[10px] text-white/50 mt-1 tracking-wider">F — СЛЕДУЮЩИЙ БОЕЦ · ESC — ВЫЙТИ</div>
+        </div>
+      )}
 
       {/* ------- Цифры урона у прицела ------- */}
       {hud.state === 'ground' && hud.hitDmg > 0 && hud.hitMarker > 0 && (
@@ -393,7 +408,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       )}
 
       {/* ------- Здоровье + буст ------- */}
-      {hud.state !== 'plane' && (
+      {hud.state !== 'plane' && hud.state !== 'dead' && (
         <div className="absolute bottom-5 left-5 z-10 w-[320px]">
           {/* буст */}
           <div className="h-2 bg-black/60 rounded-sm overflow-hidden mb-1 flex">
@@ -411,6 +426,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             <span className={hud.vestLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>◈ Жилет {hud.vestLevel || '—'}</span>
             <span className={hud.helmetLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>⌂ Шлем {hud.helmetLevel || '—'}</span>
             <span className={hud.grenades > 0 ? 'text-green-300' : 'text-white/30'}>✸ Гранаты: {hud.grenades}</span>
+            <span className={hud.smokes > 0 ? 'text-sky-200' : 'text-white/30'}>◍ Дымы: {hud.smokes}</span>
           </div>
         </div>
       )}
@@ -440,6 +456,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">8 аптечка</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">9 энергетик</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">0 обезбол.</span>
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">G граната</span>
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">TAB инвентарь</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">M карта</span>
         </div>

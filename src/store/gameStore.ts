@@ -36,6 +36,7 @@ export interface GameStore {
   inventoryOpen: boolean
   mapOpen: boolean
   paused: boolean
+  spectating: boolean
   settings: GameSettings
   stats: PersistStats
   pickupToast: string | null
@@ -47,6 +48,7 @@ export interface GameStore {
   setInventoryOpen: (v: boolean) => void
   setMapOpen: (v: boolean) => void
   setPaused: (v: boolean) => void
+  setSpectating: (v: boolean) => void
   setSettings: (s: Partial<GameSettings>) => void
   recordResult: (r: NonNullable<MatchResult>) => void
   setPickupToast: (t: string | null) => void
@@ -62,6 +64,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   inventoryOpen: false,
   mapOpen: false,
   paused: false,
+  spectating: false,
   lootPrompt: null,
   pickupToast: null,
   settings: {
@@ -81,6 +84,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setInventoryOpen: (v) => set({ inventoryOpen: v }),
   setMapOpen: (v) => set({ mapOpen: v }),
   setPaused: (v) => set({ paused: v }),
+  setSpectating: (v) => set({ spectating: v }),
   setLootPrompt: (v) => set({ lootPrompt: v }),
   setPickupToast: (t) => set({ pickupToast: t }),
   setSettings: (s) => set({ settings: { ...get().settings, ...s } }),

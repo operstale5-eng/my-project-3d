@@ -183,7 +183,7 @@ export const DIFFICULTIES: DifficultyDef[] = [
 // ------------------------------------------------------------
 // Лут-таблицы по тиру
 // ------------------------------------------------------------
-export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade'; id?: string; weight: number }
+export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke'; id?: string; weight: number }
 
 export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   common: [
@@ -204,6 +204,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'vest', id: 'vest1', weight: 5 },
     { kind: 'helmet', id: 'helm1', weight: 5 },
     { kind: 'grenade', id: 'grenade', weight: 4 },
+    { kind: 'smoke', id: 'smoke', weight: 6 },
   ],
   mid: [
     { kind: 'weapon', id: 'ump', weight: 12 },
@@ -226,6 +227,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'helmet', id: 'helm1', weight: 5 },
     { kind: 'helmet', id: 'helm2', weight: 6 },
     { kind: 'grenade', id: 'grenade', weight: 8 },
+    { kind: 'smoke', id: 'smoke', weight: 8 },
   ],
   military: [
     { kind: 'weapon', id: 'm416', weight: 16 },
@@ -247,6 +249,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'helmet', id: 'helm2', weight: 10 },
     { kind: 'helmet', id: 'helm3', weight: 7 },
     { kind: 'grenade', id: 'grenade', weight: 10 },
+    { kind: 'smoke', id: 'smoke', weight: 8 },
   ],
 }
 
@@ -278,7 +281,8 @@ export const CONTROLS_LIST: [string, string][] = [
   ['1 2 3 4', 'Оружие (винтовка ×2 / пистолет / кулаки)'],
   ['TAB', 'Инвентарь'],
   ['M', 'Карта'],
-  ['G', 'Бросить гранату'],
+  ['G', 'Осколочная граната'],
+  ['H', 'Дымовая граната (дым-завеса)'],
   ['7 8 9 0', 'Бинт / Аптечка / Энергетик / Обезболивающее'],
   ['ESC', 'Пауза / настройки'],
 ]

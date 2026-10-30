@@ -8,7 +8,7 @@ import type { AmmoType, LootTier, LootEntry } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel } from './weapons3d'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade'
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke'
 
 export interface LootItem {
   kind: LootKind
@@ -53,6 +53,7 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     case 'helmet': return { kind: 'helmet', id: e.id!, amount: 0 }
     case 'heal': return { kind: 'heal', id: e.id!, amount: rand() < 0.5 ? 1 : 2 }
     case 'grenade': return { kind: 'grenade', id: 'grenade', amount: rand() < 0.6 ? 1 : 2 }
+    case 'smoke': return { kind: 'smoke', id: 'smoke', amount: rand() < 0.6 ? 1 : 2 }
   }
 }
 
@@ -64,6 +65,7 @@ export function lootLabel(item: LootItem): string {
     case 'helmet': return HELMETS.find(h => h.id === item.id)?.name ?? item.id
     case 'heal': return HEALS[item.id]?.name ?? item.id
     case 'grenade': return 'Граната'
+    case 'smoke': return 'Дымовая граната'
   }
 }
 
@@ -113,6 +115,7 @@ export class LootManager {
       case 'helmet': return 0x888899
       case 'heal': return HEALS[item.id]?.color ?? 0xffffff
       case 'grenade': return 0x4a5d3a
+      case 'smoke': return 0x8a97a5
     }
   }
 

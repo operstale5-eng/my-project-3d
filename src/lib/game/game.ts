@@ -18,6 +18,7 @@ import { VehicleManager, raycastVehicle } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { audio } from './audio'
 import { EffectsSystem } from './effects'
+import { WeatherSystem } from './weather'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -25,7 +26,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 
 export type GamePhase = 'plane' | 'playing' | 'over'
-export type MatchResult = { win: boolean; place: number; kills: number; damage: number; time: number; killer: string } | null
+export type MatchResult = { win: boolean; place: number; kills: number; damage: number; time: number; killer: string; winner?: string } | null
 
 export interface GameSettings {
   sensitivity: number
@@ -45,6 +46,7 @@ export interface GameCallbacks {
   onLootPrompt?: (label: string | null) => void
   onPickupToast?: (label: string) => void
   onPlaneUpdate?: (t: number, x: number, z: number) => void
+  onSpectateEnd?: (winner: string | null) => void
 }
 
 export interface HUDState {
@@ -71,6 +73,10 @@ export interface HUDState {
   vehicleName: string
   fps: number
   renderPct: number
+  smokes: number          // дымовые гранаты в запасе
+  rain: boolean           // идёт дождь
+  spectating: boolean     // режим наблюдателя после смерти
+  spectateName: string    // за кем наблюдаем
 }
 
 // ------------------------------------------------------------
@@ -311,7 +317,8 @@ class Plane {
 // Частицы и гранаты
 // ------------------------------------------------------------
 interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; grav: number }
-interface GrenadeEntity { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; fromPlayer: boolean }
+interface GrenadeEntity { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; fromPlayer: boolean; smoke?: boolean }
+interface SmokeCloud { pos: THREE.Vector3; t: number; dur: number }
 
 export class Game {
   renderer: THREE.WebGLRenderer
@@ -368,6 +375,25 @@ export class Game {
   private scaleTimer = 0
   private lootCullTimer = 0
   private frameTimes: number[] = []
+
+  // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
+  private weather!: WeatherSystem
+  private rainStarted = false
+  private ambientBase = 1
+
+  // ---- ДЫМОВЫЕ ГРАНАТЫ: активные завесы ----
+  private smokeClouds: SmokeCloud[] = []
+
+  // ---- РЕЖИМ НАБЛЮДАТЕЛЯ ПОСЛЕ СМЕРТИ ----
+  spectating = false
+  private spectateBot: Bot | null = null
+
+  // ---- ОПТИМИЗАЦИЯ: предсозданные объекты кадра (без new в цикле) ----
+  private _sunOff = new THREE.Vector3(80, 140, 60)
+  private _dayTop = new THREE.Color(0x5f97cf)
+  private _duskTop = new THREE.Color(0x7a5878)
+  private _dayBot = new THREE.Color(0xd9e6ec)
+  private _duskBot = new THREE.Color(0xd89a6e)
 
   constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
     this.settings = settings
@@ -428,6 +454,23 @@ export class Game {
 
     // ---------- мир ----------
     this.world = buildWorld(this.scene, settings.quality)
+
+    // ---------- погода (дождь + молнии в трети матчей) ----------
+    this.weather = new WeatherSystem(this.scene, settings.quality, this.rand)
+    this.weather.onThunder = dist => {
+      // гром приходит с задержкой — как в жизни
+      setTimeout(() => audio.thunder(dist), 700 + Math.random() * 1900)
+    }
+    if (this.weather.active) {
+      // пасмурное небо: меньше света, туман ближе
+      this.ambientLight.intensity *= 0.66
+      this.sunLight.intensity *= 0.45
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.near = 80
+        this.scene.fog.far = Math.min(this.scene.fog.far, 640)
+      }
+    }
+    this.ambientBase = this.ambientLight.intensity
 
     // ---------- система эффектов (трассеры, декали, взрывы, свет) ----------
     this.effects = new EffectsSystem(this.scene, settings.quality)
@@ -612,8 +655,41 @@ export class Game {
       killer: this.playerKiller,
     }
     audio.stopAmbient()
+    audio.stopRain()
     if (win) audio.win(); else audio.death()
     this.callbacks.onMatchEnd?.(this.result)
+  }
+
+  // ------------------------------------------------------------
+  // Режим наблюдателя: после смерти смотрим за ботами
+  // ------------------------------------------------------------
+  startSpectate() {
+    if (this.phase !== 'over' || this.player.state !== 'dead') return
+    this.spectating = true
+    this.spectateBot = null
+    this.cycleSpectate()
+    // дождь продолжает шуметь и в наблюдении
+    if (this.weather.active && this.rainStarted) audio.startRain()
+  }
+
+  cycleSpectate() {
+    if (!this.spectating) return
+    const alive = this.bots.bots.filter(b => b.alive
+      && b.state !== 'inplane' && b.state !== 'freefall' && b.state !== 'parachute')
+    if (alive.length === 0) { this.stopSpectate(null); return }
+    const idx = this.spectateBot ? alive.indexOf(this.spectateBot) : -1
+    this.spectateBot = alive[(idx + 1) % alive.length]
+  }
+
+  private stopSpectate(winnerName: string | null) {
+    if (!this.spectating) return
+    this.spectating = false
+    this.spectateBot = null
+    if (winnerName && this.result) {
+      this.result = { ...this.result, winner: winnerName }
+    }
+    audio.stopRain()
+    this.callbacks.onSpectateEnd?.(winnerName)
   }
 
   private checkMatchEnd() {
@@ -819,7 +895,7 @@ export class Game {
   }
 
   // ------------------------------------------------------------
-  // Гранаты
+  // Гранаты (осколочная G / дымовая H)
   // ------------------------------------------------------------
   throwGrenade() {
     if (this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving) return
@@ -837,6 +913,35 @@ export class Game {
       fuse: 3.6,
       fromPlayer: true,
     })
+  }
+
+  // Дымовая граната: жестяная банка, после замедлителя — завеса
+  throwSmoke() {
+    if (this.player.inv.smokes <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    this.player.inv.smokes--
+    const dir = this.player.lookDir()
+    const origin = this.player.eyePos().addScaledVector(dir, 0.6)
+    const geo = new THREE.CylinderGeometry(0.06, 0.06, 0.24, 8)
+    const mat = new THREE.MeshLambertMaterial({ color: 0x8a97a5 })
+    const m = new THREE.Mesh(geo, mat)
+    m.position.copy(origin)
+    this.scene.add(m)
+    this.grenades.push({
+      mesh: m,
+      vel: dir.clone().multiplyScalar(17).add(new THREE.Vector3(0, 3.2, 0)),
+      fuse: 1.7,
+      fromPlayer: true,
+      smoke: true,
+    })
+  }
+
+  // разжать дымовую завесу
+  private detonateSmoke(at: THREE.Vector3) {
+    const groundY = terrainHeight(at.x, at.z)
+    const p = new THREE.Vector3(at.x, Math.max(groundY + 0.4, at.y - 0.6), at.z)
+    this.effects.smokeCloud(p)
+    audio.smokeHiss()
+    this.smokeClouds.push({ pos: p.clone(), t: 0, dur: 18 })
   }
 
   private updateGrenades(dt: number) {
@@ -859,7 +964,11 @@ export class Game {
       }
       g.mesh.position.copy(next)
       if (g.fuse <= 0) {
-        this.explosion(g.mesh.position.clone(), 9, 105, g.fromPlayer)
+        if (g.smoke) {
+          this.detonateSmoke(g.mesh.position.clone())
+        } else {
+          this.explosion(g.mesh.position.clone(), 9, 105, g.fromPlayer)
+        }
         this.scene.remove(g.mesh)
         this.grenades.splice(i, 1)
       }
@@ -1053,15 +1162,49 @@ export class Game {
     }
 
     // камера игрока
-    if (this.player.state === 'plane' && this.plane && !this.planeJumped) {
+    if (this.spectating) {
+      // ---- камера наблюдателя: за спиной выбранного бота ----
+      if (this.spectateBot && this.spectateBot.alive) {
+        const b = this.spectateBot
+        const back = 6.5
+        const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw)
+        let camX = b.pos.x - fx * back
+        let camZ = b.pos.z - fz * back
+        let camY = b.pos.y + 3.1
+        // не втыкаемся в стены: сокращаем дистанцию до первого препятствия
+        const head = new THREE.Vector3(b.pos.x, b.pos.y + 1.6, b.pos.z)
+        const camDir = new THREE.Vector3(camX - head.x, camY - head.y, camZ - head.z)
+        const camLen = camDir.length()
+        if (camLen > 0.01) {
+          camDir.divideScalar(camLen)
+          const wall = raycastColliders(head, camDir, camLen)
+          const maxLen = wall ? Math.max(1.2, wall.dist - 0.4) : camLen
+          camX = head.x + camDir.x * maxLen
+          camY = head.y + camDir.y * maxLen
+          camZ = head.z + camDir.z * maxLen
+        }
+        const groundY = terrainHeight(camX, camZ)
+        this.camera.position.set(camX, Math.max(camY, groundY + 1.0), camZ)
+        this.camera.lookAt(b.pos.x, b.pos.y + 1.5, b.pos.z)
+      } else {
+        this.cycleSpectate()
+      }
+      // матч в наблюдении закончился — объявляем победителя
+      if (this.bots.aliveCount() <= 1) {
+        const last = this.bots.bots.find(b => b.alive)
+        this.stopSpectate(last?.name ?? null)
+      }
+    } else if (this.player.state === 'plane' && this.plane && !this.planeJumped) {
       // уже установлена выше (интерьер самолёта)
     } else {
       const eye = this.player.eyePos()
       this.camera.position.copy(eye)
       this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ')
     }
-    // в самолёте оружие убрано
-    this.player.viewModel.visible = this.player.state !== 'plane'
+    // в самолёте оружие убрано (и после смерти его тоже не видно)
+    this.player.viewModel.visible = this.player.state === 'ground'
+      || this.player.state === 'freefall'
+      || this.player.state === 'parachute'
 
     // FOV (ADS + лёгкий разгон на спринте)
     const w = this.player.activeWeapon()
@@ -1072,8 +1215,8 @@ export class Game {
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12)
     this.camera.updateProjectionMatrix()
 
-    // sun follow (для теней)
-    this.sunLight.position.copy(this.camera.position).add(new THREE.Vector3(80, 140, 60))
+    // sun follow (для теней) — без аллокаций в кадре
+    this.sunLight.position.copy(this.camera.position).add(this._sunOff)
     this.sunLight.target.position.copy(this.camera.position)
 
     // ---- зона ----
@@ -1091,12 +1234,29 @@ export class Game {
       }
     }
 
-    // ---- боты ----
+    // ---- боты (в режиме наблюдателя «фокус» = камера — дальние боты не отсекаются) ----
     this.bots.listenerYaw = this.player.yaw
     const dmgFn = (dmg: number, dir: number, attacker: string, weaponId: string, headshot: boolean) => {
       this.bots.onPlayerDamaged?.(dmg, dir, attacker, weaponId, headshot)
     }
-    this.bots.update(dt, this.player.pos, this.player.state !== 'dead', dmgFn)
+    const focus = this.spectating ? this.camera.position : this.player.pos
+    this.bots.update(dt, focus, this.player.state !== 'dead', dmgFn)
+
+    // ---- дымовые завесы: живёт ~18 с, радиус растёт, потом тает ----
+    for (let i = this.smokeClouds.length - 1; i >= 0; i--) {
+      const c = this.smokeClouds[i]
+      c.t += dt
+      if (c.t > c.dur) this.smokeClouds.splice(i, 1)
+    }
+    this.bots.smokeZones.length = 0
+    for (const c of this.smokeClouds) {
+      // разгорается за ~1.5 с, гаснет в конце
+      let r = Math.min(6.5, c.t * 4.5)
+      if (c.t > c.dur - 2.5) r *= Math.max(0, (c.dur - c.t) / 2.5)
+      if (r > 0.5) {
+        this.bots.smokeZones.push({ x: c.pos.x, y: c.pos.y + 1.2, z: c.pos.z, r })
+      }
+    }
 
     // ---- гранаты / бомбы ----
     this.updateGrenades(dt)
@@ -1122,6 +1282,15 @@ export class Game {
 
     // ---- эффекты (трассеры, декали, дым, вспышки, кольца) ----
     this.effects.update(dt)
+
+    // ---- погода: дождь следует за камерой, молнии бьют вспышкой ----
+    const wres = this.weather.update(dt, this.camera.position)
+    this.ambientLight.intensity = this.ambientBase * (1 + wres.flash * 2.4)
+    // звук дождя включается при приземлении
+    if (this.weather.active && !this.rainStarted && this.player.state === 'ground') {
+      this.rainStarted = true
+      audio.startRain()
+    }
 
     // ---- частицы (пул: умершие возвращаются в пул) ----
     for (let i = this.particles.length - 1; i >= 0; i--) {
@@ -1150,14 +1319,11 @@ export class Game {
     this.world.sunGroup.position.copy(this.camera.position).addScaledVector(SUN_DIR, 1250)
     this.world.sunGroup.lookAt(this.camera.position)
 
-    // ---- атмосферное: к концу матча небо краснеет (закат) ----
+    // ---- атмосферное: к концу матча небо краснеет (закат); в дождь — пасмурно ----
     const zoneK = Math.min(1, this.zone.phaseIndex / (ZONE_PHASES.length - 1))
-    const dayTop = new THREE.Color(0x5f97cf)
-    const duskTop = new THREE.Color(0x7a5878)
-    const dayBot = new THREE.Color(0xd9e6ec)
-    const duskBot = new THREE.Color(0xd89a6e)
-    this.world.skyUniforms.topColor.value.copy(dayTop).lerp(duskTop, zoneK * 0.85)
-    this.world.skyUniforms.bottomColor.value.copy(dayBot).lerp(duskBot, zoneK * 0.85)
+    const rainK = this.weather.active ? 0.55 : 1
+    this.world.skyUniforms.topColor.value.copy(this._dayTop).lerp(this._duskTop, zoneK * 0.85).multiplyScalar(rainK)
+    this.world.skyUniforms.bottomColor.value.copy(this._dayBot).lerp(this._duskBot, zoneK * 0.85).multiplyScalar(rainK)
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.world.skyUniforms.bottomColor.value)
     if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.world.skyUniforms.bottomColor.value)
 
@@ -1215,6 +1381,10 @@ export class Game {
       vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : 'БАГГИ «ШИЛО»') : '',
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),
+      smokes: this.player.inv.smokes,
+      rain: this.weather.active,
+      spectating: this.spectating,
+      spectateName: this.spectateBot?.name ?? '',
     }
   }
 
@@ -1224,9 +1394,11 @@ export class Game {
     this.disposed = true
     window.removeEventListener('resize', this.onResize)
     audio.stopAmbient()
+    audio.stopRain()
     this.vehicles.dispose()
     this.bots.dispose()
     this.effects.dispose()
+    this.weather.dispose(this.scene)
     this.plane?.dispose(this.scene)
     this.composer?.dispose()
     this.renderer.dispose()
