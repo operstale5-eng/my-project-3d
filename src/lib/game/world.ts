@@ -435,6 +435,37 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   terrainMesh.receiveShadow = hi
   scene.add(terrainMesh)
 
+  // ------------------------------------------------------------
+  // СЭМПЛЕР ВЫСОТЫ РЕЛЬЕФ-МЕША (билинейно по сетке геометрии).
+  // Меш интерполируется по сетке ~9 м и на склонах уходит ВЫШЕ
+  // terrainHeight() до 2 м — объекты, поставленные по функции,
+  // «утопают» в видимой земле. Знаки/столбики ставим по мешу.
+  // ------------------------------------------------------------
+  const gridStep = MAP_SIZE / SEG
+  const gridN = SEG + 1
+  const gridH = new Float32Array(gridN * gridN)
+  {
+    const pp = geo.attributes.position as THREE.BufferAttribute
+    // PlaneGeometry + rotateX(-PI/2): вершина i = row*gridN + col,
+    // row 0 → z = -MAP_SIZE/2, col 0 → x = -MAP_SIZE/2
+    for (let row = 0; row < gridN; row++) {
+      for (let col = 0; col < gridN; col++) {
+        gridH[row * gridN + col] = pp.getY(row * gridN + col)
+      }
+    }
+  }
+  function meshHeight(x: number, z: number): number {
+    const cf = Math.max(0, Math.min(gridN - 1.001, (x + MAP_SIZE / 2) / gridStep))
+    const rf = Math.max(0, Math.min(gridN - 1.001, (z + MAP_SIZE / 2) / gridStep))
+    const c0 = Math.floor(cf), r0 = Math.floor(rf)
+    const tc = cf - c0, tr = rf - r0
+    const h00 = gridH[r0 * gridN + c0]
+    const h10 = gridH[r0 * gridN + c0 + 1]
+    const h01 = gridH[(r0 + 1) * gridN + c0]
+    const h11 = gridH[(r0 + 1) * gridN + c0 + 1]
+    return (h00 * (1 - tc) + h10 * tc) * (1 - tr) + (h01 * (1 - tc) + h11 * tc) * tr
+  }
+
   // ---------- Вода (анимированные волны + солнечные блики) ----------
   const waterGeo = new THREE.PlaneGeometry(MAP_SIZE * 2, MAP_SIZE * 2, hi ? 200 : 130, hi ? 200 : 130)
   waterGeo.rotateX(-Math.PI / 2)
@@ -597,6 +628,304 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
   scene.add(roads)
+
+  // ============================================================
+  // ТРАССЫ «СО СЛОВАМИ»: текстовые дорожные указатели.
+  // Все таблички рисуются в ОДИН canvas-атлас 2048×1024
+  // (ячейки 256×128) → один материал на все знаки → после
+  // склейки статики десятки табличек = 1–2 меша (без просадки ФПС).
+  // Знаки Basic + alphaTest: «светоотражающие» — текст читается
+  // и в тени, и против солнца.
+  // ============================================================
+  const SIGN_COLS = 8, SIGN_ROWS = 8, CELL_PW = 256, CELL_PH = 128
+  const signCanvas = document.createElement('canvas')
+  signCanvas.width = SIGN_COLS * CELL_PW
+  signCanvas.height = SIGN_ROWS * CELL_PH
+  const sgc = signCanvas.getContext('2d')!
+  sgc.fillStyle = '#15508a'
+  sgc.fillRect(0, 0, signCanvas.width, signCanvas.height)
+  let signCellIdx = 0
+  const signTex = new THREE.CanvasTexture(signCanvas)
+  signTex.anisotropy = 8
+  // обязательно: без SRGB цвета табличек выглядят блёкло-серыми
+  signTex.colorSpace = THREE.SRGBColorSpace
+  const signMat = new THREE.MeshBasicMaterial({ map: signTex, alphaTest: 0.35 })
+  const signPoleMat = lam(0x8a9096)
+  const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6)
+  // короткие имена для табличек (влезают в щит)
+  const SHORT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТРАЛЬНЫЙ',
+    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ']
+  // номера трасс (по индексу ROAD_LINKS)
+  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12']
+  const m4s = new THREE.Matrix4()
+
+  /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
+  function textPanel(
+    wWorld: number, hWorld: number,
+    paint: (g: CanvasRenderingContext2D, w: number, h: number) => void,
+    padL = 0, padR = 0,
+  ): THREE.Mesh {
+    const geo0 = new THREE.PlaneGeometry(wWorld, hWorld)
+    const idx = signCellIdx++
+    if (idx >= SIGN_COLS * SIGN_ROWS) return new THREE.Mesh(geo0, lam(0x15508a))
+    const col = idx % SIGN_COLS, row = Math.floor(idx / SIGN_COLS)
+    sgc.save()
+    sgc.beginPath()
+    sgc.rect(col * CELL_PW, row * CELL_PH, CELL_PW, CELL_PH)
+    sgc.clip()
+    sgc.translate(col * CELL_PW, row * CELL_PH)
+    paint(sgc, CELL_PW, CELL_PH)
+    sgc.restore()
+    const px0 = col * CELL_PW + 3 + padL
+    const px1 = (col + 1) * CELL_PW - 3 - padR
+    const py0 = row * CELL_PH + 3
+    const py1 = (row + 1) * CELL_PH - 3
+    const u0 = px0 / signCanvas.width, u1 = px1 / signCanvas.width
+    const v1 = 1 - py0 / signCanvas.height, v0 = 1 - py1 / signCanvas.height
+    geo0.setAttribute('uv', new THREE.Float32BufferAttribute([u0, v1, u1, v1, u0, v0, u1, v0], 2))
+    return new THREE.Mesh(geo0, signMat)
+  }
+
+  /** Направляющий щит трассы: номер маршрута, город, дистанция */
+  function addDirectionSign(x: number, z: number, rotY: number, route: string, dest: string, distM: number) {
+    const y = meshHeight(x, z) + 0.12
+    if (y < 1.6) return
+    const g = new THREE.Group()
+    g.position.set(x, y, z)
+    g.rotation.y = rotY
+    const W = 3.4, H = 1.7
+    for (const px of [-W / 2 + 0.3, W / 2 - 0.3]) {
+      const pole = new THREE.Mesh(signPoleGeo, signPoleMat)
+      pole.position.set(px, 1.3, 0)
+      pole.castShadow = hi
+      g.add(pole)
+    }
+    const panel = textPanel(W, H, (gc, w, h) => {
+      gc.fillStyle = '#1a7a3a'
+      gc.fillRect(0, 0, w, h)
+      gc.strokeStyle = '#ffffff'
+      gc.lineWidth = 6
+      gc.strokeRect(6, 6, w - 12, h - 12)
+      // шапка: номер трассы + город
+      gc.fillStyle = '#ffffff'
+      gc.fillRect(14, 14, 64, 30)
+      gc.fillStyle = '#b02020'
+      gc.font = 'bold 20px Arial'
+      gc.textAlign = 'center'
+      gc.textBaseline = 'middle'
+      gc.fillText(route, 46, 30)
+      gc.fillStyle = '#ffffff'
+      gc.font = 'bold 24px Arial'
+      gc.textAlign = 'left'
+      gc.fillText(dest, 90, 30)
+      // дистанция до города
+      gc.font = 'bold 19px Arial'
+      gc.textAlign = 'right'
+      gc.fillText(`${distM} м`, w - 16, 30)
+      // стрелка-направление
+      gc.fillStyle = '#ffe066'
+      gc.beginPath()
+      gc.moveTo(w / 2 - 13, h - 22)
+      gc.lineTo(w / 2 + 13, h - 22)
+      gc.lineTo(w / 2, h - 48)
+      gc.closePath()
+      gc.fill()
+      gc.font = 'bold 15px Arial'
+      gc.textAlign = 'center'
+      gc.fillStyle = '#dfe8df'
+      gc.fillText('ОСТОРОЖНО: ВОИНСКИЕ КОЛОННЫ', w / 2, h - 13)
+    })
+    panel.position.set(0, 2.15, 0.06)
+    g.add(panel)
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(W, H), lam(0x9aa0a6))
+    back.position.set(0, 2.15, -0.06)
+    back.rotation.y = Math.PI
+    g.add(back)
+    staticRoot.add(g)
+    colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 2.8, r: 0.14 })
+  }
+
+  /** Въездной щит города (синий, с названием) */
+  function addTownSign(x: number, z: number, rotY: number, name: string, kind: TownKind) {
+    const y = meshHeight(x, z) + 0.12
+    if (y < 1.6) return
+    const g = new THREE.Group()
+    g.position.set(x, y, z)
+    g.rotation.y = rotY
+    const W = 4.0, H = 2.0
+    for (const px of [-W / 2 + 0.3, W / 2 - 0.3]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.9, 6), signPoleMat)
+      pole.position.set(px, 1.45, 0)
+      pole.castShadow = hi
+      g.add(pole)
+    }
+    const panel = textPanel(W, H, (gc, w, h) => {
+      gc.fillStyle = '#15508a'
+      gc.fillRect(0, 0, w, h)
+      gc.strokeStyle = '#ffffff'
+      gc.lineWidth = 6
+      gc.strokeRect(6, 6, w - 12, h - 12)
+      gc.fillStyle = '#ffd84d'
+      gc.font = 'bold 16px Arial'
+      gc.textAlign = 'center'
+      gc.textBaseline = 'middle'
+      gc.fillText(
+        kind === 'military' ? 'РЕЖИМНАЯ ТЕРРИТОРИЯ' : kind === 'ruins' ? 'ОБЪЕКТ КУЛЬТУРНОГО НАСЛЕДИЯ'
+          : kind === 'port' ? 'МОРСКОЙ ПОРТ' : 'НАСЕЛЁННЫЙ ПУНКТ',
+        w / 2, 24,
+      )
+      gc.fillStyle = '#ffffff'
+      gc.font = 'bold 30px Arial'
+      gc.fillText(name, w / 2, 62)
+      gc.font = 'bold 15px Arial'
+      gc.fillStyle = '#a8c4e0'
+      gc.fillText('СКОРОСТЬ 60 · ПРИСТЁГНИТЕ РЕМНИ', w / 2, h - 22)
+    })
+    panel.position.set(0, 2.3, 0.06)
+    g.add(panel)
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(W, H), lam(0x9aa0a6))
+    back.position.set(0, 2.3, -0.06)
+    back.rotation.y = Math.PI
+    g.add(back)
+    staticRoot.add(g)
+    colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 3.0, r: 0.14 })
+  }
+
+  /** Круглый знак ограничения скорости */
+  function addSpeedSign(x: number, z: number, rotY: number, limit: number) {
+    const y = meshHeight(x, z) + 0.12
+    if (y < 1.6) return
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 2.3, 6), signPoleMat)
+    pole.position.set(x, y + 1.15, z)
+    pole.castShadow = hi
+    staticRoot.add(pole)
+    // круг занимает центральный квадрат ячейки (бока ячейки прозрачны)
+    const panel = textPanel(1.15, 1.15, (gc, w, h) => {
+      gc.clearRect(0, 0, w, h)
+      const cx = w / 2, cy = h / 2, r = Math.min(w, h) / 2 - 4
+      gc.fillStyle = '#ffffff'
+      gc.beginPath(); gc.arc(cx, cy, r, 0, Math.PI * 2); gc.fill()
+      gc.strokeStyle = '#c81e1e'
+      gc.lineWidth = 17
+      gc.beginPath(); gc.arc(cx, cy, r - 8, 0, Math.PI * 2); gc.stroke()
+      gc.fillStyle = '#111111'
+      gc.font = 'bold 52px Arial'
+      gc.textAlign = 'center'
+      gc.textBaseline = 'middle'
+      gc.fillText(String(limit), cx, cy + 2)
+    }, 56, 56)
+    panel.position.set(x, y + 2.1, z)
+    panel.rotation.y = rotY
+    staticRoot.add(panel)
+    const back = new THREE.Mesh(new THREE.CircleGeometry(0.52, 20), lam(0x9aa0a6))
+    back.position.set(x, y + 2.1, z)
+    back.rotation.y = rotY + Math.PI
+    staticRoot.add(back)
+    colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 2.4, r: 0.1 })
+  }
+
+  // --- расстановка: направляющие щиты вдоль каждой трассы ---
+  const round50 = (v: number) => Math.max(50, Math.round(v / 50) * 50)
+  // поиск «сухой» точки на трассе (часть дорог пересекает залив):
+  // двигаемся от предпочтительного t, пока не найдём сушу
+  function findDryT(ai: number, bi: number, tPref: number): number | null {
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const abx = b.x - a.x, abz = b.z - a.z
+    for (let d = 0; d <= 0.45; d += 0.03) {
+      const cand = d === 0 ? [tPref] : [tPref - d, tPref + d]
+      for (const t of cand) {
+        const tt = Math.max(0.03, Math.min(0.97, t))
+        if (meshHeight(a.x + abx * tt, a.z + abz * tt) > 2.2) return tt
+      }
+    }
+    return null
+  }
+  ROAD_LINKS.forEach(([ai, bi], k) => {
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const abx = b.x - a.x, abz = b.z - a.z
+    const len = Math.hypot(abx, abz)
+    const ux = abx / len, uz = abz / len
+    const perpX = -uz, perpZ = ux
+    const route = ROUTE_NUMS[k] ?? 'Р-1'
+    // щит для едущих A → B (на 4/5 пути, при необходимости — на суше)
+    {
+      const t = findDryT(ai, bi, 0.8)
+      if (t !== null) {
+        const x = a.x + abx * t + perpX * -6.4
+        const z = a.z + abz * t + perpZ * -6.4
+        addDirectionSign(x, z, Math.atan2(-ux, -uz), route, SHORT_NAMES[bi], round50(len * (1 - t)))
+      }
+    }
+    // щит для едущих B → A (на 1/5 пути)
+    {
+      const t = findDryT(ai, bi, 0.2)
+      if (t !== null) {
+        const x = a.x + abx * t + perpX * 6.4
+        const z = a.z + abz * t + perpZ * 6.4
+        addDirectionSign(x, z, Math.atan2(ux, uz), route, SHORT_NAMES[ai], round50(len * t))
+      }
+    }
+  })
+
+  // --- въездные щиты городов + знак 60 перед въездом ---
+  for (let j = 0; j < TOWNS_LAYOUT.length; j++) {
+    const town = TOWNS_LAYOUT[j]
+    const link = ROAD_LINKS.find(([ai, bi]) => ai === j || bi === j)!
+    const other = link[0] === j ? TOWNS_LAYOUT[link[1]] : TOWNS_LAYOUT[link[0]]
+    const dx = other.x - town.x, dz = other.z - town.z
+    const len = Math.hypot(dx, dz)
+    const ux = dx / len, uz = dz / len
+    const rotY = Math.atan2(ux, uz) // лицом к едущему со стороны other
+    const tTown = (town.radius + 22) / len
+    const px = town.x + dx * tTown - uz * 6.4
+    const pz = town.z + dz * tTown + ux * 6.4
+    addTownSign(px, pz, rotY, SHORT_NAMES[j], town.kind)
+    const t60 = (town.radius + 52) / len
+    addSpeedSign(town.x + dx * t60 - uz * 5.2, town.z + dz * t60 + ux * 5.2, rotY, 60)
+  }
+
+  // --- сигнальные столбики с катафотами вдоль трасс (2 InstancedMesh) ---
+  {
+    const STEP = 65
+    let postCount = 0
+    for (const [ai, bi] of ROAD_LINKS) {
+      const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+      postCount += Math.floor(Math.hypot(b.x - a.x, b.z - a.z) / STEP) * 2
+    }
+    const postGeo = new THREE.BoxGeometry(0.16, 1.0, 0.16)
+    const capGeo = new THREE.BoxGeometry(0.2, 0.14, 0.2)
+    const posts = new THREE.InstancedMesh(postGeo, lam(0xf0efe9), postCount)
+    const caps = new THREE.InstancedMesh(capGeo, lam(0xc03028, { emissive: 0x501010 }), postCount)
+    let pi = 0
+    for (const [ai, bi] of ROAD_LINKS) {
+      const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+      const abx = b.x - a.x, abz = b.z - a.z
+      const len = Math.hypot(abx, abz)
+      const n = Math.floor(len / STEP)
+      if (n < 1) continue
+      const px = -abz / len, pz = abx / len
+      for (let i = 1; i <= n; i++) {
+        const t = (i - 0.5) / n
+        const bx = a.x + abx * t, bz = a.z + abz * t
+        for (const s of [-5.2, 5.2]) {
+          const x = bx + px * s, z = bz + pz * s
+          const y = meshHeight(x, z) + 0.1
+          if (y < 1.7) continue
+          if (pi >= postCount) break
+          m4s.makeTranslation(x, y + 0.5, z)
+          posts.setMatrixAt(pi, m4s)
+          m4s.makeTranslation(x, y + 1.05, z)
+          caps.setMatrixAt(pi, m4s)
+          pi++
+        }
+      }
+    }
+    posts.count = pi
+    caps.count = pi
+    posts.castShadow = false
+    scene.add(posts)
+    scene.add(caps)
+  }
 
   // ---------- Здания ----------
   const wallMats: Record<string, THREE.MeshLambertMaterial> = {
@@ -1437,9 +1766,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const busMetalMat = lam(0x4a5a62)
   const busGlassMat = lam(0x9fb6c2, { transparent: true, opacity: 0.5 })
   const busWoodMat = lam(0x7a5f3f)
-  function addBusStop(x: number, z: number) {
-    const y = terrainHeight(x, z)
-    if (y < 2) return
+  function addBusStop(x: number, z: number, name: string, rotY: number) {
+    const y = meshHeight(x, z) + 0.1
+    if (y < 2.1) return
     const g = new THREE.Group()
     const roof = new THREE.Mesh(boxGeo, busMetalMat)
     roof.scale.set(3.8, 0.14, 1.8)
@@ -1474,45 +1803,114 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const signPole = new THREE.Mesh(busSignPoleGeo, busMetalMat)
     signPole.position.set(2.25, 1.3, -0.5)
     g.add(signPole)
-    const sign = new THREE.Mesh(boxGeo, lam(0x3f7ac2))
-    sign.scale.set(0.72, 0.72, 0.05)
-    sign.position.set(2.25, 2.35, -0.5)
+    // табличка остановки с названием — текст в общем атласе знаков
+    const sign = textPanel(1.35, 0.68, (gc, w, h) => {
+      gc.fillStyle = '#1c5c9e'
+      gc.fillRect(0, 0, w, h)
+      gc.strokeStyle = '#ffffff'
+      gc.lineWidth = 5
+      gc.strokeRect(4, 4, w - 8, h - 8)
+      gc.fillStyle = '#cfe3f5'
+      gc.font = 'bold 17px Arial'
+      gc.textAlign = 'center'
+      gc.textBaseline = 'middle'
+      gc.fillText('ОСТАНОВКА', w / 2, 28)
+      gc.fillStyle = '#ffffff'
+      gc.font = 'bold 21px Arial'
+      gc.fillText(name, w / 2, 62)
+      gc.font = 'bold 13px Arial'
+      gc.fillStyle = '#9fc2e0'
+      gc.fillText('АВТОБУС № 103', w / 2, h - 16)
+    })
+    sign.position.set(2.25, 2.2, -0.5)
     g.add(sign)
+    const signBack = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.68), lam(0x9aa0a6))
+    signBack.position.set(2.25, 2.2, -0.56)
+    signBack.rotation.y = Math.PI
+    g.add(signBack)
     g.position.set(x, y, z)
+    g.rotation.y = rotY
     staticRoot.add(g)
     colliders.push({ kind: 'box', cx: x, cz: z, y0: y, y1: y + 2.6, hx: 2.0, hz: 1.0 })
     lootSpots.push({ x: x + 2.5, z: z + 0.6, y: y + 0.25, tier: 'common', inside: false })
   }
   const busSignPoleGeo = new THREE.CylinderGeometry(0.05, 0.05, 2.6, 6)
 
-  function addRoadSign(x: number, z: number, rotY: number) {
-    const y = terrainHeight(x, z)
-    if (y < 1.5) return
+  function addRoadSign(x: number, z: number, rotY: number, townName: string, distM: number) {
+    const y = meshHeight(x, z) + 0.12
+    if (y < 1.6) return
     const pole = new THREE.Mesh(roadSignPoleGeo, lam(0x7a7f85))
     pole.position.set(x, y + 1.35, z)
     pole.castShadow = hi
     staticRoot.add(pole)
-    const sign = new THREE.Mesh(boxGeo, lam(0xd8c040))
-    sign.scale.set(0.72, 0.72, 0.05)
+    // мини-указатель с названием города и дистанцией
+    const sign = textPanel(1.6, 0.8, (gc, w, h) => {
+      gc.fillStyle = '#1c5c9e'
+      gc.fillRect(0, 0, w, h)
+      gc.strokeStyle = '#ffffff'
+      gc.lineWidth = 5
+      gc.strokeRect(5, 5, w - 10, h - 10)
+      gc.fillStyle = '#ffffff'
+      gc.font = 'bold 24px Arial'
+      gc.textAlign = 'center'
+      gc.textBaseline = 'middle'
+      gc.fillText(townName, w / 2, 34)
+      gc.font = 'bold 16px Arial'
+      gc.fillStyle = '#cfe3f5'
+      gc.fillText(`${distM} м`, w / 2, h - 26)
+      // стрелка-направление
+      gc.fillStyle = '#ffe066'
+      gc.beginPath()
+      gc.moveTo(w - 40, h - 34)
+      gc.lineTo(w - 24, h - 34)
+      gc.lineTo(w - 32, h - 20)
+      gc.closePath()
+      gc.fill()
+    })
     sign.position.set(x, y + 2.32, z)
     sign.rotation.y = rotY
     staticRoot.add(sign)
-    const inner = new THREE.Mesh(boxGeo, lam(0x22222a))
-    inner.scale.set(0.5, 0.5, 0.06)
-    inner.position.set(x, y + 2.32, z)
-    inner.rotation.y = rotY
-    staticRoot.add(inner)
+    const signBack = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.8), lam(0x9aa0a6))
+    signBack.position.set(x, y + 2.32, z)
+    signBack.rotation.y = rotY + Math.PI
+    staticRoot.add(signBack)
     colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 2.7, r: 0.12 })
   }
   const roadSignPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.7, 6)
 
-  // остановки у трасс Каменка—Центр и Дубки—Центр
-  addBusStop(-254, 246)
-  addBusStop(221, -209)
-  // знаки у въездов
-  addRoadSign(-279, -247, 0.7)
-  addRoadSign(485, -165, -0.6)
-  addRoadSign(-280, -20, 1.2)
+  // остановки у трасс Каменка—Центр и Дубки—Центр (на суше, с табличками)
+  {
+    const t1 = findDryT(0, 4, 0.35) // Каменка—Центральный
+    if (t1 !== null) {
+      const a = TOWNS_LAYOUT[0], b = TOWNS_LAYOUT[4]
+      const abx = b.x - a.x, abz = b.z - a.z
+      const len = Math.hypot(abx, abz)
+      const px = -abz / len * 7.5, pz = abx / len * 7.5
+      addBusStop(a.x + abx * t1 + px, a.z + abz * t1 + pz, '«КАМЕНКА-ТРАССА»', Math.atan2(abx, abz) - Math.PI / 2)
+    }
+    const t2 = findDryT(2, 4, 0.3) // Дубки—Центральный
+    if (t2 !== null) {
+      const a = TOWNS_LAYOUT[2], b = TOWNS_LAYOUT[4]
+      const abx = b.x - a.x, abz = b.z - a.z
+      const len = Math.hypot(abx, abz)
+      const px = -abz / len * 7.5, pz = abx / len * 7.5
+      addBusStop(a.x + abx * t2 + px, a.z + abz * t2 + pz, '«ДУБКИ-ТРАССА»', Math.atan2(abx, abz) - Math.PI / 2)
+    }
+  }
+  // знаки-указатели у трасс (с названиями и дистанцией; на суше)
+  function addRouteMiniSign(ai: number, bi: number, tPref: number, townName: string) {
+    const t = findDryT(ai, bi, tPref)
+    if (t === null) return
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const abx = b.x - a.x, abz = b.z - a.z
+    const len = Math.hypot(abx, abz)
+    const ux = abx / len, uz = abz / len
+    // лицом к едущему со стороны a
+    addRoadSign(a.x + abx * t - uz * 5.4, a.z + abz * t + ux * 5.4, Math.atan2(ux, uz), townName, round50(len * (1 - t)))
+  }
+  addRouteMiniSign(4, 7, 0.45, 'ЛУГОВОЕ')       // Центральный → Луговое
+  addRouteMiniSign(2, 9, 0.35, 'ПОРТ «ЗАТОН»')  // Дубки → Порт
+  addRouteMiniSign(1, 8, 0.5, 'ЛЕСНАЯ')         // Приморск → Пилорама
 
   // одинокие придорожные хуторы (детализация окраин)
   {
