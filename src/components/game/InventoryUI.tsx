@@ -7,25 +7,29 @@
 
 import { useEffect, useState } from 'react'
 import { useGameStore } from '@/store/gameStore'
-import { WEAPONS, HEALS, AMMO_NAMES } from '@/lib/game/constants'
+import { WEAPONS, HEALS, AMMO_NAMES, ATTACHMENTS } from '@/lib/game/constants'
 import type { AmmoType } from '@/lib/game/constants'
 import type { Game } from '@/lib/game/game'
 
-const AMMO_ORDER: AmmoType[] = ['9mm', '45acp', '556', '762', '12g', '300mag']
+const AMMO_ORDER: AmmoType[] = ['9mm', '45acp', '556', '762', '12g', '300mag', '939']
 const HEAL_ORDER = ['bandage', 'firstaid', 'medkit', 'energy', 'painkiller']
 
 interface InvSnapshot {
-  slots: { weaponId: string | null; mag: number }[]
+  slots: { weaponId: string | null; mag: number; att: string[] }[]
   activeSlot: number
   ammo: Record<string, number>
   heals: Record<string, number>
   grenades: number
   smokes: number
+  molotovs: number
   vestLevel: number
   helmetLevel: number
   kills: number
   damage: number
   time: number
+  shotsFired: number
+  shotsHit: number
+  headshots: number
 }
 
 export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game | null> }) {
@@ -39,17 +43,21 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
       if (!g) return
       const p = g.player
       setSnap({
-        slots: p.inv.slots.map(s => ({ weaponId: s.weaponId, mag: s.mag })),
+        slots: p.inv.slots.map(s => ({ weaponId: s.weaponId, mag: s.mag, att: [...s.att] })),
         activeSlot: p.inv.activeSlot,
         ammo: { ...p.inv.ammo },
         heals: { ...p.inv.heals },
         grenades: p.inv.grenades,
         smokes: p.inv.smokes,
+        molotovs: p.inv.molotovs,
         vestLevel: p.inv.vestLevel,
         helmetLevel: p.inv.helmetLevel,
         kills: p.stats.kills,
         damage: Math.round(p.stats.damage),
         time: Math.floor(p.stats.survivedTime),
+        shotsFired: p.stats.shotsFired,
+        shotsHit: p.stats.shotsHit,
+        headshots: p.stats.headshots,
       })
     }, 150)
     return () => clearInterval(iv)
@@ -83,8 +91,17 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
                       {w.cls === 'melee' ? '—' : `${s.mag} / ${inv.ammo[w.ammo ?? '9mm']}`}
                     </div>
                     <div className="text-[10px] text-white/40 mt-1">
-                      {w.cls === 'melee' ? '' : `урон ${w.damage} · ${w.ammo === '9mm' ? '9мм' : w.ammo === '45acp' ? '.45' : w.ammo === '556' ? '5.56' : w.ammo === '762' ? '7.62' : w.ammo === '12g' ? '12к' : '.300'}`}
+                      {w.cls === 'melee' ? '' : `урон ${w.damage} · ${w.ammo === '9mm' ? '9мм' : w.ammo === '45acp' ? '.45' : w.ammo === '556' ? '5.56' : w.ammo === '762' ? '7.62' : w.ammo === '12g' ? '12к' : w.ammo === '939' ? '9х39' : '.300'}`}
                     </div>
+                    {s.att.length > 0 && (
+                      <div className="mt-1.5 space-y-0.5">
+                        {s.att.map(a => (
+                          <div key={a} className="text-[9px] text-cyan-200/85 bg-cyan-900/25 border border-cyan-400/20 rounded px-1 py-0.5">
+                            {ATTACHMENTS[a as keyof typeof ATTACHMENTS]?.name ?? a}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </>
                 ) : (
                   <div className="text-sm text-white/30">пусто</div>
@@ -131,6 +148,10 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
                 <span>Дымовая граната <span className="text-white/40 text-[10px] ml-2">[H]</span></span>
                 <span className="font-bold">{inv.smokes}</span>
               </div>
+              <div className={`flex justify-between text-sm px-2 py-1 rounded ${inv.molotovs > 0 ? 'bg-white/5' : 'opacity-30'}`}>
+                <span>Коктейль Молотова <span className="text-white/40 text-[10px] ml-2">[J]</span></span>
+                <span className="font-bold">{inv.molotovs}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -152,10 +173,12 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
         </div>
 
         {/* Статистика матча */}
-        <div className="mt-5 pt-4 border-t border-white/10 flex gap-6 text-xs text-white/60">
+        <div className="mt-5 pt-4 border-t border-white/10 flex gap-6 text-xs text-white/60 flex-wrap">
           <span>Убийств: <b className="text-white">{inv.kills}</b></span>
           <span>Урон: <b className="text-white">{inv.damage}</b></span>
           <span>Время: <b className="text-white">{Math.floor(inv.time / 60)}:{String(inv.time % 60).padStart(2, '0')}</b></span>
+          <span>Точность: <b className="text-white">{inv.shotsFired > 0 ? Math.round(inv.shotsHit / inv.shotsFired * 100) : 0}%</b></span>
+          <span>В голову: <b className="text-white">{inv.headshots}</b></span>
         </div>
       </div>
     </div>

@@ -3,12 +3,12 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS, RARITY_COLORS } from './constants'
+import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS, RARITY_COLORS, ATTACHMENTS } from './constants'
 import type { AmmoType, LootTier, LootEntry } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel } from './weapons3d'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke'
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'attach'
 
 export interface LootItem {
   kind: LootKind
@@ -54,18 +54,22 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     case 'heal': return { kind: 'heal', id: e.id!, amount: rand() < 0.5 ? 1 : 2 }
     case 'grenade': return { kind: 'grenade', id: 'grenade', amount: rand() < 0.6 ? 1 : 2 }
     case 'smoke': return { kind: 'smoke', id: 'smoke', amount: rand() < 0.6 ? 1 : 2 }
+    case 'molotov': return { kind: 'molotov', id: 'molotov', amount: rand() < 0.5 ? 1 : 2 }
+    case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
   }
 }
 
 export function lootLabel(item: LootItem): string {
   switch (item.kind) {
     case 'weapon': return WEAPONS[item.id]?.name ?? item.id
-    case 'ammo': return `${({ '9mm': '9мм', '45acp': '.45', '556': '5.56', '762': '7.62', '12g': '12к', '300mag': '.300' } as Record<string, string>)[item.id]} ×${item.amount}`
+    case 'ammo': return `${({ '9mm': '9мм', '45acp': '.45', '556': '5.56', '762': '7.62', '12g': '12к', '300mag': '.300', '939': '9х39' } as Record<string, string>)[item.id]} ×${item.amount}`
     case 'vest': return VESTS.find(v => v.id === item.id)?.name ?? item.id
     case 'helmet': return HELMETS.find(h => h.id === item.id)?.name ?? item.id
     case 'heal': return HEALS[item.id]?.name ?? item.id
     case 'grenade': return 'Граната'
     case 'smoke': return 'Дымовая граната'
+    case 'molotov': return 'Коктейль Молотова'
+    case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
   }
 }
 
@@ -116,6 +120,8 @@ export class LootManager {
       case 'heal': return HEALS[item.id]?.color ?? 0xffffff
       case 'grenade': return 0x4a5d3a
       case 'smoke': return 0x8a97a5
+      case 'molotov': return 0xa86820
+      case 'attach': return 0x3a6a8a
     }
   }
 
@@ -144,6 +150,19 @@ export class LootManager {
       wm.scale.setScalar(scale)
       mesh = g
       g.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'attach') {
+      // модули — узнаваемые мелкие формы
+      mesh = this.buildAttachMesh(item.id)
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'molotov') {
+      // бутылка с тряпкой
+      const g = new THREE.Group()
+      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.24, 8), this.mat(0x8a6a30))
+      bottle.position.y = 0.12
+      const rag = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), new THREE.MeshLambertMaterial({ color: 0xd85020, emissive: new THREE.Color(0x601808) }))
+      rag.position.y = 0.26
+      g.add(bottle, rag)
+      mesh = g
     } else {
       const color = this.colorOf(item)
       const box = new THREE.Mesh(lootGeo, this.mat(color))
@@ -159,6 +178,60 @@ export class LootManager {
     const e: LootEntity = { item, pos: mesh.position.clone(), mesh, alive: true, tier }
     this.entities.push(e)
     return e
+  }
+
+  // узнаваемый меш модуля: глушитель/оптика/магазин/компенсатор/коллиматор
+  private buildAttachMesh(id: string): THREE.Object3D {
+    const g = new THREE.Group()
+    const dark = this.mat(0x2c3238)
+    const steel = this.mat(0x555c64)
+    switch (id) {
+      case 'suppressor': {
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.34, 10), dark)
+        body.rotation.z = Math.PI / 2
+        body.position.y = 0.07
+        g.add(body)
+        break
+      }
+      case 'scope4x': {
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.3, 10), dark)
+        tube.rotation.z = Math.PI / 2
+        tube.position.y = 0.08
+        const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.04, 10), this.mat(0x1a3a5c))
+        lens.rotation.z = Math.PI / 2
+        lens.position.set(-0.16, 0.08, 0)
+        g.add(tube, lens)
+        break
+      }
+      case 'reddot': {
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.06), dark)
+        frame.position.y = 0.08
+        const dot = new THREE.Mesh(new THREE.CircleGeometry(0.014, 8), new THREE.MeshBasicMaterial({ color: 0xff3020 }))
+        dot.position.set(-0.031, 0.08, 0)
+        dot.rotation.y = -Math.PI / 2
+        g.add(frame, dot)
+        break
+      }
+      case 'extmag': {
+        const mag = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.26, 0.12), this.mat(0x8a7a5c))
+        mag.position.y = 0.13
+        mag.rotation.x = 0.12
+        g.add(mag)
+        break
+      }
+      default: {
+        // компенсатор
+        const comp = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.12, 8), steel)
+        comp.rotation.z = Math.PI / 2
+        comp.position.y = 0.06
+        g.add(comp)
+        const cut = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.015, 0.05), dark)
+        cut.position.y = 0.06
+        g.add(cut)
+        break
+      }
+    }
+    return g
   }
 
   // ОПТИМИЗАЦИЯ: дальний лут не рисуем — на дистанции он всё равно
@@ -187,6 +260,12 @@ export class LootManager {
       const hid = healPool[Math.floor(this.rand() * healPool.length)]
       items.push({ kind: 'heal', id: hid, amount: 1 })
     }
+    // редкий бонус: модуль или молотов
+    if (this.rand() < 0.55) {
+      const attPool = ['reddot', 'compensator', 'extmag', 'suppressor', 'scope4x']
+      items.push({ kind: 'attach', id: attPool[Math.floor(this.rand() * attPool.length)], amount: 0 })
+    }
+    if (this.rand() < 0.4) items.push({ kind: 'molotov', id: 'molotov', amount: 1 })
     return items
   }
 
@@ -262,7 +341,7 @@ export class Airdrop {
     scene.add(this.beam)
 
     // топовый лут: шанс на тяжёлую снайперку «Арктика»
-    const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm']
+    const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm', 'rpk', 'vss']
     const wid = topWeapons[Math.floor(rand() * topWeapons.length)]
     this.contents.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: WEAPONS[wid] })
     const w = WEAPONS[wid]
@@ -270,6 +349,10 @@ export class Airdrop {
     this.contents.push({ kind: 'vest', id: 'vest3', amount: 0 })
     this.contents.push({ kind: 'helmet', id: 'helm3', amount: 0 })
     this.contents.push({ kind: 'heal', id: 'medkit', amount: 1 })
+    // модули военного класса — приятный бонус
+    const attPool = ['scope4x', 'extmag', 'suppressor', 'compensator']
+    this.contents.push({ kind: 'attach', id: attPool[Math.floor(rand() * attPool.length)], amount: 0 })
+    if (rand() < 0.5) this.contents.push({ kind: 'molotov', id: 'molotov', amount: 2 })
   }
 
   update(dt: number, groundY: number): boolean {

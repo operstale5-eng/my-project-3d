@@ -362,11 +362,12 @@ export class BotManager {
       const name = names.splice(nameIdx, 1)[0] ?? `Бот_${i}`
       const vestLevel = rand() < 0.5 ? 0 : rand() < 0.6 ? 1 : rand() < 0.8 ? 2 : 3
       const helmetLevel = rand() < 0.5 ? 0 : rand() < 0.6 ? 1 : rand() < 0.85 ? 2 : 3
-      const weaponPool = ['p92', 's686', 'uzi', 'ump', 'akm', 'm416', 'sks', 'kar98']
+      const weaponPool = ['p92', 's686', 'uzi', 'ump', 'akm', 'm416', 'sks', 'kar98', 'rpk', 'vss']
       const wq = rand()
       const weaponId = wq < 0.25 ? weaponPool[Math.floor(rand() * 3)] :
-        wq < 0.8 ? weaponPool[3 + Math.floor(rand() * 3)] :
-          weaponPool[6 + Math.floor(rand() * 2)]
+        wq < 0.72 ? weaponPool[3 + Math.floor(rand() * 3)] :
+          wq < 0.9 ? weaponPool[6 + Math.floor(rand() * 2)] :
+            weaponPool[8 + Math.floor(rand() * 2)]
       const bot: Bot = {
         id: i,
         name,
@@ -751,10 +752,11 @@ export class BotManager {
       bot.searchT = 0.55 + Math.random() * 0.5
       let bestD = 999999
       let bestTarget: number | 'player' | null = null
-      // игрок
+      // игрок (лёжа/сидя замечают дальше не так быстро)
       if (this.playerAlive) {
+        const stanceMul = this.playerStance === 'prone' ? 0.55 : this.playerStance === 'crouch' ? 0.8 : 1
         const d = eyeBot.distanceTo(this.playerPos)
-        if (d < 160) {
+        if (d < 160 * stanceMul) {
           const eyePlayer = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.5, this.playerPos.z)
           if (this.los(eyeBot, eyePlayer)) { bestD = d; bestTarget = 'player' }
         }
@@ -914,6 +916,28 @@ export class BotManager {
   }
 
   listenerYaw = 0
+  playerStance: 'stand' | 'crouch' | 'prone' = 'stand' // заметность игрока
+
+  // СЛУХ: громкий выстрел игрока привлекает ботов в радиусе.
+  // Глушитель (или ВСС) сжимает радиус с ~90-150 м до 24 м.
+  alertFromShot(pos: THREE.Vector3, radius: number) {
+    const r2 = radius * radius
+    for (const bot of this.bots) {
+      if (!bot.alive) continue
+      if (bot.state === 'combat' || bot.state === 'inplane' || bot.state === 'freefall' || bot.state === 'parachute') continue
+      const dx = bot.pos.x - pos.x
+      const dz = bot.pos.z - pos.z
+      const d2 = dx * dx + dz * dz
+      if (d2 > r2) continue
+      // заинтересовалсь: идут проверять точку (не знают, где именно игрок)
+      const ang = Math.random() * Math.PI * 2
+      const off = 4 + Math.random() * 12
+      bot.waypoint = new THREE.Vector3(pos.x + Math.cos(ang) * off, 0, pos.z + Math.sin(ang) * off)
+      bot.state = 'roam'
+      bot.stateTimer = 12 + Math.random() * 10
+      if (d2 < r2 * 0.2) bot.lastSeenPos.set(pos.x, pos.y, pos.z) // совсем рядом — слышали точно
+    }
+  }
 
   // полная проверка видимости: стены/рельеф + дымовые завесы
   private los(a: THREE.Vector3, b: THREE.Vector3): boolean {

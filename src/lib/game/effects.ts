@@ -30,6 +30,11 @@ interface Smoke {
 interface Ring { mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number; mat: THREE.MeshBasicMaterial }
 interface FlashLight { light: THREE.PointLight; life: number; maxLife: number; peak: number }
 
+// Пламя огненной зоны: спрайт с мерцанием, привязанный к точке
+interface Flame { sprite: THREE.Sprite; base: THREE.Vector3; seed: number; life: number; maxLife: number; scaleBase: number }
+interface FireLight { light: THREE.PointLight; life: number; maxLife: number; peak: number }
+interface Scorch { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; life: number; maxLife: number }
+
 const MAX_BULLETS = 90
 const MAX_DECALS = 56
 
@@ -42,6 +47,9 @@ export class EffectsSystem {
   private smokes: Smoke[] = []
   private rings: Ring[] = []
   private flashes: FlashLight[] = []
+  private flames: Flame[] = []
+  private fireLights: FireLight[] = []
+  private scorches: Scorch[] = []
 
   // общие ресурсы
   private bulletGeo = new THREE.CylinderGeometry(0.024, 0.024, 1, 4)
@@ -163,6 +171,40 @@ export class EffectsSystem {
         targetScale: 7 + Math.random() * 3.5,
       })
     }
+  }
+
+  // ------------------------------------------------------------
+  // ОГНЕННАЯ ЗОНА (молотов): ~14 языков пламени ~9 сек,
+  // мерцающий свет, выжженное пятно на земле
+  // ------------------------------------------------------------
+  fireZone(pos: THREE.Vector3, dur: number, radius = 4.2) {
+    const N = 14
+    for (let i = 0; i < N; i++) {
+      const mat = this.smokeMatProto.clone()
+      mat.blending = THREE.AdditiveBlending
+      mat.color = new THREE.Color(i % 3 === 0 ? 0xffd060 : i % 3 === 1 ? 0xff8a20 : 0xff5510)
+      const sprite = new THREE.Sprite(mat)
+      const ang = Math.random() * Math.PI * 2
+      const r = Math.sqrt(Math.random()) * radius
+      const base = pos.clone().add(new THREE.Vector3(Math.cos(ang) * r, 0.25 + Math.random() * 0.3, Math.sin(ang) * r))
+      sprite.position.copy(base)
+      const s0 = 0.9 + Math.random() * 1.1
+      sprite.scale.set(s0, s0 * 1.5, 1)
+      this.scene.add(sprite)
+      this.flames.push({ sprite, base, seed: Math.random() * 10, life: dur * (0.85 + Math.random() * 0.3), maxLife: dur, scaleBase: s0 })
+    }
+    // выжженное пятно
+    const smat = new THREE.MeshBasicMaterial({ color: 0x140d08, transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })
+    const smesh = new THREE.Mesh(new THREE.CircleGeometry(radius * 1.05, 20), smat)
+    smesh.rotation.x = -Math.PI / 2
+    smesh.position.copy(pos).add(new THREE.Vector3(0, 0.06, 0))
+    this.scene.add(smesh)
+    this.scorches.push({ mesh: smesh, mat: smat, life: dur, maxLife: dur })
+    // мерцающий свет зоны
+    const light = new THREE.PointLight(0xff7a28, 0, radius * 7, 1.7)
+    light.position.copy(pos).add(new THREE.Vector3(0, 1.3, 0))
+    this.scene.add(light)
+    this.fireLights.push({ light, life: dur, maxLife: dur, peak: 46 })
   }
 
   // ------------------------------------------------------------
@@ -319,6 +361,52 @@ export class EffectsSystem {
       this.muzzleLight.intensity = Math.max(0, this.muzzleT / 0.06) * 26
       if (this.muzzleT <= 0) this.muzzleLight.intensity = 0
     }
+
+    // пламя огненных зон
+    const now = performance.now() * 0.001
+    for (let i = this.flames.length - 1; i >= 0; i--) {
+      const f = this.flames[i]
+      f.life -= dt
+      const flick = 0.72 + 0.28 * Math.sin(now * (6 + f.seed * 0.7) + f.seed * 3)
+      const age = f.maxLife - f.life
+      const fadeIn = Math.min(1, age / 0.35)
+      const fadeOut = Math.min(1, f.life / 1.4)
+      const k = fadeIn * fadeOut * flick
+      ;(f.sprite.material as THREE.SpriteMaterial).opacity = 0.8 * k
+      const s = f.scaleBase * (0.85 + 0.3 * flick)
+      f.sprite.scale.set(s, s * 1.6, 1)
+      f.sprite.position.y = f.base.y + 0.1 * Math.sin(now * 3 + f.seed)
+      if (f.life <= 0) {
+        this.scene.remove(f.sprite)
+        ;(f.sprite.material as THREE.SpriteMaterial).dispose()
+        this.flames.splice(i, 1)
+      }
+    }
+    // мерцающие огни
+    for (let i = this.fireLights.length - 1; i >= 0; i--) {
+      const fl = this.fireLights[i]
+      fl.life -= dt
+      if (fl.life <= 0) {
+        this.scene.remove(fl.light)
+        this.fireLights.splice(i, 1)
+        continue
+      }
+      const flick = 0.7 + 0.3 * Math.sin(now * 11 + i * 2.7) * Math.sin(now * 5.3 + i)
+      const fade = Math.min(1, fl.life / 1.5) * Math.min(1, (fl.maxLife - fl.life) / 0.3)
+      fl.light.intensity = fl.peak * flick * fade
+    }
+    // выжженные пятна тают
+    for (let i = this.scorches.length - 1; i >= 0; i--) {
+      const sc = this.scorches[i]
+      sc.life -= dt
+      if (sc.life < 3) sc.mat.opacity = Math.max(0, sc.life / 3) * 0.62
+      if (sc.life <= 0) {
+        this.scene.remove(sc.mesh)
+        sc.mat.dispose()
+        sc.mesh.geometry.dispose()
+        this.scorches.splice(i, 1)
+      }
+    }
   }
 
   dispose() {
@@ -327,12 +415,18 @@ export class EffectsSystem {
     for (const s of this.smokes) { this.scene.remove(s.sprite); (s.sprite.material as THREE.SpriteMaterial).dispose() }
     for (const r of this.rings) { this.scene.remove(r.mesh); r.mat.dispose() }
     for (const f of this.flashes) this.scene.remove(f.light)
+    for (const f of this.flames) { this.scene.remove(f.sprite); (f.sprite.material as THREE.SpriteMaterial).dispose() }
+    for (const f of this.fireLights) this.scene.remove(f.light)
+    for (const s of this.scorches) { this.scene.remove(s.mesh); s.mat.dispose(); s.mesh.geometry.dispose() }
     if (this.muzzleLight) this.scene.remove(this.muzzleLight)
     this.bullets.length = 0
     this.decals.length = 0
     this.smokes.length = 0
     this.rings.length = 0
     this.flashes.length = 0
+    this.flames.length = 0
+    this.fireLights.length = 0
+    this.scorches.length = 0
     this.bulletGeo.dispose()
     this.bulletMat.dispose()
     this.decalGeo.dispose()

@@ -52,7 +52,7 @@ export class GameAudio {
   }
 
   // ---------------- Выстрелы ----------------
-  gunshot(cls: string, dist = 0, dir = 0) {
+  gunshot(cls: string, dist = 0, dir = 0, suppressed = false) {
     if (!this.ctx || !this.master) return
     const ctx = this.ctx
     const t = ctx.currentTime
@@ -72,9 +72,19 @@ export class GameAudio {
       case 'smg': dur = 0.1; vol = 0.36; lowFreq = 3600; highFreq = 420; body = 160; break
       case 'shotgun': dur = 0.3; vol = 0.65; lowFreq = 1500; highFreq = 90; body = 55; break
       case 'ar': dur = 0.16; vol = 0.5; lowFreq = 2600; highFreq = 240; body = 100; break
+      case 'lmg': dur = 0.19; vol = 0.56; lowFreq = 2100; highFreq = 200; body = 82; break
       case 'dmr': dur = 0.22; vol = 0.58; lowFreq = 2000; highFreq = 160; body = 75; break
       case 'sniper': dur = 0.38; vol = 0.75; lowFreq = 1300; highFreq = 70; body = 48; break
       default: break
+    }
+
+    // ГЛУШИТЕЛЬ: сухой короткий «пст» — без низкого тела и высоких гармоник
+    if (suppressed) {
+      vol *= 0.34
+      lowFreq = Math.min(lowFreq, 1100)
+      highFreq = Math.max(highFreq, 500)
+      body *= 0.4
+      dur *= 0.7
     }
 
     // дальние выстрелы глушим и низкочастотим
@@ -306,6 +316,60 @@ export class GameAudio {
   }
 
   parachute() { this.tone(240, 0.5, 0.2, 'sawtooth') }
+
+  // ---------------- Молотов и огонь ----------------
+  // бросок: свист бутылки
+  molotovThrow() { this.tone(680, 0.28, 0.06, 'sine') }
+
+  // разбитие бутылки + вспышка огня
+  molotovBreak(dist = 0) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const { gain } = this.panFromDir(0, dist)
+    // звон стекла — короткий шум с высоким фильтром
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.22)
+    if (!src.buffer) return
+    const hp = ctx.createBiquadFilter()
+    hp.type = 'highpass'; hp.frequency.value = 2600
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.34 * gain, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2)
+    src.connect(hp); hp.connect(g); g.connect(this.master)
+    src.start(t)
+    // «фух» возгорания — низкий гул
+    const osc = ctx.createOscillator()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(160, t + 0.03)
+    osc.frequency.exponentialRampToValueAtTime(46, t + 0.4)
+    const og = ctx.createGain()
+    og.gain.setValueAtTime(0.4 * gain, t + 0.03)
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.45)
+    osc.connect(og); og.connect(this.master)
+    osc.start(t + 0.03); osc.stop(t + 0.5)
+  }
+
+  // потрескивание горящего пятна (вызывается периодически)
+  fireCrackle(dist = 0) {
+    if (!this.ctx || !this.master || dist > 55) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const gain = 1 / (1 + dist * dist * 0.0012)
+    for (let i = 0; i < 3; i++) {
+      const src = ctx.createBufferSource()
+      src.buffer = this.noiseBuffer(0.05)
+      if (!src.buffer) return
+      const bp = ctx.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.frequency.value = 1400 + Math.random() * 2200
+      bp.Q.value = 6
+      const g = ctx.createGain()
+      const st = t + i * (0.05 + Math.random() * 0.08)
+      g.gain.setValueAtTime(0.1 * gain, st)
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.05)
+      src.connect(bp); bp.connect(g); g.connect(this.master)
+      src.start(st)
+    }
+  }
 
   // ---------------- Двигатель машины ----------------
   engineStart() {

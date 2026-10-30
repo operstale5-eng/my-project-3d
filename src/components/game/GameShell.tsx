@@ -167,6 +167,7 @@ export default function GameShell() {
           }
         }
       }
+      if (e.code === 'KeyZ') g.player.toggleProne()
       if (e.code === 'KeyR') g.player.tryReload()
       if (e.code === 'Digit1') g.player.switchSlot(0)
       if (e.code === 'Digit2') g.player.switchSlot(1)
@@ -174,6 +175,7 @@ export default function GameShell() {
       if (e.code === 'Digit4') g.player.switchSlot(3)
       if (e.code === 'KeyG') g.throwGrenade()
       if (e.code === 'KeyH') g.throwSmoke()
+      if (e.code === 'KeyJ') g.throwMolotov()
       if (e.code === 'Digit7') g.player.useHeal('bandage')
       if (e.code === 'Digit8') g.player.useHeal('firstaid')
       if (e.code === 'Digit9') g.player.useHeal('energy')
@@ -264,7 +266,7 @@ export default function GameShell() {
       if (!g) return
       if (g.player.firing && document.pointerLockElement === canvasRef.current) {
         const w = g.player.activeWeapon()
-        const auto = w.cls === 'smg' || w.cls === 'ar' || w.cls === 'melee'
+        const auto = w.cls === 'smg' || w.cls === 'ar' || w.cls === 'lmg' || w.cls === 'melee'
         if (auto) g.player.tryFire()
       }
     }, 50)

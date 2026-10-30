@@ -422,19 +422,39 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             </span>
           </div>
           {/* броня */}
-          <div className="flex gap-3 mt-1.5 text-[11px] text-white/75">
+          <div className="flex gap-3 mt-1.5 text-[11px] text-white/75 flex-wrap">
             <span className={hud.vestLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>◈ Жилет {hud.vestLevel || '—'}</span>
             <span className={hud.helmetLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>⌂ Шлем {hud.helmetLevel || '—'}</span>
             <span className={hud.grenades > 0 ? 'text-green-300' : 'text-white/30'}>✸ Гранаты: {hud.grenades}</span>
             <span className={hud.smokes > 0 ? 'text-sky-200' : 'text-white/30'}>◍ Дымы: {hud.smokes}</span>
+            <span className={hud.molotovs > 0 ? 'text-orange-300' : 'text-white/30'}>🔥 Молотовы: {hud.molotovs}</span>
+          </div>
+          {/* стойка */}
+          <div className="mt-1.5 flex items-center gap-2">
+            <span className={`text-[10px] tracking-widest font-bold ${hud.stance === 'prone' ? 'text-green-300' : hud.stance === 'crouch' ? 'text-yellow-200' : 'text-white/40'}`}>
+              {hud.stance === 'prone' ? '▂ ЛЁЖА' : hud.stance === 'crouch' ? '▄ СИДЯ' : '█ СТОЯ'}
+            </span>
+            <span className="text-[9px] text-white/30">C · Z</span>
           </div>
         </div>
       )}
 
-      {/* ------- Оружие + боезапас ------- */}
+      {/* ------- Оружие + боезапас + модули ------- */}
       {hud.state === 'ground' && !hud.driving && (
         <div className="absolute bottom-5 right-5 z-10 text-right">
-          <div className="text-sm text-white/85 mb-0.5">{hud.weaponName}</div>
+          <div className="text-sm text-white/85 mb-0.5 flex items-center gap-2 justify-end">
+            {hud.silenced && <span className="text-[10px] text-cyan-300/90 bg-cyan-900/40 border border-cyan-400/30 px-1.5 py-0.5 rounded tracking-wider">ТИХИЙ</span>}
+            {hud.weaponName}
+          </div>
+          {hud.atts.length > 0 && (
+            <div className="flex gap-1 justify-end mb-1">
+              {hud.atts.map(a => (
+                <span key={a} className="text-[9px] text-white/75 bg-black/50 border border-white/20 px-1.5 py-0.5 rounded tracking-wider">
+                  {a === 'reddot' ? '◎ КОЛЛИМ' : a === 'scope4x' ? '⊕ 4x' : a === 'extmag' ? '▮ МАГ+' : a === 'suppressor' ? '∅ ГЛУШ' : '↧ КОМП'}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="text-3xl font-bold leading-none">
             <span className={hud.ammoMag === 0 ? 'text-red-400' : ''}>{hud.ammoMag}</span>
             <span className="text-white/50 text-lg"> / {hud.ammoReserve}</span>
@@ -458,6 +478,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">0 обезбол.</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">G граната</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">J молотов</span>
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Z лёжа</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">TAB инвентарь</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">M карта</span>
         </div>

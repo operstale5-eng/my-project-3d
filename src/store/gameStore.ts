@@ -3,6 +3,7 @@
 // ============================================================
 
 import { create } from 'zustand'
+import { rankFor } from '@/lib/game/constants'
 import type { HUDState, MatchResult, GameSettings, KillFeedEntry } from '@/lib/game/game'
 
 export type Screen = 'menu' | 'game' | 'controls' | 'settings'
@@ -13,15 +14,28 @@ interface PersistStats {
   kills: number
   bestPlace: number
   topKills: number
+  xp: number
+  headshots: number
 }
 
 function loadStats(): PersistStats {
-  if (typeof window === 'undefined') return { matches: 0, wins: 0, kills: 0, bestPlace: 100, topKills: 0 }
+  if (typeof window === 'undefined') return { matches: 0, wins: 0, kills: 0, bestPlace: 100, topKills: 0, xp: 0, headshots: 0 }
   try {
     const raw = window.localStorage.getItem('br_stats')
-    if (raw) return JSON.parse(raw) as PersistStats
+    if (raw) {
+      const s = JSON.parse(raw) as Partial<PersistStats>
+      return {
+        matches: s.matches ?? 0,
+        wins: s.wins ?? 0,
+        kills: s.kills ?? 0,
+        bestPlace: s.bestPlace ?? 100,
+        topKills: s.topKills ?? 0,
+        xp: s.xp ?? 0,
+        headshots: s.headshots ?? 0,
+      }
+    }
   } catch { /* noop */ }
-  return { matches: 0, wins: 0, kills: 0, bestPlace: 100, topKills: 0 }
+  return { matches: 0, wins: 0, kills: 0, bestPlace: 100, topKills: 0, xp: 0, headshots: 0 }
 }
 
 function saveStats(s: PersistStats) {
@@ -54,6 +68,8 @@ export interface GameStore {
   setPickupToast: (t: string | null) => void
   lootPrompt: string | null
   setLootPrompt: (v: string | null) => void
+  lastXpGain: number
+  rankUp: string | null   // новое звание после матча
 }
 
 export const useGameStore = create<GameStore>((set, get) => ({
@@ -67,6 +83,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
   spectating: false,
   lootPrompt: null,
   pickupToast: null,
+  lastXpGain: 0,
+  rankUp: null,
   settings: {
     sensitivity: 1.0,
     fov: 75,
@@ -89,13 +107,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setPickupToast: (t) => set({ pickupToast: t }),
   setSettings: (s) => set({ settings: { ...get().settings, ...s } }),
   recordResult: (r) => {
+    const prevRank = rankFor(get().stats.xp).name
     const st = { ...get().stats }
     st.matches++
     st.kills += r.kills
     if (r.win) st.wins++
     if (r.place < st.bestPlace) st.bestPlace = r.place
     if (r.kills > st.topKills) st.topKills = r.kills
+    st.headshots += r.headshots ?? 0
+    // XP: убийства ×30, победа +500, выживание +10/мин, место +5 за строчку выше 30-го
+    const xpGain = r.kills * 30 + (r.win ? 500 : 0) + Math.round(r.time / 6) + Math.max(0, 30 - r.place) * 5
+    st.xp += xpGain
     saveStats(st)
-    set({ stats: st })
+    const newRank = rankFor(st.xp).name
+    set({ stats: st, lastXpGain: xpGain, rankUp: newRank !== prevRank ? newRank : null })
   },
 }))

@@ -3,8 +3,8 @@
 // Оригинальная игра в жанре battle royale (офлайн, с ботами)
 // ============================================================
 
-export type AmmoType = '9mm' | '45acp' | '556' | '762' | '12g' | '300mag'
-export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'sniper' | 'shotgun' | 'dmr'
+export type AmmoType = '9mm' | '45acp' | '556' | '762' | '12g' | '300mag' | '939'
+export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr'
 export type FireMode = 'single' | 'auto' | 'bolt'
 export type LootTier = 'common' | 'mid' | 'military'
 
@@ -26,6 +26,7 @@ export interface WeaponDef {
   range: number           // эффективная дальность урона (м)
   tier: LootTier
   scoped?: boolean        // снайперская сетка при ADS
+  silenced?: boolean      // интегрированный глушитель (ВСС)
 }
 
 // Оружие — оригинальные названия, баланс близок к жанру
@@ -80,15 +81,95 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 108, headMul: 2.5, rof: 1.85, magSize: 5, reloadTime: 4.6,
     bulletSpeed: 910, adsZoom: 6, spread: 0.0009, recoil: 0.034, range: 600, tier: 'military', scoped: true,
   },
+  rpk: {
+    id: 'rpk', name: 'РПК-16', cls: 'lmg', ammo: '762',
+    damage: 46, headMul: 2.3, rof: 0.092, magSize: 75, reloadTime: 5.4,
+    bulletSpeed: 720, adsZoom: 1.6, spread: 0.019, recoil: 0.016, range: 280, tier: 'military',
+  },
+  vss: {
+    id: 'vss', name: 'ВСС «ВИНТОРЕЗ»', cls: 'dmr', ammo: '939',
+    damage: 44, headMul: 2.4, rof: 0.14, magSize: 10, reloadTime: 3.2,
+    bulletSpeed: 330, adsZoom: 4, spread: 0.005, recoil: 0.008, range: 320, tier: 'military', scoped: true, silenced: true,
+  },
 }
 
 export const AMMO_NAMES: Record<AmmoType, string> = {
   '9mm': 'Патроны 9мм', '45acp': 'Патроны .45', '556': 'Патроны 5.56',
   '762': 'Патроны 7.62', '12g': 'Патроны 12к', '300mag': 'Патроны .300',
+  '939': 'Патроны 9х39 СП-5',
 }
 
 export const AMMO_COLORS: Record<AmmoType, number> = {
   '9mm': 0xd9c56a, '45acp': 0xb8a04a, '556': 0x7fb069, '762': 0xc98247, '12g': 0xa33d3d, '300mag': 0xd06060,
+  '939': 0x8a9ac0,
+}
+
+// ------------------------------------------------------------
+// Модули оружия (обвесы): ставятся на совместимое оружие
+// ------------------------------------------------------------
+export type AttachId = 'reddot' | 'scope4x' | 'extmag' | 'suppressor' | 'compensator'
+
+export interface AttachDef {
+  id: AttachId
+  name: string
+  short: string        // метка в HUD
+  desc: string
+  tier: LootTier
+  classes: WeaponClass[]  // совместимые классы оружия
+}
+
+export const ATTACHMENTS: Record<AttachId, AttachDef> = {
+  reddot: {
+    id: 'reddot', name: 'Коллиматор «ПОЛЮС»', short: 'КОЛЛИМ',
+    desc: 'быстрое прицеливание, меньше разброса в ADS', tier: 'common',
+    classes: ['pistol', 'smg', 'ar', 'dmr', 'lmg'],
+  },
+  scope4x: {
+    id: 'scope4x', name: 'Оптика ПСО-4 (4x)', short: '4x',
+    desc: 'оптика с увеличением 4x', tier: 'military',
+    classes: ['smg', 'ar', 'dmr', 'lmg'],
+  },
+  extmag: {
+    id: 'extmag', name: 'Удлинённый магазин', short: 'МАГ+',
+    desc: '+50% ёмкости магазина', tier: 'mid',
+    classes: ['pistol', 'smg', 'ar', 'dmr', 'lmg', 'sniper'],
+  },
+  suppressor: {
+    id: 'suppressor', name: 'Глушитель «ТЕНЬ»', short: 'ГЛУШ',
+    desc: 'тихий выстрел: вас почти не слышно', tier: 'mid',
+    classes: ['pistol', 'smg', 'ar', 'dmr', 'lmg', 'sniper'],
+  },
+  compensator: {
+    id: 'compensator', name: 'Компенсатор', short: 'КОМП',
+    desc: '−35% отдачи', tier: 'common',
+    classes: ['smg', 'ar', 'dmr', 'lmg', 'sniper'],
+  },
+}
+
+// ------------------------------------------------------------
+// Звания (XP за матчи: убийства, места, выживание)
+// ------------------------------------------------------------
+export const RANKS: { name: string; xp: number }[] = [
+  { name: 'НОВОБРАНЕЦ', xp: 0 },
+  { name: 'РЯДОВОЙ', xp: 200 },
+  { name: 'ЕФРЕЙТОР', xp: 600 },
+  { name: 'МЛ. СЕРЖАНТ', xp: 1200 },
+  { name: 'СЕРЖАНТ', xp: 2000 },
+  { name: 'СТАРШИНА', xp: 3200 },
+  { name: 'ПРАПОРЩИК', xp: 4800 },
+  { name: 'ЛЕЙТЕНАНТ', xp: 7000 },
+  { name: 'КАПИТАН', xp: 10000 },
+  { name: 'МАЙОР', xp: 14000 },
+  { name: 'ПОДПОЛКОВНИК', xp: 20000 },
+  { name: 'ПОЛКОВНИК', xp: 28000 },
+  { name: 'ГЕНЕРАЛ', xp: 40000 },
+]
+
+export function rankFor(xp: number): { index: number; name: string; cur: number; next: number | null } {
+  let idx = 0
+  for (let i = 0; i < RANKS.length; i++) if (xp >= RANKS[i].xp) idx = i
+  const next = idx + 1 < RANKS.length ? RANKS[idx + 1].xp : null
+  return { index: idx, name: RANKS[idx].name, cur: RANKS[idx].xp, next }
 }
 
 // ------------------------------------------------------------
@@ -183,7 +264,7 @@ export const DIFFICULTIES: DifficultyDef[] = [
 // ------------------------------------------------------------
 // Лут-таблицы по тиру
 // ------------------------------------------------------------
-export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke'; id?: string; weight: number }
+export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'attach'; id?: string; weight: number }
 
 export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   common: [
@@ -205,6 +286,11 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'helmet', id: 'helm1', weight: 5 },
     { kind: 'grenade', id: 'grenade', weight: 4 },
     { kind: 'smoke', id: 'smoke', weight: 6 },
+    { kind: 'molotov', id: 'molotov', weight: 5 },
+    { kind: 'attach', id: 'reddot', weight: 5 },
+    { kind: 'attach', id: 'compensator', weight: 5 },
+    { kind: 'attach', id: 'extmag', weight: 3 },
+    { kind: 'attach', id: 'suppressor', weight: 2 },
   ],
   mid: [
     { kind: 'weapon', id: 'ump', weight: 12 },
@@ -213,6 +299,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 's686', weight: 5 },
     { kind: 'weapon', id: 'sks', weight: 4 },
     { kind: 'weapon', id: 'kar98', weight: 2 },
+    { kind: 'weapon', id: 'vss', weight: 3 },
     { kind: 'ammo', id: '9mm', weight: 10 },
     { kind: 'ammo', id: '45acp', weight: 8 },
     { kind: 'ammo', id: '556', weight: 16 },
@@ -228,6 +315,13 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'helmet', id: 'helm2', weight: 6 },
     { kind: 'grenade', id: 'grenade', weight: 8 },
     { kind: 'smoke', id: 'smoke', weight: 8 },
+    { kind: 'molotov', id: 'molotov', weight: 6 },
+    { kind: 'ammo', id: '939', weight: 6 },
+    { kind: 'attach', id: 'reddot', weight: 8 },
+    { kind: 'attach', id: 'compensator', weight: 6 },
+    { kind: 'attach', id: 'extmag', weight: 8 },
+    { kind: 'attach', id: 'suppressor', weight: 6 },
+    { kind: 'attach', id: 'scope4x', weight: 4 },
   ],
   military: [
     { kind: 'weapon', id: 'm416', weight: 16 },
@@ -235,11 +329,14 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'sks', weight: 10 },
     { kind: 'weapon', id: 'kar98', weight: 9 },
     { kind: 'weapon', id: 'awm', weight: 3 },
+    { kind: 'weapon', id: 'rpk', weight: 5 },
+    { kind: 'weapon', id: 'vss', weight: 6 },
     { kind: 'weapon', id: 'ump', weight: 6 },
     { kind: 'ammo', id: '556', weight: 22 },
     { kind: 'ammo', id: '762', weight: 22 },
     { kind: 'ammo', id: '45acp', weight: 6 },
     { kind: 'ammo', id: '300mag', weight: 6 },
+    { kind: 'ammo', id: '939', weight: 10 },
     { kind: 'heal', id: 'firstaid', weight: 14 },
     { kind: 'heal', id: 'medkit', weight: 6 },
     { kind: 'heal', id: 'painkiller', weight: 10 },
@@ -250,18 +347,24 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'helmet', id: 'helm3', weight: 7 },
     { kind: 'grenade', id: 'grenade', weight: 10 },
     { kind: 'smoke', id: 'smoke', weight: 8 },
+    { kind: 'molotov', id: 'molotov', weight: 5 },
+    { kind: 'attach', id: 'scope4x', weight: 10 },
+    { kind: 'attach', id: 'extmag', weight: 10 },
+    { kind: 'attach', id: 'suppressor', weight: 8 },
+    { kind: 'attach', id: 'compensator', weight: 6 },
+    { kind: 'attach', id: 'reddot', weight: 6 },
   ],
 }
 
 export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
-  '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10],
+  '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10], '939': [10, 20],
 }
 
 // Цвета предметов для миникарты лута
 export const WEAPON_COLORS: Record<string, number> = {
   p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
-  awm: 0x9aa88c,
+  awm: 0x9aa88c, rpk: 0x6a5a5a, vss: 0x4a5a5a,
 }
 
 export const RARITY_COLORS: Record<LootTier, string> = {
@@ -274,6 +377,7 @@ export const CONTROLS_LIST: [string, string][] = [
   ['SHIFT', 'Бег'],
   ['SPACE', 'Прыжок · тормоз в машине'],
   ['C', 'Присесть'],
+  ['Z', 'Лечь (меньше разброс, дальше не видно)'],
   ['ЛКМ', 'Огонь'],
   ['ПКМ', 'Прицеливание (ADS)'],
   ['R', 'Перезарядка'],
@@ -283,6 +387,7 @@ export const CONTROLS_LIST: [string, string][] = [
   ['M', 'Карта'],
   ['G', 'Осколочная граната'],
   ['H', 'Дымовая граната (дым-завеса)'],
+  ['J', 'Коктейль Молотова (огненная зона)'],
   ['7 8 9 0', 'Бинт / Аптечка / Энергетик / Обезболивающее'],
   ['ESC', 'Пауза / настройки'],
 ]

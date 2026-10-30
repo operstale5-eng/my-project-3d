@@ -341,6 +341,76 @@ function buildAWM(): THREE.Group {
 }
 
 // ------------------------------------------------------------
+// РПК-16 — ручной пулемёт с барабанным магазином
+// ------------------------------------------------------------
+function buildRPK(): THREE.Group {
+  const g = new THREE.Group()
+  // ствольная коробка (удлинённая)
+  box(g, MAT.gunmetal, 0.055, 0.06, 0.30, 0, 0.02, 0.06)
+  box(g, MAT.steel, 0.05, 0.02, 0.30, 0, 0.055, 0.06)
+  // планка сверху
+  for (let i = 0; i < 5; i++) box(g, MAT.steel, 0.03, 0.012, 0.02, 0, 0.068, -0.04 + i * 0.045)
+  // длинный тяжёлый ствол
+  cyl(g, MAT.steel, 0.013, 0.55, 0, 0.02, -0.45)
+  // кожух газового поршня
+  cyl(g, MAT.steel, 0.016, 0.28, 0, 0.05, -0.25)
+  // длинный пламегаситель
+  cyl(g, MAT.gunmetal, 0.017, 0.09, 0, 0.02, -0.75)
+  // барабанный магазин на 96 патронов
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.075, 14), MAT.polymerTan)
+  drum.rotation.x = Math.PI / 2
+  drum.position.set(0, -0.105, -0.02)
+  g.add(drum)
+  // горловина барабана
+  box(g, MAT.gunmetal, 0.04, 0.04, 0.05, 0, -0.075, -0.02)
+  // рукоять
+  box(g, MAT.polymer, 0.04, 0.1, 0.05, 0, -0.075, 0.12, [0.3, 0, 0])
+  // сложенные сошки вдоль ствола
+  box(g, MAT.gunmetal, 0.012, 0.018, 0.26, -0.022, -0.012, -0.42)
+  box(g, MAT.gunmetal, 0.012, 0.018, 0.26, 0.022, -0.012, -0.42)
+  // рамочный приклад
+  box(g, MAT.polymer, 0.045, 0.08, 0.26, 0, -0.02, 0.33, [0.08, 0, 0])
+  box(g, MAT.rubber, 0.05, 0.09, 0.02, 0, -0.03, 0.47)
+  // мушка
+  box(g, MAT.gunmetal, 0.012, 0.04, 0.012, 0, 0.05, -0.68)
+  box(g, MAT.gunmetal, 0.034, 0.012, 0.012, 0, 0.065, -0.68)
+  addFlash(g, -0.80)
+  return g
+}
+
+// ------------------------------------------------------------
+// ВСС «ВИНТОРЕЗ» — бесшумная снайперская с ПСО-1
+// ------------------------------------------------------------
+function buildVSS(): THREE.Group {
+  const g = new THREE.Group()
+  // ствольная коробка
+  box(g, MAT.gunmetal, 0.05, 0.06, 0.30, 0, 0.02, 0.0)
+  // деревянные накладки цевья
+  box(g, MAT.wood, 0.05, 0.05, 0.16, 0, 0.012, -0.15)
+  // интегрированный глушитель — толстый цилиндр
+  cyl(g, MAT.gunmetal, 0.024, 0.30, 0, 0.02, -0.38)
+  // кольца-хомуты глушителя
+  for (let i = 0; i < 4; i++) box(g, MAT.steel, 0.052, 0.008, 0.03, 0, 0.02, -0.28 - i * 0.06)
+  // магазин
+  box(g, MAT.polymer, 0.034, 0.1, 0.06, 0, -0.08, -0.01)
+  // рукоять
+  box(g, MAT.woodDark, 0.04, 0.09, 0.05, 0, -0.07, 0.1, [0.3, 0, 0])
+  // скелетный приклад
+  box(g, MAT.wood, 0.04, 0.07, 0.24, 0, -0.01, 0.30)
+  box(g, MAT.wood, 0.04, 0.05, 0.06, 0, -0.06, 0.36)
+  box(g, MAT.rubber, 0.045, 0.08, 0.018, 0, -0.02, 0.42)
+  // прицел ПСО-1 (4x)
+  cyl(g, MAT.gunmetal, 0.018, 0.16, 0, 0.075, 0.05, 'z')
+  cyl(g, MAT.gunmetal, 0.022, 0.03, 0, 0.075, -0.045, 'z')
+  cyl(g, MAT.glass, 0.016, 0.008, 0, 0.075, -0.062, 'z')
+  cyl(g, MAT.glass, 0.014, 0.008, 0, 0.075, 0.132, 'z')
+  box(g, MAT.gunmetal, 0.012, 0.028, 0.012, 0, 0.052, 0.02)
+  box(g, MAT.gunmetal, 0.012, 0.028, 0.012, 0, 0.052, 0.09)
+  addFlash(g, -0.55)
+  return g
+}
+
+// ------------------------------------------------------------
 // Кулаки (viewmodel)
 // ------------------------------------------------------------
 function buildFists(): THREE.Group {
@@ -363,7 +433,7 @@ function buildFists(): THREE.Group {
 const BUILDERS: Record<string, () => THREE.Group> = {
   m416: buildM416, akm: buildAKM, kar98: buildKar98, sks: buildSKS,
   ump: buildUMP, uzi: buildUzi, s686: buildS686, p92: buildP92,
-  awm: buildAWM, fists: buildFists,
+  awm: buildAWM, rpk: buildRPK, vss: buildVSS, fists: buildFists,
 }
 
 // ------------------------------------------------------------
@@ -432,6 +502,8 @@ export function buildWeaponModel(id: string): THREE.Group {
 export function weaponLength(id: string): number {
   switch (id) {
     case 'awm': return 1.55
+    case 'rpk': return 1.6
+    case 'vss': return 1.1
     case 'kar98': return 1.3
     case 'sks': return 1.2
     case 'm416': return 1.45
@@ -447,4 +519,82 @@ export function weaponLength(id: string): number {
 /** Есть ли у оружия вспышка (не кулаки) */
 export function hasFlash(id: string): boolean {
   return id !== 'fists'
+}
+
+// ------------------------------------------------------------
+// ВИЗУАЛ МОДУЛЕЙ: точки крепления по модели оружия
+// ------------------------------------------------------------
+interface AttAnchor { muzzleZ: number; barrelY: number; railY: number; railZ: number; magY: number; magZ: number }
+
+const ATT_ANCHORS: Record<string, AttAnchor> = {
+  m416: { muzzleZ: -0.66, barrelY: 0.02, railY: 0.058, railZ: -0.05, magY: -0.09, magZ: -0.02 },
+  akm: { muzzleZ: -0.50, barrelY: 0.02, railY: 0.055, railZ: 0.02, magY: -0.10, magZ: -0.01 },
+  kar98: { muzzleZ: -0.60, barrelY: 0.015, railY: 0.05, railZ: 0.10, magY: -0.055, magZ: 0.03 },
+  sks: { muzzleZ: -0.56, barrelY: 0.012, railY: 0.045, railZ: 0.08, magY: -0.06, magZ: 0.02 },
+  ump: { muzzleZ: -0.29, barrelY: 0.01, railY: 0.052, railZ: -0.03, magY: -0.075, magZ: -0.03 },
+  uzi: { muzzleZ: -0.20, barrelY: 0.015, railY: 0.058, railZ: -0.02, magY: -0.12, magZ: 0.05 },
+  s686: { muzzleZ: -0.45, barrelY: 0.03, railY: 0.02, railZ: -0.05, magY: -0.02, magZ: 0.05 },
+  p92: { muzzleZ: -0.15, barrelY: 0.035, railY: 0.058, railZ: -0.03, magY: -0.06, magZ: 0.06 },
+  awm: { muzzleZ: -0.83, barrelY: 0.02, railY: 0.065, railZ: 0.02, magY: -0.085, magZ: 0.03 },
+  rpk: { muzzleZ: -0.75, barrelY: 0.02, railY: 0.055, railZ: 0.02, magY: -0.11, magZ: -0.02 },
+  vss: { muzzleZ: -0.53, barrelY: 0.02, railY: 0.06, railZ: 0.03, magY: -0.08, magZ: -0.01 },
+}
+
+/** Надеть/снять визуальные модули на модель оружия */
+export function applyAttachments(model: THREE.Group, atts: string[]) {
+  const old = model.getObjectByName('atts')
+  if (old) model.remove(old)
+  if (!atts.length) return
+  const wid = model.name.replace('weapon_', '')
+  const a = ATT_ANCHORS[wid] ?? ATT_ANCHORS.m416
+  const grp = new THREE.Group()
+  grp.name = 'atts'
+  for (const id of atts) {
+    switch (id) {
+      case 'suppressor': {
+        // массивный глушитель на дуло
+        cyl(grp, MAT.polymer, 0.021, 0.17, 0, a.barrelY, a.muzzleZ - 0.075)
+        cyl(grp, MAT.gunmetal, 0.013, 0.02, 0, a.barrelY, a.muzzleZ - 0.165)
+        break
+      }
+      case 'compensator': {
+        // дульный компенсатор с прорезями
+        cyl(grp, MAT.steel, 0.018, 0.06, 0, a.barrelY, a.muzzleZ - 0.028)
+        box(grp, MAT.gunmetal, 0.045, 0.008, 0.02, 0, a.barrelY + 0.012, a.muzzleZ - 0.03)
+        box(grp, MAT.gunmetal, 0.045, 0.008, 0.02, 0, a.barrelY - 0.012, a.muzzleZ - 0.03)
+        break
+      }
+      case 'reddot': {
+        // коллиматор: рамка + красная точка
+        box(grp, MAT.gunmetal, 0.032, 0.026, 0.045, 0, a.railY + 0.043, a.railZ)
+        box(grp, MAT.gunmetal, 0.012, 0.03, 0.012, 0, a.railY + 0.02, a.railZ)
+        const dot = new THREE.Mesh(
+          new THREE.CircleGeometry(0.004, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff2020 }),
+        )
+        dot.position.set(0, a.railY + 0.043, a.railZ - 0.023)
+        grp.add(dot)
+        break
+      }
+      case 'scope4x': {
+        // оптика ПСО-4: труба + линзы + кронштейн
+        cyl(grp, MAT.gunmetal, 0.017, 0.15, 0, a.railY + 0.052, a.railZ - 0.01)
+        cyl(grp, MAT.gunmetal, 0.021, 0.028, 0, a.railY + 0.052, a.railZ - 0.085)
+        cyl(grp, MAT.gunmetal, 0.019, 0.025, 0, a.railY + 0.052, a.railZ + 0.065)
+        cyl(grp, MAT.glass, 0.016, 0.006, 0, a.railY + 0.052, a.railZ - 0.10)
+        cyl(grp, MAT.glass, 0.015, 0.006, 0, a.railY + 0.052, a.railZ + 0.078)
+        box(grp, MAT.gunmetal, 0.012, 0.032, 0.012, 0, a.railY + 0.018, a.railZ - 0.02)
+        box(grp, MAT.gunmetal, 0.012, 0.032, 0.012, 0, a.railY + 0.018, a.railZ + 0.03)
+        break
+      }
+      case 'extmag': {
+        // удлинённый магазин-надставка
+        box(grp, MAT.polymerTan, 0.04, 0.09, 0.055, 0, a.magY - 0.055, a.magZ)
+        box(grp, MAT.gunmetal, 0.045, 0.012, 0.06, 0, a.magY - 0.012, a.magZ)
+        break
+      }
+      default: break
+    }
+  }
+  model.add(grp)
 }

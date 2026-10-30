@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react'
 import { useGameStore } from '@/store/gameStore'
-import { DIFFICULTIES, CONTROLS_LIST, WEAPONS } from '@/lib/game/constants'
+import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor } from '@/lib/game/constants'
 
 export default function MainMenu({ onStart }: { onStart: () => void }) {
   const stats = useGameStore(s => s.stats)
@@ -23,6 +23,15 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
   useEffect(() => {
     try { window.localStorage.setItem('br_nick', nickname) } catch { /* noop */ }
   }, [nickname])
+
+  const rank = rankFor(stats.xp)
+  const rankPct = rank.next !== null
+    ? Math.min(100, Math.round((stats.xp - rank.cur) / (rank.next - rank.cur) * 100))
+    : 100
+
+  // знаки различия: уголки за младшие звания, звёзды за старшие
+  const chevrons = Math.min(3, Math.max(0, rank.index - 1))
+  const stars = Math.max(0, rank.index - 6)
 
   return (
     <div className="min-h-screen w-full bg-neutral-950 text-white font-mono relative overflow-hidden flex flex-col">
@@ -42,7 +51,7 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
 
       {/* верхняя полоса */}
       <header className="relative z-10 flex items-center justify-between px-6 py-3 border-b border-white/10">
-        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v6.0</div>
+        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v7.0 «АРСЕНАЛ»</div>
         <div className="text-xs text-white/50">
           <span className="text-green-400">●</span> ЛОКАЛЬНЫЙ РЕЖИМ · БЕЗ СЕТИ
         </div>
@@ -179,11 +188,34 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
             )}
           </div>
 
-          {/* Правая колонка — статистика и арсенал */}
+          {/* Правая колонка — звание, статистика и арсенал */}
           <div className="flex-1 flex flex-col gap-4">
+            {/* Звание + XP */}
+            <div className="bg-black/40 border border-white/15 rounded-lg p-4">
+              <div className="flex items-center gap-4">
+                {/* знаки различия */}
+                <div className="w-14 h-14 rounded bg-gradient-to-b from-yellow-600/25 to-yellow-900/20 border border-yellow-500/40 flex flex-col items-center justify-center shrink-0">
+                  <div className="flex flex-col gap-[3px] items-center">
+                    {chevrons > 0 && Array.from({ length: chevrons }).map((_, i) => (
+                      <span key={i} className="text-yellow-400 text-[13px] leading-[9px]">▲</span>
+                    ))}
+                    {chevrons === 0 && stars === 0 && <span className="text-white/40 text-xl leading-5">·</span>}
+                    {stars > 0 && <span className="text-yellow-300 text-[11px] leading-3">{'★'.repeat(Math.min(5, stars))}</span>}
+                  </div>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-bold text-yellow-200 tracking-wider truncate">{rank.name}</div>
+                  <div className="text-[10px] text-white/40 mb-1.5">{stats.xp} XP{rank.next !== null ? ` · до следующего: ${rank.next - stats.xp}` : ''}</div>
+                  <div className="h-1.5 bg-white/10 rounded overflow-hidden">
+                    <div className="h-full bg-gradient-to-r from-yellow-500 to-yellow-300" style={{ width: `${rankPct}%` }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div className="bg-black/40 border border-white/15 rounded-lg p-4">
               <div className="text-[11px] text-white/40 tracking-widest mb-3">СТАТИСТИКА (PILOT: {nickname.toUpperCase()})</div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 text-center">
                 <div>
                   <div className="text-2xl font-bold text-yellow-300">{stats.matches}</div>
                   <div className="text-[10px] text-white/40">МАТЧЕЙ</div>
@@ -195,6 +227,14 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
                 <div>
                   <div className="text-2xl font-bold text-yellow-300">{stats.kills}</div>
                   <div className="text-[10px] text-white/40">УБИЙСТВ</div>
+                </div>
+                <div>
+                  <div className="text-2xl font-bold text-red-300">{stats.headshots}</div>
+                  <div className="text-[10px] text-white/40">В ГОЛОВУ</div>
+                </div>
+                <div>
+                  <div className="text-2xl font-bold text-yellow-300">{stats.topKills}</div>
+                  <div className="text-[10px] text-white/40">РЕКОРД</div>
                 </div>
                 <div>
                   <div className="text-2xl font-bold text-yellow-300">{stats.bestPlace <= 30 ? '#' + stats.bestPlace : '—'}</div>
@@ -216,13 +256,26 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
               <div className="text-[10px] text-white/35 mt-2">число — урон в тело · жёлтым — военный лут</div>
             </div>
 
+            <div className="bg-black/40 border border-white/15 rounded-lg p-4">
+              <div className="text-[11px] text-white/40 tracking-widest mb-3">МОДУЛИ ОРУЖИЯ</div>
+              <div className="space-y-1.5 text-xs">
+                {Object.values(ATTACHMENTS).map(a => (
+                  <div key={a.id} className="flex justify-between gap-3 border-b border-white/5 pb-1">
+                    <span className={a.tier === 'military' ? 'text-yellow-200' : a.tier === 'mid' ? 'text-blue-200' : 'text-white/80'}>{a.name}</span>
+                    <span className="text-white/40 text-right">{a.desc}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="text-[10px] text-white/35 mt-2">подбираются (F) и сами встают на совместимое оружие</div>
+            </div>
+
             <div className="bg-black/40 border border-white/15 rounded-lg p-4 text-xs text-white/60 leading-relaxed">
               <span className="text-yellow-200 font-bold">Как играть: </span>
-              прыгните с самолёта (F), приземлитесь в городе, соберите оружие и броню (F).
-              Оставайтесь внутри синего круга — вне его идёт урон. G — осколочная граната,
-              H — дымовая завеса (укрытие от ботов). В некоторых матчах идёт дождь с грозой.
-              После гибели можно наблюдать за боем до победителя. Последний выживший
-              получает куриный ужин. Матч рассчитан на ~12-15 минут.
+              прыгните с самолёта (F), приземлитесь в городе, соберите оружие, броню и модули (F).
+              Оставайтесь внутри синего круга — вне его идёт урон. Z — лечь: точнее и незаметнее.
+              G — граната, H — дым, J — коктейль Молотова (огненное пятно). Глушитель делает выстрелы
+              почти неслышными для врагов. В некоторых матчах идёт дождь с грозой. После гибели можно
+              наблюдать за боем. Последний выживший получает куриный ужин. Матч — ~12-15 минут.
             </div>
           </div>
         </div>
