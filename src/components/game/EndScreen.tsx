@@ -29,7 +29,7 @@ export default function EndScreen({ onLobby, onSpectate }: { onLobby: () => void
               ПОБЕДА!
             </div>
             <div className="text-2xl text-yellow-100 mb-1 tracking-wide">
-              #1 из 30
+              #1 из {result.total ?? 30}
             </div>
             <div className="text-lg text-white/80 italic mb-6">
               «Победитель получает куриный ужин!»
@@ -41,7 +41,7 @@ export default function EndScreen({ onLobby, onSpectate }: { onLobby: () => void
               ВЫ ПОВЕРЖЕНЫ
             </div>
             <div className="text-xl text-white/80 mb-2">
-              Место <span className="text-yellow-300 font-bold">#{result.place}</span> из 30
+              Место <span className="text-yellow-300 font-bold">#{result.place}</span> из {result.total ?? 30}
             </div>
             {result.killer && (
               <div className="text-sm text-red-300/90 mb-2">

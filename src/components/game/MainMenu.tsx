@@ -51,7 +51,7 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
 
       {/* верхняя полоса */}
       <header className="relative z-10 flex items-center justify-between px-6 py-3 border-b border-white/10">
-        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v7.0 «АРСЕНАЛ»</div>
+        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v9.0 «НАВИГАТОР»</div>
         <div className="text-xs text-white/50">
           <span className="text-green-400">●</span> ЛОКАЛЬНЫЙ РЕЖИМ · БЕЗ СЕТИ
         </div>
@@ -283,7 +283,7 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
 
       <footer className="relative z-10 border-t border-white/10 px-6 py-2 text-[10px] text-white/30 flex justify-between">
         <span>ОФЛАЙН · ВСЁ СЧИТАЕТСЯ ЛОКАЛЬНО В БРАУЗЕРЕ</span>
-        <span>ОРГИНАЛЬНАЯ ИГРА В ЖАНРЕ BATTLE ROYALE</span>
+        <span>ОРИГИНАЛЬНАЯ ИГРА В ЖАНРЕ BATTLE ROYALE</span>
       </footer>
     </div>
   )

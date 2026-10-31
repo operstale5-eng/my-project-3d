@@ -52,6 +52,11 @@ export interface PlayerStats {
 
 export type PlayerState = 'plane' | 'freefall' | 'parachute' | 'ground' | 'dead' | 'won'
 
+// ОПТИМИЗАЦИЯ v9: позиции viewmodel — предсозданные векторы
+// (раньше здесь аллоцировалось 2 Vector3 каждый кадр — мусор для GC)
+const VM_POS_ADS = new THREE.Vector3(0.001, -0.148, -0.30)
+const VM_POS_HIP = new THREE.Vector3(0.16, -0.20, -0.38)
+
 export class PlayerController {
   pos = new THREE.Vector3(0, 400, 0)      // ноги
   vel = new THREE.Vector3()
@@ -683,11 +688,8 @@ export class PlayerController {
     // масштаб по классу (длинные — компактнее в руках)
     const scale = w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : 0.88
     this.vmGun.scale.setScalar(scale)
-    // положение: у лица / от бедра
-    const targetPos = ads
-      ? new THREE.Vector3(0.001, -0.148, -0.30)
-      : new THREE.Vector3(0.16, -0.20, -0.38)
-    this.viewModel.position.lerp(targetPos, Math.min(1, dt * 10))
+    // положение: у лица / от бедра (без аллокаций в кадре)
+    this.viewModel.position.lerp(ads ? VM_POS_ADS : VM_POS_HIP, Math.min(1, dt * 10))
     // отдача
     this.vmRecoil = Math.max(0, this.vmRecoil - dt * 6)
     this.vmGun.position.z = this.vmRecoil * 0.06

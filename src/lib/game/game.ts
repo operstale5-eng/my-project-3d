@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR } from './world'
+import { buildWorld, terrainHeight, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT } from './world'
 import type { WorldData } from './world'
 import { LootManager, Airdrop } from './loot'
 import type { LootEntity } from './loot'
@@ -27,7 +27,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 
 export type GamePhase = 'plane' | 'playing' | 'over'
-export type MatchResult = { win: boolean; place: number; kills: number; damage: number; time: number; killer: string; winner?: string; accuracy?: number; headshots?: number; medals?: string[] } | null
+export type MatchResult = { win: boolean; place: number; total?: number; kills: number; damage: number; time: number; killer: string; winner?: string; accuracy?: number; headshots?: number; medals?: string[] } | null
 
 export interface GameSettings {
   sensitivity: number
@@ -82,6 +82,7 @@ export interface HUDState {
   rain: boolean           // идёт дождь
   spectating: boolean     // режим наблюдателя после смерти
   spectateName: string    // за кем наблюдаем
+  place: string           // v9: ближайшая локация и дистанция («КАМЕНКА · 240 м»)
 }
 
 // ------------------------------------------------------------
@@ -418,7 +419,9 @@ export class Game {
     this.renderer.setPixelRatio(this.basePixelRatio)
     // раньше shadowMap вообще не включался — тени не рисовались вовсе
     this.renderer.shadowMap.enabled = hiQ
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    // БАГФИКС v9: PCFSoftShadowMap удалён в three r186 (было молчаливое
+    // предупреждение и откат к PCF) — ставим поддерживаемый тип явно
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
     if (hiQ) {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping
       this.renderer.toneMappingExposure = ultra ? 1.3 : 1.22
@@ -593,8 +596,8 @@ export class Game {
     // игрок стреляет: с учётом модулей (глушитель уменьшает радиус слуха ботов)
     this.player.onShot = (w, dir, origin, eff) => {
       this.fireHitscan(w, dir, origin, true, eff)
-      if (!eff.silenced) this.bots.alertFromShot(origin, eff.hearRadius)
-      else this.bots.alertFromShot(origin, eff.hearRadius) // глушитель: радиус уже крошечный
+      // радиус уже учтён в effectiveStats: глушитель сжимает его до ~24 м
+      this.bots.alertFromShot(origin, eff.hearRadius)
     }
     this.player.onMelee = () => this.meleeAttack()
 
@@ -659,6 +662,7 @@ export class Game {
       if (v) this.vehicles.exitPlayer(v, this.player)
     }
     const place = win ? 1 : this.bots.aliveCount() + 1
+    const total = this.bots.bots.length + 1
     const st = this.player.stats
     const accuracy = st.shotsFired > 0 ? Math.round(st.shotsHit / st.shotsFired * 100) : 0
     const medals: string[] = []
@@ -671,6 +675,7 @@ export class Game {
     this.result = {
       win,
       place,
+      total,
       kills: st.kills,
       damage: Math.round(st.damage),
       time: Math.round(st.survivedTime),
@@ -845,9 +850,13 @@ export class Game {
     for (const b of this.bots.bots) {
       if (!b.alive) continue
       const d = b.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(origin)
-      if (d.length() < 2.4) {
+      const dist = d.length()
+      if (dist < 2.4) {
         const ang = d.normalize().angleTo(dir)
         if (ang < 0.9) {
+          // БАГФИКС v9: кулаки больше не бьют сквозь стены и закрытые двери
+          const wall = raycastColliders(origin, d, dist)
+          if (wall && wall.dist < dist - 0.6) continue
           const res = this.bots.damageBot(b, WEAPONS.fists.damage, false, 'ВЫ')
           this.player.stats.damage += res.actual
           if (res.killed) {
@@ -1498,6 +1507,18 @@ export class Game {
     const w = this.player.activeWeapon()
     const eff = this.player.effectiveStats()
     const drv = this.vehicles.current()
+    // v9 «НАВИГАТОР»: где сейчас игрок — ближайшая локация и дистанция
+    let place = ''
+    if (this.player.state !== 'plane') {
+      let bestD = Infinity
+      let bestName = ''
+      let bestR = 0
+      for (const t of TOWNS_LAYOUT) {
+        const d = Math.hypot(this.player.pos.x - t.x, this.player.pos.z - t.z)
+        if (d < bestD) { bestD = d; bestName = t.name; bestR = t.radius }
+      }
+      place = bestD < bestR ? bestName : `${bestName} · ${Math.round(bestD)} м`
+    }
     return {
       hp: Math.max(0, Math.round(this.player.hp)),
       boost: Math.round(this.player.boost),
@@ -1537,6 +1558,7 @@ export class Game {
       rain: this.weather.active,
       spectating: this.spectating,
       spectateName: this.spectateBot?.name ?? '',
+      place,
     }
   }
 

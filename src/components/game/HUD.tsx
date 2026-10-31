@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { useGameStore } from '@/store/gameStore'
 import { MAP_SIZE } from '@/lib/game/constants'
+import { ROAD_LINKS, TOWNS_LAYOUT } from '@/lib/game/world'
 import type { Game } from '@/lib/game/game'
 
 // ------------------------------------------------------------
@@ -26,7 +27,9 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
         const g = cv.getContext('2d')
         if (g) {
           const size = cv.width
-          if (!imgRef.current) {
+          // БАГФИКС v9: подтягиваем свежую миникарту при каждом новом матче
+          // (раньше кэш imgRef навсегда держал канвас прошлого мира)
+          if (imgRef.current !== game.world.minimapImage) {
             imgRef.current = game.world.minimapImage
           }
           const img = imgRef.current
@@ -51,9 +54,35 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
               g.fillText(L, (i + 0.5) * size / 8 - 4, 14)
               g.fillText(String(i + 1), 5, (i + 0.5) * size / 8 + 4)
             })
+            // v9 «НАВИГАТОР»: щиты с номерами трасс Р-1…Р-12 на дорогах
+            // (координаты считаем прямо здесь — toPx объявлен ниже)
+            const midPx = (x: number, z: number): [number, number] =>
+              [x / MAP_SIZE * size + size / 2, z / MAP_SIZE * size + size / 2]
+            for (let k = 0; k < ROAD_LINKS.length; k++) {
+              const [ai, bi] = ROAD_LINKS[k]
+              const ta = TOWNS_LAYOUT[ai], tb = TOWNS_LAYOUT[bi]
+              const [mx, my] = midPx((ta.x + tb.x) / 2, (ta.z + tb.z) / 2)
+              const label = `Р-${k + 1}`
+              const tw = 36
+              g.fillStyle = '#f5f4ef'
+              g.strokeStyle = '#20242a'
+              g.lineWidth = 1.5
+              if (typeof g.roundRect === 'function') {
+                g.beginPath()
+                g.roundRect(mx - tw / 2, my - 11, tw, 22, 5)
+                g.fill(); g.stroke()
+              } else {
+                g.fillRect(mx - tw / 2, my - 11, tw, 22)
+                g.strokeRect(mx - tw / 2, my - 11, tw, 22)
+              }
+              g.fillStyle = '#b02020'
+              g.font = 'bold 13px Arial'
+              g.textAlign = 'center'
+              g.textBaseline = 'middle'
+              g.fillText(label, mx, my + 1)
+            }
           } else {
             // малая карта: окно вокруг игрока
-            const zoom = 6.5 // м на пиксель... размер окна
             const viewM = 320
             const px = game.player.pos.x, pz = game.player.pos.z
             const srcS = img.width
@@ -62,7 +91,6 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
             const sy = (pz + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM
             const sSize = viewM * srcPerM
             g.drawImage(img, sx, sy, sSize, sSize, 0, 0, size, size)
-            void zoom
           }
 
           const toPx = (x: number, z: number): [number, number] => {
@@ -236,6 +264,14 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="text-sky-300/80"> · ДОЖДЬ</span>
         )}
       </div>
+
+      {/* ------- v9 «НАВИГАТОР»: где я нахожусь ------- */}
+      {hud.place && hud.state !== 'plane' && (
+        <div className="absolute top-12 left-3 z-10 bg-black/45 px-2.5 py-1 rounded border border-white/15 text-[11px] leading-4">
+          <span className="text-white/45">МЕСТО · </span>
+          <span className="text-yellow-200 font-bold tracking-wider">{hud.place}</span>
+        </div>
+      )}
 
       {/* ------- Баннер режима наблюдателя ------- */}
       {hud.spectating && (

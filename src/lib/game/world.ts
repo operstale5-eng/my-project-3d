@@ -631,13 +631,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
 
   // ============================================================
   // ТРАССЫ «СО СЛОВАМИ»: текстовые дорожные указатели.
-  // Все таблички рисуются в ОДИН canvas-атлас 2048×1024
-  // (ячейки 256×128) → один материал на все знаки → после
+  // Все таблички рисуются в ОДИН canvas-атлас 4096×1024
+  // (ячейки 256×128, 128 штук — с запасом на пикетные столбики
+  // и разметку на асфальте) → один материал на все знаки → после
   // склейки статики десятки табличек = 1–2 меша (без просадки ФПС).
   // Знаки Basic + alphaTest: «светоотражающие» — текст читается
   // и в тени, и против солнца.
   // ============================================================
-  const SIGN_COLS = 8, SIGN_ROWS = 8, CELL_PW = 256, CELL_PH = 128
+  const SIGN_COLS = 16, SIGN_ROWS = 8, CELL_PW = 256, CELL_PH = 128
   const signCanvas = document.createElement('canvas')
   signCanvas.width = SIGN_COLS * CELL_PW
   signCanvas.height = SIGN_ROWS * CELL_PH
@@ -667,7 +668,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   ): THREE.Mesh {
     const geo0 = new THREE.PlaneGeometry(wWorld, hWorld)
     const idx = signCellIdx++
-    if (idx >= SIGN_COLS * SIGN_ROWS) return new THREE.Mesh(geo0, lam(0x15508a))
+    if (idx >= SIGN_COLS * SIGN_ROWS) {
+      // БАГФИКС v9: раньше переполнение атласа молча давало синие «пустышки»
+      console.warn(`[world] атлас знаков переполнен (${SIGN_COLS * SIGN_ROWS} ячеек) — табличка без текста`)
+      return new THREE.Mesh(geo0, lam(0x15508a))
+    }
     const col = idx % SIGN_COLS, row = Math.floor(idx / SIGN_COLS)
     sgc.save()
     sgc.beginPath()
@@ -1911,6 +1916,182 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   addRouteMiniSign(4, 7, 0.45, 'ЛУГОВОЕ')       // Центральный → Луговое
   addRouteMiniSign(2, 9, 0.35, 'ПОРТ «ЗАТОН»')  // Дубки → Порт
   addRouteMiniSign(1, 8, 0.5, 'ЛЕСНАЯ')         // Приморск → Пилорама
+
+  // ============================================================
+  // v9 «НАВИГАТОР»: трассы говорят ещё больше.
+  // 1) Пикетные столбики «Р-N → ГОРОД · XXX м» каждые ~250 м
+  // 2) Номер трассы и город, НАРИСОВАННЫЕ краской на асфальте
+  //    у выездов из городов (читаются при выезде в обоих направлениях)
+  // 3) Ещё две автобусные остановки на других трассах
+  // ============================================================
+  const postWhiteMat = lam(0xeceae2)
+  const postCapMat = lam(0x1d2026)
+  const postGeo = new THREE.BoxGeometry(0.15, 1.1, 0.15)
+  const postCapGeo = new THREE.BoxGeometry(0.19, 0.13, 0.19)
+
+  /** Пикетный столбик: белый, чёрная шапка, табличка «Р-N | ГОРОД XXX м» */
+  function addRoutePost(x: number, z: number, rotY: number, route: string, dest: string, distM: number) {
+    const y = meshHeight(x, z) + 0.1
+    if (y < 1.6) return
+    const post = new THREE.Mesh(postGeo, postWhiteMat)
+    post.position.set(x, y + 0.55, z)
+    post.castShadow = hi
+    staticRoot.add(post)
+    const cap = new THREE.Mesh(postCapGeo, postCapMat)
+    cap.position.set(x, y + 1.16, z)
+    staticRoot.add(cap)
+    const nx = Math.sin(rotY), nz = Math.cos(rotY)
+    const plate = textPanel(1.3, 0.62, (gc, w, h) => {
+      gc.fillStyle = '#f2f1ec'
+      gc.fillRect(0, 0, w, h)
+      gc.strokeStyle = '#23262b'
+      gc.lineWidth = 6
+      gc.strokeRect(5, 5, w - 10, h - 10)
+      // строка 1: номер трассы + дистанция
+      gc.fillStyle = '#b02020'
+      gc.font = 'bold 38px Arial'
+      gc.textAlign = 'left'
+      gc.textBaseline = 'middle'
+      gc.fillText(route, 16, 38)
+      gc.fillStyle = '#15181c'
+      gc.font = 'bold 30px Arial'
+      gc.textAlign = 'right'
+      gc.fillText(`${round50(distM)} м`, w - 14, 38)
+      // строка 2: куда идёт дорога
+      gc.font = 'bold 30px Arial'
+      gc.textAlign = 'center'
+      gc.fillStyle = '#1a1d21'
+      gc.fillText(dest, w / 2, 92)
+    })
+    plate.position.set(x + nx * 0.12, y + 0.95, z + nz * 0.12)
+    plate.rotation.y = rotY
+    plate.receiveShadow = false
+    staticRoot.add(plate)
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.62), lam(0x9aa0a6))
+    back.position.set(x - nx * 0.12, y + 0.95, z - nz * 0.12)
+    back.rotation.y = rotY + Math.PI
+    staticRoot.add(back)
+  }
+
+  // материал «краски на асфальте»: тот же атлас, но Ламберт —
+  // нарисованное освещается солнцем как настоящая разметка.
+  // Двусторонний: даже если плита дороги чуть «парит» над землёй на
+  // склоне, надпись видна и снизу.
+  const roadPaintMat = new THREE.MeshLambertMaterial({
+    map: signTex, alphaTest: 0.4, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+  })
+
+  /** Номер трассы краской на асфальте у выезда из города.
+   *  Ищем участок, где дорожная плита ПРИЛЕГАЕТ к земле (на склонах
+   *  плиты «ступенями» парят над рельефом — там краску не видно) и
+   *  рядом нет зданий. */
+  function paintRouteOnRoad(ai: number, bi: number, fromA: boolean, route: string) {
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const abx = b.x - a.x, abz = b.z - a.z
+    const len = Math.hypot(abx, abz)
+    const ux = abx / len, uz = abz / len
+    const steps = Math.ceil(len / 14)
+    const PAINT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТР',
+      'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ', 'ФОРТ']
+    const dest = fromA ? PAINT_NAMES[bi] : PAINT_NAMES[ai]
+    // от городской черты НАРУЖУ ищем пригодную точку (от своего конца дороги)
+    const ref = fromA ? a : b
+    let found: { x: number; z: number; y: number } | null = null
+    for (let off = ref.radius + 18; off < ref.radius + 120 && !found; off += 9) {
+      const t = fromA ? off / len : 1 - off / len
+      if (t <= 0.05 || t >= 0.95) break
+      const x = a.x + abx * t, z = a.z + abz * t
+      const th = terrainHeight(x, z)
+      if (th < 1.5) continue // залив
+      // высота дорожной плиты этого сегмента
+      const si = Math.max(0, Math.min(steps - 1, Math.floor(t * steps)))
+      const mt = (si + 0.5) / steps
+      const plateY = terrainHeight(a.x + abx * mt, a.z + abz * mt) + 0.06
+      // плита должна прилегать к земле (не парит и не заглублена)
+      if (Math.abs(plateY - th) > 0.45) continue
+      // не под зданиями
+      let bad = false
+      outer: for (const tn of towns) {
+        for (const bb of tn.buildings) {
+          if (Math.abs(x - bb.cx) < bb.w / 2 + 6 && Math.abs(z - bb.cz) < bb.d / 2 + 6) { bad = true; break outer }
+        }
+      }
+      if (bad) continue
+      found = { x, z, y: plateY }
+    }
+    if (!found) return // подходящего участка не нашли — лучше без надписи
+    const W = 4.8, H = 2.6
+    const plate = textPanel(W, H, (gc, w, h) => {
+      gc.clearRect(0, 0, w, h)
+      // мягкая тень-обводка, чтобы белое читалось на светлом асфальте
+      gc.fillStyle = 'rgba(30,30,30,0.35)'
+      gc.font = 'bold 86px Arial'
+      gc.textAlign = 'center'
+      gc.textBaseline = 'alphabetic'
+      gc.fillText(route, w / 2 + 4, 78)
+      gc.font = 'bold 36px Arial'
+      gc.fillText(dest, w / 2 + 3, 118)
+      // сама «краска»
+      gc.fillStyle = '#eceade'
+      gc.font = 'bold 86px Arial'
+      gc.fillText(route, w / 2, 76)
+      gc.font = 'bold 36px Arial'
+      gc.fillText(dest, w / 2, 116)
+    })
+    plate.material = roadPaintMat
+    plate.receiveShadow = hi
+    plate.geometry.rotateX(-Math.PI / 2)
+    // верх букв «уходит» от водителя по ходу движения — читается при выезде
+    plate.rotation.y = fromA ? Math.atan2(-ux, -uz) : Math.atan2(ux, uz)
+    plate.position.set(found.x, found.y + 0.02, found.z)
+    staticRoot.add(plate)
+  }
+
+  ROAD_LINKS.forEach(([ai, bi], k) => {
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const abx = b.x - a.x, abz = b.z - a.z
+    const len = Math.hypot(abx, abz)
+    const ux = abx / len, uz = abz / len
+    const route = ROUTE_NUMS[k] ?? 'Р-1'
+    // --- пикетные столбики каждые ~250 м (правая обочина, на суше) ---
+    const nPosts = Math.max(1, Math.floor(len / 250))
+    for (let i = 1; i <= nPosts; i++) {
+      const t = (i - 0.35) / (nPosts + 0.3)
+      const cx = a.x + abx * t, cz = a.z + abz * t
+      if (meshHeight(cx, cz) < 1.6) continue
+      const dA = len * t, dB = len * (1 - t)
+      const toA = dA <= dB
+      const dest = toA ? SHORT_NAMES[ai] : SHORT_NAMES[bi]
+      // табличка лицом к едущему ОТ ближнего конца (к нему и пишет дистанцию)
+      const rotY = toA ? Math.atan2(-ux, -uz) : Math.atan2(ux, uz)
+      addRoutePost(cx - uz * 5.6, cz + ux * 5.6, rotY, route, dest, toA ? dA : dB)
+    }
+    // --- номер трассы краской на асфальте у обоих выездов ---
+    // (сами ищут участок, где плита прилегает к земле и нет зданий)
+    paintRouteOnRoad(ai, bi, true, route)   // читается при выезде из A
+    paintRouteOnRoad(ai, bi, false, route)  // при выезде из B
+  })
+
+  // --- ещё две автобусные остановки (на сухих участках трасс) ---
+  {
+    const t3 = findDryT(1, 8, 0.55) // Приморск—Пилорама
+    if (t3 !== null) {
+      const a = TOWNS_LAYOUT[1], b = TOWNS_LAYOUT[8]
+      const abx = b.x - a.x, abz = b.z - a.z
+      const len = Math.hypot(abx, abz)
+      const px = -abz / len * 7.5, pz = abx / len * 7.5
+      addBusStop(a.x + abx * t3 + px, a.z + abz * t3 + pz, '«ЛЕСНАЯ-ТРАССА»', Math.atan2(abx, abz) - Math.PI / 2)
+    }
+    const t4 = findDryT(4, 7, 0.5) // Центральный—Луговое
+    if (t4 !== null) {
+      const a = TOWNS_LAYOUT[4], b = TOWNS_LAYOUT[7]
+      const abx = b.x - a.x, abz = b.z - a.z
+      const len = Math.hypot(abx, abz)
+      const px = -abz / len * 7.5, pz = abx / len * 7.5
+      addBusStop(a.x + abx * t4 + px, a.z + abz * t4 + pz, '«ЛУГОВОЕ-ТРАССА»', Math.atan2(abx, abz) - Math.PI / 2)
+    }
+  }
 
   // одинокие придорожные хуторы (детализация окраин)
   {
