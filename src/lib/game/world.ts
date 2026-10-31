@@ -13,6 +13,14 @@ import {
   makeBrickTexture, makePlankTexture, makePlasterTexture, makeMetalTexture,
   makeShingleTexture, makeConcreteTexture, makeGroundDetailTexture, applyWorldTexture,
 } from './textures'
+// v10 «МОСТЫ»: детекция переходов воды, геометрия мостов,
+// мосто-совместимая высота земли (пере-экспорт для player/vehicles/bots)
+import {
+  BRIDGES, detectBridges, buildBridges, bridgeAt, bridgeDeckY,
+  groundHeight, roadSurfaceY, BOAT_SPOTS, type BridgeInfo,
+} from './bridges'
+
+export { bridgeAt, groundHeight, roadSurfaceY, BRIDGES, BOAT_SPOTS, type BridgeInfo } from './bridges'
 
 export interface Collider {
   kind: 'box' | 'cylinder'
@@ -594,6 +602,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // ---------- Дороги (в статику — склеятся в один меш на чанк) ----------
+  // v10 «МОСТЫ»: сначала строим мосты через воду — дорожные плиты
+  // на мосту ложатся на палубу (roadSurfaceY), а не тонут в заливе
+  detectBridges()
+  buildBridges(staticRoot, colliders, hi)
   const roads = new THREE.Group()
   const roadMat = new THREE.MeshLambertMaterial({ color: 0x55503f })
   const roadMat2 = new THREE.MeshLambertMaterial({ color: 0x5d584a })
@@ -602,6 +614,27 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const dashGeo = new THREE.PlaneGeometry(2.6, 0.3)
   dashGeo.rotateX(-Math.PI / 2)
   const dashMat = new THREE.MeshLambertMaterial({ color: 0xc4bda8 })
+  /** плита дороги на мосту или на рельефе (7 м сегменты на мосту,
+   *  чтобы совпадать с ячейками палубы шаг-в-шаг) */
+  function addRoadPlate(x0: number, z0: number, x1: number, z1: number, alt: boolean) {
+    const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
+    const segGeo = new THREE.PlaneGeometry(Math.hypot(x1 - x0, z1 - z0) + 1.2, 7)
+    segGeo.rotateX(-Math.PI / 2)
+    const mid = new THREE.Mesh(segGeo, alt ? roadMat2 : roadMat)
+    mid.position.set(mx, roadSurfaceY(mx, mz) ?? terrainHeight(mx, mz) + 0.06, mz)
+    mid.rotation.y = -Math.atan2(z1 - z0, x1 - x0)
+    mid.receiveShadow = hi
+    staticRoot.add(mid)
+    // осевой пунктир
+    for (const tt of [0.22, 0.72]) {
+      const dx2 = x0 + (x1 - x0) * tt
+      const dz2 = z0 + (z1 - z0) * tt
+      const dash = new THREE.Mesh(dashGeo, dashMat)
+      dash.position.set(dx2, (roadSurfaceY(dx2, dz2) ?? terrainHeight(dx2, dz2) + 0.06) + 0.03, dz2)
+      dash.rotation.y = -Math.atan2(z1 - z0, x1 - x0)
+      staticRoot.add(dash)
+    }
+  }
   for (const [ai, bi] of ROAD_LINKS) {
     const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
     const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 14)
@@ -609,36 +642,34 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const t0 = i / steps, t1 = (i + 1) / steps
       const x0 = a.x + (b.x - a.x) * t0, z0 = a.z + (b.z - a.z) * t0
       const x1 = a.x + (b.x - a.x) * t1, z1 = a.z + (b.z - a.z) * t1
-      const segGeo = new THREE.PlaneGeometry(Math.hypot(x1 - x0, z1 - z0) + 1.5, 7)
-      segGeo.rotateX(-Math.PI / 2)
-      const mid = new THREE.Mesh(segGeo, i % 2 ? roadMat : roadMat2)
-      mid.position.set((x0 + x1) / 2, terrainHeight((x0 + x1) / 2, (z0 + z1) / 2) + 0.06, (z0 + z1) / 2)
-      mid.rotation.y = -Math.atan2(z1 - z0, x1 - x0)
-      mid.receiveShadow = hi
-      staticRoot.add(mid)
-      // осевой пунктир
-      for (const tt of [0.22, 0.72]) {
-        const dx2 = x0 + (x1 - x0) * tt
-        const dz2 = z0 + (z1 - z0) * tt
-        const dash = new THREE.Mesh(dashGeo, dashMat)
-        dash.position.set(dx2, terrainHeight(dx2, dz2) + 0.09, dz2)
-        dash.rotation.y = -Math.atan2(z1 - z0, x1 - x0)
-        staticRoot.add(dash)
+      // v10: сегмент на мосту? — режем на 4 плиты по 3.5 м (как ячейки
+      // палубы), чтобы асфальт лёг на палубу точно, без ступеней
+      const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
+      if (bridgeAt(x0, z0) || bridgeAt(x1, z1) || bridgeAt(mx, mz)) {
+        for (let sub = 0; sub < 4; sub++) {
+          const st0 = (i + sub / 4) / steps
+          const st1 = (i + (sub + 1) / 4) / steps
+          const sx0 = a.x + (b.x - a.x) * st0, sz0 = a.z + (b.z - a.z) * st0
+          const sx1 = a.x + (b.x - a.x) * st1, sz1 = a.z + (b.z - a.z) * st1
+          addRoadPlate(sx0, sz0, sx1, sz1, i % 2 === 0)
+        }
+        continue
       }
+      addRoadPlate(x0, z0, x1, z1, i % 2 === 0)
     }
   }
   scene.add(roads)
 
   // ============================================================
   // ТРАССЫ «СО СЛОВАМИ»: текстовые дорожные указатели.
-  // Все таблички рисуются в ОДИН canvas-атлас 4096×1024
-  // (ячейки 256×128, 128 штук — с запасом на пикетные столбики
-  // и разметку на асфальте) → один материал на все знаки → после
-  // склейки статики десятки табличек = 1–2 меша (без просадки ФПС).
-  // Знаки Basic + alphaTest: «светоотражающие» — текст читается
-  // и в тени, и против солнца.
+  // Все таблички рисуются в ОДИН canvas-атлас 4096×2048
+  // (ячейки 256×128, 256 штук — с запасом на пикетные столбики,
+  // разметку на асфальте и таблички мостов v10) → один материал
+  // на все знаки → после склейки статики десятки табличек = 1–2 меша
+  // (без просадки ФПС). Знаки Basic + alphaTest: «светоотражающие» —
+  // текст читается и в тени, и против солнца.
   // ============================================================
-  const SIGN_COLS = 16, SIGN_ROWS = 8, CELL_PW = 256, CELL_PH = 128
+  const SIGN_COLS = 16, SIGN_ROWS = 16, CELL_PW = 256, CELL_PH = 128
   const signCanvas = document.createElement('canvas')
   signCanvas.width = SIGN_COLS * CELL_PW
   signCanvas.height = SIGN_ROWS * CELL_PH
@@ -887,6 +918,57 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     addTownSign(px, pz, rotY, SHORT_NAMES[j], town.kind)
     const t60 = (town.radius + 52) / len
     addSpeedSign(town.x + dx * t60 - uz * 5.2, town.z + dz * t60 + ux * 5.2, rotY, 60)
+  }
+
+  // --- v10 «МОСТЫ»: синие щиты с названием моста у въездов ---
+  function addBridgeSign(x: number, z: number, rotY: number, bridge: BridgeInfo) {
+    const y = meshHeight(x, z) + 0.12
+    if (y < 1.6) return
+    const g = new THREE.Group()
+    g.position.set(x, y, z)
+    g.rotation.y = rotY
+    const W = 3.6, H = 1.7
+    for (const px of [-W / 2 + 0.3, W / 2 - 0.3]) {
+      const pole = new THREE.Mesh(signPoleGeo, signPoleMat)
+      pole.position.set(px, 1.3, 0)
+      pole.castShadow = hi
+      g.add(pole)
+    }
+    const lenM = Math.round(bridge.len / 10) * 10
+    const panel = textPanel(W, H, (gc, w, h) => {
+      gc.fillStyle = '#15508a'
+      gc.fillRect(0, 0, w, h)
+      gc.strokeStyle = '#ffffff'
+      gc.lineWidth = 6
+      gc.strokeRect(6, 6, w - 12, h - 12)
+      gc.fillStyle = '#ffffff'
+      gc.textAlign = 'center'
+      gc.textBaseline = 'middle'
+      gc.font = 'bold 21px Arial'
+      gc.fillText('МОСТ', w / 2, 26)
+      gc.font = 'bold 30px Arial'
+      gc.fillText(`«${bridge.name.replace(' МОСТ', '')}»`, w / 2, 62)
+      gc.font = 'bold 19px Arial'
+      gc.fillStyle = '#cfe2f5'
+      gc.fillText(`${bridge.route} · ДЛИНА ${lenM} М`, w / 2, 98)
+    })
+    panel.position.set(0, 1.95, 0)
+    g.add(panel)
+    staticRoot.add(g)
+    colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 2.6, r: 0.12 })
+  }
+  for (const b of BRIDGES) {
+    for (const end of [0, 1]) {
+      // ищем «сухую» точку у начала/конца, правее хода движения
+      for (let off = 9; off <= 45; off += 6) {
+        const s = end === 0 ? off : b.len - off
+        const sx = b.x0 + b.ux * s - b.uz * 6.6
+        const sz = b.z0 + b.uz * s + b.ux * 6.6
+        if (meshHeight(sx, sz) < 1.7) continue
+        addBridgeSign(sx, sz, end === 0 ? Math.atan2(-b.ux, -b.uz) : Math.atan2(b.ux, b.uz), b)
+        break
+      }
+    }
   }
 
   // --- сигнальные столбики с катафотами вдоль трасс (2 InstancedMesh) ---
@@ -2003,13 +2085,16 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       if (t <= 0.05 || t >= 0.95) break
       const x = a.x + abx * t, z = a.z + abz * t
       const th = terrainHeight(x, z)
-      if (th < 1.5) continue // залив
+      const br = bridgeAt(x, z) // v10: на мосту краска кладётся на палубу
+      if (th < 1.5 && !br) continue // залив
       // высота дорожной плиты этого сегмента
       const si = Math.max(0, Math.min(steps - 1, Math.floor(t * steps)))
       const mt = (si + 0.5) / steps
-      const plateY = terrainHeight(a.x + abx * mt, a.z + abz * mt) + 0.06
-      // плита должна прилегать к земле (не парит и не заглублена)
-      if (Math.abs(plateY - th) > 0.45) continue
+      const plateY = br
+        ? (roadSurfaceY(x, z) ?? terrainHeight(x, z) + 0.06)
+        : terrainHeight(a.x + abx * mt, a.z + abz * mt) + 0.06
+      // плита должна прилегать к земле (не парит и не заглублена) — на мосту всегда ок
+      if (!br && Math.abs(plateY - th) > 0.45) continue
       // не под зданиями
       let bad = false
       outer: for (const tn of towns) {
@@ -2628,6 +2713,19 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.stroke()
   }
 
+  // v10: мосты через воду — светлые толстые линии (читаются над заливом)
+  if (BRIDGES.length === 0) detectBridges()
+  g.strokeStyle = 'rgba(228,224,212,0.95)'
+  g.lineWidth = Math.max(2.5, size / 170)
+  g.lineCap = 'round'
+  for (const b of BRIDGES) {
+    g.beginPath()
+    g.moveTo(toPx(b.x0), toPx(b.z0))
+    g.lineTo(toPx(b.x1), toPx(b.z1))
+    g.stroke()
+  }
+  g.lineCap = 'butt'
+
   // здания
   for (const t of towns) {
     for (const b of t.buildings) {
@@ -2708,7 +2806,9 @@ export function resolveCollisions(
   exclude?: Collider,
 ): { hit: boolean; groundY: number } {
   let hit = false
-  const groundY = terrainHeight(pos.x, pos.z)
+  // v10: земля с учётом мостов (стоя на палубе, крыша машины/ящика
+  // считается от палубы, а не от дна залива)
+  const groundY = groundHeight(pos.x, pos.z)
   for (const c of collidersNear(pos.x, pos.z)) {
     if (applyCollider(c, pos, radius, height, feetY, groundY)) hit = true
   }
@@ -2721,9 +2821,9 @@ export function resolveCollisions(
   return { hit, groundY }
 }
 
-// Высота "пола" с учётом крыш (и крыш машин)
+// Высота "пола" с учётом крыш (и крыш машин) и мостов (v10)
 export function floorHeight(x: number, z: number, feetY: number): number {
-  let best = terrainHeight(x, z)
+  let best = groundHeight(x, z)
   const check = (c: Collider) => {
     if (c.kind !== 'box') return
     const hx = c.hx!, hz = c.hz!

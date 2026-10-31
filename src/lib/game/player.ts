@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, VESTS, HELMETS, ATTACHMENTS } from './constants'
 import type { AmmoType, WeaponDef, AttachId } from './constants'
-import { terrainHeight, floorHeight, resolveCollisions } from './world'
+import { terrainHeight, floorHeight, resolveCollisions, groundHeight } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
 import { buildWeaponModel, applyAttachments } from './weapons3d'
@@ -332,8 +332,8 @@ export class PlayerController {
     let speed = this.prone ? 1.6 : this.crouched ? 3.1 : this.sprinting ? 8.6 : 5.5
     if (this.ads) speed *= 0.6
     if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.65
-    // в воде плывём медленнее
-    const waterTh = terrainHeight(this.pos.x, this.pos.z)
+    // в воде плывём медленнее (на мосту — как на суше: v10 groundHeight)
+    const waterTh = groundHeight(this.pos.x, this.pos.z)
     if (waterTh < 0.2) speed *= 0.52
     speed *= boostSpeed
 
@@ -410,7 +410,8 @@ export class PlayerController {
     }
     const dive = this.pitch < -0.6 ? 1.6 : 1
     this.pos.y -= 48 * dive * dt
-    const floorY = terrainHeight(this.pos.x, this.pos.z)
+    // v10: приземляемся и на палубу моста
+    const floorY = groundHeight(this.pos.x, this.pos.z)
     if (this.pos.y < floorY + 85) {
       // авто-парашют
       this.openParachute()
@@ -430,7 +431,8 @@ export class PlayerController {
     this.pos.x += mx / len * speed * dt
     this.pos.z += mz / len * speed * dt
     this.pos.y -= 6.2 * dt
-    const floorY = terrainHeight(this.pos.x, this.pos.z)
+    // v10: приземляемся и на палубу моста
+    const floorY = groundHeight(this.pos.x, this.pos.z)
     if (this.pos.y <= floorY) {
       this.pos.y = floorY
       this.land()

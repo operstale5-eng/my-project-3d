@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
 import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
-import { terrainHeight, resolveCollisions, autoOpenDoorsNear, raycastColliders } from './world'
+import { terrainHeight, groundHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders } from './world'
 import type { Collider } from './world'
 import type { GameAudio } from './audio'
 import type { EffectsSystem } from './effects'
@@ -527,7 +527,8 @@ export class BotManager {
       bot.yaw = Math.atan2(dx, dz)
     }
     bot.pos.y -= 52 * dt
-    const groundY = terrainHeight(bot.pos.x, bot.pos.z)
+    // v10: приземление и на палубу моста
+    const groundY = groundHeight(bot.pos.x, bot.pos.z)
     if (bot.pos.y < groundY + 90) {
       bot.state = 'parachute'
       bot.stateTimer = 0
@@ -545,7 +546,8 @@ export class BotManager {
       bot.yaw = Math.atan2(dx, dz)
     }
     bot.pos.y -= 6.5 * dt
-    const groundY = terrainHeight(bot.pos.x, bot.pos.z)
+    // v10: приземление и на палубу моста
+    const groundY = groundHeight(bot.pos.x, bot.pos.z)
     if (bot.pos.y <= groundY) {
       bot.pos.y = groundY
       bot.state = 'loot'
@@ -667,7 +669,8 @@ export class BotManager {
     for (let s = 0; s < steps; s++) {
       let tx = bot.pos.x + dx / d * dist / steps
       let tz = bot.pos.z + dz / d * dist / steps
-      if (terrainHeight(tx, tz) < 0.3) {
+      // v10: по мосту можно идти (палуба над водой), воду обходим берегом
+      if (terrainHeight(tx, tz) < 0.3 && !bridgeAt(tx, tz)) {
         // прём вдоль берега
         const perp = Math.atan2(dz, dx) + Math.PI / 2
         tx = bot.pos.x + Math.cos(perp) * dist / steps
@@ -677,7 +680,7 @@ export class BotManager {
       bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
-    bot.pos.y = terrainHeight(bot.pos.x, bot.pos.z)
+    bot.pos.y = groundHeight(bot.pos.x, bot.pos.z)
     bot.yaw = Math.atan2(dx, dz)
     bot.speedNow = speed
     bot.legsPhase += dt * speed * 1.8
@@ -710,11 +713,12 @@ export class BotManager {
     const speed = 4.8
     let tx = bot.pos.x + (mvx + strafx) * speed * dt
     let tz = bot.pos.z + (mvz + strafz) * speed * dt
-    if (terrainHeight(tx, tz) > 0.3) {
+    // v10: на мосту воюем свободно (палуба), воду не заходим
+    if (terrainHeight(tx, tz) > 0.3 || bridgeAt(tx, tz)) {
       bot.pos.x = tx; bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
-    bot.pos.y = terrainHeight(bot.pos.x, bot.pos.z)
+    bot.pos.y = groundHeight(bot.pos.x, bot.pos.z)
     bot.speedNow = speed
     bot.legsPhase += dt * 5
     // шаги в бою тоже слышны

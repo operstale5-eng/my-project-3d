@@ -152,7 +152,9 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
               g.save()
               g.translate(vx, vy)
               g.rotate(Math.atan2(Math.cos(v.yaw), Math.sin(v.yaw)))
-              g.fillStyle = v.destroyed ? 'rgba(45,45,45,0.95)' : 'rgba(250,250,250,0.95)'
+              // v10: катера — голубой ромб, машины — белый прямоугольник
+              g.fillStyle = v.destroyed ? 'rgba(45,45,45,0.95)'
+                : v.kind === 'boat' ? 'rgba(140,200,255,0.95)' : 'rgba(250,250,250,0.95)'
               g.strokeStyle = 'rgba(0,0,0,0.7)'
               g.lineWidth = 1
               const vw = big ? 9 : 7

@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT } from './world'
 import type { WorldData } from './world'
 import { LootManager, Airdrop } from './loot'
 import type { LootEntity } from './loot'
@@ -1336,7 +1336,7 @@ export class Game {
           camY = head.y + camDir.y * maxLen
           camZ = head.z + camDir.z * maxLen
         }
-        const groundY = terrainHeight(camX, camZ)
+        const groundY = groundHeight(camX, camZ)
         this.camera.position.set(camX, Math.max(camY, groundY + 1.0), camZ)
         this.camera.lookAt(b.pos.x, b.pos.y + 1.5, b.pos.z)
       } else {
@@ -1428,11 +1428,17 @@ export class Game {
     // ---- аирдроп ----
     if (!this.airdropDone && this.zone.phaseIndex >= 2) {
       this.airdropDone = true
-      const a = Math.random() * Math.PI * 2
-      const r = Math.random() * this.zone.radius * 0.7
-      const x = this.zone.center.x + Math.cos(a) * r
-      const z = this.zone.center.y + Math.sin(a) * r
-      this.airdrop = new Airdrop(this.scene, x, z, terrainHeight(x, z), this.rand)
+      // БАГФИКС v10: крэй больше не падает в залив — ищем сушу
+      // (раньше тонул с лутом, если зона накрывала воду)
+      let ax = this.zone.center.x, az = this.zone.center.y
+      for (let tries = 0; tries < 14; tries++) {
+        const a = Math.random() * Math.PI * 2
+        const r = Math.random() * this.zone.radius * 0.7
+        ax = this.zone.center.x + Math.cos(a) * r
+        az = this.zone.center.y + Math.sin(a) * r
+        if (terrainHeight(ax, az) > 1.5) break
+      }
+      this.airdrop = new Airdrop(this.scene, ax, az, terrainHeight(ax, az), this.rand)
     }
     if (this.airdrop) this.airdrop.update(dt, terrainHeight(this.airdrop.pos.x, this.airdrop.pos.z))
 
@@ -1507,17 +1513,23 @@ export class Game {
     const w = this.player.activeWeapon()
     const eff = this.player.effectiveStats()
     const drv = this.vehicles.current()
-    // v9 «НАВИГАТОР»: где сейчас игрок — ближайшая локация и дистанция
+    // v9 «НАВИГАТОР»: где сейчас игрок — мост, ближайшая локация и дистанция
     let place = ''
     if (this.player.state !== 'plane') {
-      let bestD = Infinity
-      let bestName = ''
-      let bestR = 0
-      for (const t of TOWNS_LAYOUT) {
-        const d = Math.hypot(this.player.pos.x - t.x, this.player.pos.z - t.z)
-        if (d < bestD) { bestD = d; bestName = t.name; bestR = t.radius }
+      // v10: на мосту — имя моста («КАМЕНСКИЙ МОСТ»)
+      const br = bridgeAt(this.player.pos.x, this.player.pos.z)
+      if (br) {
+        place = br.name
+      } else {
+        let bestD = Infinity
+        let bestName = ''
+        let bestR = 0
+        for (const t of TOWNS_LAYOUT) {
+          const d = Math.hypot(this.player.pos.x - t.x, this.player.pos.z - t.z)
+          if (d < bestD) { bestD = d; bestName = t.name; bestR = t.radius }
+        }
+        place = bestD < bestR ? bestName : `${bestName} · ${Math.round(bestD)} м`
       }
-      place = bestD < bestR ? bestName : `${bestName} · ${Math.round(bestD)} м`
     }
     return {
       hp: Math.max(0, Math.round(this.player.hp)),
@@ -1537,7 +1549,7 @@ export class Game {
       helmetLevel: this.player.inv.helmetLevel,
       grenades: this.player.inv.grenades,
       planePrompt: this.phase === 'plane' && !this.planeJumped,
-      altitude: Math.max(0, Math.round(this.player.pos.y - terrainHeight(this.player.pos.x, this.player.pos.z))),
+      altitude: Math.max(0, Math.round(this.player.pos.y - groundHeight(this.player.pos.x, this.player.pos.z))),
       hitMarker: this.hitMarkerT,
       hitDmg: this.hitMarkerT > 0 ? this.hitDmgVal : 0,
       hitKill: this.hitKillFlag && this.hitMarkerT > 0,
@@ -1547,7 +1559,7 @@ export class Game {
       driving: this.player.driving,
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
-      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : 'БАГГИ «ШИЛО»') : '',
+      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : 'БАГГИ «ШИЛО»') : '',
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),
       smokes: this.player.inv.smokes,
