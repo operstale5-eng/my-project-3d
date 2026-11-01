@@ -372,15 +372,30 @@ export class PlayerController {
     if (!this.grounded) {
       this.vel.y -= 16 * dt
       this.pos.y += this.vel.y * dt
-      if (this.pos.y <= floorY) {
+      // v11: приземление только при ПАДЕНИИ (vel.y ≤ 0) — прыжок под
+      // низким потолком не «прилипает» к полу сверху. Пол выше ног
+      // не более чем на 0.7 (правило floorHeight), так что приземление
+      // рядом со ступенью/кромкой — честный шаг на неё, а не телепорт
+      if (this.vel.y <= 0 && this.pos.y <= floorY) {
         this.pos.y = floorY
         this.vel.y = 0
         this.grounded = true
       }
     } else {
-      // прилипание к полу / сход с крыши
-      this.pos.y += (floorY - this.pos.y) * Math.min(1, dt * 18)
-      if (floorY < this.pos.y - 0.05) this.grounded = false
+      // v11 «ВЫСОТА»: прилипание к полу.
+      // Вверх (ступень ≤ 0.55) — МГНОВЕННО: раньше плавное подтягивание
+      // (dt·18) отставало от шага — ступень впереди «прорастала» в стену,
+      // подъём дёргался, а между верхней ступенью и перекрытием
+      // можно было провалиться насквозь.
+      // Вниз до 0.65 м — тоже мгновенно (плавный спуск по лестнице
+      // и пандусу), глубже — отрываемся от пола (крыша, обрыв).
+      const dy = floorY - this.pos.y
+      if (dy >= -0.65) {
+        this.pos.y = floorY
+      } else {
+        this.grounded = false
+        this.vel.y = 0
+      }
     }
 
     // коллизии
@@ -410,12 +425,13 @@ export class PlayerController {
     }
     const dive = this.pitch < -0.6 ? 1.6 : 1
     this.pos.y -= 48 * dive * dt
-    // v10: приземляемся и на палубу моста
-    const floorY = groundHeight(this.pos.x, this.pos.z)
-    if (this.pos.y < floorY + 85) {
+    // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия
+    const th = groundHeight(this.pos.x, this.pos.z)
+    if (this.pos.y < th + 85) {
       // авто-парашют
       this.openParachute()
     }
+    const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
     if (this.pos.y <= floorY) {
       this.pos.y = floorY
       this.land()
@@ -431,8 +447,8 @@ export class PlayerController {
     this.pos.x += mx / len * speed * dt
     this.pos.z += mz / len * speed * dt
     this.pos.y -= 6.2 * dt
-    // v10: приземляемся и на палубу моста
-    const floorY = groundHeight(this.pos.x, this.pos.z)
+    // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия
+    const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
     if (this.pos.y <= floorY) {
       this.pos.y = floorY
       this.land()

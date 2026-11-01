@@ -20,20 +20,16 @@ import {
   groundHeight, roadSurfaceY, BOAT_SPOTS, type BridgeInfo,
 } from './bridges'
 
+// v11 «ВЫСОТА»: физика коллизий — в чистом модуле physics.ts
+// (без DOM — юнит-тесты лестниц/пандусов гоняются в bun headless)
+import {
+  dynamicColliders, buildColliderGrid, collidersNear, resolveCollisions, floorHeight, raycastColliders,
+} from './physics'
+import type { Collider, RayHit } from './physics'
+export { dynamicColliders, resolveCollisions, floorHeight, raycastColliders } from './physics'
+export type { Collider, RayHit } from './physics'
+
 export { bridgeAt, groundHeight, roadSurfaceY, BRIDGES, BOAT_SPOTS, type BridgeInfo } from './bridges'
-
-export interface Collider {
-  kind: 'box' | 'cylinder'
-  // box: центр + полуразмеры; cylinder: центр + радиус
-  cx: number; cz: number; y0: number; y1: number
-  hx?: number; hz?: number
-  r?: number
-  vehicle?: boolean   // коллайдер транспорта (не блокирует лучи — машины через OBB)
-}
-
-// Динамические коллайдеры: закрытые двери + транспорт.
-// Проверяются в дополнение к статичной сетке.
-export const dynamicColliders: Collider[] = []
 
 // ------------------------------------------------------------
 // Двери зданий (открываются по F, боты открывают сами)
@@ -93,7 +89,7 @@ export interface LootSpot {
   inside: boolean       // внутри здания
 }
 
-export type BuildingType = 'house' | 'twostory' | 'warehouse' | 'shed' | 'barn' | 'ruin'
+export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
 export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill'
 
 export interface Town {
@@ -111,34 +107,6 @@ export interface Building {
   rot: number
   doorSide: 0 | 1 | 2 | 3
   type: BuildingType
-}
-
-// ------------------------------------------------------------
-// Пространственная сетка коллайдеров (для быстрых запросов)
-// ------------------------------------------------------------
-const CELL = 40
-let colliderGrid: Map<number, Collider[]> = new Map()
-
-function buildGrid(colliders: Collider[]) {
-  colliderGrid = new Map()
-  for (const c of colliders) {
-    const ext = (c.hx ?? c.r ?? 0.5) + 2
-    const gx0 = Math.floor((c.cx - ext) / CELL), gx1 = Math.floor((c.cx + ext) / CELL)
-    const gz0 = Math.floor((c.cz - ext) / CELL), gz1 = Math.floor((c.cz + ext) / CELL)
-    for (let gx = gx0; gx <= gx1; gx++) {
-      for (let gz = gz0; gz <= gz1; gz++) {
-        const key = (gx + 50) * 1000 + (gz + 50)
-        let arr = colliderGrid.get(key)
-        if (!arr) { arr = []; colliderGrid.set(key, arr) }
-        arr.push(c)
-      }
-    }
-  }
-}
-
-export function collidersNear(x: number, z: number): Collider[] {
-  const key = (Math.floor(x / CELL) + 50) * 1000 + (Math.floor(z / CELL) + 50)
-  return colliderGrid.get(key) ?? []
 }
 
 // ------------------------------------------------------------
@@ -233,7 +201,7 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     case 'ruins': return r < 0.7 ? 'ruin' : 'shed'
     case 'sawmill': return r < 0.5 ? 'warehouse' : r < 0.8 ? 'shed' : 'house'
     case 'farm': return r < 0.35 ? 'barn' : r < 0.6 ? 'house' : 'shed'
-    case 'town': return r < 0.45 ? 'house' : r < 0.7 ? 'twostory' : r < 0.85 ? 'warehouse' : 'shed'
+    case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
 }
@@ -257,6 +225,7 @@ export function generateTowns(): Town[] {
       switch (type) {
         case 'warehouse': w = 14 + rand() * 5; d = 10 + rand() * 3; h = 5.6; break
         case 'twostory': w = 9 + rand() * 3; d = 8 + rand() * 2; h = 6.4; break
+        case 'townhouse': w = 8.5 + rand() * 2; d = 7 + rand() * 2; h = 6.6; break
         case 'barn': w = 9 + rand() * 2; d = 7 + rand() * 1.5; h = 4.6; break
         case 'shed': w = 3.6 + rand() * 1; d = 3 + rand() * 1; h = 2.6; break
         case 'ruin': w = 6 + rand() * 2; d = 6 + rand() * 2; h = 2.2; break
@@ -615,23 +584,37 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   dashGeo.rotateX(-Math.PI / 2)
   const dashMat = new THREE.MeshLambertMaterial({ color: 0xc4bda8 })
   /** плита дороги на мосту или на рельефе (7 м сегменты на мосту,
-   *  чтобы совпадать с ячейками палубы шаг-в-шаг) */
+   *  чтобы совпадать с ячейками палубы шаг-в-шаг).
+   *  v11: плита НАКЛОНЯЕТСЯ по высотам концов — на пандусах мостов
+   *  асфальт ложится на наклонную палубу без «ступеней» */
   function addRoadPlate(x0: number, z0: number, x1: number, z1: number, alt: boolean) {
     const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
-    const segGeo = new THREE.PlaneGeometry(Math.hypot(x1 - x0, z1 - z0) + 1.2, 7)
+    const len = Math.hypot(x1 - x0, z1 - z0)
+    const yA = roadSurfaceY(x0, z0) ?? terrainHeight(x0, z0) + 0.06
+    const yB = roadSurfaceY(x1, z1) ?? terrainHeight(x1, z1) + 0.06
+    const rise = yB - yA
+    const segGeo = new THREE.PlaneGeometry(len + 1.2, 7)
     segGeo.rotateX(-Math.PI / 2)
     const mid = new THREE.Mesh(segGeo, alt ? roadMat2 : roadMat)
-    mid.position.set(mx, roadSurfaceY(mx, mz) ?? terrainHeight(mx, mz) + 0.06, mz)
+    if (Math.abs(rise) < len * 0.45 + 0.5) {
+      // плавный уклон (пандус/холм) — наклоняем плиту по концам
+      segGeo.rotateZ(Math.atan2(rise, len))
+      mid.position.set(mx, (yA + yB) / 2, mz)
+    } else {
+      // резкий перелом (обрыв у кромки воды) — плоская по центру, как раньше
+      mid.position.set(mx, roadSurfaceY(mx, mz) ?? terrainHeight(mx, mz) + 0.06, mz)
+    }
     mid.rotation.y = -Math.atan2(z1 - z0, x1 - x0)
     mid.receiveShadow = hi
     staticRoot.add(mid)
-    // осевой пунктир
+    // осевой пунктир (наклон тот же, что у плиты)
+    const dashTilt = Math.abs(rise) < len * 0.45 + 0.5 ? Math.atan2(rise, len) : 0
     for (const tt of [0.22, 0.72]) {
       const dx2 = x0 + (x1 - x0) * tt
       const dz2 = z0 + (z1 - z0) * tt
       const dash = new THREE.Mesh(dashGeo, dashMat)
       dash.position.set(dx2, (roadSurfaceY(dx2, dz2) ?? terrainHeight(dx2, dz2) + 0.06) + 0.03, dz2)
-      dash.rotation.y = -Math.atan2(z1 - z0, x1 - x0)
+      dash.rotation.set(0, -Math.atan2(z1 - z0, x1 - x0), dashTilt)
       staticRoot.add(dash)
     }
   }
@@ -1019,6 +1002,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     house: new THREE.MeshLambertMaterial({ color: 0x9c917d }),
     house2: new THREE.MeshLambertMaterial({ color: 0x8c8168 }),
     twostory: new THREE.MeshLambertMaterial({ color: 0xa39678 }),
+    townhouse: new THREE.MeshLambertMaterial({ color: 0xa0684e }),
     warehouse: new THREE.MeshLambertMaterial({ color: 0x7d8a8f }),
     shed: new THREE.MeshLambertMaterial({ color: 0x7a6a4f }),
     barn: new THREE.MeshLambertMaterial({ color: 0x8a3a2c }),
@@ -1044,6 +1028,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   applyWorldTexture(wallMats.house, makePlasterTexture(), 0.14, 0.55)
   applyWorldTexture(wallMats.house2, makePlankTexture(), 0.35, 0.5)
   applyWorldTexture(wallMats.twostory, makeBrickTexture(), 0.42, 0.62)
+  applyWorldTexture(wallMats.townhouse, makeBrickTexture(), 0.4, 0.6)
   applyWorldTexture(wallMats.warehouse, makeMetalTexture(), 0.28, 0.62)
   applyWorldTexture(wallMats.shed, makePlankTexture(), 0.32, 0.5)
   applyWorldTexture(wallMats.barn, makePlankTexture(), 0.26, 0.55)
@@ -1110,11 +1095,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     staticRoot.add(sill)
   }
 
-  // окна на стенах (2 этажа для twostory); выносятся НАРУЖУ от стены
+  // окна на стенах (2 этажа для twostory/townhouse); выносятся НАРУЖУ от стены
   function addWindows(b: Building, baseY: number) {
     if (!hi) return
-    const floors = b.type === 'twostory' ? 2 : 1
-    const step = b.type === 'warehouse' ? 3.4 : 2.0
+    const floors = b.type === 'twostory' || b.type === 'townhouse' ? 2 : 1
+    const step = b.type === 'warehouse' ? 3.4 : b.type === 'townhouse' ? 1.15 : 2.0
     for (let f = 0; f < floors; f++) {
       const y = baseY + step + f * 3.2
       // север/юг (длинные стены): центр окна за внешней гранью стены
@@ -1223,7 +1208,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   function buildHouse(b: Building, baseY: number, tier: LootTier) {
-    const { cx, cz, w, d, h, rot, doorSide, type } = b
+    const { cx, cz, w, d, h, rot, type } = b
+    // v11 «ТАУНХАУС»: фасад всегда на юге — вход + балкон над ним
+    const doorSide: 0 | 1 | 2 | 3 = type === 'townhouse' ? 2 : b.doorSide
     const T = 0.35 // толщина стен
     const y0 = baseY
 
@@ -1286,7 +1273,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const mat = type === 'barn' ? wallMats.barn
       : type === 'warehouse' ? wallMats.warehouse
         : type === 'twostory' ? wallMats.twostory
-          : (doorSide % 2 === 0 ? wallMats.house : wallMats.house2)
+          : type === 'townhouse' ? wallMats.townhouse
+            : (doorSide % 2 === 0 ? wallMats.house : wallMats.house2)
 
     // ---- фундамент-цоколь (закрывает стык с рельефом) ----
     const foundation = new THREE.Mesh(boxGeo, foundationMat)
@@ -1328,7 +1316,39 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     sides.forEach((sd, idx) => {
       const isDoor = idx === doorSide
       const wx = cx + sd.dx, wz = cz + sd.dz
-      if (isDoor) {
+      if (isDoor && type === 'townhouse') {
+        // v11 «ТАУНХАУС»: фасад с ДВУМЯ проёмами — вход (1 этаж)
+        // и балконная дверь (2 этаж), пояса между ними — глухие.
+        // Порог пола 2 этажа (3.325) совпадает с низом балконного
+        // проёма: с этажа на балкон выходишь без ступеньки
+        const doorH1 = 2.2
+        const balcW = 1.9, balcH0 = 3.325, balcH1 = 5.425
+        const segW1 = (sd.sx - doorW) / 2
+        addWall(wx - (doorW / 2 + segW1 / 2), y0 + doorH1 / 2, wz, segW1, doorH1, T, rot, mat)
+        addWall(wx + (doorW / 2 + segW1 / 2), y0 + doorH1 / 2, wz, segW1, doorH1, T, rot, mat)
+        addWall(wx, y0 + (doorH1 + balcH0) / 2, wz, doorW, balcH0 - doorH1, T, rot, mat)
+        const segW2 = (sd.sx - balcW) / 2
+        const bh = balcH1 - balcH0
+        addWall(wx - (balcW / 2 + segW2 / 2), y0 + (balcH0 + balcH1) / 2, wz, segW2, bh, T, rot, mat)
+        addWall(wx + (balcW / 2 + segW2 / 2), y0 + (balcH0 + balcH1) / 2, wz, segW2, bh, T, rot, mat)
+        addWall(wx, y0 + (balcH1 + h) / 2, wz, sd.sx, h - balcH1, T, rot, mat)
+        // наличники обоих проёмов
+        addTrim(wx - (doorW / 2 + 0.11), y0 + doorH1 / 2, wz, 0.22, doorH1, T + 0.16)
+        addTrim(wx + (doorW / 2 + 0.11), y0 + doorH1 / 2, wz, 0.22, doorH1, T + 0.16)
+        addTrim(wx, y0 + doorH1 + 0.1, wz, doorW + 0.44, 0.2, T + 0.16)
+        addTrim(wx - (balcW / 2 + 0.11), y0 + (balcH0 + balcH1) / 2, wz, 0.22, bh, T + 0.16)
+        addTrim(wx + (balcW / 2 + 0.11), y0 + (balcH0 + balcH1) / 2, wz, 0.22, bh, T + 0.16)
+        addTrim(wx, y0 + balcH1 + 0.1, wz, balcW + 0.44, 0.2, T + 0.16)
+        // порог-ступень снаружи
+        const oz = wz + (T / 2 + 0.5)
+        const step = new THREE.Mesh(boxGeo, foundationMat)
+        step.scale.set(doorW + 0.6, 0.18, 1.0)
+        step.position.set(wx, y0 + 0.09, oz)
+        step.castShadow = hi
+        step.receiveShadow = hi
+        staticRoot.add(step)
+        colliders.push({ kind: 'box', cx: wx, cz: oz, y0, y1: y0 + 0.18, hx: (doorW + 0.6) / 2, hz: 0.5 })
+      } else if (isDoor) {
         const doorH = h - 1.0
         if (sd.sx > sd.sz) { // горизонтальная стена
           const segW = (sd.sx - doorW) / 2
@@ -1373,12 +1393,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     })
 
     // ---- дверь в проёме (жилые дома): открывается по F ----
-    if (type === 'house' || type === 'twostory') {
+    if (type === 'house' || type === 'twostory' || type === 'townhouse') {
       const sd = sides[doorSide]
       const horizontal = sd.sx > sd.sz
       const wx = cx + sd.dx, wz = cz + sd.dz
       const dw = doorW
-      const dh = h - 1.0
+      // v11: у таунхауса проём входа человеческого роста (2.05 м),
+      // у остальных — «ворота» на всю высоту стены, как раньше
+      const dh = type === 'townhouse' ? 2.05 : h - 1.0
       // петля на «плюсовом» или «минусовом» конце проёма
       const hingePos = rand01(cx * 1.7 + doorSide * 13, cz) < 0.5
       const dir = hingePos ? -1 : 1
@@ -1453,6 +1475,28 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // крыша (с фронтонами) + труба у жилых домов
     if (type === 'house') addGableRoof(b, baseY, Math.max(1.3, w * 0.24), roofMats.house, mat)
     else if (type === 'twostory') addGableRoof(b, baseY, 1.4, roofMats.house, mat)
+    else if (type === 'townhouse') {
+      // v11: плоская крыша с ПАРАПЕТОМ (городской стиль) — и мост
+      // между этажами: на крышу не попасть, но парапет виден с улиц
+      const roof = new THREE.Mesh(boxGeo, roofMats.warehouse)
+      roof.scale.set(w + 0.5, 0.3, d + 0.5)
+      roof.position.set(cx, baseY + h + 0.15, cz)
+      roof.castShadow = hi; roof.receiveShadow = hi
+      staticRoot.add(roof)
+      colliders.push({ kind: 'box', cx, cz, y0: baseY + h, y1: baseY + h + 0.3, hx: (w + 0.5) / 2, hz: (d + 0.5) / 2 })
+      const RW = w + 0.5, RD = d + 0.5
+      for (const [px, pz, sx, sz] of [
+        [0, -RD / 2 + 0.12, RW, 0.24], [0, RD / 2 - 0.12, RW, 0.24],
+        [-RW / 2 + 0.12, 0, 0.24, RD], [RW / 2 - 0.12, 0, 0.24, RD],
+      ] as [number, number, number, number][]) {
+        const par = new THREE.Mesh(boxGeo, mat)
+        par.scale.set(sx, 0.6, sz)
+        par.position.set(cx + px, baseY + h + 0.6, cz + pz)
+        par.castShadow = hi
+        staticRoot.add(par)
+        colliders.push({ kind: 'box', cx: cx + px, cz: cz + pz, y0: baseY + h + 0.3, y1: baseY + h + 0.9, hx: sx / 2, hz: sz / 2 })
+      }
+    }
     else if (type === 'barn') addGableRoof(b, baseY, 1.7, roofMats.barn, mat)
     else addFlatRoof(b, baseY, roofMats.warehouse)
 
@@ -1475,30 +1519,82 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
 
     // второй этаж: перекрытие + лестница + лут наверху
-    if (type === 'twostory') {
+    // v11: и таунхаус получает полноценный 2 этаж (лестница без
+    // «провалов» — см. физику выше) + балкон над входом
+    if (type === 'twostory' || type === 'townhouse') {
       const floorY = baseY + 3.2
       const stairX = cx - w / 2 + 0.7
       const stairZ = cz + d / 2 - 0.5
       // лестница внутрь вдоль западной стены
       addStairs(stairX, stairZ, baseY, 10, 'n')
-      // перекрытие из двух частей (пролёт над лестницей свободен)
+      // v11 «ВЫСОТА» — БАГФИКС «проваливаюсь на 2 этаж»:
+      // раньше между верхней ступенью и западной плитой оставалась
+      // ЩЕЛЬ ~0.1 м (пола в ней нет → floorHeight = земля → падение
+      // сквозь). Теперь плита продлена ДО верхней ступени (перекрытие
+      // с запасом), а восточная плита расширена на запад — стык
+      // плит внахлёст. Порог «шага-апа» в physics.ts поднят до 0.75 —
+      // подъём по лестнице не превращается в стену.
       const slab1 = new THREE.Mesh(boxGeo, wallMats.house2)
-      slab1.scale.set(w - 1.6, 0.25, d)
-      slab1.position.set(cx + 0.7, floorY, cz)
+      slab1.scale.set(w - 1.3, 0.25, d)
+      slab1.position.set(cx + 0.55, floorY, cz)
       slab1.castShadow = hi; slab1.receiveShadow = hi
       staticRoot.add(slab1)
-      colliders.push({ kind: 'box', cx: cx + 0.7, cz, y0: floorY - 0.125, y1: floorY + 0.125, hx: (w - 1.6) / 2, hz: d / 2 })
-      const slab2len = d - 5.6
-      if (slab2len > 1) {
-        const slab2 = new THREE.Mesh(boxGeo, wallMats.house2)
-        slab2.scale.set(1.4, 0.25, slab2len)
-        slab2.position.set(cx - w / 2 + 0.7, floorY, cz - d / 2 + slab2len / 2)
-        staticRoot.add(slab2)
-        colliders.push({ kind: 'box', cx: cx - w / 2 + 0.7, cz: cz - d / 2 + slab2len / 2, y0: floorY - 0.125, y1: floorY + 0.125, hx: 0.7, hz: slab2len / 2 })
-      }
+      colliders.push({ kind: 'box', cx: cx + 0.55, cz, y0: floorY - 0.125, y1: floorY + 0.125, hx: (w - 1.3) / 2, hz: d / 2 })
+      // западная полоса над лестницей — южный край РОВНО у северной
+      // кромки верхней ступени (ступень 10: [cz+d/2-5.5, cz+d/2-5.0]):
+      // раньше плита кончалась на 0.1 м раньше → ЩЕЛЬ, пол в ней
+      // отсутствовал → floorHeight = земля → игрок падал сквозь
+      // «насквозь» при выходе на 2 этаж
+      const slab2len = d - 5.5
+      const slab2 = new THREE.Mesh(boxGeo, wallMats.house2)
+      slab2.scale.set(1.56, 0.25, slab2len)
+      slab2.position.set(cx - w / 2 + 0.7, floorY, cz - d / 2 + slab2len / 2)
+      slab1.castShadow = hi; slab2.castShadow = hi; slab2.receiveShadow = hi
+      staticRoot.add(slab2)
+      colliders.push({ kind: 'box', cx: cx - w / 2 + 0.7, cz: cz - d / 2 + slab2len / 2, y0: floorY - 0.125, y1: floorY + 0.125, hx: 0.78, hz: slab2len / 2 })
       // лут наверху
       lootSpots.push({ x: cx + 1.5, z: cz, y: floorY + 0.4, tier, inside: true })
       lootSpots.push({ x: cx + w / 4, z: cz - d / 4, y: floorY + 0.4, tier, inside: true })
+
+      // v11 «ТАУНХАУС»: балкон над входом — снайперская позиция.
+      // Плита вровень с полом 2 этажа: выход без ступеньки
+      if (type === 'townhouse') {
+        const balcY = floorY + 0.125
+        const bw = 3.2, bd = 1.35
+        const bcz = cz + d / 2 + bd / 2
+        const bfloor = new THREE.Mesh(boxGeo, concreteFloorMat)
+        bfloor.scale.set(bw, 0.22, bd)
+        bfloor.position.set(cx, balcY - 0.11, bcz)
+        bfloor.castShadow = hi; bfloor.receiveShadow = hi
+        staticRoot.add(bfloor)
+        colliders.push({ kind: 'box', cx, cz: bcz, y0: balcY - 0.22, y1: balcY, hx: bw / 2, hz: bd / 2 })
+        // перила: дальний край + бока
+        const railMat = lam(0x2f3338)
+        for (const [px, pz, sx, sz] of [
+          [0, bd / 2 - 0.07, bw, 0.1], [-bw / 2 + 0.06, 0, 0.1, bd], [bw / 2 - 0.06, 0, 0.1, bd],
+        ] as [number, number, number, number][]) {
+          const rail = new THREE.Mesh(boxGeo, railMat)
+          rail.scale.set(sx, 1.05, sz)
+          rail.position.set(cx + px, balcY + 0.525, bcz + pz)
+          rail.castShadow = hi
+          staticRoot.add(rail)
+          const top = new THREE.Mesh(boxGeo, lam(0x8a9096))
+          top.scale.set(sx + 0.08, 0.07, sz + 0.08)
+          top.position.set(cx + px, balcY + 1.09, bcz + pz)
+          staticRoot.add(top)
+          colliders.push({ kind: 'box', cx: cx + px, cz: bcz + pz, y0: balcY, y1: balcY + 1.05, hx: sx / 2, hz: sz / 2 })
+        }
+        // кронштейны под балконом
+        for (const px of [-bw / 2 + 0.35, bw / 2 - 0.35]) {
+          const br = new THREE.Mesh(boxGeo, lam(0x5c3a30))
+          br.scale.set(0.18, 0.72, 1.05)
+          br.position.set(cx + px, y0 + 2.8, cz + d / 2 + 0.5)
+          br.rotation.x = 0.5
+          br.castShadow = hi
+          staticRoot.add(br)
+        }
+        lootSpots.push({ x: cx, z: bcz, y: balcY + 0.3, tier, inside: false })
+      }
     }
 
     // лут внутри (первый этаж)
@@ -2325,23 +2421,120 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       plat.castShadow = hi
       staticRoot.add(plat)
       colliders.push({ kind: 'box', cx: tx, cz: tz, y0: by + 4.96, y1: by + 5.24, hx: 2.2, hz: 2.2 })
-      // перила
+      // перила с КОЛЛАЙДЕРАМИ (v11: раньше были чисто визуальными —
+      // сквозь них проваливались/проходили). В СЕВЕРО-ЗАПАДНОМ углу —
+      // ПРОЁМ: туда выходит верхняя ступень переставленной лестницы
       const railMat = lam(0x3a3f42)
-      for (const [rx, rz, sx, sz] of [[0, -2.1, 4.4, 0.08], [0, 2.1, 4.4, 0.08], [-2.1, 0, 0.08, 4.4], [2.1, 0, 0.08, 4.4]] as [number, number, number, number][]) {
+      for (const [rx, rz, sx, sz] of [
+        [0.6, -2.1, 3.2, 0.08],   // север (западный край — проём входа)
+        [0, 2.1, 4.4, 0.08],      // юг
+        [-2.1, 0.55, 0.08, 3.1],  // запад (северный край — проём)
+        [2.1, 0, 0.08, 4.4],      // восток
+      ] as [number, number, number, number][]) {
         const rail = new THREE.Mesh(boxGeo, railMat)
         rail.scale.set(sx, 1.0, sz)
         rail.position.set(tx + rx, by + 5.8, tz + rz)
         staticRoot.add(rail)
+        colliders.push({ kind: 'box', cx: tx + rx, cz: tz + rz, y0: by + 5.24, y1: by + 6.3, hx: sx / 2, hz: sz / 2 })
       }
       // крыша-пирамида
       const roof = new THREE.Mesh(towerRoofGeo, legMat)
       roof.position.set(tx, by + 8.1, tz)
       roof.rotation.y = Math.PI / 4
       staticRoot.add(roof)
-      // лестница к платформе
-      addStairs(tx - 2.8, tz + 2.8, by, 16, 'n')
+      // лестница к платформе — v11 БАГФИКС: раньше марш (8 м) шёл
+      // МИМО платформы и его верхняя ступень заканчивалась в 2.7 м
+      // ЗА краем — на вышку было не попасть. Теперь верхняя ступень
+      // стыкуется с северо-западным углом платформы (проём в перилах)
+      addStairs(tx - 2.6, tz + 5.8, by, 16, 'n')
       // лут на вышке
       lootSpots.push({ x: tx, z: tz, y: by + 5.5, tier: 'military', inside: false })
+    }
+  }
+
+  // ---------- v11 «ВЫСОТА»: охотничьи вышки (3 шт в глуши) ----------
+  // высокие деревянные площадки с настоящей лестницей (новая физика
+  // ступеней v11): смотровые/снайперские точки + мид-лут наверху.
+  // Площадки выбраны по рельефу: h 17-23 м, дальше 160 м от городов
+  {
+    const woodMat = lam(0x6b4a2f)
+    const wood2Mat = lam(0x7d5838)
+    const huntRailMat = lam(0x5a4028)
+    for (const spot of [
+      { x: -150, z: -325 },   // холм над Луговым, вид на залив
+      { x: 200, z: 75 },      // восточный склон над Фермой
+      { x: 0, z: 500 },       // южное нагорье
+    ] as { x: number; z: number }[]) {
+      const by = terrainHeight(spot.x, spot.z)
+      if (by < 3) continue
+      const tx = spot.x, tz = spot.z
+      // 4 опорных столба
+      for (const [ox, oz] of [[-1.4, -1.4], [1.4, -1.4], [-1.4, 1.4], [1.4, 1.4]] as [number, number][]) {
+        const leg = new THREE.Mesh(boxGeo, woodMat)
+        leg.scale.set(0.2, 5.0, 0.2)
+        leg.position.set(tx + ox, by + 2.5, tz + oz)
+        leg.castShadow = hi
+        staticRoot.add(leg)
+        colliders.push({ kind: 'cylinder', cx: tx + ox, cz: tz + oz, y0: by, y1: by + 5.0, r: 0.22 })
+      }
+      // диагональные распорки (вид, без коллайдера)
+      for (const [ox, oz] of [[-1.4, 0], [1.4, 0], [0, -1.4], [0, 1.4]] as [number, number][]) {
+        const brace = new THREE.Mesh(boxGeo, woodMat)
+        brace.scale.set(ox !== 0 ? 0.12 : 3.0, 0.12, ox !== 0 ? 3.0 : 0.12)
+        brace.position.set(tx + ox * 0.7, by + 2.6, tz + oz * 0.7)
+        brace.rotation.z = ox !== 0 ? 0.5 : 0
+        brace.rotation.x = ox !== 0 ? 0 : 0.5
+        staticRoot.add(brace)
+      }
+      // платформа 3.8×3.8 (верх 5.24)
+      const plat = new THREE.Mesh(boxGeo, wood2Mat)
+      plat.scale.set(3.8, 0.24, 3.8)
+      plat.position.set(tx, by + 5.12, tz)
+      plat.castShadow = hi; plat.receiveShadow = hi
+      staticRoot.add(plat)
+      colliders.push({ kind: 'box', cx: tx, cz: tz, y0: by + 5.0, y1: by + 5.24, hx: 1.9, hz: 1.9 })
+      // перила с коллайдерами; СЕВЕРО-ВОСТОЧНЫЙ угол — ПРОЁМ под лестницу
+      for (const [rx, rz, sx, sz] of [
+        [-0.6, -1.82, 3.2, 0.08],  // север (восточный край — проём)
+        [0, 1.82, 3.8, 0.08],      // юг
+        [-1.82, 0, 0.08, 3.8],     // запад
+        [1.82, 0.55, 0.08, 3.1],   // восток (северный край — проём)
+      ] as [number, number, number, number][]) {
+        const rail = new THREE.Mesh(boxGeo, huntRailMat)
+        rail.scale.set(sx, 1.0, sz)
+        rail.position.set(tx + rx, by + 5.74, tz + rz)
+        rail.castShadow = hi
+        staticRoot.add(rail)
+        colliders.push({ kind: 'box', cx: tx + rx, cz: tz + rz, y0: by + 5.24, y1: by + 6.24, hx: sx / 2, hz: sz / 2 })
+      }
+      // шатровая крыша-навес на 4 стойках
+      for (const [ox, oz] of [[-1.7, -1.7], [1.7, -1.7], [-1.7, 1.7], [1.7, 1.7]] as [number, number][]) {
+        const post = new THREE.Mesh(boxGeo, woodMat)
+        post.scale.set(0.14, 2.2, 0.14)
+        post.position.set(tx + ox, by + 6.35, tz + oz)
+        post.castShadow = hi
+        staticRoot.add(post)
+      }
+      const roof = new THREE.Mesh(towerRoofGeo, wood2Mat)
+      roof.scale.setScalar(0.78)
+      roof.position.set(tx, by + 8.0, tz)
+      roof.rotation.y = Math.PI / 4
+      roof.castShadow = hi
+      staticRoot.add(roof)
+      // лестница: 16 ступеней вдоль восточной стороны, вход с юга,
+      // верхняя ступень стыкуется с платформой (v11 — без разрывов)
+      addStairs(tx + 2.2, tz + 5.8, by, 16, 'n')
+      // подпорки под серединой марша
+      for (const sz of [5.6, 7.6]) {
+        const sup = new THREE.Mesh(boxGeo, woodMat)
+        const sh = 0.32 * Math.max(1, Math.round((5.8 - sz) / 0.5) + 1)
+        sup.scale.set(0.16, sh, 0.16)
+        sup.position.set(tx + 2.2, by + sh / 2, tz + sz)
+        staticRoot.add(sup)
+      }
+      // лут на платформе (мид-тир — повод забраться)
+      lootSpots.push({ x: tx - 0.6, z: tz - 0.6, y: by + 5.5, tier: 'mid', inside: false })
+      lootSpots.push({ x: tx + 0.7, z: tz + 0.4, y: by + 5.5, tier: 'mid', inside: false })
     }
   }
 
@@ -2644,7 +2837,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // ---------- Сетка коллайдеров ----------
-  buildGrid(colliders)
+  buildColliderGrid(colliders)
+  colliders.length = 0 // v11: массив больше не нужен — сетка построена
 
   // ---------- СКЛЕЙКА СТАТИКИ (главная оптимизация ФПС) ----------
   // Тысячи отдельных мешей мира → десятки слитых по материалу и
@@ -2737,6 +2931,17 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     }
   }
 
+  // v11: охотничьи вышки — маленькие тёмные ромбы (находки для смелых)
+  for (const spot of [[-150, -325], [200, 75], [0, 500]] as [number, number][]) {
+    const px = toPx(spot[0]), py = toPx(spot[1])
+    g.save()
+    g.translate(px, py)
+    g.rotate(Math.PI / 4)
+    g.fillStyle = 'rgba(120,72,42,0.95)'
+    g.fillRect(-2.6, -2.6, 5.2, 5.2)
+    g.restore()
+  }
+
   // подписи локаций
   for (const t of TOWNS_LAYOUT) {
     const px = toPx(t.x)
@@ -2752,217 +2957,5 @@ export function renderMinimap(size: number): HTMLCanvasElement {
 }
 
 // ------------------------------------------------------------
-// Коллизии: выталкивание из AABB / цилиндров (через сетку)
-// + динамические коллайдеры (закрытые двери, транспорт)
+// (физика коллизий/лучей — в physics.ts; здесь пере-экспорт выше)
 // ------------------------------------------------------------
-function applyCollider(c: Collider, pos: THREE.Vector3, radius: number, height: number, feetY: number, groundY: number): boolean {
-  if (c.kind === 'box') {
-    const hx = c.hx!, hz = c.hz!
-    const px = pos.x - c.cx, pz = pos.z - c.cz
-    // пересечение по вертикали с телом (ноги..голова)
-    if (feetY + height < c.y0 || feetY > c.y1 - 0.05) {
-      // можем стоять на крыше
-      return false
-    }
-    const dx = px - Math.max(-hx, Math.min(hx, px))
-    const dz = pz - Math.max(-hz, Math.min(hz, pz))
-    const distSq = dx * dx + dz * dz
-    if (distSq < radius * radius) {
-      // стоит на крыше?
-      if (c.y1 <= feetY + 0.45 && c.y1 > groundY) {
-        // стоим сверху — не выталкиваем (обработает groundY ниже)
-        return false
-      }
-      if (distSq > 0.000001) {
-        const dist = Math.sqrt(distSq)
-        const push = (radius - dist) / dist
-        pos.x += dx * push
-        pos.z += dz * push
-      } else {
-        // внутри — толкаем к ближайшей грани
-        const ox = hx - Math.abs(px), oz = hz - Math.abs(pz)
-        if (ox < oz) pos.x += Math.sign(px || 1) * (ox + radius)
-        else pos.z += Math.sign(pz || 1) * (oz + radius)
-      }
-      return true
-    }
-    return false
-  }
-  const r = c.r! + radius
-  const dx = pos.x - c.cx, dz = pos.z - c.cz
-  const distSq = dx * dx + dz * dz
-  if (distSq < r * r && feetY < c.y1 && feetY + height > c.y0) {
-    const dist = Math.max(0.001, Math.sqrt(distSq))
-    pos.x += dx / dist * (r - dist)
-    pos.z += dz / dist * (r - dist)
-    return true
-  }
-  return false
-}
-
-export function resolveCollisions(
-  pos: THREE.Vector3, radius: number, height: number,
-  feetY: number,
-  exclude?: Collider,
-): { hit: boolean; groundY: number } {
-  let hit = false
-  // v10: земля с учётом мостов (стоя на палубе, крыша машины/ящика
-  // считается от палубы, а не от дна залива)
-  const groundY = groundHeight(pos.x, pos.z)
-  for (const c of collidersNear(pos.x, pos.z)) {
-    if (applyCollider(c, pos, radius, height, feetY, groundY)) hit = true
-  }
-  // динамические: двери и машины рядом (кроме собственной)
-  for (const c of dynamicColliders) {
-    if (c === exclude) continue
-    if (Math.abs(pos.x - c.cx) > 30 || Math.abs(pos.z - c.cz) > 30) continue
-    if (applyCollider(c, pos, radius, height, feetY, groundY)) hit = true
-  }
-  return { hit, groundY }
-}
-
-// Высота "пола" с учётом крыш (и крыш машин) и мостов (v10)
-export function floorHeight(x: number, z: number, feetY: number): number {
-  let best = groundHeight(x, z)
-  const check = (c: Collider) => {
-    if (c.kind !== 'box') return
-    const hx = c.hx!, hz = c.hz!
-    if (Math.abs(x - c.cx) < hx && Math.abs(z - c.cz) < hz) {
-      if (c.y1 <= feetY + 0.55 && c.y1 > best) best = c.y1
-    }
-  }
-  for (const c of collidersNear(x, z)) check(c)
-  for (const c of dynamicColliders) {
-    if (Math.abs(x - c.cx) > 30 || Math.abs(z - c.cz) > 30) continue
-    check(c)
-  }
-  return best
-}
-
-// ------------------------------------------------------------
-// Луч против статичных боксов + закрытых дверей (пули не летят
-// сквозь стены). Транспорт исключён — он проверяется через OBB.
-// ------------------------------------------------------------
-function rayBoxT(o: THREE.Vector3, d: THREE.Vector3, c: Collider): number | null {
-  const hx = c.hx ?? 0, hz = c.hz ?? 0
-  let tmin = 0
-  let tmax = 1e9
-  // ось X
-  if (Math.abs(d.x) < 1e-9) {
-    if (o.x < c.cx - hx || o.x > c.cx + hx) return null
-  } else {
-    let t1 = (c.cx - hx - o.x) / d.x
-    let t2 = (c.cx + hx - o.x) / d.x
-    if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
-    if (t1 > tmin) tmin = t1
-    if (t2 < tmax) tmax = t2
-    if (tmin > tmax) return null
-  }
-  // ось Y
-  if (Math.abs(d.y) < 1e-9) {
-    if (o.y < c.y0 || o.y > c.y1) return null
-  } else {
-    let t1 = (c.y0 - o.y) / d.y
-    let t2 = (c.y1 - o.y) / d.y
-    if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
-    if (t1 > tmin) tmin = t1
-    if (t2 < tmax) tmax = t2
-    if (tmin > tmax) return null
-  }
-  // ось Z
-  if (Math.abs(d.z) < 1e-9) {
-    if (o.z < c.cz - hz || o.z > c.cz + hz) return null
-  } else {
-    let t1 = (c.cz - hz - o.z) / d.z
-    let t2 = (c.cz + hz - o.z) / d.z
-    if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
-    if (t1 > tmin) tmin = t1
-    if (t2 < tmax) tmax = t2
-    if (tmin > tmax) return null
-  }
-  if (tmax < 0) return null
-  return tmin > 0 ? tmin : 0.01
-}
-
-export interface RayHit {
-  point: THREE.Vector3
-  dist: number
-  normal: THREE.Vector3
-  collider: Collider
-}
-
-// луч против вертикального цилиндра (стволы, бочки, столбы, скалы)
-function rayCylinderT(o: THREE.Vector3, d: THREE.Vector3, c: Collider): number | null {
-  const r = c.r ?? 0.1
-  const ox = o.x - c.cx, oz = o.z - c.cz
-  const a = d.x * d.x + d.z * d.z
-  if (a < 1e-10) {
-    if (ox * ox + oz * oz > r * r) return null
-    if (o.y < c.y0 || o.y > c.y1) return null
-    return 0.01
-  }
-  const b = 2 * (ox * d.x + oz * d.z)
-  const cc = ox * ox + oz * oz - r * r
-  const disc = b * b - 4 * a * cc
-  if (disc < 0) return null
-  const sq = Math.sqrt(disc)
-  let t = (-b - sq) / (2 * a)
-  if (t < 0) t = (-b + sq) / (2 * a)
-  if (t < 0) return null
-  const y = o.y + d.y * t
-  if (y < c.y0 || y > c.y1) return null
-  return t
-}
-
-// нормаль в точке попадания (по ближайшей грани бокса / радиально для цилиндра)
-function hitNormal(c: Collider, point: THREE.Vector3, dir: THREE.Vector3): THREE.Vector3 {
-  if (c.kind === 'cylinder') {
-    const n = new THREE.Vector3(point.x - c.cx, 0, point.z - c.cz)
-    if (n.lengthSq() < 1e-8) n.set(-dir.x, 0, -dir.z)
-    return n.normalize()
-  }
-  const hx = c.hx ?? 0.1, hz = c.hz ?? 0.1
-  const hY = (c.y1 - c.y0) || 1
-  const rx = (point.x - c.cx) / hx
-  const ry = (point.y - c.y0) / hY * 2 - 1
-  const rz = (point.z - c.cz) / hz
-  const ax = Math.abs(rx), ay = Math.abs(ry), az = Math.abs(rz)
-  if (ay >= ax && ay >= az) return new THREE.Vector3(0, ry >= 0 ? 1 : -1, 0)
-  if (ax >= az) return new THREE.Vector3(rx >= 0 ? 1 : -1, 0, 0)
-  return new THREE.Vector3(0, 0, rz >= 0 ? 1 : -1)
-}
-
-export function raycastColliders(
-  origin: THREE.Vector3,
-  dir: THREE.Vector3,
-  maxDist: number,
-): RayHit | null {
-  const limit = Math.min(maxDist, 620)
-  const seen = new Set<Collider>()
-  let bestT = limit
-  let bestC: Collider | null = null
-  const step = 12
-  for (let d = 0; d <= limit + step; d += step) {
-    const cd = Math.min(d, limit)
-    const x = origin.x + dir.x * cd
-    const z = origin.z + dir.z * cd
-    const cell = collidersNear(x, z)
-    for (let i = 0; i < cell.length; i++) {
-      const c = cell[i]
-      if (seen.has(c)) continue
-      seen.add(c)
-      const t = c.kind === 'cylinder' ? rayCylinderT(origin, dir, c) : rayBoxT(origin, dir, c)
-      if (t !== null && t < bestT) { bestT = t; bestC = c }
-    }
-    if (bestC && bestT < d) break
-  }
-  // динамические: закрытые двери (машины — через OBB отдельно)
-  for (const c of dynamicColliders) {
-    if (c.vehicle) continue
-    const t = rayBoxT(origin, dir, c)
-    if (t !== null && t < bestT) { bestT = t; bestC = c }
-  }
-  if (!bestC) return null
-  const point = origin.clone().addScaledVector(dir, bestT)
-  return { point, dist: bestT, normal: hitNormal(bestC, point, dir), collider: bestC }
-}

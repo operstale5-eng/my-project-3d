@@ -8,7 +8,8 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT, type Collider } from './world'
+import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT } from './world'
+import type { Collider } from './physics'
 import { makeConcreteTexture, applyWorldTexture } from './textures'
 
 export interface BridgeInfo {
@@ -156,12 +157,19 @@ export function bridgeAt(x: number, z: number): BridgeInfo | null {
   return null
 }
 
-/** Высота ПАЛУБЫ в точке (поузловая, как визуал). null — точка не на мосту. */
+/** Высота ПАЛУБЫ в точке — v11: ПЛАВНАЯ интерполяция между узлами.
+ *  Раньше возвращался «ступенчатый» узел (шаг до 0.55 м) — палуба
+ *  шла лесенкой и подрагивала при ходьбе/езде. null — точка не на мосту. */
 export function bridgeDeckY(b: BridgeInfo, x: number, z: number): number {
   const s = (x - b.x0) * b.ux + (z - b.z0) * b.uz
-  const fi = Math.max(0, Math.min(b.nodes.length - 0.001, s / b.nodeStep))
-  const i = Math.floor(fi)
-  return b.nodes[i]
+  const n = b.nodes.length
+  // узлы — высоты в ЦЕНТРАХ ячеек: индекс узла для позиции s
+  const u = s / b.nodeStep - 0.5
+  if (u <= 0) return b.nodes[0]
+  if (u >= n - 1) return b.nodes[n - 1]
+  const i = Math.floor(u)
+  const t = u - i
+  return b.nodes[i] + (b.nodes[i + 1] - b.nodes[i]) * t
 }
 
 /** Земля с учётом мостов: на палубе — палуба, иначе рельеф. */
@@ -217,9 +225,16 @@ export function buildBridges(
     const cellLen = b.nodeStep
 
     // --- палуба: плита + бордюр + перила по ячейкам ---
+    // v11 «РОВНЫЕ ПАНДУСЫ»: каждая плита НАКЛОНЯЕТСЯ по уклону
+    // профиля (центральная разность узлов) — палуба выглядит и
+    // ощущается ровным съездом, без «ступеней» каждые 3.5 м.
+    // Физика (bridgeDeckY) интерполирует между узлами — совпадает.
     for (let i = 0; i < nCells; i++) {
       const s = (i + 0.5) * cellLen
       const y = b.nodes[i]
+      const i0 = Math.max(0, i - 1), i1 = Math.min(nCells - 1, i + 1)
+      const slope = (b.nodes[i1] - b.nodes[i0]) / ((i1 - i0) * cellLen)
+      const tilt = -Math.atan2(slope, 1)   // локальный +Z = вперёд по мосту
       const cx = b.x0 + b.ux * s
       const cz = b.z0 + b.uz * s
       const L = cellLen + 0.06
@@ -228,7 +243,9 @@ export function buildBridges(
       const slab = new THREE.Mesh(slabGeo, deckMat)
       slab.scale.set(1, 1, L)
       slab.position.set(cx, y - 0.275, cz)
+      slab.rotation.order = 'YXZ'
       slab.rotation.y = yaw
+      slab.rotation.x = tilt
       slab.castShadow = hi
       slab.receiveShadow = hi
       staticRoot.add(slab)
@@ -238,7 +255,9 @@ export function buildBridges(
         const g = new THREE.Mesh(girderGeo, concreteMat)
         g.scale.set(1, 1, L)
         g.position.set(cx + b.px * off, y - 0.86, cz + b.pz * off)
+        g.rotation.order = 'YXZ'
         g.rotation.y = yaw
+        g.rotation.x = tilt
         staticRoot.add(g)
       }
 
@@ -250,19 +269,25 @@ export function buildBridges(
         const curb = new THREE.Mesh(curbGeo, concreteMat)
         curb.scale.set(1, 1, L)
         curb.position.set(rx, y + 0.13, rz)
+        curb.rotation.order = 'YXZ'
         curb.rotation.y = yaw
+        curb.rotation.x = tilt
         curb.receiveShadow = hi
         staticRoot.add(curb)
         // верхний + средний продольные поручни
         const top = new THREE.Mesh(railGeo, railMat)
         top.scale.set(1, 1, L)
         top.position.set(rx, y + 1.12, rz)
+        top.rotation.order = 'YXZ'
         top.rotation.y = yaw
+        top.rotation.x = tilt
         staticRoot.add(top)
         const mid = new THREE.Mesh(railMidGeo, steelMat)
         mid.scale.set(1, 1, L)
         mid.position.set(rx, y + 0.66, rz)
+        mid.rotation.order = 'YXZ'
         mid.rotation.y = yaw
+        mid.rotation.x = tilt
         staticRoot.add(mid)
         // стойки: 2 на ячейку (шаг 1.75 м) + «толстые» коллайдеры-цилиндры
         // (зазор 1.75 м перекрывается радиусом 0.5: ни игрок, ни
@@ -271,11 +296,13 @@ export function buildBridges(
           const ps = s - cellLen / 2 + (p + 0.5) * (cellLen / 2)
           const pxp = b.x0 + b.ux * ps + b.px * side * (HALF_W - 0.32)
           const pzp = b.z0 + b.uz * ps + b.pz * side * (HALF_W - 0.32)
+          // v11: высота стойки — по интерполяции (не по узлу ячейки)
+          const py = bridgeDeckY(b, pxp, pzp)
           const post = new THREE.Mesh(postGeo, steelMat)
-          post.position.set(pxp, y + 0.64, pzp)
+          post.position.set(pxp, py + 0.64, pzp)
           post.castShadow = hi
           staticRoot.add(post)
-          colliders.push({ kind: 'cylinder', cx: pxp, cz: pzp, y0: y - 0.05, y1: y + 1.14, r: 0.5 })
+          colliders.push({ kind: 'cylinder', cx: pxp, cz: pzp, y0: py - 0.05, y1: py + 1.14, r: 0.5 })
         }
       }
 
@@ -294,7 +321,8 @@ export function buildBridges(
       const cz = b.z0 + b.uz * s
       const ground = terrainHeight(cx, cz)
       if (ground > 0.9) continue // на суше опора не нужна
-      const topY = b.nodes[i - 1] - 0.58
+      // v11: палуба наклонная — опора ниже НИЖЕГО из соседних узлов
+      const topY = Math.min(b.nodes[i - 1], b.nodes[i]) - 0.58
       const botY = ground - 0.6
       if (topY - botY < 1.6) continue
       const pier = new THREE.Mesh(pierGeo, concreteMat)
@@ -354,8 +382,10 @@ export function buildBridges(
 
     // --- фонари у въездов (обе стороны, тёплый свет) ---
     for (const endS of [9, b.len - 9]) {
-      const i = Math.min(nCells - 1, Math.floor(endS / cellLen))
-      const y = b.nodes[i]
+      const lx0 = b.x0 + b.ux * endS + b.px * (HALF_W - 0.55)
+      const lz0 = b.z0 + b.uz * endS + b.pz * (HALF_W - 0.55)
+      // v11: высота — по интерполяции палубы
+      const y = bridgeDeckY(b, lx0, lz0)
       for (const side of [-1, 1]) {
         const lx = b.x0 + b.ux * endS + b.px * side * (HALF_W - 0.55)
         const lz = b.z0 + b.uz * endS + b.pz * side * (HALF_W - 0.55)
