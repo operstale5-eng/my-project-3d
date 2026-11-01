@@ -645,6 +645,11 @@ export class VehicleManager {
         // v12 — с учётом высоты: под путепроводом в воде — всё же вода)
         const th = groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6)
         if (th < 0.35) v.speed *= Math.exp(-2.4 * dt)
+        // v13: застрял в глубокой воде — двигатель захлебнулся
+        if (th < -0.5) {
+          v.speed *= Math.exp(-5 * dt)
+          if (Math.abs(v.speed) < 0.3) v.speed = 0
+        }
 
         // ---- руление ----
         const sf = Math.max(-1, Math.min(1, v.speed / 9))
@@ -658,6 +663,18 @@ export class VehicleManager {
         for (let s = 0; s < steps; s++) {
           v.pos.x += fwd.x * dist / steps
           v.pos.z += fwd.z * dist / steps
+          // v13 БАГФИКС «джип-подлодка»: в ГЛУБОКУЮ воду машина не заезжает —
+          // нос упирается в берег и глохнет (мелководье форсировать можно)
+          if (terrainHeight(v.pos.x, v.pos.z) < -0.7) {
+            v.pos.x -= fwd.x * dist / steps
+            v.pos.z -= fwd.z * dist / steps
+            if (Math.abs(v.speed) > 5) {
+              this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.8, 0.6, fwd.z * 1.8)), 0xd2e3ec, 6, 3)
+              this.audio.crash(Math.abs(v.speed) * 0.7)
+            }
+            v.speed = 0
+            break
+          }
           // собственный коллайдер исключаем — иначе машина «уезжает» от себя
           const res = resolveCollisions(v.pos, 1.3, 1.6, v.pos.y, v.collider)
           if (res.hit) {

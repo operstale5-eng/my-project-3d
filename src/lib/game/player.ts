@@ -37,6 +37,7 @@ export interface PlayerInventory {
   grenades: number
   smokes: number
   molotovs: number
+  flashes: number        // v13 «ЗАРЯ»: светошумовые
   vestLevel: number   // 0..3
   helmetLevel: number
 }
@@ -86,6 +87,7 @@ export class PlayerController {
     grenades: 0,
     smokes: 0,
     molotovs: 0,
+    flashes: 0,
     vestLevel: 0,
     helmetLevel: 0,
   }
@@ -585,6 +587,8 @@ export class PlayerController {
   useHeal(id: string): boolean {
     if (this.healTimer > 0) return false
     if (this.state !== 'ground') return false
+    // v13 БАГФИКС: за рулём не лечимся (как и не стреляем) — сначала выйди
+    if (this.driving) return false
     const h = HEALS[id]
     if (!h || (this.inv.heals[id] ?? 0) <= 0) return false
     if (h.kind === 'hp') {
@@ -705,6 +709,10 @@ export class PlayerController {
       case 'molotov': {
         this.inv.molotovs += item.amount
         return `Молотов +${item.amount}`
+      }
+      case 'flash': {
+        this.inv.flashes += item.amount
+        return `«ЗАРЯ» +${item.amount}`
       }
       case 'attach': {
         const label = this.attachModule(item.id)

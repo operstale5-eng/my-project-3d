@@ -7,6 +7,7 @@ export type AmmoType = '9mm' | '45acp' | '556' | '762' | '12g' | '300mag' | '939
 export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr'
 export type FireMode = 'single' | 'auto' | 'bolt'
 export type LootTier = 'common' | 'mid' | 'military'
+export type ThrowableKind = 'grenade' | 'smoke' | 'molotov' | 'flash'
 
 export interface WeaponDef {
   id: string
@@ -55,6 +56,16 @@ export const WEAPONS: Record<string, WeaponDef> = {
     id: 's686', name: 'С-686', cls: 'shotgun', ammo: '12g',
     damage: 14, headMul: 1.5, rof: 0.28, magSize: 2, reloadTime: 3.4,
     bulletSpeed: 320, pellets: 9, adsZoom: 1.2, spread: 0.045, recoil: 0.03, range: 45, tier: 'common',
+  },
+  s1897: {
+    id: 's1897', name: 'С-1897 «ПОЛЕВОЙ»', cls: 'shotgun', ammo: '12g',
+    damage: 15, headMul: 1.5, rof: 0.95, magSize: 5, reloadTime: 3.6,
+    bulletSpeed: 330, pellets: 9, adsZoom: 1.25, spread: 0.042, recoil: 0.05, range: 42, tier: 'common',
+  },
+  voron: {
+    id: 'voron', name: '«ВОРОН» .45', cls: 'pistol', ammo: '45acp',
+    damage: 55, headMul: 2.2, rof: 0.42, magSize: 7, reloadTime: 2.4,
+    bulletSpeed: 360, adsZoom: 1.4, spread: 0.014, recoil: 0.028, range: 62, tier: 'mid',
   },
   m416: {
     id: 'm416', name: 'М-416', cls: 'ar', ammo: '556',
@@ -264,12 +275,13 @@ export const DIFFICULTIES: DifficultyDef[] = [
 // ------------------------------------------------------------
 // Лут-таблицы по тиру
 // ------------------------------------------------------------
-export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'attach'; id?: string; weight: number }
+export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'attach'; id?: string; weight: number }
 
 export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   common: [
     { kind: 'weapon', id: 'p92', weight: 16 },
     { kind: 'weapon', id: 's686', weight: 10 },
+    { kind: 'weapon', id: 's1897', weight: 7 },
     { kind: 'weapon', id: 'uzi', weight: 7 },
     { kind: 'weapon', id: 'ump', weight: 5 },
     { kind: 'weapon', id: 'akm', weight: 3 },
@@ -287,6 +299,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'grenade', id: 'grenade', weight: 4 },
     { kind: 'smoke', id: 'smoke', weight: 6 },
     { kind: 'molotov', id: 'molotov', weight: 5 },
+    { kind: 'flash', id: 'flash', weight: 6 },
     { kind: 'attach', id: 'reddot', weight: 5 },
     { kind: 'attach', id: 'compensator', weight: 5 },
     { kind: 'attach', id: 'extmag', weight: 3 },
@@ -297,6 +310,8 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'm416', weight: 11 },
     { kind: 'weapon', id: 'akm', weight: 11 },
     { kind: 'weapon', id: 's686', weight: 5 },
+    { kind: 'weapon', id: 's1897', weight: 5 },
+    { kind: 'weapon', id: 'voron', weight: 6 },
     { kind: 'weapon', id: 'sks', weight: 4 },
     { kind: 'weapon', id: 'kar98', weight: 2 },
     { kind: 'weapon', id: 'vss', weight: 3 },
@@ -316,6 +331,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'grenade', id: 'grenade', weight: 8 },
     { kind: 'smoke', id: 'smoke', weight: 8 },
     { kind: 'molotov', id: 'molotov', weight: 6 },
+    { kind: 'flash', id: 'flash', weight: 7 },
     { kind: 'ammo', id: '939', weight: 6 },
     { kind: 'attach', id: 'reddot', weight: 8 },
     { kind: 'attach', id: 'compensator', weight: 6 },
@@ -348,6 +364,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'grenade', id: 'grenade', weight: 10 },
     { kind: 'smoke', id: 'smoke', weight: 8 },
     { kind: 'molotov', id: 'molotov', weight: 5 },
+    { kind: 'flash', id: 'flash', weight: 8 },
     { kind: 'attach', id: 'scope4x', weight: 10 },
     { kind: 'attach', id: 'extmag', weight: 10 },
     { kind: 'attach', id: 'suppressor', weight: 8 },
@@ -363,6 +380,7 @@ export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
 // Цвета предметов для миникарты лута
 export const WEAPON_COLORS: Record<string, number> = {
   p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
+  s1897: 0x7a5a3a, voron: 0x5a5f6a,
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
   awm: 0x9aa88c, rpk: 0x6a5a5a, vss: 0x4a5a5a,
 }
@@ -388,6 +406,7 @@ export const CONTROLS_LIST: [string, string][] = [
   ['G', 'Осколочная граната'],
   ['H', 'Дымовая граната (дым-завеса)'],
   ['J', 'Коктейль Молотова (огненная зона)'],
+  ['K', 'Светошумовая «ЗАРЯ» (ослепляет врагов)'],
   ['7 8 9 0', 'Бинт / Аптечка / Энергетик / Обезболивающее'],
   ['5', 'Медпакет (полное лечение)'],
   ['ESC', 'Пауза / настройки'],

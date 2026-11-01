@@ -8,7 +8,7 @@ import type { AmmoType, LootTier, LootEntry } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel } from './weapons3d'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'attach'
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'attach'
 
 export interface LootItem {
   kind: LootKind
@@ -55,6 +55,7 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     case 'grenade': return { kind: 'grenade', id: 'grenade', amount: rand() < 0.6 ? 1 : 2 }
     case 'smoke': return { kind: 'smoke', id: 'smoke', amount: rand() < 0.6 ? 1 : 2 }
     case 'molotov': return { kind: 'molotov', id: 'molotov', amount: rand() < 0.5 ? 1 : 2 }
+    case 'flash': return { kind: 'flash', id: 'flash', amount: rand() < 0.6 ? 1 : 2 }
     case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
   }
 }
@@ -69,6 +70,7 @@ export function lootLabel(item: LootItem): string {
     case 'grenade': return 'Граната'
     case 'smoke': return 'Дымовая граната'
     case 'molotov': return 'Коктейль Молотова'
+    case 'flash': return 'Светошумовая «ЗАРЯ»'
     case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
   }
 }
@@ -121,6 +123,7 @@ export class LootManager {
       case 'grenade': return 0x4a5d3a
       case 'smoke': return 0x8a97a5
       case 'molotov': return 0xa86820
+      case 'flash': return 0xd8b02a
       case 'attach': return 0x3a6a8a
     }
   }
@@ -154,6 +157,15 @@ export class LootManager {
       // модули — узнаваемые мелкие формы
       mesh = this.buildAttachMesh(item.id)
       mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'flash') {
+      // v13: жестяная банка «ЗАРЯ» с жёлтой полосой
+      const g = new THREE.Group()
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.2, 10), this.mat(0x9aa2ac))
+      can.position.y = 0.1
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.057, 0.057, 0.045, 10), this.mat(0xd8b02a))
+      band.position.y = 0.12
+      g.add(can, band)
+      mesh = g
     } else if (item.kind === 'molotov') {
       // бутылка с тряпкой
       const g = new THREE.Group()

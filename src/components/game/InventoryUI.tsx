@@ -22,6 +22,7 @@ interface InvSnapshot {
   grenades: number
   smokes: number
   molotovs: number
+  flashes: number
   vestLevel: number
   helmetLevel: number
   kills: number
@@ -50,6 +51,7 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
         grenades: p.inv.grenades,
         smokes: p.inv.smokes,
         molotovs: p.inv.molotovs,
+        flashes: p.inv.flashes,
         vestLevel: p.inv.vestLevel,
         helmetLevel: p.inv.helmetLevel,
         kills: p.stats.kills,
@@ -151,6 +153,10 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
               <div className={`flex justify-between text-sm px-2 py-1 rounded ${inv.molotovs > 0 ? 'bg-white/5' : 'opacity-30'}`}>
                 <span>Коктейль Молотова <span className="text-white/40 text-[10px] ml-2">[J]</span></span>
                 <span className="font-bold">{inv.molotovs}</span>
+              </div>
+              <div className={`flex justify-between text-sm px-2 py-1 rounded ${inv.flashes > 0 ? 'bg-white/5' : 'opacity-30'}`}>
+                <span>Светошумовая «ЗАРЯ» <span className="text-white/40 text-[10px] ml-2">[K]</span></span>
+                <span className="font-bold">{inv.flashes}</span>
               </div>
             </div>
           </div>

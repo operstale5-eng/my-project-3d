@@ -29,6 +29,7 @@ interface Smoke {
 }
 interface Ring { mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number; mat: THREE.MeshBasicMaterial }
 interface FlashLight { light: THREE.PointLight; life: number; maxLife: number; peak: number }
+interface BangOrb { sprite: THREE.Sprite; life: number; maxLife: number }
 
 // Пламя огненной зоны: спрайт с мерцанием, привязанный к точке
 interface Flame { sprite: THREE.Sprite; base: THREE.Vector3; seed: number; life: number; maxLife: number; scaleBase: number }
@@ -50,6 +51,7 @@ export class EffectsSystem {
   private flames: Flame[] = []
   private fireLights: FireLight[] = []
   private scorches: Scorch[] = []
+  private bangOrbs: BangOrb[] = []   // v13: белые сферы вспышки «ЗАРЯ»
 
   // общие ресурсы
   private bulletGeo = new THREE.CylinderGeometry(0.024, 0.024, 1, 4)
@@ -278,6 +280,34 @@ export class EffectsSystem {
   }
 
   // ------------------------------------------------------------
+  // v13 «ЗАРЯ»: светошумовая — белая сфера-вспышка + мощный свет
+  // ------------------------------------------------------------
+  flashBang(pos: THREE.Vector3) {
+    // ядро вспышки: белый спрайт, резко раздувается и тает
+    const mat = this.smokeMatProto.clone()
+    mat.color = new THREE.Color(0xffffff)
+    mat.blending = THREE.AdditiveBlending
+    mat.opacity = 1
+    const sprite = new THREE.Sprite(mat)
+    sprite.position.copy(pos).add(new THREE.Vector3(0, 0.9, 0))
+    sprite.scale.setScalar(0.8)
+    this.scene.add(sprite)
+    this.bangOrbs.push({ sprite, life: 0.42, maxLife: 0.42 })
+    // ослепляющий свет на 0.4 с
+    let fl = this.flashes.find(f => f.life <= 0)
+    if (!fl && this.flashes.length < 4) {
+      fl = { light: new THREE.PointLight(0xffffff, 0, 90, 1.4), life: 0, maxLife: 0.42, peak: 200 }
+      this.scene.add(fl.light)
+      this.flashes.push(fl)
+    }
+    if (fl) {
+      fl.light.position.copy(pos).add(new THREE.Vector3(0, 1.4, 0))
+      fl.light.intensity = fl.peak
+      fl.life = fl.maxLife
+    }
+  }
+
+  // ------------------------------------------------------------
   update(dt: number) {
     // трассеры
     for (let i = this.bullets.length - 1; i >= 0; i--) {
@@ -346,6 +376,21 @@ export class EffectsSystem {
         this.scene.remove(r.mesh)
         r.mat.dispose()
         this.rings.splice(i, 1)
+      }
+    }
+
+    // v13: сферы вспышки «ЗАРЯ»
+    for (let i = this.bangOrbs.length - 1; i >= 0; i--) {
+      const o = this.bangOrbs[i]
+      o.life -= dt
+      const t = Math.max(0, o.life / o.maxLife)
+      ;(o.sprite.material as THREE.SpriteMaterial).opacity = Math.min(1, t * 1.6)
+      const s = 0.8 + (1 - t) * 9
+      o.sprite.scale.set(s, s, 1)
+      if (o.life <= 0) {
+        this.scene.remove(o.sprite)
+        ;(o.sprite.material as THREE.SpriteMaterial).dispose()
+        this.bangOrbs.splice(i, 1)
       }
     }
 
@@ -418,6 +463,7 @@ export class EffectsSystem {
     for (const f of this.flames) { this.scene.remove(f.sprite); (f.sprite.material as THREE.SpriteMaterial).dispose() }
     for (const f of this.fireLights) this.scene.remove(f.light)
     for (const s of this.scorches) { this.scene.remove(s.mesh); s.mat.dispose(); s.mesh.geometry.dispose() }
+    for (const o of this.bangOrbs) { this.scene.remove(o.sprite); (o.sprite.material as THREE.SpriteMaterial).dispose() }
     if (this.muzzleLight) this.scene.remove(this.muzzleLight)
     this.bullets.length = 0
     this.decals.length = 0
@@ -427,6 +473,7 @@ export class EffectsSystem {
     this.flames.length = 0
     this.fireLights.length = 0
     this.scorches.length = 0
+    this.bangOrbs.length = 0
     this.bulletGeo.dispose()
     this.bulletMat.dispose()
     this.decalGeo.dispose()

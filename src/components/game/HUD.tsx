@@ -258,6 +258,9 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
 
   const hpPct = Math.max(0, Math.min(100, hud.hp))
   const hpColor = hpPct > 50 ? '#e8e8e8' : hpPct > 25 ? '#e8b830' : '#d03030'
+  // v13: килл-фид живёт 9 секунд и тает (раньше висел до вытеснения)
+  const now = performance.now()
+  const feedLive = killFeed.filter(k => now - k.t < 9000)
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none font-mono text-white">
@@ -313,6 +316,12 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         >
           {hud.hitKill ? `☠ ${hud.hitDmg}` : hud.hitDmg}
         </div>
+      )}
+
+      {/* ------- v13 «ЗАРЯ»: ослепление — белая пелена, тающая по мере восстановления ------- */}
+      {hud.flashT > 0 && (
+        <div className="absolute inset-0 z-[45] pointer-events-none bg-white"
+          style={{ opacity: Math.min(0.97, hud.flashT * (0.25 + hud.flashPower * 0.9)) }} />
       )}
 
       {/* ------- Снайперский прицел ------- */}
@@ -389,10 +398,10 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
-      {/* ------- Килл-фид ------- */}
+      {/* ------- Килл-фид (v13: тает по времени) ------- */}
       <div className="absolute top-3 right-3 flex flex-col gap-1 items-end z-10">
-        {killFeed.map((k, i) => (
-          <div key={k.t + '-' + i} className="bg-black/55 px-2.5 py-1 rounded text-xs flex gap-2 items-center border border-white/10" style={{ opacity: 1 - i * 0.18 }}>
+        {feedLive.map((k, i) => (
+          <div key={k.t + '-' + i} className="bg-black/55 px-2.5 py-1 rounded text-xs flex gap-2 items-center border border-white/10" style={{ opacity: Math.min(1 - i * 0.12, (9000 - (now - k.t)) / 3000) }}>
             <span className={k.killer === 'ВЫ' ? 'text-yellow-300 font-bold' : 'text-white/90'}>{k.killer}</span>
             <span className="text-white/50">›</span>
             <span className="text-red-300/90 text-[10px]">{k.weapon}</span>
@@ -487,6 +496,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             <span className={hud.grenades > 0 ? 'text-green-300' : 'text-white/30'}>✸ Гранаты: {hud.grenades}</span>
             <span className={hud.smokes > 0 ? 'text-sky-200' : 'text-white/30'}>◍ Дымы: {hud.smokes}</span>
             <span className={hud.molotovs > 0 ? 'text-orange-300' : 'text-white/30'}>🔥 Молотовы: {hud.molotovs}</span>
+            <span className={hud.flashes > 0 ? 'text-yellow-200' : 'text-white/30'}>⚡ ЗАРЯ: {hud.flashes}</span>
           </div>
           {/* стойка */}
           <div className="mt-1.5 flex items-center gap-2">
@@ -539,6 +549,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">G граната</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">J молотов</span>
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">K заря</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Z лёжа</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">TAB инвентарь</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">M карта</span>

@@ -317,6 +317,44 @@ export class GameAudio {
 
   parachute() { this.tone(240, 0.5, 0.2, 'sawtooth') }
 
+  // ---------------- v13 «ЗАРЯ»: светошумовая ----------------
+  // резкий хлопок + высокий звенящий «звук в ушах», глохнущий по дистанции
+  flashBang(dist = 0) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const near = Math.max(0, 1 - dist / 22)
+    // хлопок — короткий широкий шум
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.35)
+    if (!src.buffer) return
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 0.6
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.55 + 0.4 * near, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.32)
+    src.connect(bp); bp.connect(g); g.connect(this.master)
+    src.start(t)
+    // звон в ушах — высокие обертона, только если близко
+    if (near > 0.15) {
+      const osc = ctx.createOscillator()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(4100, t)
+      const og = ctx.createGain()
+      og.gain.setValueAtTime(0.12 * near, t + 0.05)
+      og.gain.exponentialRampToValueAtTime(0.0008, t + 2.6)
+      osc.connect(og); og.connect(this.master)
+      osc.start(t + 0.05); osc.stop(t + 2.7)
+      const osc2 = ctx.createOscillator()
+      osc2.type = 'sine'
+      osc2.frequency.setValueAtTime(6200, t)
+      const og2 = ctx.createGain()
+      og2.gain.setValueAtTime(0.07 * near, t + 0.05)
+      og2.gain.exponentialRampToValueAtTime(0.0006, t + 2.2)
+      osc2.connect(og2); og2.connect(this.master)
+      osc2.start(t + 0.05); osc2.stop(t + 2.3)
+    }
+  }
+
   // ---------------- Молотов и огонь ----------------
   // бросок: свист бутылки
   molotovThrow() { this.tone(680, 0.28, 0.06, 'sine') }

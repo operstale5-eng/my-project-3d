@@ -90,7 +90,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio'
 
 export interface Town {
   name: string
@@ -160,12 +160,14 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   { name: 'ПИЛОРАМА «ЛЕСНАЯ»', x: -380, z: 120, flat: 120, baseH: 14, tier: 'mid', buildingCount: 6, radius: 85, kind: 'sawmill' },
   { name: 'ПОРТ «ЗАТОН»', x: 540, z: 100, flat: 140, baseH: 6, tier: 'mid', buildingCount: 8, radius: 100, kind: 'port' },
   { name: 'РУИНЫ «СТАРЫЙ ФОРТ»', x: -250, z: -560, flat: 110, baseH: 12, tier: 'common', buildingCount: 5, radius: 75, kind: 'ruins' },
+  // v13 «ГОРИЗОНТ»: режимный объект связи на восточном холме (h≈20.5)
+  { name: 'РАДИОСТАНЦИЯ «ГОРИЗОНТ»', x: 225, z: 50, flat: 85, baseH: 20.5, tier: 'military', buildingCount: 4, radius: 55, kind: 'radio' },
 ]
 
 // Дорожная сеть (индексы TOWNS_LAYOUT)
 export const ROAD_LINKS: [number, number][] = [
   [0, 4], [1, 4], [2, 4], [3, 4], [5, 4], [6, 4], [7, 4],
-  [8, 1], [9, 2], [9, 3], [10, 1], [7, 8],
+  [8, 1], [9, 2], [9, 3], [10, 1], [7, 8], [11, 4],
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -201,6 +203,7 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     case 'ruins': return r < 0.7 ? 'ruin' : 'shed'
     case 'sawmill': return r < 0.5 ? 'warehouse' : r < 0.8 ? 'shed' : 'house'
     case 'farm': return r < 0.35 ? 'barn' : r < 0.6 ? 'house' : 'shed'
+    case 'radio': return r < 0.5 ? 'warehouse' : r < 0.8 ? 'shed' : 'twostory'
     case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
@@ -669,9 +672,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6)
   // короткие имена для табличек (влезают в щит)
   const SHORT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТРАЛЬНЫЙ',
-    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ']
+    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ']
   // номера трасс (по индексу ROAD_LINKS)
-  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12']
+  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13']
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -789,7 +792,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       gc.textAlign = 'center'
       gc.textBaseline = 'middle'
       gc.fillText(
-        kind === 'military' ? 'РЕЖИМНАЯ ТЕРРИТОРИЯ' : kind === 'ruins' ? 'ОБЪЕКТ КУЛЬТУРНОГО НАСЛЕДИЯ'
+        kind === 'military' ? 'РЕЖИМНАЯ ТЕРРИТОРИЯ' : kind === 'radio' ? 'ОБЪЕКТ СВЯЗИ · ОГРАНИЧЕН ДОСТУП'
+          : kind === 'ruins' ? 'ОБЪЕКТ КУЛЬТУРНОГО НАСЛЕДИЯ'
           : kind === 'port' ? 'МОРСКОЙ ПОРТ' : 'НАСЕЛЁННЫЙ ПУНКТ',
         w / 2, 24,
       )
@@ -2538,6 +2542,185 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
+  // ---------- v13 «ГОРИЗОНТ»: радиостанция на холме ----------
+  // Радиовышка: ДВА прямых марша ПО НАРУЖНЫМ сторонам (восток → L1,
+  // запад → L2) — лестница не проходит под перекрытиями (иначе
+  // головой упираешься в плиту и выбрасывает вбок). На верхней
+  // площадке — ствол антенны с красно-белыми секциями и проблесковым
+  // огнём; военный лут наверху.
+  {
+    const radio = towns.find(t => t.kind === 'radio')
+    if (radio) {
+      const tx = radio.x, tz = radio.z
+      const by = terrainHeight(tx, tz)
+      const steelMat = lam(0x5a626b)
+      const concMat = lam(0x8f8d86)
+      const railMat = lam(0x3a3f42)
+      const redMat = lam(0xc03028)
+      const whiteMat = lam(0xe8e6e0)
+
+      // площадки: L1 в центре (5.24), L2 севернее (10.48)
+      const L1Z = tz, L2Z = tz - 7.9
+      const PLAT = 4.6
+      const mkPlatform = (pz: number, topY: number) => {
+        const plat = new THREE.Mesh(boxGeo, concMat)
+        plat.scale.set(PLAT, 0.3, PLAT)
+        plat.position.set(tx, topY - 0.15, pz)
+        plat.castShadow = hi; plat.receiveShadow = hi
+        staticRoot.add(plat)
+        colliders.push({ kind: 'box', cx: tx, cz: pz, y0: topY - 0.3, y1: topY, hx: PLAT / 2, hz: PLAT / 2 })
+      }
+      mkPlatform(L1Z, by + 5.24)
+      mkPlatform(L2Z, by + 10.48)
+
+      // ноги: 4 по углам конструкции (L2 север, L1 юг), высота до L2
+      const legGeo = new THREE.CylinderGeometry(0.16, 0.2, 10.6, 8)
+      for (const [ox, oz] of [[-1.7, -10.1], [1.7, -10.1], [-1.7, 2.1], [1.7, 2.1]] as [number, number][]) {
+        const leg = new THREE.Mesh(legGeo, steelMat)
+        leg.position.set(tx + ox, by + 5.3, tz + oz)
+        leg.castShadow = hi
+        staticRoot.add(leg)
+        colliders.push({ kind: 'cylinder', cx: tx + ox, cz: tz + oz, y0: by, y1: by + 10.6, r: 0.22 })
+      }
+      // раскосы (визуальные)
+      for (const ox of [-1.7, 1.7]) {
+        const brace = new THREE.Mesh(boxGeo, steelMat)
+        brace.scale.set(0.1, 0.1, 12.4)
+        brace.position.set(tx + ox, by + 5.3, tz - 4.0)
+        brace.rotation.x = 0.42
+        staticRoot.add(brace)
+      }
+
+      // перила: юг обеих площадок — сплошные; север L1 — с проёмом
+      // на востоке (выход марша 1), север L2 — сплошной
+      const rail = (cz: number, x0: number, x1: number, topY: number) => {
+        const r = new THREE.Mesh(boxGeo, railMat)
+        r.scale.set(x1 - x0, 1.0, 0.08)
+        r.position.set(tx + (x0 + x1) / 2, topY + 0.5, cz)
+        r.castShadow = hi
+        staticRoot.add(r)
+        colliders.push({ kind: 'box', cx: tx + (x0 + x1) / 2, cz, y0: topY, y1: topY + 1.0, hx: (x1 - x0) / 2, hz: 0.04 })
+      }
+      rail(L1Z + PLAT / 2 - 0.06, -2.3, 2.3, by + 5.24)   // L1 юг
+      rail(L1Z - PLAT / 2 + 0.06, -2.0, 2.3, by + 5.24)   // L1 север (западный проём — вход на марш 2; у востока глухо — выход марша 1 сверху)
+      rail(L2Z + PLAT / 2 - 0.06, -2.3, 2.3, by + 10.48)  // L2 юг
+      rail(L2Z - PLAT / 2 + 0.06, -2.3, 2.3, by + 10.48)  // L2 север
+
+      // марш 1: с юга (земля) на L1 — СНАРУЖИ вдоль восточной стороны
+      addStairs(tx + 2.6, tz + 5.8, by, 16, 'n')
+      // марш 2: с L1 на L2 — СНАРУЖИ вдоль западной стороны
+      // (низ — у северо-западного угла L1, верх стыкуется в L2)
+      addStairs(tx - 2.6, tz - 2.05, by + 5.24, 16, 'n')
+      // подпорки под марш 2
+      for (const sz of [-4.2, -6.2, -8.2]) {
+        const sh = 0.32 * (Math.max(1, Math.round((sz + 2.05) / -0.5) + 1))
+        const sup = new THREE.Mesh(boxGeo, steelMat)
+        sup.scale.set(0.14, sh, 0.14)
+        sup.position.set(tx - 2.6, by + sh / 2, tz + sz)
+        staticRoot.add(sup)
+      }
+      // посадочный вынос L1 на СЕВЕРО-ЗАПАДЕ: широкий вход на марш 2
+      // (без него переход «площадка → ступень» — коридор 2.5 см, мимо
+      // ступени падаешь; вынос расширяет вход до ~1.4 м)
+      {
+        const notch = new THREE.Mesh(boxGeo, concMat)
+        notch.scale.set(1.6, 0.3, 1.6)
+        notch.position.set(tx - 2.2, by + 5.07, tz - 2.0)
+        notch.castShadow = hi; notch.receiveShadow = hi
+        staticRoot.add(notch)
+        colliders.push({ kind: 'box', cx: tx - 2.2, cz: tz - 2.0, y0: by + 4.92, y1: by + 5.22, hx: 0.8, hz: 0.8 })
+      }
+
+      // ствол антенны: красно-белые секции над L2 + проблесковый огонь
+      {
+        let ay = by + 10.48
+        for (let i = 0; i < 9; i++) {
+          const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.3 - i * 0.022, 0.33 - i * 0.022, 2.2, 8), i % 2 === 0 ? redMat : whiteMat)
+          ay += 2.2
+          seg.position.set(tx, ay - 1.1, L2Z)
+          seg.castShadow = hi
+          staticRoot.add(seg)
+        }
+        // шпиль + проблесковый огонь (светится без источника света)
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.2, 6), steelMat)
+        tip.position.set(tx, ay + 0.6, L2Z)
+        staticRoot.add(tip)
+        const blink = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff3020 }))
+        blink.position.set(tx, ay + 1.5, L2Z)
+        staticRoot.add(blink)
+        // растяжки к якорям на земле
+        const topPt = new THREE.Vector3(tx, ay - 1.0, L2Z)
+        for (const [gx, gz] of [[-4.2, -11.5], [4.2, -11.5], [-4.2, 3.5], [4.2, 3.5]] as [number, number][]) {
+          const groundPt = new THREE.Vector3(tx + gx, by + 0.2, tz + gz)
+          const lenD = topPt.distanceTo(groundPt)
+          const guy = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, lenD, 4), steelMat)
+          guy.position.copy(topPt).add(groundPt).multiplyScalar(0.5)
+          guy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), groundPt.clone().sub(topPt).normalize())
+          staticRoot.add(guy)
+        }
+      }
+
+      // параболические тарелки (2 шт) на треногах, наклонены на юг
+      const dishMat = lam(0xd8dde2)
+      for (const [dx, dz] of [[-9, 6], [10, 9]] as [number, number][]) {
+        const dpos = { x: tx + dx, z: tz + dz }
+        const dy = terrainHeight(dpos.x, dpos.z)
+        for (const [lx, lz] of [[-0.9, -0.5], [0.9, -0.5], [0, 1.0]] as [number, number][]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6), steelMat)
+          leg.position.set(dpos.x + lx, dy + 1.3, dpos.z + lz)
+          leg.rotation.x = lz !== 0 ? -0.3 : 0.3
+          leg.castShadow = hi
+          staticRoot.add(leg)
+        }
+        const dish = new THREE.Mesh(new THREE.SphereGeometry(1.5, 14, 8, 0, Math.PI), dishMat)
+        dish.position.set(dpos.x, dy + 2.8, dpos.z)
+        dish.rotation.set(-Math.PI / 2 + 0.5, 0, 0)
+        dish.scale.set(1, 1, 0.55)
+        dish.castShadow = hi
+        staticRoot.add(dish)
+        const feed = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 6), steelMat)
+        feed.position.set(dpos.x, dy + 3.3, dpos.z + 0.35)
+        feed.rotation.x = 0.9
+        staticRoot.add(feed)
+        colliders.push({ kind: 'cylinder', cx: dpos.x, cz: dpos.z, y0: dy, y1: dy + 3.4, r: 1.7 })
+        // ящик с оборудованием у тарелки
+        const rack = new THREE.Mesh(boxGeo, lam(0x4a5240))
+        rack.scale.set(1.1, 0.8, 0.7)
+        rack.position.set(dpos.x + 2.2, dy + 0.4, dpos.z + 1.4)
+        rack.castShadow = hi
+        staticRoot.add(rack)
+        colliders.push({ kind: 'box', cx: dpos.x + 2.2, cz: dpos.z + 1.4, y0: dy, y1: dy + 0.8, hx: 0.55, hz: 0.35 })
+        lootSpots.push({ x: dpos.x + 2.2, z: dpos.z + 1.4, y: dy + 0.9, tier: 'military', inside: false })
+      }
+
+      // дизель-генератор: корпус + выхлоп + радиатор
+      {
+        const gx = tx - 8, gz = tz - 4
+        const gy = terrainHeight(gx, gz)
+        const gen = new THREE.Mesh(boxGeo, lam(0x54602a))
+        gen.scale.set(2.4, 1.5, 1.3)
+        gen.position.set(gx, gy + 0.75, gz)
+        gen.castShadow = hi; gen.receiveShadow = hi
+        staticRoot.add(gen)
+        colliders.push({ kind: 'box', cx: gx, cz: gz, y0: gy, y1: gy + 1.5, hx: 1.2, hz: 0.65 })
+        const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.1, 8), steelMat)
+        exhaust.position.set(gx - 0.8, gy + 2.0, gz)
+        staticRoot.add(exhaust)
+        for (let i = 0; i < 4; i++) {
+          const fin = new THREE.Mesh(boxGeo, steelMat)
+          fin.scale.set(0.08, 1.0, 1.1)
+          fin.position.set(gx + 1.18, gy + 0.75, gz - 0.4 + i * 0.28)
+          staticRoot.add(fin)
+        }
+        lootSpots.push({ x: gx, z: gz + 1.6, y: gy + 0.25, tier: 'military', inside: false })
+      }
+
+      // военный лут на площадках (наверх — повод забраться)
+      lootSpots.push({ x: tx + 0.9, z: L2Z - 0.6, y: by + 10.55, tier: 'military', inside: false })
+      lootSpots.push({ x: tx - 0.8, z: L2Z + 0.5, y: by + 10.55, tier: 'military', inside: false })
+      lootSpots.push({ x: tx - 0.7, z: L1Z + 0.4, y: by + 5.31, tier: 'mid', inside: false })
+    }
+  }
   // ---------- Ферма: забор, поле, стога ----------
   const fieldMat = lam(0xc2a44e)
   const farm = towns[5]

@@ -76,6 +76,7 @@ export interface HUDState {
   renderPct: number
   smokes: number          // дымовые гранаты в запасе
   molotovs: number        // коктейли Молотова
+  flashes: number         // v13: светошумовые «ЗАРЯ»
   atts: string[]          // модули на активном оружии
   silenced: boolean       // активное оружие с глушителем
   stance: 'stand' | 'crouch' | 'prone'
@@ -85,6 +86,8 @@ export interface HUDState {
   place: string           // v9: ближайшая локация и дистанция («КАМЕНКА · 240 м»)
   spreadNow: number       // v12: динамический прицел — текущий разброс (рад)
   zoneRel: number         // v12: азимут на центр зоны относительно взгляда (рад)
+  flashT: number          // v13 «ЗАРЯ»: сколько ещё секунд «белым бело» (0 = зрение в норме)
+  flashPower: number      // v13: сила ослепления 0..1 (насколько плотная пелена)
 }
 
 // ------------------------------------------------------------
@@ -325,7 +328,7 @@ class Plane {
 // Частицы и гранаты
 // ------------------------------------------------------------
 interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; grav: number }
-interface GrenadeEntity { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; fromPlayer: boolean; smoke?: boolean; molotov?: boolean }
+interface GrenadeEntity { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; fromPlayer: boolean; smoke?: boolean; molotov?: boolean; flash?: boolean; thrower?: string }
 interface SmokeCloud { pos: THREE.Vector3; t: number; dur: number }
 interface FireZone { pos: THREE.Vector3; r: number; t: number; dur: number; crackleT: number }
 
@@ -392,6 +395,10 @@ export class Game {
 
   // ---- ДЫМОВЫЕ ГРАНАТЫ: активные завесы ----
   private smokeClouds: SmokeCloud[] = []
+
+  // ---- v13 «ЗАРЯ»: ослепление игрока ----
+  private playerFlashT = 0
+  private playerFlashPower = 0
 
   // ---- ОГНЕННЫЕ ЗОНЫ (молотов): урон по времени ----
   private fireZones: FireZone[] = []
@@ -473,7 +480,8 @@ export class Game {
     this.weather = new WeatherSystem(this.scene, settings.quality, this.rand)
     this.weather.onThunder = dist => {
       // гром приходит с задержкой — как в жизни
-      setTimeout(() => audio.thunder(dist), 700 + Math.random() * 1900)
+      // v13 БАГФИКС: если матч уже закрыт (вышли в меню) — звук не играем
+      setTimeout(() => { if (!this.disposed) audio.thunder(dist) }, 700 + Math.random() * 1900)
     }
     if (this.weather.active) {
       // пасмурное небо: меньше света, туман ближе
@@ -578,6 +586,25 @@ export class Game {
       // проверяем конец матча
       this.checkMatchEnd()
     }
+    // v13: бот бросил гранату — снаряд летит к последней позиции цели
+    this.bots.onBotGrenade = (bot, targetPos) => {
+      const origin = new THREE.Vector3(bot.pos.x, bot.pos.y + 1.5, bot.pos.z)
+      // баллистика: время полёта ~1.5 с, компенсация гравитации гранаты (12 м/с²)
+      const T = 1.5
+      const vel = targetPos.clone().sub(origin).divideScalar(T)
+      vel.y += 0.5 * 12 * T
+      const geo = new THREE.SphereGeometry(0.12, 8, 6)
+      const mat = new THREE.MeshLambertMaterial({ color: 0x4a5d3a })
+      const m = new THREE.Mesh(geo, mat)
+      m.position.copy(origin)
+      this.scene.add(m)
+      this.grenades.push({ mesh: m, vel, fuse: 3.1, fromPlayer: false, thrower: bot.name })
+      if (targetPos.distanceTo(this.player.pos) < 40) audio.molotovThrow()
+    }
+    // v13: пуля бота попала в машину — урон технике
+    this.bots.damageVehicle = (v, dmg) => this.vehicles.damage(v, dmg, false)
+    // v13: машины — укрытия в линии огня ботов
+    this.bots.vehicles = this.vehicles.vehicles
     this.bots.onBotDeath = (bot, killer) => {
       // ящик смерти
       // v12 БАГФИКС: ящик ставится ТАМ, где погиб бот (палуба моста,
@@ -915,7 +942,7 @@ export class Game {
     }
   }
 
-  private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА') {
+  private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА', killerName?: string) {
     audio.explosion(at.distanceTo(this.player.eyePos()))
     // УЛЬТРА-взрыв: ударная волна, огненные клубы, вспышка света
     this.effects.explosion(at, radius)
@@ -927,7 +954,11 @@ export class Game {
       const dmg = maxDmg * (1 - pd / radius)
       this.player.takeDamage(dmg, false)
       if (this.player.hp <= 0 && this.phase !== 'over') {
-        this.playerKiller = fromPlayer ? (weaponLabel === 'ГРАНАТА' ? 'ВЫ (граната)' : 'ВЫ (машина)') : weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : 'ВЗРЫВ МАШИНЫ'
+        // v13: честная подпись (граната бота → имя бота) + запись в килл-фид
+        this.playerKiller = fromPlayer
+          ? (weaponLabel === 'ГРАНАТА' ? 'ВЫ (граната)' : 'ВЫ (машина)')
+          : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : 'ВЗРЫВ МАШИНЫ'))
+        this.callbacks.onKillFeed?.({ killer: this.playerKiller, victim: 'ВЫ', weapon: weaponLabel, t: performance.now() })
         this.endMatch(false)
       }
     }
@@ -937,12 +968,14 @@ export class Game {
       const bd = at.distanceTo(new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z))
       if (bd < radius) {
         const dmg = maxDmg * (1 - bd / radius)
-        const res = this.bots.damageBot(b, dmg, false, fromPlayer ? 'ВЫ' : 'БОМБАРДИРОВКА')
+        const res = this.bots.damageBot(b, dmg, false, fromPlayer ? 'ВЫ' : (killerName ?? 'БОМБАРДИРОВКА'))
         if (fromPlayer) this.player.stats.damage += res.actual
-        if (res.killed && fromPlayer) {
-          this.player.stats.kills++
-          audio.killBeep()
-          this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: b.name, weapon: weaponLabel, t: performance.now() })
+        if (res.killed) {
+          if (fromPlayer) {
+            this.player.stats.kills++
+            audio.killBeep()
+          }
+          this.callbacks.onKillFeed?.({ killer: fromPlayer ? 'ВЫ' : (killerName ?? 'БОМБАРДИРОВКА'), victim: b.name, weapon: weaponLabel, t: performance.now() })
           this.checkMatchEnd()
         }
       }
@@ -1023,6 +1056,63 @@ export class Game {
       molotov: true,
     })
     audio.molotovThrow()
+  }
+
+  // ------------------------------------------------------------
+  // v13 «ЗАРЯ»: светошумовая граната
+  // ------------------------------------------------------------
+  throwFlash() {
+    if (this.player.inv.flashes <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    this.player.inv.flashes--
+    const dir = this.player.lookDir()
+    const origin = this.player.eyePos().addScaledVector(dir, 0.6)
+    // жестяная банка с жёлтой маркировкой
+    const g = new THREE.Group()
+    const can = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.055, 0.2, 10),
+      new THREE.MeshLambertMaterial({ color: 0x9aa2ac }),
+    )
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.057, 0.057, 0.045, 10),
+      new THREE.MeshLambertMaterial({ color: 0xd8b02a }),
+    )
+    band.position.y = 0.02
+    g.add(can, band)
+    g.position.copy(origin)
+    this.scene.add(g)
+    this.grenades.push({
+      mesh: g as unknown as THREE.Mesh,
+      vel: dir.clone().multiplyScalar(18).add(new THREE.Vector3(0, 3.4, 0)),
+      fuse: 2.1,
+      fromPlayer: true,
+      flash: true,
+    })
+    audio.molotovThrow()
+  }
+
+  /** Детонация «ЗАРЯ»: белая вспышка + хлопок; ослепление игрока и ботов */
+  private detonateFlash(at: THREE.Vector3) {
+    this.effects.flashBang(at)
+    audio.flashBang(at.distanceTo(this.player.eyePos()))
+    this.spawnParticles(at, 0xffffff, 6, 5)
+    // --- игрок: ослепление зависит от дистанции и угла взгляда ---
+    const eye = this.player.eyePos()
+    const d = eye.distanceTo(at)
+    if (d < 22 && this.player.state === 'ground') {
+      const dirTo = at.clone().sub(eye)
+      if (dirTo.lengthSq() > 0.01) {
+        dirTo.normalize()
+        const facing = Math.max(0, dirTo.dot(this.player.lookDir())) // спиной не слепит
+        const power = (1 - d / 22) * (0.3 + 0.7 * facing)
+        if (power > 0.1) {
+          // вспышка рядом и в лицо → «белым бело» до ~3.8 с
+          this.playerFlashT = 1.0 + 2.8 * power
+          this.playerFlashPower = Math.max(this.playerFlashPower, power)
+        }
+      }
+    }
+    // --- боты: теряют цель и «жмурятся» ---
+    this.bots.blindNear(at, 16)
   }
 
   // разжать огненную зону
@@ -1145,6 +1235,10 @@ export class Game {
         next.y = groundY + 0.12
         g.vel.y = Math.abs(g.vel.y) * 0.35
         g.vel.x *= 0.6; g.vel.z *= 0.6
+        // v13 БАГФИКС «укатилась на 10 метров»: трение о землю —
+        // граната/«ЗАРЯ» ложатся там, где упали, а не скользят до взрыва
+        const damp = Math.exp(-6 * dt)
+        g.vel.x *= damp; g.vel.z *= damp
       }
       g.mesh.position.copy(next)
       if (g.fuse <= 0) {
@@ -1152,8 +1246,10 @@ export class Game {
           this.igniteFire(g.mesh.position.clone())
         } else if (g.smoke) {
           this.detonateSmoke(g.mesh.position.clone())
+        } else if (g.flash) {
+          this.detonateFlash(g.mesh.position.clone())
         } else {
-          this.explosion(g.mesh.position.clone(), 9, 105, g.fromPlayer)
+          this.explosion(g.mesh.position.clone(), 9, 105, g.fromPlayer, 'ГРАНАТА', g.thrower)
         }
         this.scene.remove(g.mesh)
         this.grenades.splice(i, 1)
@@ -1251,7 +1347,7 @@ export class Game {
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
     const v = this.vehicles.nearest(this.player.pos, 3.4)
-    if (v) return `СЕСТЬ: ${v.kind === 'jeep' ? 'ДЖИП' : 'БАГГИ'}`
+    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : 'БАГГИ «ШИЛО»'}`
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
       && Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z) < 2.6) {
       return 'ОТКРЫТЬ АИРДРОП'
@@ -1269,6 +1365,7 @@ export class Game {
       case 'grenade': label = 'Граната'; break
       case 'smoke': label = 'Дымовая граната'; break
       case 'molotov': label = 'Коктейль Молотова'; break
+      case 'flash': label = 'Светошумовая «ЗАРЯ»'; break
       case 'attach': label = ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'; break
     }
     return label
@@ -1340,6 +1437,21 @@ export class Game {
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
     this.vehicles.update(dt, this.player, this.bots.bots)
+
+    // v13 «ЗАРЯ»: зрение восстанавливается постепенно
+    if (this.playerFlashT > 0) {
+      this.playerFlashT = Math.max(0, this.playerFlashT - dt)
+      if (this.playerFlashT <= 0) this.playerFlashPower = 0
+    }
+    // v13 БАГФИКС «джип-подлодка»: утонувшая машина заливается водой
+    const drvNow = this.vehicles.current()
+    if (drvNow && drvNow.kind !== 'boat' && drvNow.pos.y < -0.75 && this.player.state === 'ground') {
+      this.player.takeDamage(14 * dt, false)
+      if (this.player.hp <= 0 && this.phase !== 'over') {
+        this.playerKiller = 'ВОДА (МАШИНА УТОНУЛА)'
+        this.endMatch(false)
+      }
+    }
 
     // парашют игрока
     this.playerChute.visible = this.player.state === 'parachute'
@@ -1623,6 +1735,9 @@ export class Game {
       renderPct: Math.round(this.renderScale * 100),
       smokes: this.player.inv.smokes,
       molotovs: this.player.inv.molotovs,
+      flashes: this.player.inv.flashes,
+      flashT: this.playerFlashT,
+      flashPower: this.playerFlashPower,
       atts: [...(this.player.activeSlotData().att ?? [])],
       silenced: eff.silenced,
       stance: this.player.stance(),

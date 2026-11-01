@@ -184,6 +184,8 @@ export default function GameShell() {
       if (e.code === 'KeyG') g.throwGrenade()
       if (e.code === 'KeyH') g.throwSmoke()
       if (e.code === 'KeyJ') g.throwMolotov()
+      // v13 «ЗАРЯ»: светошумовая граната
+      if (e.code === 'KeyK') g.throwFlash()
       // v12 БАГФИКС: медпакет был без хоткея — предмет нельзя было применить
       if (e.code === 'Digit5') g.player.useHeal('medkit')
       if (e.code === 'Digit7') g.player.useHeal('bandage')
