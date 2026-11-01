@@ -119,8 +119,9 @@ export function resolveCollisions(
 ): { hit: boolean; groundY: number } {
   let hit = false
   // v10: земля с учётом мостов (стоя на палубе, крыша машины/ящика
-  // считается от палубы, а не от дна залива)
-  const groundY = groundHeight(pos.x, pos.z)
+  // считается от палубы, а не от дна залива);
+  // v12: с учётом ВЫСОТЫ ног — под мостом палуба не «подсасывает»
+  const groundY = groundHeight(pos.x, pos.z, feetY)
   for (const c of collidersNear(pos.x, pos.z)) {
     if (applyCollider(c, pos, radius, height, feetY, groundY)) hit = true
   }
@@ -135,7 +136,9 @@ export function resolveCollisions(
 
 // Высота "пола" с учётом крыш (и крыш машин) и мостов (v10)
 export function floorHeight(x: number, z: number, feetY: number): number {
-  let best = groundHeight(x, z)
+  // v12: базовая земля — с учётом высоты ног (под мостом — дно,
+  // а не палуба), иначе пловца под пролётом «выбрасывало» на дорогу
+  let best = groundHeight(x, z, feetY)
   const check = (c: Collider) => {
     if (c.kind !== 'box') return
     const hx = c.hx!, hz = c.hz!

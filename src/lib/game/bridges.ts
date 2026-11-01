@@ -172,11 +172,19 @@ export function bridgeDeckY(b: BridgeInfo, x: number, z: number): number {
   return b.nodes[i] + (b.nodes[i + 1] - b.nodes[i]) * t
 }
 
-/** Земля с учётом мостов: на палубе — палуба, иначе рельеф. */
-export function groundHeight(x: number, z: number): number {
+/** Земля с учётом мостов: на палубе — палуба, иначе рельеф.
+ *  v12 БАГФИКС «телепорт под мостом»: bridgeAt — чисто 2D-проверка,
+ *  и раньше пловец/катер ПОД пролётом получал высоту ПАЛУБЫ —
+ *  игрока моментально «выбрасывало» с воды на дорогу моста.
+ *  Теперь палуба считается полом только если ноги не ниже неё
+ *  на 0.9 м (плывём/едем под мостом — обычный рельеф/дно). */
+export function groundHeight(x: number, z: number, feetY?: number): number {
   const b = bridgeAt(x, z)
-  if (!b) return terrainHeight(x, z)
-  return Math.max(bridgeDeckY(b, x, z), terrainHeight(x, z))
+  const th = terrainHeight(x, z)
+  if (!b) return th
+  const deck = bridgeDeckY(b, x, z)
+  if (feetY !== undefined && feetY < deck - 0.9) return th
+  return Math.max(deck, th)
 }
 
 /** Высота дорожного полотна (асфальт палубы +5 см). null — не на мосту. */
@@ -306,12 +314,15 @@ export function buildBridges(
         }
       }
 
-      // коллайдер палубы — вертикальная полоса ПОД полотном:
-      // останавливает пули сверху, но не выталкивает ни пловца
-      // под мостом, ни идущего по палубе, ни катер
+      // коллайдер палубы — вертикальная полоса ПРАКТИЧЕСКИ вровень
+      // с асфальтом (верх на +6 см над узлом палубы — полотно дороги
+      // лежит на +5 см): пули попадают в дорогу, игрок и гранаты
+      // стоят на полотне, а не «утоплены» на 16 см в плиту.
+      // Пловца под мостом не задевает: его голова (~0.55 м) всё равно
+      // ниже низа полосы (палуба ≥ 3.1 м над водой)
       const hx = Math.abs(b.ux) * (cellLen / 2 + 0.1) + Math.abs(b.px) * (HALF_W - 0.1)
       const hz = Math.abs(b.uz) * (cellLen / 2 + 0.1) + Math.abs(b.pz) * (HALF_W - 0.1)
-      colliders.push({ kind: 'box', cx, cz, y0: y - 0.62, y1: y - 0.16, hx, hz })
+      colliders.push({ kind: 'box', cx, cz, y0: y - 0.62, y1: y + 0.06, hx, hz })
     }
 
     // --- опоры-быки в воде (через 4 ячейки = ~14 м) + ригель ---

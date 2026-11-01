@@ -201,9 +201,9 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
 }
 
 // ------------------------------------------------------------
-// Компас
+// Компас (v12: синий ромб — направление на центр синей зоны)
 // ------------------------------------------------------------
-function Compass({ yaw }: { yaw: number }) {
+function Compass({ yaw, zoneRel }: { yaw: number; zoneRel: number }) {
   const deg = ((-yaw * 180 / Math.PI) % 360 + 360) % 360
   const marks: { d: number; label: string }[] = []
   const names = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ']
@@ -213,6 +213,12 @@ function Compass({ yaw }: { yaw: number }) {
   for (let d = 0; d < 360; d += 15) {
     if (d % 45 !== 0) marks.push({ d, label: '' })
   }
+  // v12: метка зоны — относительный азимут (0 = прямо, +90 = справа)
+  let zoneRelDeg = zoneRel * 180 / Math.PI
+  if (zoneRelDeg > 180) zoneRelDeg -= 360
+  if (zoneRelDeg < -180) zoneRelDeg += 360
+  const zoneVisible = Math.abs(zoneRelDeg) <= 55
+  const zoneX = 50 + zoneRelDeg / 55 * 50
   return (
     <div className="relative h-7 w-72 overflow-hidden bg-black/40 rounded border border-white/20">
       {marks.map((m, i) => {
@@ -227,6 +233,12 @@ function Compass({ yaw }: { yaw: number }) {
           </div>
         )
       })}
+      {/* v12: синяя зона — куда бежать при сжатии */}
+      {zoneVisible && (
+        <div className="absolute bottom-0.5" style={{ left: `${zoneX}%`, transform: 'translateX(-50%)' }} title="Синяя зона">
+          <div className="w-2.5 h-2.5 rotate-45 border border-white/80" style={{ background: '#4da6ff' }} />
+        </div>
+      )}
       <div className="absolute left-1/2 top-0 h-full w-px bg-yellow-400/80" />
     </div>
   )
@@ -320,14 +332,23 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
-      {/* ------- Прицел ------- */}
+      {/* ------- Прицел (v12: динамический — расходится от бега и стрельбы) ------- */}
       {hud.state === 'ground' && !hud.scoped && !hud.driving && (
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
-          <div className="relative w-8 h-8">
-            <div className="absolute left-1/2 top-0 w-px h-2.5 bg-white/90 -translate-x-1/2" />
-            <div className="absolute left-1/2 bottom-0 w-px h-2.5 bg-white/90 -translate-x-1/2" />
-            <div className="absolute top-1/2 left-0 h-px w-2.5 bg-white/90 -translate-y-1/2" />
-            <div className="absolute top-1/2 right-0 h-px w-2.5 bg-white/90 -translate-y-1/2" />
+          <div className="relative" style={{ width: 44, height: 44 }}>
+            {(() => {
+              const gap = 5 + Math.min(17, hud.spreadNow * 260)
+              const len = 7
+              const line = 'absolute bg-white/90'
+              return (
+                <>
+                  <div className={line} style={{ left: '50%', top: `calc(50% - ${gap + len}px)`, width: 1, height: len, transform: 'translateX(-50%)' }} />
+                  <div className={line} style={{ left: '50%', top: `calc(50% + ${gap}px)`, width: 1, height: len, transform: 'translateX(-50%)' }} />
+                  <div className={line} style={{ top: '50%', left: `calc(50% - ${gap + len}px)`, height: 1, width: len, transform: 'translateY(-50%)' }} />
+                  <div className={line} style={{ top: '50%', left: `calc(50% + ${gap}px)`, height: 1, width: len, transform: 'translateY(-50%)' }} />
+                </>
+              )
+            })()}
             <div className="absolute left-1/2 top-1/2 w-1 h-1 bg-white rounded-full -translate-x-1/2 -translate-y-1/2" />
             {hud.hitMarker > 0 && (
               <>
@@ -364,7 +385,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       {/* ------- Компас ------- */}
       {hud.state !== 'plane' && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 translate-y-12 z-10">
-          <Compass yaw={hud.yaw} />
+          <Compass yaw={hud.yaw} zoneRel={hud.zoneRel} />
         </div>
       )}
 
@@ -417,7 +438,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       {(hud.state === 'freefall' || hud.state === 'parachute') && (
         <div className="absolute left-1/2 top-16 -translate-x-1/2 z-10 text-center">
           <div className="text-2xl font-bold">{hud.altitude} м</div>
-          <div className="text-xs text-white/70">{hud.state === 'freefall' ? 'СВОБОДНОЕ ПАДЕНИЕ · F — парашют' : 'ПАРАШЮТ'}</div>
+          <div className="text-xs text-white/70">{hud.state === 'freefall' ? 'СВОБОДНОЕ ПАДЕНИЕ · F / ПРОБЕЛ — парашют' : 'ПАРАШЮТ'}</div>
         </div>
       )}
 
@@ -509,9 +530,10 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
 
       {/* ------- Хоткеи лечения ------- */}
       {hud.state === 'ground' && !hud.driving && (
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-10 flex gap-2 text-[10px] text-white/60">
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-10 flex gap-2 text-[10px] text-white/60 flex-wrap justify-center">
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">7 бинт</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">8 аптечка</span>
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">5 медпакет</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">9 энергетик</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">0 обезбол.</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">G граната</span>

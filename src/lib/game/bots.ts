@@ -527,8 +527,8 @@ export class BotManager {
       bot.yaw = Math.atan2(dx, dz)
     }
     bot.pos.y -= 52 * dt
-    // v10: приземление и на палубу моста
-    const groundY = groundHeight(bot.pos.x, bot.pos.z)
+    // v10: приземление и на палубу моста; v12 — с учётом высоты бота
+    const groundY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
     if (bot.pos.y < groundY + 90) {
       bot.state = 'parachute'
       bot.stateTimer = 0
@@ -546,8 +546,8 @@ export class BotManager {
       bot.yaw = Math.atan2(dx, dz)
     }
     bot.pos.y -= 6.5 * dt
-    // v10: приземление и на палубу моста
-    const groundY = groundHeight(bot.pos.x, bot.pos.z)
+    // v10: приземление и на палубу моста; v12 — с учётом высоты бота
+    const groundY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
     if (bot.pos.y <= groundY) {
       bot.pos.y = groundY
       bot.state = 'loot'
@@ -680,7 +680,9 @@ export class BotManager {
       bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
-    bot.pos.y = groundHeight(bot.pos.x, bot.pos.z)
+    // v12: высота — с учётом текущей высоты бота (под мостом
+    // бот остаётся на берегу, а не «выпрыгивает» на палубу)
+    bot.pos.y = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
     bot.yaw = Math.atan2(dx, dz)
     bot.speedNow = speed
     bot.legsPhase += dt * speed * 1.8
@@ -718,7 +720,8 @@ export class BotManager {
       bot.pos.x = tx; bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
-    bot.pos.y = groundHeight(bot.pos.x, bot.pos.z)
+    // v12: высота — с учётом текущей высоты бота (как в moveTowards)
+    bot.pos.y = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
     bot.speedNow = speed
     bot.legsPhase += dt * 5
     // шаги в бою тоже слышны

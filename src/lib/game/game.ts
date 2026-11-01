@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight } from './world'
 import type { WorldData } from './world'
 import { LootManager, Airdrop } from './loot'
 import type { LootEntity } from './loot'
@@ -83,6 +83,8 @@ export interface HUDState {
   spectating: boolean     // режим наблюдателя после смерти
   spectateName: string    // за кем наблюдаем
   place: string           // v9: ближайшая локация и дистанция («КАМЕНКА · 240 м»)
+  spreadNow: number       // v12: динамический прицел — текущий разброс (рад)
+  zoneRel: number         // v12: азимут на центр зоны относительно взгляда (рад)
 }
 
 // ------------------------------------------------------------
@@ -578,8 +580,12 @@ export class Game {
     }
     this.bots.onBotDeath = (bot, killer) => {
       // ящик смерти
+      // v12 БАГФИКС: ящик ставится ТАМ, где погиб бот (палуба моста,
+      // 2 этаж), а не по рельефу под ним; в воде — всплывает к поверхности,
+      // чтобы лут не тонул на дне залива
       const contents = this.loot.deathCrateContents([bot.weaponId], Math.floor(this.rand() * 3))
-      this.loot.spawnDeathCrate(bot.pos.x, terrainHeight(bot.pos.x, bot.pos.z), bot.pos.z, contents)
+      const crateY = Math.max(bot.pos.y - 0.05, -0.6)
+      this.loot.spawnDeathCrate(bot.pos.x, crateY, bot.pos.z, contents)
     }
     this.bots.onPlayerDamaged = (dmg, dir, attacker, weaponId, headshot) => {
       const actual = this.player.takeDamage(dmg, headshot)
@@ -600,6 +606,18 @@ export class Game {
       this.bots.alertFromShot(origin, eff.hearRadius)
     }
     this.player.onMelee = () => this.meleeAttack()
+    // v12 «ПАДЕНИЕ»: звук удара + смерть от падения
+    this.player.onFallDamage = (dmg, killed) => {
+      audio.bodyHit()
+      this.hitMarkerT = 0
+      this.hitDmgVal = Math.round(dmg)
+      this.hitKillFlag = killed
+      if (killed) this.hitMarkerT = 0.6
+      if (killed && this.phase !== 'over') {
+        this.playerKiller = 'ПАДЕНИЕ'
+        this.endMatch(false)
+      }
+    }
 
     // ---------- самолёт ----------
     this.plane = new Plane(this.scene, this.rand)
@@ -848,7 +866,7 @@ export class Game {
     const origin = this.player.eyePos()
     const dir = this.player.lookDir()
     for (const b of this.bots.bots) {
-      if (!b.alive) continue
+      if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
       const d = b.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(origin)
       const dist = d.length()
       if (dist < 2.4) {
@@ -1008,15 +1026,25 @@ export class Game {
   }
 
   // разжать огненную зону
-  private igniteFire(at: THREE.Vector3) {
-    const groundY = terrainHeight(at.x, at.z)
-    const pos = new THREE.Vector3(at.x, Math.max(groundY, at.y - 0.4), at.z)
+  // v12 БАГФИКС: молотов горит там, где разбился — на ПАЛУБЕ моста
+  // и на перекрытии 2 этажа (floorHeight), а не «проваливается» к
+  // рельефу под ними. В воде бутылка гаснет (всплеск, без огня)
+  private igniteFire(at: THREE.Vector3): boolean {
+    const fl = floorHeight(at.x, at.z, at.y + 0.4)
+    if (fl < 0.2 && terrainHeight(at.x, at.z) < 0.2) {
+      // шипит в воде — брызги, огня нет
+      this.spawnParticles(new THREE.Vector3(at.x, 0.25, at.z), 0xd6e8f2, 7, 3.2)
+      audio.smokeHiss()
+      return false
+    }
+    const pos = new THREE.Vector3(at.x, Math.max(fl, at.y - 0.4), at.z)
     const r = 4.4
     const dur = 9.5
     this.effects.fireZone(pos, dur, r)
     this.spawnParticles(pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xff9030, 8, 3.5)
     audio.molotovBreak(pos.distanceTo(this.player.eyePos()))
     this.fireZones.push({ pos, r, t: 0, dur, crackleT: 0 })
+    return true
   }
 
   // огонь: урон в секунду по игроку и ботам внутри зон
@@ -1071,8 +1099,12 @@ export class Game {
 
   // разжать дымовую завесу
   private detonateSmoke(at: THREE.Vector3) {
-    const groundY = terrainHeight(at.x, at.z)
-    const p = new THREE.Vector3(at.x, Math.max(groundY + 0.4, at.y - 0.6), at.z)
+    // v12: дым стелется по поверхности, на которой легла банка —
+    // палуба моста / перекрытие этажа; в воде — по зеркалу воды
+    const fl = floorHeight(at.x, at.z, at.y + 0.4)
+    const inWater = fl < 0.2 && terrainHeight(at.x, at.z) < 0.2
+    const y = inWater ? 0.15 : Math.max(fl + 0.4, at.y - 0.6)
+    const p = new THREE.Vector3(at.x, y, at.z)
     this.effects.smokeCloud(p)
     audio.smokeHiss()
     this.smokeClouds.push({ pos: p.clone(), t: 0, dur: 18 })
@@ -1097,10 +1129,14 @@ export class Game {
         g.vel.x = -g.vel.x * 0.38
         g.vel.z = -g.vel.z * 0.38
       }
-      const groundY = terrainHeight(next.x, next.z)
+      // v12 БАГФИКС «граната тонет сквозь палубу»: пол — с учётом
+      // перекрытий 2 этажа и палуб мостов (floorHeight), а не голый
+      // рельеф. Банка под мостом в воде по-прежнему идёт ко дну —
+      // палуба выше неё «полом» не считается (правило feetY+0.7)
+      const groundY = floorHeight(next.x, next.z, next.y)
       if (next.y < groundY + 0.12) {
         if (g.molotov) {
-          // разбилась о землю
+          // разбилась о землю / палубу / перекрытие
           this.igniteFire(next.clone())
           this.scene.remove(g.mesh)
           this.grenades.splice(i, 1)
@@ -1146,7 +1182,9 @@ export class Game {
         bx = this.zone.redCenter.x + Math.cos(a) * r
         bz = this.zone.redCenter.y + Math.sin(a) * r
       }
-      const y = terrainHeight(bx, bz)
+      // v12: бомба ложится на ПАЛУБУ моста (если точка над ним) или
+      // взрывается у ПОВЕРХНОСТИ воды — раньше «тоняла» ко дну залива
+      const y = Math.max(groundHeight(bx, bz, 999), -0.3)
       this.explosion(new THREE.Vector3(bx, y + 0.5, bz), 11, 80, false)
     }
   }
@@ -1336,7 +1374,7 @@ export class Game {
           camY = head.y + camDir.y * maxLen
           camZ = head.z + camDir.z * maxLen
         }
-        const groundY = groundHeight(camX, camZ)
+        const groundY = groundHeight(camX, camZ, camY)
         this.camera.position.set(camX, Math.max(camY, groundY + 1.0), camZ)
         this.camera.lookAt(b.pos.x, b.pos.y + 1.5, b.pos.z)
       } else {
@@ -1513,6 +1551,21 @@ export class Game {
     const w = this.player.activeWeapon()
     const eff = this.player.effectiveStats()
     const drv = this.vehicles.current()
+    // v12 «ЗОНА НА КОМПАСЕ»: азимут на центр зоны относительно взгляда
+    const lookX = -Math.sin(this.player.yaw), lookZ = -Math.cos(this.player.yaw)
+    const zvx = this.zone.center.x - this.player.pos.x
+    const zvz = this.zone.center.y - this.player.pos.z
+    const zvl = Math.hypot(zvx, zvz) || 1
+    const zoneRel = Math.atan2(
+      (lookX * zvz - lookZ * zvx) / zvl,
+      (lookX * zvx + lookZ * zvz) / zvl,
+    )
+    // v12: динамический прицел — текущий разброс с учётом стойки/движения
+    const stanceMul = this.player.prone ? 0.5 : this.player.crouched ? 0.75 : 1
+    const spreadNow = w.spread * eff.spreadMul * stanceMul
+      * (this.player.ads ? 0.35 : 1)
+      * (1 + this.player.moveBlend * 0.9)
+      * (this.player.sprinting ? 1.8 : 1)
     // v9 «НАВИГАТОР»: где сейчас игрок — мост, ближайшая локация и дистанция
     let place = ''
     if (this.player.state !== 'plane') {
@@ -1549,7 +1602,13 @@ export class Game {
       helmetLevel: this.player.inv.helmetLevel,
       grenades: this.player.inv.grenades,
       planePrompt: this.phase === 'plane' && !this.planeJumped,
-      altitude: Math.max(0, Math.round(this.player.pos.y - groundHeight(this.player.pos.x, this.player.pos.z))),
+      // v12: высота — от актуальной опоры (палуба/рельеф); в воде — 0
+      altitude: (() => {
+        const px = this.player.pos.x, pz = this.player.pos.z, py = this.player.pos.y
+        const gY = groundHeight(px, pz, py)
+        const swimming = terrainHeight(px, pz) < 0.2 && py < 0.5
+        return Math.max(0, Math.round(py - (swimming ? Math.min(py, 0) : gY)))
+      })(),
       hitMarker: this.hitMarkerT,
       hitDmg: this.hitMarkerT > 0 ? this.hitDmgVal : 0,
       hitKill: this.hitKillFlag && this.hitMarkerT > 0,
@@ -1571,6 +1630,8 @@ export class Game {
       spectating: this.spectating,
       spectateName: this.spectateBot?.name ?? '',
       place,
+      spreadNow,
+      zoneRel,
     }
   }
 

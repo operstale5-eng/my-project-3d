@@ -154,10 +154,18 @@ export default function GameShell() {
       if (anyUi) return
 
       g.player.keys[e.code] = true
+      // v12: ПРОБЕЛ тоже раскрывает парашют (раньше — только ЛКМ,
+      // хотя подсказка в HUD обещала F)
+      if (e.code === 'Space' && g.player.state === 'freefall') {
+        g.player.openParachute()
+        return
+      }
       if (e.code === 'KeyF') {
-        // прыжок с самолёта или подбор
+        // прыжок с самолёта, парашют или подбор
         if (g.phase === 'plane' && !(g as unknown as { planeJumped: boolean }).planeJumped) {
           g.jumpFromPlane()
+        } else if (g.player.state === 'freefall') {
+          g.player.openParachute()
         } else {
           const label = g.interact()
           if (label) {
@@ -176,6 +184,8 @@ export default function GameShell() {
       if (e.code === 'KeyG') g.throwGrenade()
       if (e.code === 'KeyH') g.throwSmoke()
       if (e.code === 'KeyJ') g.throwMolotov()
+      // v12 БАГФИКС: медпакет был без хоткея — предмет нельзя было применить
+      if (e.code === 'Digit5') g.player.useHeal('medkit')
       if (e.code === 'Digit7') g.player.useHeal('bandage')
       if (e.code === 'Digit8') g.player.useHeal('firstaid')
       if (e.code === 'Digit9') g.player.useHeal('energy')

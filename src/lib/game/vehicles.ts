@@ -453,7 +453,8 @@ export class VehicleManager {
       const px = a.x + (b.x - a.x) * t + (rand() - 0.5) * 36
       const pz = a.z + (b.z - a.z) * t + (rand() - 0.5) * 36
       // v10: groundHeight — машина может заспавниться прямо на палубе моста
-      const y = groundHeight(px, pz)
+      // (v12: «сверху» — палуба засчитывается, как при падении с неба)
+      const y = groundHeight(px, pz, 999)
       if (y < 2.3 || y > 32) continue
       // не внутри здания
       let bad = false
@@ -558,8 +559,9 @@ export class VehicleManager {
       // из катера выпрыгиваем в воду — пловцом (не на дно залива)
       player.pos.set(ex, Math.max(terrainHeight(ex, ez), -1.15), ez)
     } else {
-      // v10: выход и на палубе моста (groundHeight), и на рельефе
-      player.pos.set(ex, groundHeight(ex, ez) + 0.05, ez)
+      // v10: выход и на палубе моста (groundHeight), и на рельефе;
+      // v12 — с учётом высоты машины: под путепроводом не выбросит наверх
+      player.pos.set(ex, groundHeight(ex, ez, v.pos.y + 1) + 0.05, ez)
     }
     this.audio.engineStop()
   }
@@ -639,8 +641,9 @@ export class VehicleManager {
         }
         v.speed = Math.max(-9, Math.min(v.maxSpeed, v.speed))
 
-        // вода сильно мешает ехать (v10: на палубе моста — сухо!)
-        const th = groundHeight(v.pos.x, v.pos.z)
+        // вода сильно мешает ехать (v10: на палубе моста — сухо!;
+        // v12 — с учётом высоты: под путепроводом в воде — всё же вода)
+        const th = groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6)
         if (th < 0.35) v.speed *= Math.exp(-2.4 * dt)
 
         // ---- руление ----
@@ -672,8 +675,8 @@ export class VehicleManager {
           }
         }
 
-        // ---- уклон: в гору медленнее, под гору быстрее (мосты учтены) ----
-        const ahead = groundHeight(v.pos.x + fwd.x * 2.2, v.pos.z + fwd.z * 2.2)
+        // ---- уклон: в гору медленнее, под гору быстрее (мосты учтены; v12 — с высотой) ----
+        const ahead = groundHeight(v.pos.x + fwd.x * 2.2, v.pos.z + fwd.z * 2.2, v.pos.y + 1.2)
         const slope = ahead - th
         if (slope > 0.3 && v.speed > 0) v.speed = Math.max(0, v.speed - slope * 7 * dt)
         else if (slope < -0.3 && v.speed > 0) v.speed = Math.min(v.maxSpeed, v.speed - slope * 3 * dt)
@@ -712,10 +715,11 @@ export class VehicleManager {
         v.mesh.position.set(v.pos.x, v.pos.y + Math.sin(t * 1.15) * 0.055, v.pos.z)
         v.mesh.rotation.y = v.yaw
       } else {
-        const hF = groundHeight(v.pos.x + fwd.x * 1.4, v.pos.z + fwd.z * 1.4)
-        const hB = groundHeight(v.pos.x - fwd.x * 1.4, v.pos.z - fwd.z * 1.4)
-        const hL = groundHeight(v.pos.x + cosY * 0.9, v.pos.z - sinY * 0.9)
-        const hR = groundHeight(v.pos.x - cosY * 0.9, v.pos.z + sinY * 0.9)
+        // v12: замеры рельефа для наклона корпуса — с высоты машины
+        const hF = groundHeight(v.pos.x + fwd.x * 1.4, v.pos.z + fwd.z * 1.4, v.pos.y + 1.2)
+        const hB = groundHeight(v.pos.x - fwd.x * 1.4, v.pos.z - fwd.z * 1.4, v.pos.y + 1.2)
+        const hL = groundHeight(v.pos.x + cosY * 0.9, v.pos.z - sinY * 0.9, v.pos.y + 1.2)
+        const hR = groundHeight(v.pos.x - cosY * 0.9, v.pos.z + sinY * 0.9, v.pos.y + 1.2)
         const k = Math.min(1, dt * 6)
         v.mesh.rotation.x += (Math.atan2(hB - hF, 2.8) - v.mesh.rotation.x) * k
         v.mesh.rotation.z += (Math.atan2(hL - hR, 1.8) - v.mesh.rotation.z) * k

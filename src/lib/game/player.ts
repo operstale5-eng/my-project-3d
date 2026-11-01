@@ -123,6 +123,12 @@ export class PlayerController {
   onShot?: (w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3, eff: EffStats) => void
   onMelee?: () => void
   onStateChange?: (s: PlayerState) => void
+  /** v12 «ПАДЕНИЕ»: сильный удар о землю (вызывается при приземлении
+   *  со скоростью выше безопасной; killed — упал насмерть) */
+  onFallDamage?: (dmg: number, killed: boolean) => void
+
+  /** v12: 0..1 — плавный признак «игрок движется» (для динамического прицела) */
+  moveBlend = 0
 
   constructor(audio: GameAudio) {
     this.audio = audio
@@ -265,11 +271,17 @@ export class PlayerController {
   }
 
   lookDir(): THREE.Vector3 {
+    // v12 БАГФИКС «ПЕРЕВЁРНУТАЯ ВЕРТИКАЛЬ ПРИЦЕЛА»: раньше весь вектор
+    // негировался (.negate()), из-за чего вертикаль была ИНВЕРТИРОВАНА
+    // относительно камеры — камера смотрит вверх, а пуля летит вниз
+    // (и наоборот). Проверено живым тестом: при pitch=+0.5 камера +0.479,
+    // lookDir −0.479. Теперь направление СОВПАДАЕТ с камерой:
+    // forward = (−sin(yaw)·cos(pitch), sin(pitch), −cos(yaw)·cos(pitch))
     return new THREE.Vector3(
-      Math.sin(this.yaw) * Math.cos(this.pitch),
+      -Math.sin(this.yaw) * Math.cos(this.pitch),
       Math.sin(this.pitch),
-      Math.cos(this.yaw) * Math.cos(this.pitch),
-    ).negate().normalize()
+      -Math.cos(this.yaw) * Math.cos(this.pitch),
+    ).normalize()
   }
 
   eyePos(): THREE.Vector3 {
@@ -332,8 +344,9 @@ export class PlayerController {
     let speed = this.prone ? 1.6 : this.crouched ? 3.1 : this.sprinting ? 8.6 : 5.5
     if (this.ads) speed *= 0.6
     if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.65
-    // в воде плывём медленнее (на мосту — как на суше: v10 groundHeight)
-    const waterTh = groundHeight(this.pos.x, this.pos.z)
+    // в воде плывём медленнее (на мосту — как на суше: v10 groundHeight;
+    // v12 — с учётом высоты ног: ПОД мостом тоже вода, а не «суша-палуба»)
+    const waterTh = groundHeight(this.pos.x, this.pos.z, this.pos.y)
     if (waterTh < 0.2) speed *= 0.52
     speed *= boostSpeed
 
@@ -363,6 +376,9 @@ export class PlayerController {
       }
     }
 
+    // v12: динамический прицел — плавный признак движения
+    this.moveBlend += ((len > 0 ? 1 : 0) - this.moveBlend) * Math.min(1, dt * 7)
+
     // гравитация и прыжок (лёжа не встаём в прыжок)
     const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
     if (this.grounded && k['Space'] && !this.crouched && !this.prone) {
@@ -370,6 +386,11 @@ export class PlayerController {
       this.grounded = false
     }
     if (!this.grounded) {
+      // v12 «НОСОМ В ВОДУ»: вход в воду гасит вертикальную скорость —
+      // иначе падение в залив «разгонялось» до дна и при выходе
+      // на берег игрок получал удар несуществующей скорости
+      const inWater = terrainHeight(this.pos.x, this.pos.z) < 0.2 && this.pos.y < 0.8
+      if (inWater && this.vel.y < -3) this.vel.y = -3
       this.vel.y -= 16 * dt
       this.pos.y += this.vel.y * dt
       // v11: приземление только при ПАДЕНИИ (vel.y ≤ 0) — прыжок под
@@ -377,6 +398,16 @@ export class PlayerController {
       // не более чем на 0.7 (правило floorHeight), так что приземление
       // рядом со ступенью/кромкой — честный шаг на неё, а не телепорт
       if (this.vel.y <= 0 && this.pos.y <= floorY) {
+        // v12 «ПАДЕНИЕ»: урон от удара о землю. Безопасно до ~4.5 м
+        // (12 м/с); вода (пол < 0.2) гасит скорость — с моста можно нырять
+        const impactV = -this.vel.y
+        if (impactV > 12 && floorY > 0.2) {
+          const dmg = (impactV - 12) * 4
+          this.hp -= dmg
+          const killed = this.hp <= 0
+          if (killed) { this.hp = 0; this.setState('dead') }
+          this.onFallDamage?.(dmg, killed)
+        }
         this.pos.y = floorY
         this.vel.y = 0
         this.grounded = true
@@ -425,8 +456,9 @@ export class PlayerController {
     }
     const dive = this.pitch < -0.6 ? 1.6 : 1
     this.pos.y -= 48 * dive * dt
-    // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия
-    const th = groundHeight(this.pos.x, this.pos.z)
+    // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия;
+    // v12 — с учётом высоты (падаем именно на палубу, не «подсасываемся»)
+    const th = groundHeight(this.pos.x, this.pos.z, this.pos.y)
     if (this.pos.y < th + 85) {
       // авто-парашют
       this.openParachute()
