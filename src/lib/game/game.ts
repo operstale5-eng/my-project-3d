@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS } from './world'
 import type { WorldData } from './world'
 import { LootManager, Airdrop } from './loot'
 import type { LootEntity } from './loot'
@@ -673,6 +673,9 @@ export class Game {
     // v15: в тумане боты замечают игрока/друг друга заметно хуже
     this.bots.detectMul = this.weather.foggy ? 0.45 : 1
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
+    // v24 «ГЛУБИНА»: карьерные самосвалы «БЕГЕМОТ» — на берме у
+    // серпантина и на съезде с Р-7 (медленные, но живучие)
+    for (const ts of TRUCK_SPOTS) this.vehicles.spawnAt('truck', ts.x, ts.z, ts.yaw, this.rand)
 
     // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
     this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
@@ -1818,7 +1821,7 @@ export class Game {
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
     const v = this.vehicles.nearest(this.player.pos, 3.4)
-    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : 'БАГГИ «ШИЛО»'}`
+    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : v.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : 'БАГГИ «ШИЛО»'}`
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
       && Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z) < 2.6) {
       return 'ОТКРЫТЬ АИРДРОП'
@@ -2297,7 +2300,7 @@ export class Game {
       driving: this.player.driving,
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
-      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : 'БАГГИ «ШИЛО»') : '',
+      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : 'БАГГИ «ШИЛО»') : '',
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),
       smokes: this.player.inv.smokes,

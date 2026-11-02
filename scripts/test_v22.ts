@@ -112,10 +112,12 @@ detectBridges()
   const st = TOWNS_LAYOUT.find(t => t.kind === 'railway')
   check('локация «РАЗЪЕЗД „ПОЛДЕНЬ“» в раскладке', !!st && st.name.includes('ПОЛДЕНЬ'), st?.name ?? '—')
   check('трасса Р-16 (разъезд — Центральный) в ROAD_LINKS', ROAD_LINKS.some(([a, b]) => (a === 14 && b === 4) || (a === 4 && b === 14)))
-  // каждый город связан дорогой (для въездных щитов)
+  // каждый город связан дорогой (для въездных щитов).
+  // v24 «ГЛУБИНА»: карьер — осознанное исключение (грунтовка
+  // вручную; щит-карьер ставится в блоке карьера, цикл защищён)
   const linked = new Set<number>()
   for (const [a, b] of ROAD_LINKS) { linked.add(a); linked.add(b) }
-  const orphans = TOWNS_LAYOUT.filter((_, i) => !linked.has(i))
+  const orphans = TOWNS_LAYOUT.filter((t, i) => !linked.has(i) && t.kind !== 'quarry')
   check('все локации связаны трассами (щиты въезда не упадут)', orphans.length === 0, orphans.map(t => t.name).join(',') || '—')
 
   // здания станции не пересекают полотно: фильтр живёт ВНУТРИ

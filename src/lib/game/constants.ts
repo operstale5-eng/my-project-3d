@@ -134,6 +134,15 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 135, headMul: 1, rof: 2.2, magSize: 1, reloadTime: 3.8,
     bulletSpeed: 42, adsZoom: 2.2, spread: 0.006, recoil: 0.055, range: 320, tier: 'military',
   },
+  // v24 «ГЛУБИНА»: АС «ВАЛ» — автомат под спецпатрон 9х39.
+  // Брат «Винтореза» (DMR 44 урона, темп 0.14): тут темп 0.092 и
+  // урон 40 — тихий шквал в ближнем бою. Интегрированный глушитель:
+  // выстрел слышен за ~24 м. Магазин 20, стойка под коллиматор/4x
+  val: {
+    id: 'val', name: 'АС «ВАЛ»', cls: 'ar', ammo: '939',
+    damage: 40, headMul: 2.3, rof: 0.092, magSize: 20, reloadTime: 3.0,
+    bulletSpeed: 310, adsZoom: 3.2, spread: 0.007, recoil: 0.009, range: 300, tier: 'military', silenced: true,
+  },
 }
 
 export const AMMO_NAMES: Record<AmmoType, string> = {
@@ -385,6 +394,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'awm', weight: 3 },
     { kind: 'weapon', id: 'rpk', weight: 5 },
     { kind: 'weapon', id: 'vss', weight: 6 },
+    { kind: 'weapon', id: 'val', weight: 7 }, // v24 «ГЛУБИНА»
     { kind: 'weapon', id: 'ump', weight: 6 },
     { kind: 'ammo', id: '556', weight: 22 },
     { kind: 'ammo', id: '762', weight: 22 },
@@ -422,6 +432,7 @@ export const WEAPON_COLORS: Record<string, number> = {
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
   awm: 0x9aa88c, rpk: 0x6a5a5a, vss: 0x4a5a5a,
   svd: 0x6a6448, // v22 «ПОЛДЕНЬ»
+  val: 0x3c4a44, // v24 «ГЛУБИНА»
 }
 
 export const RARITY_COLORS: Record<LootTier, string> = {

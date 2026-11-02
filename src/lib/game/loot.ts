@@ -133,8 +133,9 @@ export class LootManager {
 
   spawnAll(spots: LootSpot[]) {
     for (const s of spots) {
-      // не каждый спот используется
-      if (this.rand() < 0.22) continue
+      // не каждый спот используется (кроме гарантированных — v24:
+      // фирменные точки локаций, например баржа-земснаряд в карьере)
+      if (!s.guaranteed && this.rand() < 0.22) continue
       const item = makeLootItem(s.tier, this.rand)
       this.spawn(item, s.x, s.y, s.z, s.tier)
     }

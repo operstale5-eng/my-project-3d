@@ -13,7 +13,7 @@ import type { PlayerController } from './player'
 import type { Bot } from './bots'
 import type { GameAudio } from './audio'
 
-export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto'
+export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck'
 
 export interface Vehicle {
   id: number
@@ -525,6 +525,198 @@ function buildMoto(paint: number, hi: boolean): { group: THREE.Group; wheels: TH
 }
 
 // ------------------------------------------------------------
+// v24 «ГЛУБИНА»: самосвал «БЕГЕМОТ» — карьерный грузовик.
+// Высокая кабина с решёткой, самосвальный кузов с бортами
+// и горкой щебня, 6 колёс (2 передних поворотные, две задние
+// тележки), противопылевой козырёк над кабиной. Тяжёлый и
+// медленный, зато сносит заборы и ботов
+// ------------------------------------------------------------
+function buildTruck(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+  const g = new THREE.Group()
+  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+  const paintDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(paint).multiplyScalar(0.72) })
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2e3134 })
+  const metalMat = new THREE.MeshLambertMaterial({ color: 0x565b60 })
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0xa8c4d4, transparent: true, opacity: 0.45 })
+  const rubberMat = new THREE.MeshLambertMaterial({ color: 0x1f2022 })
+  const gravelMat = new THREE.MeshLambertMaterial({ color: 0x7d786e })
+  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.castShadow = hi
+    m.receiveShadow = hi
+    g.add(m)
+    return m
+  }
+
+  // рама (лонжероны)
+  box(0.14, 0.22, 6.0, darkMat, -0.55, 0.62, 0)
+  box(0.14, 0.22, 6.0, darkMat, 0.55, 0.62, 0)
+  box(1.3, 0.12, 5.6, darkMat, 0, 0.58, 0)
+  // передний бампер + ступеньки доступа в кабину
+  box(2.5, 0.5, 0.3, metalMat, 0, 0.62, 3.05)
+  box(0.9, 0.1, 0.5, metalMat, 0, 0.5, 2.5)
+  box(0.9, 0.1, 0.5, metalMat, 0, 0.95, 2.2)
+
+  // ---- кабина (высокая, над двигателем) ----
+  const cab = new THREE.Group()
+  cab.position.set(0, 0, 2.1)
+  // нижняя «юбка» кабины (пороги/крылья)
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.55, 2.1), paintMat)
+  skirt.position.set(0, 1.0, 0)
+  skirt.castShadow = hi
+  cab.add(skirt)
+  const cabBody = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.05, 2.0), paintMat)
+  cabBody.position.set(0, 1.55, 0)
+  cabBody.castShadow = hi; cabBody.receiveShadow = hi
+  cab.add(cabBody)
+  // лобовое стекло + боковые
+  const ws = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.7, 0.06), glassMat)
+  ws.position.set(0, 1.75, 1.02)
+  cab.add(ws)
+  for (const sx of [-1.18, 1.18]) {
+    const sw = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, 1.2), glassMat)
+    sw.position.set(sx, 1.75, 0.2)
+    cab.add(sw)
+  }
+  // крыша с козырьком-противопыльным
+  const roofP = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 2.2), paintMat)
+  roofP.position.set(0, 2.12, 0)
+  roofP.castShadow = hi
+  cab.add(roofP)
+  const brow = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.06, 0.5), paintDark)
+  brow.position.set(0, 2.2, 1.0)
+  brow.rotation.x = 0.3
+  cab.add(brow)
+  // двери (швы) + ручки
+  for (const sx of [-1.16, 1.16]) {
+    const seam = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.85, 0.03), paintDark)
+    seam.position.set(sx, 1.55, 0.85)
+    cab.add(seam)
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.18), darkMat)
+    handle.position.set(sx, 1.35, 0.55)
+    cab.add(handle)
+  }
+  // зеркала на кронштейнах
+  for (const sx of [-1.35, 1.35]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.05), darkMat)
+    arm.position.set(sx * 0.82, 1.95, 0.9)
+    cab.add(arm)
+    const mir = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.2), metalMat)
+    mir.position.set(sx, 1.85, 0.9)
+    cab.add(mir)
+  }
+  // фары + габариты
+  for (const sx of [-0.85, 0.85]) {
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.1, 10), lightMat)
+    hl.rotation.x = Math.PI / 2
+    hl.position.set(sx, 1.15, 1.05)
+    cab.add(hl)
+  }
+  // выхлопная труба-стояк за кабиной
+  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.075, 2.0, 8), metalMat)
+  stack.position.set(-1.05, 1.6, -1.05)
+  stack.castShadow = hi
+  g.add(stack)
+  const stackCap = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.1, 8), darkMat)
+  stackCap.position.set(-1.05, 2.62, -1.05)
+  g.add(stackCap)
+  // «кенгурятник»-решётка перед кабиной
+  for (let i = 0; i < 4; i++) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 0.06), metalMat)
+    bar.position.set(0, 0.85 + i * 0.24, 3.16)
+    g.add(bar)
+  }
+  g.add(cab)
+
+  // ---- самосвальный кузов ----
+  const bed = new THREE.Group()
+  bed.position.set(0, 0, -1.55)
+  // дно (уже сверху рамы)
+  const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.14, 3.7), paintDark)
+  bedFloor.position.set(0, 1.1, 0)
+  bedFloor.castShadow = hi; bedFloor.receiveShadow = hi
+  bed.add(bedFloor)
+  // борта: передний щит выше (карман), продольные и задний откидной
+  const mkBoard = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), paintMat)
+    b.position.set(x, y, z)
+    b.castShadow = hi
+    bed.add(b)
+  }
+  mkBoard(2.45, 0.75, 0.1, 0, 1.55, 1.8)   // передний щит
+  mkBoard(0.1, 0.6, 3.7, -1.18, 1.45, 0)   // левый борт
+  mkBoard(0.1, 0.6, 3.7, 1.18, 1.45, 0)    // правый борт
+  mkBoard(2.45, 0.6, 0.1, 0, 1.45, -1.8)   // задний борт
+  // рёбра-подкрышки кузова
+  for (let i = 0; i < 4; i++) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.08, 0.12), paintDark)
+    rib.position.set(0, 0.98, -1.4 + i * 0.95)
+    bed.add(rib)
+  }
+  // горка щебня в кузове (конус)
+  const gravel = new THREE.Mesh(new THREE.ConeGeometry(0.85, 0.55, 8), gravelMat)
+  gravel.position.set(0, 1.45, -0.2)
+  gravel.castShadow = hi
+  bed.add(gravel)
+  // надставные борта над кабиной (карман самосвала)
+  mkBoard(2.45, 0.35, 0.08, 0, 1.95, 1.84)
+  g.add(bed)
+  // козырёк над кабиной — отсыпной щиток
+  const shield = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.06, 0.6), paintDark)
+  shield.position.set(0, 2.28, 1.35)
+  shield.rotation.x = -0.5
+  g.add(shield)
+
+  // ---- колёса: 2 передних (поворот) + 4 задних (тележка) ----
+  const wheels: THREE.Object3D[] = []
+  const frontSteer: THREE.Group[] = []
+  const mkTruckWheel = (r: number): THREE.Group => {
+    const wg = new THREE.Group()
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.42, 14), rubberMat)
+    tire.rotation.z = Math.PI / 2
+    tire.castShadow = hi
+    wg.add(tire)
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, 0.46, 8), metalMat)
+    hub.rotation.z = Math.PI / 2
+    wg.add(hub)
+    // протектор-грунтозацепы
+    for (let i = 0; i < 6; i++) {
+      const lug = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.06), rubberMat)
+      lug.rotation.x = (i / 6) * Math.PI
+      wg.add(lug)
+    }
+    return wg
+  }
+  for (const sx of [-1.12, 1.12]) {
+    const sg = new THREE.Group()
+    sg.position.set(sx, 0.62, 2.25)
+    const w = mkTruckWheel(0.62)
+    sg.add(w)
+    g.add(sg)
+    frontSteer.push(sg)
+    wheels.push(w)
+  }
+  for (const az of [-0.95, -2.25]) {
+    for (const sx of [-1.12, 1.12]) {
+      const w = mkTruckWheel(0.62)
+      w.position.set(sx, 0.62, az)
+      g.add(w)
+      wheels.push(w)
+    }
+  }
+  // грязевые щитки над задней тележкой
+  for (const sx of [-1.25, 1.25]) {
+    const fender = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 2.6), paintDark)
+    fender.position.set(sx, 1.32, -1.6)
+    g.add(fender)
+  }
+  return { group: g, wheels, frontSteer }
+}
+
+// ------------------------------------------------------------
 // Луч против ориентированного бокса машины (OBB)
 // ------------------------------------------------------------
 export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vector3): number | null {
@@ -624,22 +816,31 @@ export class VehicleManager {
     }
   }
 
+  /** v24 «ГЛУБИНА»: точечный спавн техники (сценарные машины).
+   * Самосвалы «БЕГЕМОТ» — на берме карьера и на съезде с Р-7 */
+  spawnAt(kind: VehicleKind, x: number, z: number, yaw: number, rand: () => number = Math.random): Vehicle {
+    const y = groundHeight(x, z, 999)
+    return this.spawn(kind, new THREE.Vector3(x, y, z), rand, yaw)
+  }
+
   private spawn(kind: VehicleKind, pos: THREE.Vector3, rand: () => number, yawOverride?: number): Vehicle {
     const paint = PAINTS[Math.floor(rand() * PAINTS.length)]
     const built = kind === 'jeep' ? buildJeep(paint, this.hi)
       : kind === 'buggy' ? buildBuggy(paint, this.hi)
         : kind === 'moto' ? buildMoto(paint, this.hi)
-          : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
+          : kind === 'truck' ? buildTruck(paint, this.hi)
+            : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
     const yaw = yawOverride ?? rand() * Math.PI * 2
     built.group.position.copy(pos)
     built.group.rotation.y = yaw
     this.scene.add(built.group)
     const isBoat = kind === 'boat'
     const isMoto = kind === 'moto'
+    const isTruck = kind === 'truck'
     const collider: Collider = {
       kind: 'box', cx: pos.x, cz: pos.z,
-      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : 1.9),
-      hx: isBoat ? 1.05 : isMoto ? 0.55 : 1.0, hz: isBoat ? 2.45 : isMoto ? 1.25 : 2.2,
+      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : isTruck ? 2.75 : 1.9),
+      hx: isBoat ? 1.05 : isMoto ? 0.55 : isTruck ? 1.3 : 1.0, hz: isBoat ? 2.45 : isMoto ? 1.25 : isTruck ? 3.15 : 2.2,
       vehicle: true,
     }
     dynamicColliders.push(collider)
@@ -651,20 +852,22 @@ export class VehicleManager {
       yaw,
       speed: 0,
       steerVis: 0,
-      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : 75,
-      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : 75,
+      // v24: самосвал — жирный (200 HP) и неспешный (16.5 м/с),
+      // зато разгоняется как бульдозер и таранит всё
+      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : isTruck ? 200 : 75,
+      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : isTruck ? 200 : 75,
       destroyed: false,
       occupied: false,
       hitByPlayer: false,
       wheels: built.wheels,
       frontSteer: built.frontSteer,
       collider,
-      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isMoto ? 33 : 29,
-      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isMoto ? 10.5 : 8.6,
-      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isMoto ? 2.5 : 2.15,
+      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isMoto ? 33 : isTruck ? 16.5 : 29,
+      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isMoto ? 10.5 : isTruck ? 4.6 : 8.6,
+      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isMoto ? 2.5 : isTruck ? 1.05 : 2.15,
       smokeT: 0,
       dustT: 0,
-      wheelR: isMoto ? 0.33 : 0.46,
+      wheelR: isMoto ? 0.33 : isTruck ? 0.62 : 0.46,
       botDriver: null,
       botTarget: new THREE.Vector3(),
       stuckT: 0,
@@ -707,7 +910,9 @@ export class VehicleManager {
     let best: Vehicle | null = null
     let bd = r * r
     for (const v of this.vehicles) {
-      if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat') continue
+      // v24: самосвалы боты не берут (медленный — не доедет к зоне;
+      // ИИ-руление настраивалось по лёгким машинам)
+      if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat' || v.kind === 'truck') continue
       const d = (v.pos.x - x) ** 2 + (v.pos.z - z) ** 2
       if (d < bd) { bd = d; best = v }
     }
@@ -721,7 +926,7 @@ export class VehicleManager {
   }
 
   enterBot(v: Vehicle, bot: Bot): boolean {
-    if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat') return false
+    if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat' || v.kind === 'truck') return false
     v.botDriver = bot
     v.stuckT = 0
     v.unstuckT = 0
@@ -809,8 +1014,8 @@ export class VehicleManager {
   // позиция водительского места в мире (v19: public — боты тоже садятся)
   seatWorld(v: Vehicle): THREE.Vector3 {
     const lx = v.kind === 'jeep' ? -0.42 : 0
-    const lz = v.kind === 'jeep' ? 0.2 : v.kind === 'boat' ? -1.25 : v.kind === 'moto' ? -0.3 : 0.15
-    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'moto' ? 1.06 : 0.88
+    const lz = v.kind === 'jeep' ? 0.2 : v.kind === 'boat' ? -1.25 : v.kind === 'moto' ? -0.3 : v.kind === 'truck' ? 2.05 : 0.15
+    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'moto' ? 1.06 : v.kind === 'truck' ? 2.05 : 0.88
     const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
     return new THREE.Vector3(
       v.pos.x + lx * cosY + lz * sinY,
