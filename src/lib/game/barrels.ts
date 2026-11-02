@@ -10,6 +10,7 @@ import * as THREE from 'three'
 import { dynamicColliders } from './physics'
 import type { Collider } from './physics'
 import { terrainHeight } from './world'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export interface ExplosiveBarrel {
   mesh: THREE.Group
@@ -38,29 +39,49 @@ const BARREL_STRIPE = new THREE.MeshLambertMaterial({ color: 0xd8b02a })
 const BARREL_DARK = new THREE.MeshLambertMaterial({ color: 0x3a2a24 })
 
 function buildBarrelMesh(): THREE.Group {
-  const g = new THREE.Group()
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.1, 12), BARREL_RED)
-  body.position.y = 0.55
-  body.castShadow = true
-  body.receiveShadow = true
-  g.add(body)
-  // верхняя/нижняя юбки-обручи
-  for (const yy of [0.18, 0.92]) {
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.445, 0.445, 0.07, 12), BARREL_DARK)
-    ring.position.y = yy
-    g.add(ring)
+  // v16 ОПТИМИЗАЦИЯ: все части склеиваются по материалу в ОДИН меш
+  // (36 бочек × 6 мешей = 216 draw calls → 36). Прототип кэшируется,
+  // клоны делят геометрию
+  if (!barrelProto) {
+    const g = buildBarrelProto()
+    barrelProto = g
   }
-  // жёлтая полоса опасности
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.425, 0.425, 0.16, 12), BARREL_STRIPE)
-  band.position.y = 0.55
-  g.add(band)
-  // горловина + пробка
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.14, 8), BARREL_DARK)
-  neck.position.set(0.18, 1.16, 0)
-  g.add(neck)
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 8), BARREL_STRIPE)
-  cap.position.set(0.18, 1.24, 0)
-  g.add(cap)
+  const g = new THREE.Group()
+  const merged = barrelProto.clone()
+  g.add(merged)
+  return g
+}
+
+let barrelProto: THREE.Group | null = null
+
+function buildBarrelProto(): THREE.Group {
+  const g = new THREE.Group()
+  const parts: Record<string, THREE.BufferGeometry[]> = {
+    red: [],
+    stripe: [],
+    dark: [],
+  }
+  const add = (mat: 'red' | 'stripe' | 'dark', geo: THREE.BufferGeometry, x: number, y: number, z: number) => {
+    geo.translate(x, y, z)
+    parts[mat].push(geo)
+  }
+  add('red', new THREE.CylinderGeometry(0.42, 0.42, 1.1, 12), 0, 0.55, 0)
+  add('dark', new THREE.CylinderGeometry(0.445, 0.445, 0.07, 12), 0, 0.18, 0)
+  add('dark', new THREE.CylinderGeometry(0.445, 0.445, 0.07, 12), 0, 0.92, 0)
+  add('stripe', new THREE.CylinderGeometry(0.425, 0.425, 0.16, 12), 0, 0.55, 0)
+  add('dark', new THREE.CylinderGeometry(0.09, 0.11, 0.14, 8), 0.18, 1.16, 0)
+  add('stripe', new THREE.CylinderGeometry(0.11, 0.11, 0.05, 8), 0.18, 1.24, 0)
+  const mats: Record<string, THREE.Material> = {
+    red: BARREL_RED, stripe: BARREL_STRIPE, dark: BARREL_DARK,
+  }
+  for (const key of Object.keys(parts)) {
+    if (!parts[key].length) continue
+    const merged = parts[key].length === 1 ? parts[key][0] : mergeGeometries(parts[key], false)!
+    const m = new THREE.Mesh(merged, mats[key])
+    m.castShadow = true
+    m.receiveShadow = true
+    g.add(m)
+  }
   return g
 }
 
