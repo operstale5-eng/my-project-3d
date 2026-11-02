@@ -8,6 +8,10 @@ import type { ZonePhase } from './constants'
 
 export type ZoneState = 'idle' | 'waiting' | 'shrinking' | 'final'
 
+/** v18 «БАРРАЖ»: стадия красной зоны — предупреждение (сирена,
+ * круг пульсирует) → обстрел (снаряды со свистом) → гашение */
+export type RedStage = 'idle' | 'warn' | 'barrage'
+
 export class ZoneManager {
   center = new THREE.Vector2(0, 0)
   radius = ISLAND_RADIUS * 1.05
@@ -29,10 +33,13 @@ export class ZoneManager {
   redRadius = 0
   redActive = false
   redTimer = 0
+  redStage: RedStage = 'idle'
   redMesh: THREE.Mesh
 
   onPhaseChange?: (phase: number, total: number) => void
   onWarn?: () => void
+  /** v18: красная зона активировалась (аргумент — игрок внутри?) */
+  onRedStart?: (playerInside: boolean, px: number, pz: number) => void
 
   constructor(scene: THREE.Scene, rand: () => number) {
     this.rand = rand
@@ -110,14 +117,14 @@ export class ZoneManager {
     )
   }
 
-  update(dt: number): { shrank: boolean } {
+  update(dt: number, playerPos?: THREE.Vector3): { shrank: boolean } {
     let shrank = false
     // v14 БАГФИКС «вечный финал»: после последней фазы цикл
     // waiting→shrinking повторялся бесконечно — каждые ~20 с зона
     // «сжималась» ещё в 1000 раз и заново дёргала колбэки. Теперь
     // терминальное состояние: финальная точка — конец сжатий
     if (this.state === 'final') {
-      this.updateRed(dt)
+      this.updateRed(dt, playerPos)
       return { shrank: false }
     }
     this.timer -= dt
@@ -165,16 +172,33 @@ export class ZoneManager {
     }
 
     // красная зона: активируется в фазах ожидания
-    this.updateRed(dt)
+    this.updateRed(dt, playerPos)
     return { shrank }
   }
 
-  private updateRed(dt: number) {
+  /** v18: идёт ли ОБСТРЕЛ (снаряды падают только в этой стадии) */
+  get bombing(): boolean { return this.redActive && this.redStage === 'barrage' }
+
+  private updateRed(dt: number, playerPos?: THREE.Vector3) {
     if (this.redActive) {
       this.redTimer -= dt
-      if (this.redTimer <= 0) {
+      // v18 «БАРРАЖ»: предупреждение 8 с (сирена, круг пульсирует)
+      // → обстрел 20 с. До v18 снаряды начинали падать мгновенно —
+      // игрок не успевал среагировать, а боты просто гибли на месте
+      if (this.redStage === 'warn' && this.redTimer <= 0) {
+        this.redStage = 'barrage'
+        this.redTimer = 20
+      } else if (this.redStage === 'barrage' && this.redTimer <= 0) {
         this.redActive = false
+        this.redStage = 'idle'
         this.redMesh.visible = false
+      }
+      // пульсация купола: предупреждение — тревожно часто,
+      // обстрел — редкие «удары сердца»
+      if (this.redMesh.visible) {
+        const mat = this.redMesh.material as THREE.MeshBasicMaterial
+        const ph = this.redStage === 'warn' ? 4.5 : 1.4
+        mat.opacity = 0.16 + 0.13 * (0.5 + 0.5 * Math.sin(performance.now() / 1000 * Math.PI * 2 * ph))
       }
     } else if (this.state === 'waiting' && this.phaseIndex >= 1 && this.rand() < dt * 0.011) {
       // редкий шанс активации
@@ -183,10 +207,13 @@ export class ZoneManager {
       this.redCenter.set(this.center.x + Math.cos(ang) * off, this.center.y + Math.sin(ang) * off)
       this.redRadius = 55
       this.redActive = true
-      this.redTimer = 22
+      this.redStage = 'warn'
+      this.redTimer = 8
       this.redMesh.visible = true
       this.redMesh.position.set(this.redCenter.x, 100, this.redCenter.y)
       this.redMesh.scale.set(this.redRadius, 1, this.redRadius)
+      const inside = !!playerPos && Math.hypot(playerPos.x - this.redCenter.x, playerPos.z - this.redCenter.y) < this.redRadius
+      this.onRedStart?.(inside, this.redCenter.x, this.redCenter.y)
     }
   }
 

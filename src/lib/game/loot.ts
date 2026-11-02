@@ -334,8 +334,9 @@ export class Airdrop {
   opened = false
   contents: LootItem[] = []
 
-  constructor(scene: THREE.Scene, x: number, z: number, groundY: number, rand: () => number) {
-    this.pos = new THREE.Vector3(x, 300, z)
+  constructor(scene: THREE.Scene, x: number, z: number, groundY: number, rand: () => number, startY = 300) {
+    // v18 «БАРРАЖ»: ящик стартует с высоты пролёта транспортника (240 м)
+    this.pos = new THREE.Vector3(x, startY, z)
     const crateGeo = new THREE.BoxGeometry(1.6, 1.3, 1.6)
     const crateMat = new THREE.MeshLambertMaterial({ color: 0xb03a2e })
     this.crate = new THREE.Mesh(crateGeo, crateMat)
@@ -373,7 +374,9 @@ export class Airdrop {
 
   update(dt: number, groundY: number): boolean {
     if (this.landed) return false
-    this.pos.y -= dt * 8.5
+    // v18: парашют раскрылся — падение 10 м/с (было 8.5: с высоты
+    // транспортника ящик шёл бы до земли слишком долго)
+    this.pos.y -= dt * 10
     if (this.pos.y <= groundY + 0.65) {
       this.pos.y = groundY + 0.65
       this.landed = true

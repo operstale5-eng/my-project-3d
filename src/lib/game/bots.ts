@@ -17,7 +17,7 @@ import type { EffectsSystem } from './effects'
 import { buildWeaponModel } from './weapons3d'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
-export type BotState = 'inplane' | 'freefall' | 'parachute' | 'loot' | 'roam' | 'tozone' | 'combat' | 'camp'
+export type BotState = 'inplane' | 'freefall' | 'parachute' | 'loot' | 'roam' | 'tozone' | 'combat' | 'camp' | 'redflee'
 
 export interface Bot {
   id: number
@@ -682,6 +682,14 @@ export class BotManager {
     if (this.zone.outside(bot.pos.x, bot.pos.z)) {
       bot.state = 'tozone'
     }
+    // v18 «БАРРАЖ»: сирена красной зоны — боты БЕГАТ из круга
+    // обстрела (приоритет ниже синей зоны и боя: под огнём всё
+    // равно отстреливаются). До v18 стояли на месте и гибли под
+    // бомбами — «нечестные» смерти без шанса
+    else if (this.zone.redActive && this.zone.inRed(bot.pos.x, bot.pos.z)
+      && bot.state !== 'combat' && bot.state !== 'tozone' && bot.state !== 'redflee') {
+      bot.state = 'redflee'
+    }
 
     switch (bot.state) {
       case 'loot': {
@@ -714,6 +722,24 @@ export class BotManager {
         if (!this.zone.outside(bot.pos.x, bot.pos.z) && bot.pos.distanceTo(wp) < 12) {
           bot.state = Math.random() < 0.4 ? 'camp' : 'roam'
           bot.stateTimer = 12 + Math.random() * 20
+          bot.waypoint = this.pickWaypoint(bot)
+        }
+        break
+      }
+      case 'redflee': {
+        // v18 «БАРРАЖ»: прочь из круга по лучу от центра — на 15 м
+        // за границу (запас на разлёт осколков)
+        const dx = bot.pos.x - this.zone.redCenter.x
+        const dz = bot.pos.z - this.zone.redCenter.y
+        const d = Math.max(0.001, Math.hypot(dx, dz))
+        const wp = new THREE.Vector3(
+          this.zone.redCenter.x + dx / d * (this.zone.redRadius + 15), 0,
+          this.zone.redCenter.y + dz / d * (this.zone.redRadius + 15),
+        )
+        this.moveTowards(bot, wp, dt, 7.0)
+        if (!this.zone.redActive || !this.zone.inRed(bot.pos.x, bot.pos.z)) {
+          bot.state = Math.random() < 0.3 ? 'camp' : 'roam'
+          bot.stateTimer = 12 + Math.random() * 15
           bot.waypoint = this.pickWaypoint(bot)
         }
         break
@@ -1141,7 +1167,7 @@ export class BotManager {
     const r2 = radius * radius
     for (const bot of this.bots) {
       if (!bot.alive) continue
-      if (bot.state === 'combat' || bot.state === 'tozone' || bot.state === 'inplane' || bot.state === 'freefall' || bot.state === 'parachute') continue
+      if (bot.state === 'combat' || bot.state === 'tozone' || bot.state === 'redflee' || bot.state === 'inplane' || bot.state === 'freefall' || bot.state === 'parachute') continue
       const dx = bot.pos.x - pos.x
       const dz = bot.pos.z - pos.z
       const d2 = dx * dx + dz * dz
@@ -1163,7 +1189,7 @@ export class BotManager {
     const r2 = radius * radius
     for (const bot of this.bots) {
       if (!bot.alive) continue
-      if (bot.state === 'combat' || bot.state === 'tozone' || bot.state === 'inplane' || bot.state === 'freefall' || bot.state === 'parachute') continue
+      if (bot.state === 'combat' || bot.state === 'tozone' || bot.state === 'redflee' || bot.state === 'inplane' || bot.state === 'freefall' || bot.state === 'parachute') continue
       const dx = bot.pos.x - pos.x
       const dz = bot.pos.z - pos.z
       if (dx * dx + dz * dz > r2) continue

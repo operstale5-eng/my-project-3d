@@ -98,6 +98,9 @@ export interface HUDState {
   zoneRel: number         // v12: азимут на центр зоны относительно взгляда (рад)
   flashT: number          // v13 «ЗАРЯ»: сколько ещё секунд «белым бело» (0 = зрение в норме)
   flashPower: number      // v13: сила ослепления 0..1 (насколько плотная пелена)
+  inRed: boolean          // v18 «БАРРАЖ»: игрок в круге обстрела
+  redBombing: boolean     // v18: снаряды уже падают (красная виньетка)
+  redRel: number | null   // v18: азимут на центр красной зоны (для компаса)
 }
 
 // ------------------------------------------------------------
@@ -357,6 +360,83 @@ class Plane {
 }
 
 // ------------------------------------------------------------
+// v18 «БАРРАЖ»: транспортник-разведчик сбрасывает аирдроп.
+// Компактный силуэт (фюзеляж + крыло + киль + 2 мотогондолы),
+// летит через точку сброса на 240 м, 65 м/с. Ящик выпадает,
+// когда самолёт над точкой — как в «настоящих» аирдропах.
+// ------------------------------------------------------------
+class CargoFlyover {
+  private mesh: THREE.Group
+  private from = new THREE.Vector2()
+  private to = new THREE.Vector2()
+  private alt: number
+  private t = 0
+  private dropped = false
+
+  constructor(scene: THREE.Scene, dropX: number, dropZ: number, rand: () => number) {
+    this.alt = 240
+    const ang = rand() * Math.PI * 2
+    const dx = Math.cos(ang), dz = Math.sin(ang)
+    // путь ±700 м через точку сброса; полный пролёт ~21 с
+    this.from.set(dropX - dx * 700, dropZ - dz * 700)
+    this.to.set(dropX + dx * 700, dropZ + dz * 700)
+    const mat = new THREE.MeshLambertMaterial({ color: 0x5d6b5a })
+    const mat2 = new THREE.MeshLambertMaterial({ color: 0x4a5548 })
+    this.mesh = new THREE.Group()
+    const fus = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 12, 8), mat)
+    fus.rotation.z = Math.PI / 2
+    this.mesh.add(fus)
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.35, 20), mat)
+    wing.position.y = 1.2
+    this.mesh.add(wing)
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.2, 0.3), mat2)
+    fin.position.set(-5.2, 2.0, 0)
+    this.mesh.add(fin)
+    const stab = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.25, 6.5), mat2)
+    stab.position.set(-5.4, 1.2, 0)
+    this.mesh.add(stab)
+    for (const s of [-1, 1]) {
+      const eng = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 2.6, 8), mat2)
+      eng.rotation.z = Math.PI / 2
+      eng.position.set(-0.8, 0.5, s * 6)
+      this.mesh.add(eng)
+    }
+    this.mesh.rotation.y = Math.atan2(dz, dx)
+    scene.add(this.mesh)
+  }
+
+  /** Пролёт: { dropped } — один раз, когда самолёт над точкой сброса;
+   * { done } — путь пройден, самолёт можно убрать */
+  update(dt: number): { dropped: boolean; done: boolean } {
+    this.t += dt * 65 / 1400
+    const x = this.from.x + (this.to.x - this.from.x) * this.t
+    const z = this.from.y + (this.to.y - this.from.y) * this.t
+    this.mesh.position.set(x, this.alt, z)
+    let dropped = false
+    if (!this.dropped && Math.abs(this.t - 0.5) < dt * 65 / 1400) {
+      this.dropped = true
+      dropped = true
+    }
+    return { dropped, done: this.t >= 1 }
+  }
+
+  dispose(scene: THREE.Scene) {
+    const geos = new Set<THREE.BufferGeometry>()
+    const mats = new Set<THREE.Material>()
+    this.mesh.traverse(o => {
+      const m = o as THREE.Mesh
+      if (m.geometry) geos.add(m.geometry)
+      const mm = m.material as THREE.Material | THREE.Material[] | undefined
+      if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+      else if (mm) mats.add(mm)
+    })
+    for (const g of geos) g.dispose()
+    for (const m of mats) m.dispose()
+    scene.remove(this.mesh)
+  }
+}
+
+// ------------------------------------------------------------
 // Частицы и гранаты
 // ------------------------------------------------------------
 interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; grav: number }
@@ -410,7 +490,14 @@ export class Game {
   private ambientLight!: THREE.HemisphereLight
   private zoneTickTimer = 0
   private airdropDone = false
+  // v18 «БАРРАЖ»: транспортник над аирдропом + отложенный сброс
+  private cargoPlane: CargoFlyover | null = null
+  private pendingDrop: { x: number; z: number } | null = null
   private redBombTimer = 0
+  // v18 «БАРРАЖ»: тряска камеры от взрывов + планирующие снаряды
+  private shakeT = 0
+  private shakeAmp = 0
+  shakeCount = 0 // для тестов: сколько взрывов трясли камеру
   private disposed = false
   private planeJumped = false
   private lastHudSent = 0
@@ -732,6 +819,13 @@ export class Game {
     // события зоны
     this.zone.onWarn = () => audio.zoneWarning()
     this.zone.onPhaseChange = () => { /* ничего */ }
+    // v18 «БАРРАЖ»: красная зона — сирена + боевой тост (боты в
+    // круге убегают сами: проверка состояния в bots.ts каждый кадр)
+    this.zone.onRedStart = (inside, _px, _pz) => {
+      audio.siren()
+      this.callbacks.onEventToast?.('КРАСНАЯ ЗОНА',
+        inside ? 'ВЫ В КРУГЕ ОБСТРЕЛА — БЕГИТЕ КРАЙ' : 'поблизости артобстрел')
+    }
 
     window.addEventListener('resize', this.onResize)
   }
@@ -1041,6 +1135,15 @@ export class Game {
 
   private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА', killerName?: string) {
     audio.explosion(at.distanceTo(this.player.eyePos()))
+    // v18 «БАРРАЖ»: тряска камеры от близких взрывов (гранаты/бочки/
+    // бомбардировка) — амплитуда до 0.4 м, затухает за 0.45 с
+    const shakeD = at.distanceTo(this.player.eyePos())
+    if (shakeD < 70) {
+      const amp = 0.06 + (1 - shakeD / 70) * 0.36
+      this.shakeT = Math.max(this.shakeT, 0.45)
+      this.shakeAmp = Math.max(this.shakeAmp, amp)
+      this.shakeCount++
+    }
     // УЛЬТРА-взрыв: ударная волна, огненные клубы, вспышка света
     this.effects.explosion(at, radius)
     this.spawnParticles(at, 0xffaa33, 10, 6)
@@ -1386,10 +1489,23 @@ export class Game {
   }
 
   // ------------------------------------------------------------
-  // Взрыв из красной зоны
+  // Взрыв из красной зоны (v18 «БАРРАЖ»: снаряды со СВИСТОМ —
+  // сначала звук падения ~0.9 с, потом разрыв; до v18 бомбы
+  // взрывались мгновенно и «нечестно»)
   // ------------------------------------------------------------
+  private redShells: { x: number; y: number; z: number; t: number }[] = []
+
   private updateRedZoneBombs(dt: number) {
-    if (!this.zone.redActive) return
+    // уже запущенные снаряды летят даже если обстрел кончился
+    for (let i = this.redShells.length - 1; i >= 0; i--) {
+      const s = this.redShells[i]
+      s.t -= dt
+      if (s.t <= 0) {
+        this.redShells.splice(i, 1)
+        this.explosion(new THREE.Vector3(s.x, s.y + 0.5, s.z), 11, 80, false, 'БОМБАРДИРОВКА')
+      }
+    }
+    if (!this.zone.bombing) return
     this.redBombTimer -= dt
     if (this.redBombTimer <= 0) {
       this.redBombTimer = 0.5 + Math.random() * 0.8
@@ -1410,7 +1526,9 @@ export class Game {
       // взрывается у ПОВЕРХНОСТИ воды — раньше «тоняла» ко дну залива
       // v14: честная подпись «БОМБАРДИРОВКА» вместо дефолтной «ГРАНАТА»
       const y = Math.max(groundHeight(bx, bz, 999), -0.3)
-      this.explosion(new THREE.Vector3(bx, y + 0.5, bz), 11, 80, false, 'БОМБАРДИРОВКА')
+      // v18: свист слышен по дистанции до игрока
+      audio.shellWhistle(Math.hypot(bx - this.player.pos.x, bz - this.player.pos.z))
+      this.redShells.push({ x: bx, y, z: bz, t: 0.9 })
     }
   }
 
@@ -1654,6 +1772,17 @@ export class Game {
       // наклон горизонта (±4°) + смещённые глаза из eyePos()
       this.camera.rotation.set(this.player.pitch, this.player.yaw, -this.player.lean * 0.072, 'YXZ')
     }
+    // v18 «БАРРАЖ»: тряска камеры — смещение после установки позиции
+    // (действует во всех режимах: пешком, за рулём, наблюдатель)
+    if (this.shakeT > 0) {
+      this.shakeT -= dt
+      const damp = Math.max(0, Math.min(1, this.shakeT / 0.45))
+      const a = this.shakeAmp * damp * damp
+      this.camera.position.x += (Math.random() - 0.5) * a
+      this.camera.position.y += (Math.random() - 0.5) * a * 0.7
+      this.camera.position.z += (Math.random() - 0.5) * a
+      if (this.shakeT <= 0) this.shakeAmp = 0
+    }
     // в самолёте оружие убрано (и после смерти его тоже не видно)
     this.player.viewModel.visible = this.player.state === 'ground'
       || this.player.state === 'freefall'
@@ -1675,7 +1804,7 @@ export class Game {
 
     // ---- зона ----
     if (this.phase !== 'plane') {
-      this.zone.update(dt)
+      this.zone.update(dt, this.player.pos)
       // урон от зоны игроку
       if (this.player.state === 'ground' && this.zone.outside(this.player.pos.x, this.player.pos.z)) {
         this.player.zoneDamage(this.zone.dps, dt)
@@ -1750,7 +1879,23 @@ export class Game {
         }
         if (!onBuilding) break
       }
-      this.airdrop = new Airdrop(this.scene, ax, az, terrainHeight(ax, az), this.rand)
+      // v18: ящик сбрасывает ПРОЛЕТАЮЩИЙ транспортник — катапульта
+      // в момент, когда он над точкой (сам момент — в update ниже)
+      this.cargoPlane = new CargoFlyover(this.scene, ax, az, this.rand)
+      this.pendingDrop = { x: ax, z: az }
+    }
+    if (this.cargoPlane) {
+      const res = this.cargoPlane.update(dt)
+      // v18: ящик катапультируется, когда транспортник над точкой
+      if (res.dropped && this.pendingDrop) {
+        const { x, z } = this.pendingDrop
+        this.pendingDrop = null
+        this.airdrop = new Airdrop(this.scene, x, z, terrainHeight(x, z), this.rand, 240)
+      }
+      if (res.done) {
+        this.cargoPlane.dispose(this.scene)
+        this.cargoPlane = null
+      }
     }
     if (this.airdrop) {
       // v14: посадка по floorHeight — ящик ложится на крышу/плиту,
@@ -1853,6 +1998,17 @@ export class Game {
       (lookX * zvz - lookZ * zvx) / zvl,
       (lookX * zvx + lookZ * zvz) / zvl,
     )
+    // v18 «БАРРАЖ»: азимут на красную зону для компаса
+    let redRel: number | null = null
+    if (this.zone.redActive) {
+      const rvx = this.zone.redCenter.x - this.player.pos.x
+      const rvz = this.zone.redCenter.y - this.player.pos.z
+      const rvl = Math.hypot(rvx, rvz) || 1
+      redRel = Math.atan2(
+        (lookX * rvz - lookZ * rvx) / rvl,
+        (lookX * rvx + lookZ * rvz) / rvl,
+      )
+    }
     // v12: динамический прицел — текущий разброс с учётом стойки/движения
     const stanceMul = this.player.prone ? 0.5 : this.player.crouched ? 0.75 : 1
     const spreadNow = w.spread * eff.spreadMul * stanceMul
@@ -1933,6 +2089,9 @@ export class Game {
       place,
       spreadNow,
       zoneRel,
+      inRed: this.zone.redActive && this.zone.inRed(this.player.pos.x, this.player.pos.z),
+      redBombing: this.zone.bombing,
+      redRel,
     }
   }
 
@@ -1954,6 +2113,11 @@ export class Game {
     this.zone.dispose(this.scene)
     this.airdrop?.dispose(this.scene)
     this.airdrop = null
+    // v18: транспортник аирдропа + снаряды красной зоны
+    this.cargoPlane?.dispose(this.scene)
+    this.cargoPlane = null
+    this.pendingDrop = null
+    this.redShells.length = 0
     this.composer?.dispose()
     this.renderer.dispose()
     // очистка геометрий сцены

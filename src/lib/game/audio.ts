@@ -314,6 +314,47 @@ export class GameAudio {
 
   zoneTick() { this.tone(300, 0.12, 0.1, 'sawtooth') }
 
+  // v18 «БАРРАЖ»: сирена красной зоны — три нарастающих воя
+  // (600→900 Гц), как воздушная тревога на объекте
+  siren() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx
+    for (let i = 0; i < 3; i++) {
+      const t = ctx.currentTime + i * 0.85
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.setValueAtTime(580, t)
+      osc.frequency.linearRampToValueAtTime(920, t + 0.42)
+      osc.frequency.linearRampToValueAtTime(580, t + 0.8)
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0.0001, t)
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.1)
+      g.gain.setValueAtTime(0.16, t + 0.62)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8)
+      osc.connect(g); g.connect(this.master)
+      osc.start(t); osc.stop(t + 0.82)
+    }
+  }
+
+  // v18 «БАРРАЖ»: свист падающего снаряда за ~0.9 с до разрыва —
+  // нисходящий тон 1500→480 Гц, громкость по дистанции
+  shellWhistle(dist = 0) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const vol = 0.3 / (1 + dist * 0.006)
+    if (vol < 0.02) return
+    const osc = ctx.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(1500, t)
+    osc.frequency.exponentialRampToValueAtTime(480, t + 0.85)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.18)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85)
+    osc.connect(g); g.connect(this.master)
+    osc.start(t); osc.stop(t + 0.87)
+  }
+
   explosion(dist = 0) {
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime

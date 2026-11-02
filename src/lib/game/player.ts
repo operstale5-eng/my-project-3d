@@ -755,12 +755,19 @@ export class PlayerController {
       case 'vest': {
         const v = VESTS.find(x => x.id === item.id)
         if (!v || v.level <= this.inv.vestLevel) return null
+        // v18: старый бронежилет не исчезает — падает под ноги
+        // (можно вернуться за ним, если новый оказался хуже)
+        const oldV = VESTS.find(x => x.level === this.inv.vestLevel)
+        if (oldV) loot.spawn({ kind: 'vest', id: oldV.id, amount: 0 }, this.pos.x - 0.8, this.pos.y + 0.2, this.pos.z + 0.8)
         this.inv.vestLevel = v.level
         return v.name
       }
       case 'helmet': {
         const h = HELMETS.find(x => x.id === item.id)
         if (!h || h.level <= this.inv.helmetLevel) return null
+        // v18: старый шлем — тоже под ноги, а не «в никуда»
+        const oldH = HELMETS.find(x => x.level === this.inv.helmetLevel)
+        if (oldH) loot.spawn({ kind: 'helmet', id: oldH.id, amount: 0 }, this.pos.x - 0.8, this.pos.y + 0.2, this.pos.z - 0.8)
         this.inv.helmetLevel = h.level
         return h.name
       }

@@ -346,7 +346,8 @@ async function main() {
   }
 
   // ============================================================
-  // ТЕСТ 6: АИРДРОП — спавн и падение (окно 45 с)
+  // ТЕСТ 6: АИРДРОП — транспортник (v18) вылетает, ящик сбрасывается
+  // с его высоты (~240 м) и приземляется (окно 45 с)
   // ============================================================
   {
     await page.evaluate(() => {
@@ -356,9 +357,16 @@ async function main() {
     await sleep(2000)
     const has = await page.evaluate(() => {
       const g = window.__gameRef.current
-      return { has: !!g.airdrop, y: g.airdrop ? g.airdrop.pos.y : 0 }
+      return { plane: !!g.cargoPlane, ad: !!g.airdrop }
     })
-    check('аирдроп: появился на фазе 2', has.has, `y=${has.y.toFixed(0)}`)
+    check('аирдроп: транспортник вылетел на фазе 2', has.plane, `crate=${has.ad}`)
+    let dropped = false
+    for (let i = 0; i < 18; i++) {
+      const d = await page.evaluate(() => !!window.__gameRef.current.airdrop)
+      if (d) { dropped = true; break }
+      await sleep(1000)
+    }
+    check('аирдроп: ящик сброшен с транспортника (≤ 18 с)', dropped)
     let landedAd = false
     for (let i = 0; i < 45; i++) {
       const l = await page.evaluate(() => window.__gameRef.current.airdrop?.landed ?? false)

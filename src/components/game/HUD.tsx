@@ -203,7 +203,7 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
 // ------------------------------------------------------------
 // Компас (v12: синий ромб — направление на центр синей зоны)
 // ------------------------------------------------------------
-function Compass({ yaw, zoneRel }: { yaw: number; zoneRel: number }) {
+function Compass({ yaw, zoneRel, redRel }: { yaw: number; zoneRel: number; redRel: number | null }) {
   const deg = ((-yaw * 180 / Math.PI) % 360 + 360) % 360
   const marks: { d: number; label: string }[] = []
   const names = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ']
@@ -219,6 +219,15 @@ function Compass({ yaw, zoneRel }: { yaw: number; zoneRel: number }) {
   if (zoneRelDeg < -180) zoneRelDeg += 360
   const zoneVisible = Math.abs(zoneRelDeg) <= 55
   const zoneX = 50 + zoneRelDeg / 55 * 50
+  // v18 «БАРРАЖ»: красная зона — ромб-тревога на компасе
+  let redRelDeg: number | null = null
+  if (redRel !== null) {
+    redRelDeg = redRel * 180 / Math.PI
+    if (redRelDeg > 180) redRelDeg -= 360
+    if (redRelDeg < -180) redRelDeg += 360
+    if (Math.abs(redRelDeg) > 55) redRelDeg = null
+  }
+  const redX = redRelDeg !== null ? 50 + redRelDeg / 55 * 50 : 0
   return (
     <div className="relative h-7 w-72 overflow-hidden bg-black/40 rounded border border-white/20">
       {marks.map((m, i) => {
@@ -237,6 +246,12 @@ function Compass({ yaw, zoneRel }: { yaw: number; zoneRel: number }) {
       {zoneVisible && (
         <div className="absolute bottom-0.5" style={{ left: `${zoneX}%`, transform: 'translateX(-50%)' }} title="Синяя зона">
           <div className="w-2.5 h-2.5 rotate-45 border border-white/80" style={{ background: '#4da6ff' }} />
+        </div>
+      )}
+      {/* v18 «БАРРАЖ»: красная зона — куда НЕ ходить */}
+      {redRelDeg !== null && (
+        <div className="absolute bottom-0.5 animate-pulse" style={{ left: `${redX}%`, transform: 'translateX(-50%)' }} title="Красная зона">
+          <div className="w-2.5 h-2.5 rotate-45" style={{ background: '#e03020', boxShadow: '0 0 6px #e03020' }} />
         </div>
       )}
       <div className="absolute left-1/2 top-0 h-full w-px bg-yellow-400/80" />
@@ -411,8 +426,15 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       {/* ------- Компас ------- */}
       {hud.state !== 'plane' && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 translate-y-12 z-10">
-          <Compass yaw={hud.yaw} zoneRel={hud.zoneRel} />
+          <Compass yaw={hud.yaw} zoneRel={hud.zoneRel} redRel={hud.redRel} />
         </div>
+      )}
+
+      {/* v18 «БАРРАЖ»: виньетка тревоги — игрок в круге обстрела,
+          снаряды уже падают (красное дыхание по краям) */}
+      {hud.inRed && hud.redBombing && hud.state === 'ground' && (
+        <div className="absolute inset-0 pointer-events-none z-20 animate-pulse"
+          style={{ boxShadow: 'inset 0 0 150px 30px rgba(200,32,20,0.45)' }} />
       )}
 
       {/* ------- Килл-фид (v13: тает по времени) ------- */}
