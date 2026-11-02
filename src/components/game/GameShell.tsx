@@ -371,7 +371,7 @@ export default function GameShell() {
             <div className="absolute inset-0 z-[38] flex items-center justify-center pointer-events-none">
               <div className="bg-black/70 border border-white/25 rounded-lg px-8 py-4 text-center font-mono text-white">
                 <div className="text-lg font-bold tracking-widest">КЛИКНИТЕ, ЧТОБЫ ЗАХВАТИТЬ МЫШЬ</div>
-                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · F — прыжок/подбор · ESC — пауза</div>
+                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · ПКМ — прицел · F — прыжок/подбор · Q/E — заглядывание · C/Z — стойка · G/H/J/K — гранаты · ESC — пауза</div>
               </div>
             </div>
           )}

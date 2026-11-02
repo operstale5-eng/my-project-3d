@@ -479,6 +479,14 @@ export class BotManager {
           z = Math.sin(ang) * off
           tries++
         } while (terrainHeight(x, z) < 2 && tries < 20)
+        // v17 БАГФИКС: после 20 неудачных попыток точка оставалась ВОДЯНОЙ
+        // (бот падал в океан и «ходил» по дну) — фолбэк на центр случайного
+        // города: суша гарантирована towns-layout «плашками»
+        if (terrainHeight(x, z) < 2 && towns.length) {
+          const t = towns[Math.floor(rand() * towns.length)]
+          x = t.x + (rand() - 0.5) * t.radius * 0.3
+          z = t.z + (rand() - 0.5) * t.radius * 0.3
+        }
         b.landingSpot.set(x, terrainHeight(x, z), z)
       }
     }

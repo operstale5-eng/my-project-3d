@@ -85,6 +85,7 @@ export interface HUDState {
   atts: string[]          // модули на активном оружии
   silenced: boolean       // активное оружие с глушителем
   stance: 'stand' | 'crouch' | 'prone'
+  lean: number            // v17 «ШТОРМА»: заглядывание Q/E (−1..1)
   rain: boolean           // идёт дождь
   fog: boolean            // v15 «ШТУРМ»: туман — видимость снижена
   stamina: number         // v15 «ШТУРМ»: выносливость спринта 0..100
@@ -1564,6 +1565,23 @@ export class Game {
 
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
+
+    // v17 «БЕРЁЗА»: наезд на взрывную бочку — детонация (водитель
+    // машины отвечает за взрыв). Скорость ≥ 14 км/ч — «протаранить».
+    // Важно: ДО vehicles.update — при контакте с бочкой машина
+    // останавливается коллизией (v16), и после update скорость уже 0
+    for (const v of this.vehicles.vehicles) {
+      const sp = Math.abs(v.speed)
+      if (v.destroyed || sp < 4) continue
+      for (const b of this.barrels.barrels) {
+        if (b.destroyed) continue
+        const d = Math.hypot(v.pos.x - b.x, v.pos.z - b.z)
+        if (d < 2.0 && Math.abs(v.pos.y - b.y) < 2.4) {
+          this.barrels.damage(b, 55 + sp * 8, v === this.vehicles.current())
+        }
+      }
+    }
+
     this.vehicles.update(dt, this.player, this.bots.bots)
 
     // v13 «ЗАРЯ»: зрение восстанавливается постепенно
@@ -1632,7 +1650,9 @@ export class Game {
     } else {
       const eye = this.player.eyePos()
       this.camera.position.copy(eye)
-      this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ')
+      // v17 «ШТОРМА»: крен камеры при заглядывании Q/E — лёгкий
+      // наклон горизонта (±4°) + смещённые глаза из eyePos()
+      this.camera.rotation.set(this.player.pitch, this.player.yaw, -this.player.lean * 0.072, 'YXZ')
     }
     // в самолёте оружие убрано (и после смерти его тоже не видно)
     this.player.viewModel.visible = this.player.state === 'ground'
@@ -1776,6 +1796,12 @@ export class Game {
       c.position.x += (c.userData.speed ?? 2) * dt
       if (c.position.x > 1300) c.position.x = -1300
     }
+    // v17 «ЧАЙКИ»: стаи кружат над побережьями + лёгкое покачивание
+    for (const fl of this.world.birds) {
+      const u = fl.userData as { speed: number; alt: number; bobPhase: number; bobAmp: number }
+      fl.rotation.y += u.speed * dt
+      fl.position.y = u.alt + Math.sin(this.matchTime * 0.45 + u.bobPhase) * u.bobAmp
+    }
     this.world.waterUniforms.uTime.value = this.matchTime
 
     // ---- небо-купол и солнце следуют за камерой ----
@@ -1896,6 +1922,7 @@ export class Game {
       atts: [...(this.player.activeSlotData().att ?? [])],
       silenced: eff.silenced,
       stance: this.player.stance(),
+      lean: this.player.lean,
       rain: this.weather.active,
       fog: this.weather.foggy,
       stamina: Math.round(this.player.stamina),

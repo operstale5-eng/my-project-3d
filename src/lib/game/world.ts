@@ -90,7 +90,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip'
 
 export interface Town {
   name: string
@@ -162,12 +162,18 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   { name: 'РУИНЫ «СТАРЫЙ ФОРТ»', x: -250, z: -560, flat: 110, baseH: 12, tier: 'common', buildingCount: 5, radius: 75, kind: 'ruins' },
   // v13 «ГОРИЗОНТ»: режимный объект связи на восточном холме (h≈20.5)
   { name: 'РАДИОСТАНЦИЯ «ГОРИЗОНТ»', x: 225, z: 50, flat: 85, baseH: 20.5, tier: 'military', buildingCount: 4, radius: 55, kind: 'radio' },
+  // v17 «БЕРЁЗА»: военный аэродром на северо-востоке — ВПП, ангары,
+  // разбитый Ан-2, диспетчерская вышка (дорога Р-14 в Порт).
+  // radius 135: ВПП длиной 170 м (концы на 127 м от центра) должна
+  // целиком лежать в «полностью плоском» круге (он равен radius)
+  { name: 'АЭРОДРОМ «БЕРЁЗА»', x: 560, z: -80, flat: 150, baseH: 12, tier: 'military', buildingCount: 5, radius: 135, kind: 'airstrip' },
 ]
 
 // Дорожная сеть (индексы TOWNS_LAYOUT)
 export const ROAD_LINKS: [number, number][] = [
   [0, 4], [1, 4], [2, 4], [3, 4], [5, 4], [6, 4], [7, 4],
   [8, 1], [9, 2], [9, 3], [10, 1], [7, 8], [11, 4],
+  [12, 9], // v17: Р-14 Аэродром «Берёза» — Порт «Затон»
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -199,6 +205,7 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
   const r = rand()
   switch (kind) {
     case 'military': return r < 0.45 ? 'warehouse' : r < 0.75 ? 'twostory' : 'shed'
+    case 'airstrip': return r < 0.6 ? 'warehouse' : 'shed'
     case 'port': return r < 0.55 ? 'warehouse' : 'house'
     case 'ruins': return r < 0.7 ? 'ruin' : 'shed'
     case 'sawmill': return r < 0.5 ? 'warehouse' : r < 0.8 ? 'shed' : 'house'
@@ -277,6 +284,8 @@ export interface WorldData {
   skyUniforms: { topColor: { value: THREE.Color }; bottomColor: { value: THREE.Color } }
   roads: THREE.Group
   clouds: THREE.Group
+  /** v17 «БЕРЁЗА»: стаи чаек — живой фон у побережий (кружат) */
+  birds: THREE.Group[]
   /** Слитая статика мира (для очистки) */
   staticMeshes: THREE.Mesh[]
 }
@@ -369,6 +378,25 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const towns = generateTowns()
   const hi = quality !== 'low'
   const ultra = quality === 'ultra'
+
+  // v17 «БЕРЁЗА»: у аэродрома здания не «кольцом», а ФИКСИРОВАННО —
+  // ангары вдоль ВПП (воротами на полосу), КПП-штаб у дороги Р-14,
+  // сараи-склады. Случайное кольцо перекрывало бы полосу и рулёжку.
+  {
+    const air = towns.find(t => t.kind === 'airstrip')
+    if (air) {
+      air.buildings.length = 0
+      const addB = (dx: number, dz: number, w: number, d: number, h: number, type: BuildingType, doorSide: 0 | 1 | 2 | 3) => {
+        air.buildings.push({ cx: air.x + dx, cz: air.z + dz, w, d, h, rot: 0, doorSide, type })
+      }
+      addB(25, -60, 16, 11, 5.6, 'warehouse', 1)  // ангар 1 (ворота на восток — к ВПП)
+      addB(25, -25, 16, 11, 5.6, 'warehouse', 1)  // ангар 2
+      addB(-20, 20, 10, 8.5, 6.4, 'twostory', 2)  // штаб-КПП (дверь на юг, к дороге Р-14)
+      addB(25, 8, 4, 3.4, 2.6, 'shed', 1)         // склад ГСМ
+      addB(-20, -30, 4, 3.4, 2.6, 'shed', 2)      // сарай-склад
+    }
+  }
+
 
   // сброс динамических состояний (новый матч)
   DOORS.length = 0
@@ -580,6 +608,61 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // на мосту ложатся на палубу (roadSurfaceY), а не тонут в заливе
   detectBridges()
   buildBridges(staticRoot, colliders, hi)
+
+  // ---------- v17 «ЧАЙКИ»: стаи кружат над побережьями ----------
+  // Каждая стая — ОДИН слитый меш (тела+крылья птиц): 3 стаи = 3 draw
+  // call. Птицы парят по кругу — махать крыльями мешу не нужно.
+  // Анимация (круг + покачивание) — в game.ts по userData.
+  const birds: THREE.Group[] = []
+  {
+    const birdMat = new THREE.MeshLambertMaterial({ color: 0x2f3630, side: THREE.DoubleSide })
+    const bodyGeo = new THREE.CylinderGeometry(0.09, 0.13, 0.85, 5)
+    const wingGeo = new THREE.PlaneGeometry(1.55, 0.34)
+    const flocks: { cx: number; cz: number; alt: number; r: number; n: number }[] = [
+      { cx: 540, cz: 40, alt: 38, r: 30, n: 7 },    // над Портом «Затон»
+      { cx: -292, cz: 317, alt: 44, r: 40, n: 8 },  // над Каменским мостом
+      { cx: 430, cz: -300, alt: 50, r: 36, n: 6 },  // над Дубковским проливом
+    ]
+    for (const fl of flocks) {
+      const flock = new THREE.Group()
+      const parts: THREE.BufferGeometry[] = []
+      const rb = mulberry32(Math.floor(fl.cx * 7 + fl.cz))
+      for (let i = 0; i < fl.n; i++) {
+        const ang = rb() * Math.PI * 2
+        const rr = rb() * fl.r * 0.8
+        const bx = Math.cos(ang) * rr
+        const bz = Math.sin(ang) * rr
+        const by = (rb() - 0.5) * 9
+        // тело (носом «по кругу» — поворот через yaw)
+        const yaw = ang + Math.PI / 2
+        const body = bodyGeo.clone()
+        body.rotateX(Math.PI / 2)
+        body.rotateY(yaw)
+        body.translate(bx, by, bz)
+        parts.push(body)
+        // два крыла (слегка V)
+        for (const sgn of [-1, 1]) {
+          const wgeo = wingGeo.clone()
+          wgeo.rotateX(-Math.PI / 2)
+          wgeo.rotateY(yaw + Math.PI / 2)
+          // сместить крыло вбок от тела
+          const offX = Math.cos(yaw) * sgn * 0.78
+          const offZ = -Math.sin(yaw) * sgn * 0.78
+          wgeo.translate(bx + offX, by + 0.12, bz + offZ)
+          parts.push(wgeo)
+        }
+      }
+      const merged = mergeGeometries(parts, false)
+      if (merged) {
+        const mesh = new THREE.Mesh(merged, birdMat)
+        flock.add(mesh)
+      }
+      flock.position.set(fl.cx, fl.alt, fl.cz)
+      flock.userData = { r: fl.r, alt: fl.alt, speed: 0.14 + Math.random() * 0.1, bobPhase: Math.random() * Math.PI * 2, bobAmp: 2.5 + Math.random() * 2 }
+      birds.push(flock)
+      scene.add(flock)
+    }
+  }
   const roads = new THREE.Group()
   const roadMat = new THREE.MeshLambertMaterial({ color: 0x55503f })
   const roadMat2 = new THREE.MeshLambertMaterial({ color: 0x5d584a })
@@ -674,9 +757,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6)
   // короткие имена для табличек (влезают в щит)
   const SHORT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТРАЛЬНЫЙ',
-    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ']
+    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА']
   // номера трасс (по индексу ROAD_LINKS)
-  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13']
+  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14']
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -796,7 +879,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       gc.fillText(
         kind === 'military' ? 'РЕЖИМНАЯ ТЕРРИТОРИЯ' : kind === 'radio' ? 'ОБЪЕКТ СВЯЗИ · ОГРАНИЧЕН ДОСТУП'
           : kind === 'ruins' ? 'ОБЪЕКТ КУЛЬТУРНОГО НАСЛЕДИЯ'
-          : kind === 'port' ? 'МОРСКОЙ ПОРТ' : 'НАСЕЛЁННЫЙ ПУНКТ',
+          : kind === 'port' ? 'МОРСКОЙ ПОРТ' : kind === 'airstrip' ? 'ВОЕННЫЙ АЭРОДРОМ'
+          : 'НАСЕЛЁННЫЙ ПУНКТ',
         w / 2, 24,
       )
       gc.fillStyle = '#ffffff'
@@ -1863,13 +1947,15 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // расстановка: дворы, машины, колодцы
   for (const t of towns) {
     const rand2 = mulberry32(Math.floor((t.x + 1000) * 31 + t.z))
-    const propsN = t.kind === 'military' || t.kind === 'port' ? 10 : 6
+    const propsN = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 10 : 6
     for (let i = 0; i < propsN; i++) {
       const ang = rand2() * Math.PI * 2
       const dist = 12 + rand2() * (t.radius - 16)
       const px = t.x + Math.cos(ang) * dist
       const pz = t.z + Math.sin(ang) * dist
       if (overlapsBuilding(px, pz, 1.6)) continue
+      if (onRunwayPad(px, pz)) continue   // v17: пропы не на ВПП
+      if (onAirstripKeepOut(px, pz)) continue
       if (rand2() < 0.55) addBarrel(px, pz)
       else addCrate(px, pz, rand2() < 0.35 ? 2 : 1)
     }
@@ -1880,6 +1966,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const px = t.x + Math.cos(ang) * dist
       const pz = t.z + Math.sin(ang) * dist
       if (overlapsBuilding(px, pz, 3.4)) continue
+      if (onRunwayPad(px, pz)) continue   // v17: машины не на ВПП
+      if (onAirstripKeepOut(px, pz)) continue
       addCarWreck(px, pz, Math.floor(rand2() * 2) * Math.PI / 2 + (rand2() - 0.5) * 0.4)
     }
     if (t.kind === 'village' || t.kind === 'farm') {
@@ -1895,6 +1983,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const lx = t.x + Math.cos(ang) * dist
       const lz = t.z + Math.sin(ang) * dist
       if (overlapsBuilding(lx, lz, 2.4)) continue
+      if (onRunwayPad(lx, lz)) continue   // v17: фонари не на ВПП
+      if (onAirstripKeepOut(lx, lz)) continue
       addStreetlight(lx, lz, Math.atan2(t.x - lx, t.z - lz))
     }
   }
@@ -2101,12 +2191,383 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // осево-выровненная площадка на плоском краю «плашки» Порта
   addGasStation(465, 172)
 
+  // ============================================================
+  // v17 «БЕРЁЗА»: ВОЕННЫЙ АЭРОДРОМ — ВПП 170×26 м с разметкой и
+  // огнями, разбитый Ан-2 на полосе, диспетчерская вышка (2 марша,
+  // обзорная площадка + навес), ветровой конус, рулёжная площадка.
+  // Полоса — часть физики мира: плоская «плашка» towns-layout.
+  // ============================================================
+  function onRunwayPad(x: number, z: number): boolean {
+    return Math.abs(x - 655) < 24 && Math.abs(z + 80) < 98
+  }
+  // v17: «чистые зоны» аэродрома: вышка с маршами и Ан-2 — там не
+  // ставим случайные пропы/фонари/бочки (могли перекрыть вход на лестницу)
+  function onAirstripKeepOut(x: number, z: number): boolean {
+    if (Math.abs(x - 612) < 7.5 && Math.abs(z + 14) < 16) return true   // вышка + оба марша
+    if (Math.abs(x - 650) < 26 && Math.abs(z + 22) < 18) return true   // Ан-2 + оторванное крыло
+    return false
+  }
+  {
+    const air = towns.find(t => t.kind === 'airstrip')
+    if (air) {
+      const RX = 655, RZ = -80, RLEN = 170, RW = 26
+      const baseY = terrainHeight(RX, RZ)
+      const asphMat = lam(0x4c4c4a)
+      applyWorldTexture(asphMat as THREE.MeshLambertMaterial, makeConcreteTexture(), 0.3, 0.4, 'xz')
+      const paintMat = lam(0xd8d4c8)
+      const lightPostMat = lam(0x3f444a)
+      const bulbMat = lam(0xfff2c0, { emissive: 0x8a8260, basic: true })
+
+      // ---- полотно ВПП ----
+      const rw = new THREE.Mesh(boxGeo, asphMat)
+      rw.scale.set(RW, 0.14, RLEN)
+      rw.position.set(RX, baseY + 0.07, RZ)
+      rw.receiveShadow = hi
+      staticRoot.add(rw)
+      // грунтовая обочина (щебень)
+      const shMat = lam(0x8a8070)
+      const shoulder = new THREE.Mesh(boxGeo, shMat)
+      shoulder.scale.set(RW + 14, 0.06, RLEN + 14)
+      shoulder.position.set(RX, baseY + 0.03, RZ)
+      shoulder.receiveShadow = hi
+      staticRoot.add(shoulder)
+
+      // ---- разметка: осевые штрихи ----
+      for (let z = RZ - RLEN / 2 + 10; z < RZ + RLEN / 2 - 10; z += 12) {
+        const dash = new THREE.Mesh(boxGeo, paintMat)
+        dash.scale.set(0.9, 0.02, 6)
+        dash.position.set(RX, baseY + 0.15, z)
+        staticRoot.add(dash)
+      }
+      // пороговые полосы (6 шт с каждой стороны)
+      for (const end of [-1, 1]) {
+        for (let i = 0; i < 6; i++) {
+          const bar = new THREE.Mesh(boxGeo, paintMat)
+          bar.scale.set(1.7, 0.02, 8)
+          bar.position.set(RX - 10 + i * 4, baseY + 0.15, RZ + end * (RLEN / 2 - 8))
+          staticRoot.add(bar)
+        }
+      }
+      // номера торцов: «36» (север) и «18» (юг)
+      const mkNum = (label: string, z: number, flip: number) => {
+        const panel = textPanel(9, 9, (gc, w, h) => {
+          gc.fillStyle = '#e8e4da'
+          gc.font = 'bold 96px Arial'
+          gc.textAlign = 'center'
+          gc.textBaseline = 'middle'
+          gc.fillText(label, w / 2, h / 2)
+        }, 60, 60)
+        panel.rotation.x = -Math.PI / 2
+        panel.rotation.z = flip
+        panel.position.set(RX, baseY + 0.16, z)
+        staticRoot.add(panel)
+      }
+      mkNum('36', RZ - RLEN / 2 + 24, Math.PI)
+      mkNum('18', RZ + RLEN / 2 - 24, 0)
+
+      // ---- рулёжная площадка + соединение к ангарам ----
+      const apron = new THREE.Mesh(boxGeo, asphMat)
+      apron.scale.set(24, 0.12, 30)
+      apron.position.set(612, baseY + 0.06, -32)
+      apron.receiveShadow = hi
+      staticRoot.add(apron)
+      const taxi = new THREE.Mesh(boxGeo, asphMat)
+      taxi.scale.set(24, 0.12, 8)
+      taxi.position.set(628, baseY + 0.06, -32)
+      taxi.receiveShadow = hi
+      staticRoot.add(taxi)
+
+      // ---- Огни ВПП: белые столбики вдоль краёв (по 9), зелёный
+      // торец «36» и красный «18» — торцевые ----
+      for (let i = 0; i < 9; i++) {
+        const z = RZ - RLEN / 2 + 10 + i * (RLEN - 20) / 8
+        for (const sx of [RX - RW / 2 - 1.2, RX + RW / 2 + 1.2]) {
+          const post = new THREE.Mesh(boxGeo, lightPostMat)
+          post.scale.set(0.1, 0.55, 0.1)
+          post.position.set(sx, baseY + 0.3, z)
+          staticRoot.add(post)
+          const bulb = new THREE.Mesh(boxGeo, bulbMat)
+          bulb.scale.set(0.16, 0.12, 0.16)
+          bulb.position.set(sx, baseY + 0.62, z)
+          staticRoot.add(bulb)
+        }
+      }
+      for (const [z, col] of [[RZ - RLEN / 2 + 1.5, 0x2c8c3c], [RZ + RLEN / 2 - 1.5, 0xb03428]] as [number, number][]) {
+        for (let i = 0; i < 5; i++) {
+          const bulb = new THREE.Mesh(boxGeo, lam(col, { emissive: col / 8, basic: true }))
+          bulb.scale.set(0.2, 0.14, 0.2)
+          bulb.position.set(RX - 10 + i * 5, baseY + 0.2, z)
+          staticRoot.add(bulb)
+        }
+      }
+
+      // ---- Разбитый Ан-2 (не долетел до полосы) ----
+      // v17 БАГФИКС: части считались в МИРОВЫХ координатах со зеркальным
+      // знаком по Z — кабина/капот/киль «висели» в 3-5 м от фюзеляжа.
+      // Теперь всё в ЛОКАЛЬНЫХ координатах группы (ось вдоль X, нос +X),
+      // группа поворачивается один раз — стыковка частей гарантирована.
+      {
+        const wx = RX - 2, wz = RZ + 58 // южная часть ВПП
+        const rot = 0.62
+        const planeMat = lam(0x64704f)
+        const planeMat2 = lam(0x59634a)
+        const glassMat = lam(0x28323c)
+        const rustMat = lam(0x7a5636)
+        const wreck = new THREE.Group()
+        wreck.position.set(wx, baseY, wz)
+        wreck.rotation.y = rot
+        const addPart = (mesh: THREE.Mesh, lx: number, ly: number, lz: number) => {
+          mesh.position.set(lx, ly, lz)
+          if (hi) mesh.castShadow = true
+          wreck.add(mesh)
+        }
+        // фюзеляж: ось вдоль X, нос (+X) тоньше, хвост шире; лёгкий нос-вверх
+        const fus = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.06, 9.2, 10), planeMat)
+        fus.rotation.z = -Math.PI / 2 + 0.045
+        addPart(fus, 0, 0.98, 0)
+        // мотогондола (нос) + воздушный винт снят (лежит рядом на земле)
+        const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.84, 1.6, 10), planeMat2)
+        cowl.rotation.z = -Math.PI / 2 + 0.045
+        addPart(cowl, 5.1, 1.06, 0)
+        const hub = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), rustMat)
+        addPart(hub, 6.0, 1.1, 0)
+        // кабина (разбитый фонарь) — прямо над фюзеляжем за двигателем
+        const cab = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.92, 2.1, 8, 1, true), glassMat)
+        cab.rotation.z = -Math.PI / 2 + 0.045
+        addPart(cab, 2.5, 1.12, 0)
+        // крыло ЦЕЛОЕ (низкое, слегка V) + законцовка задрана вверх
+        const wing = new THREE.Mesh(boxGeo, planeMat)
+        wing.scale.set(2.0, 0.16, 9.4)
+        addPart(wing, 0.4, 1.9, 0)
+        const tip = new THREE.Mesh(boxGeo, planeMat2)
+        tip.scale.set(1.8, 0.14, 2.6)
+        tip.rotation.x = 0.5
+        addPart(tip, 0.4, 2.35, 5.2)
+        // хвост: киль + стабилизатор (на хвостовом конце фюзеляжа)
+        const fin = new THREE.Mesh(boxGeo, planeMat)
+        fin.scale.set(1.7, 2.5, 0.14)
+        addPart(fin, -4.35, 1.95, 0)
+        const stab = new THREE.Mesh(boxGeo, planeMat2)
+        stab.scale.set(1.05, 0.12, 3.3)
+        addPart(stab, -4.5, 1.42, 0)
+        // шасси: две стойки-колеса (одна подломлена)
+        for (const [lx, lz, ly] of [[1.2, 1.0, 0.34], [1.2, -1.0, 0.2]] as [number, number, number][]) {
+          const gear = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.55, 8), rustMat)
+          addPart(gear, lx, ly, lz)
+        }
+        staticRoot.add(wreck)
+        // второе крыло ОТОРВАНО — лежит в 15 м на грунте (вне группы)
+        const wing2 = new THREE.Mesh(boxGeo, planeMat2)
+        wing2.scale.set(7.8, 0.15, 1.8)
+        wing2.rotation.set(0, rot + 0.9, 0.06)
+        wing2.position.set(wx - 16, baseY + 0.22, wz - 11)
+        wing2.castShadow = hi
+        staticRoot.add(wing2)
+        // сорванные лопасти винта — на полосе у носа
+        for (const [bx, bz, br] of [[wx - 7, wz + 5, 0.4], [wx - 5.5, wz + 6.5, 1.1]] as [number, number, number][]) {
+          const blade = new THREE.Mesh(boxGeo, rustMat)
+          blade.scale.set(0.22, 3.3, 0.1)
+          blade.position.set(bx, baseY + 0.15, bz)
+          blade.rotation.set(Math.PI / 2 - 0.12, br, 0)
+          staticRoot.add(blade)
+        }
+        // коллайдеры: AABB повернутого фюзеляжа (9.2×2.1 при 35°) + крылья
+        colliders.push({ kind: 'box', cx: wx, cz: wz, y0: baseY, y1: baseY + 1.9, hx: 4.4, hz: 3.5 })
+        colliders.push({ kind: 'box', cx: wx, cz: wz, y0: baseY + 1.4, y1: baseY + 2.0, hx: 2.9, hz: 3.9 })
+        colliders.push({ kind: 'box', cx: wx - 16, cz: wz - 11, y0: baseY, y1: baseY + 0.6, hx: 2.6, hz: 3.4 })
+        // лут у обломков — военный тир
+        lootSpots.push({ x: wx + 3.5, z: wz - 3, y: baseY + 0.4, tier: 'military', inside: false })
+        lootSpots.push({ x: wx - 15.5, z: wz - 9.5, y: baseY + 0.4, tier: 'military', inside: false })
+        lootSpots.push({ x: wx - 6.5, z: wz + 4.5, y: baseY + 0.4, tier: 'mid', inside: false })
+        // бочки у обломков (топливо из баков)
+        barrelSpots.push({ x: wx - 7, z: wz + 5 })
+        barrelSpots.push({ x: wx - 8.2, z: wz + 3.8 })
+        barrelSpots.push({ x: wx + 5.5, z: wz + 8 })
+      }
+
+      // бочки авиатоплива у ангаров (заправка «кукурузника»)
+      barrelSpots.push({ x: 598, z: -140 })
+      barrelSpots.push({ x: 599.2, z: -138.2 })
+
+      // ---- Диспетчерская вышка: 2 марша (как радиовышка), сверху
+      // обзорная площадка со стеклянным ветрозащитным поясом и навесом ----
+      {
+        const tx = 612, tz = -14
+        const by = terrainHeight(tx, tz)
+        const concMat = lam(0x8f8d86)
+        const steelMat = lam(0x5a626b)
+        const railMat = lam(0x3a3f42)
+        const glassWindMat = lam(0x9fb6c2, { transparent: true, opacity: 0.5 })
+        const L1Z = tz, L2Z = tz - 7.9
+        const PLAT = 4.6
+        const mkPlatform = (pz: number, topY: number) => {
+          const plat = new THREE.Mesh(boxGeo, concMat)
+          plat.scale.set(PLAT, 0.3, PLAT)
+          plat.position.set(tx, topY - 0.15, pz)
+          plat.castShadow = hi; plat.receiveShadow = hi
+          staticRoot.add(plat)
+          colliders.push({ kind: 'box', cx: tx, cz: pz, y0: topY - 0.3, y1: topY, hx: PLAT / 2, hz: PLAT / 2 })
+        }
+        mkPlatform(L1Z, by + 5.24)
+        mkPlatform(L2Z, by + 10.48)
+        // ноги
+        const legGeo = new THREE.CylinderGeometry(0.18, 0.22, 10.6, 8)
+        for (const [ox, oz] of [[-1.7, -10.1], [1.7, -10.1], [-1.7, 2.1], [1.7, 2.1]] as [number, number][]) {
+          const leg = new THREE.Mesh(legGeo, steelMat)
+          leg.position.set(tx + ox, by + 5.3, tz + oz)
+          leg.castShadow = hi
+          staticRoot.add(leg)
+          colliders.push({ kind: 'cylinder', cx: tx + ox, cz: tz + oz, y0: by, y1: by + 10.6, r: 0.24 })
+        }
+        // раскосы
+        for (const ox of [-1.7, 1.7]) {
+          const brace = new THREE.Mesh(boxGeo, steelMat)
+          brace.scale.set(0.1, 0.1, 12.4)
+          brace.position.set(tx + ox, by + 5.3, tz - 4.0)
+          brace.rotation.x = 0.42
+          staticRoot.add(brace)
+        }
+        // перила L1 (юг сплошной, север с проёмом на марш 2)
+        const rail = (cz: number, x0: number, x1: number, topY: number) => {
+          const r = new THREE.Mesh(boxGeo, railMat)
+          r.scale.set(x1 - x0, 1.0, 0.08)
+          r.position.set(tx + (x0 + x1) / 2, topY + 0.5, cz)
+          r.castShadow = hi
+          staticRoot.add(r)
+          colliders.push({ kind: 'box', cx: tx + (x0 + x1) / 2, cz, y0: topY, y1: topY + 1.0, hx: (x1 - x0) / 2, hz: 0.04 })
+        }
+        rail(L1Z + PLAT / 2 - 0.06, -2.3, 2.3, by + 5.24)
+        rail(L1Z - PLAT / 2 + 0.06, -2.0, 2.3, by + 5.24)
+        // марш 1: восточная сторона, марш 2: западная (как на радиовышке)
+        addStairs(tx + 2.6, tz + 5.8, by, 16, 'n')
+        addStairs(tx - 2.6, tz - 2.05, by + 5.24, 16, 'n')
+        for (const sz of [-4.2, -6.2, -8.2]) {
+          const sh = 0.32 * (Math.max(1, Math.round((sz + 2.05) / -0.5) + 1))
+          const sup = new THREE.Mesh(boxGeo, steelMat)
+          sup.scale.set(0.14, sh, 0.14)
+          sup.position.set(tx - 2.6, by + sh / 2, tz + sz)
+          staticRoot.add(sup)
+        }
+        // посадочный вынос L1 (вход на марш 2)
+        const notch = new THREE.Mesh(boxGeo, concMat)
+        notch.scale.set(1.6, 0.3, 1.6)
+        notch.position.set(tx - 2.2, by + 5.07, tz - 2.0)
+        notch.castShadow = hi; notch.receiveShadow = hi
+        staticRoot.add(notch)
+        colliders.push({ kind: 'box', cx: tx - 2.2, cz: tz - 2.0, y0: by + 4.92, y1: by + 5.22, hx: 0.8, hz: 0.8 })
+        // ВЕРХНЯЯ площадка: стеклянный ветрозащитный пояс (по периметру,
+        // у запада — проём-вход с марша 2) + навес на 4 стойках
+        const L2Y = by + 10.48
+        for (const [px, pz, sx, sz] of [
+          [0, PLAT / 2 - 0.08, PLAT, 0.08], [0, -PLAT / 2 + 0.08, PLAT, 0.08],
+          [PLAT / 2 - 0.08, 0, 0.08, PLAT], [-PLAT / 2 + 0.08, 0.8, 0.08, PLAT - 1.8],
+        ] as [number, number, number, number][]) {
+          const pane = new THREE.Mesh(boxGeo, glassWindMat)
+          pane.scale.set(sx, 0.85, sz)
+          pane.position.set(tx + px, L2Y + 0.45, L2Z + pz)
+          staticRoot.add(pane)
+          // верхний поручень
+          const hr = new THREE.Mesh(boxGeo, railMat)
+          hr.scale.set(sx + 0.06, 0.08, sz + 0.06)
+          hr.position.set(tx + px, L2Y + 0.9, L2Z + pz)
+          staticRoot.add(hr)
+          colliders.push({ kind: 'box', cx: tx + px, cz: L2Z + pz, y0: L2Y, y1: L2Y + 0.9, hx: sx / 2, hz: sz / 2 })
+        }
+        // навес
+        for (const [ox, oz] of [[-1.9, -1.9], [1.9, -1.9], [-1.9, 1.9], [1.9, 1.9]] as [number, number][]) {
+          const post = new THREE.Mesh(boxGeo, steelMat)
+          post.scale.set(0.12, 2.3, 0.12)
+          post.position.set(tx + ox, L2Y + 1.15, L2Z + oz)
+          staticRoot.add(post)
+        }
+        const roofT = new THREE.Mesh(boxGeo, concMat)
+        roofT.scale.set(PLAT + 0.8, 0.22, PLAT + 0.8)
+        roofT.position.set(tx, L2Y + 2.45, L2Z)
+        roofT.castShadow = hi
+        staticRoot.add(roofT)
+        // антенна-«диполь» и флюгер-указатель на крыше
+        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 3.2, 6), steelMat)
+        ant.position.set(tx + 1.2, L2Y + 4.1, L2Z + 1.2)
+        staticRoot.add(ant)
+        const vane = new THREE.Mesh(boxGeo, lam(0xc03028))
+        vane.scale.set(0.9, 0.3, 0.05)
+        vane.position.set(tx - 0.8, L2Y + 3.9, L2Z - 0.8)
+        staticRoot.add(vane)
+        // лут на верхней площадке (военный тир — награда за подъём)
+        lootSpots.push({ x: tx - 0.6, z: L2Z - 0.6, y: L2Y + 0.35, tier: 'military', inside: false })
+        lootSpots.push({ x: tx + 0.8, z: L2Z + 0.7, y: L2Y + 0.35, tier: 'mid', inside: false })
+      }
+
+      // ---- Ветровой конус (северо-западный угол ВПП) ----
+      {
+        const sx = 636, sz = -158
+        const sy = terrainHeight(sx, sz)
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 4.2, 8), lam(0xd8d4c8))
+        pole.position.set(sx, sy + 2.1, sz)
+        pole.castShadow = hi
+        staticRoot.add(pole)
+        colliders.push({ kind: 'cylinder', cx: sx, cz: sz, y0: sy, y1: sy + 4.2, r: 0.14 })
+        // полосатый конус — «дует на восток»
+        const sockMat = lam(0xd8642a)
+        const sock = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.6, 8, 1, true), sockMat)
+        sock.rotation.z = -Math.PI / 2
+        sock.rotation.y = 0
+        sock.position.set(sx + 1.6, sy + 3.9, sz)
+        staticRoot.add(sock)
+        // кольца-полосы
+        for (const off of [-0.8, 0.3]) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.05, 6, 10), lam(0xe8e4da))
+          ring.rotation.y = Math.PI / 2
+          ring.position.set(sx + 1.6 + off, sy + 3.9, sz)
+          staticRoot.add(ring)
+        }
+      }
+
+      // ---- плаш-щит «БЕРЁЗА · ВПП 36/18» у рулёжки ----
+      {
+        const px = 600, pz = -55
+        const py = meshHeight(px, pz)
+        if (py > 2.5) {
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 3.4, 8), lam(0x8a9096))
+          pole.position.set(px, py + 1.7, pz)
+          pole.castShadow = hi
+          staticRoot.add(pole)
+          const panel = textPanel(2.8, 1.6, (gc, w, h) => {
+            gc.fillStyle = '#20422c'
+            gc.fillRect(0, 0, w, h)
+            gc.strokeStyle = '#ffe066'
+            gc.lineWidth = 5
+            gc.strokeRect(5, 5, w - 10, h - 10)
+            gc.fillStyle = '#ffffff'
+            gc.font = 'bold 30px Arial'
+            gc.textAlign = 'center'
+            gc.textBaseline = 'middle'
+            gc.fillText('«БЕРЁЗА»', w / 2, 30)
+            gc.font = 'bold 22px Arial'
+            gc.fillStyle = '#ffe066'
+            gc.fillText('ВПП 36/18', w / 2, 62)
+            gc.font = 'bold 15px Arial'
+            gc.fillStyle = '#cfe2d0'
+            gc.fillText('ДЛИНА 170 М · ГРУНТ', w / 2, h - 22)
+          })
+          panel.position.set(px, py + 2.9, pz + 0.06)
+          staticRoot.add(panel)
+          const back3 = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.6), lam(0x9aa0a6))
+          back3.position.set(px, py + 2.9, pz - 0.06)
+          back3.rotation.y = Math.PI
+          staticRoot.add(back3)
+          colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: py, y1: py + 3.4, r: 0.18 })
+        }
+      }
+    }
+  }
+
   // ---------- v16: взрывные бочки у складов/промзон ----------
   {
     const randB = mulberry32(777)
     for (const t of towns) {
       // сколько бочек даёт локация
-      const n = t.kind === 'military' || t.kind === 'port' ? 5
+      const n = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 5
         : t.kind === 'sawmill' ? 4
           : t.kind === 'town' ? 3
             : t.kind === 'radio' ? 3 : 1
@@ -2118,6 +2579,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         const bz = t.z + Math.sin(ang) * dist
         if (terrainHeight(bx, bz) < 2) continue
         if (overlapsBuilding(bx, bz, 1.6)) continue
+        if (onRunwayPad(bx, bz)) continue   // v17: бочки не на ВПП
+        if (onAirstripKeepOut(bx, bz)) continue
         // не вплотную к другим бочкам
         if (barrelSpots.some(s => Math.hypot(s.x - bx, s.z - bz) < 3.5)) continue
         barrelSpots.push({ x: bx, z: bz })
@@ -3092,6 +3555,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz)))
       if (Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t)) < 7) return true
     }
+    // v17: ВПП и рулёжка аэродрома — чисто от деревьев
+    if (onRunwayPad(x, z)) return true
     return false
   }
 
@@ -3145,6 +3610,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const h = terrainHeight(x, z)
     if (h < 2.5) continue
     if (overlapsBuilding(x, z, 2.5)) continue
+    if (onRunwayPad(x, z)) continue   // v17: кусты не растут на ВПП
     const s = 0.7 + Math.random() * 0.9
     m4.makeScale(s, s * 0.65, s).setPosition(x, h + 0.55 * s, z)
     bushes.setMatrixAt(placedBush, m4)
@@ -3171,6 +3637,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const h = terrainHeight(x, z)
       if (h < 2.5 || h > 28) continue
       if (overlapsBuilding(x, z, 1.8)) continue
+      if (onRunwayPad(x, z)) continue   // v17: трава не растёт на ВПП
       const s = 0.7 + Math.random() * 0.8
       m4.makeScale(s, s, s).setPosition(x, h + 0.25 * s, z)
       grass.setMatrixAt(placedGrass, m4)
@@ -3200,6 +3667,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       if (Math.hypot(x - t.x, z - t.z) < t.radius) { inTown = true; break }
     }
     if (inTown) continue
+    if (onRunwayPad(x, z)) continue   // v17: камни не на ВПП
     const s = 0.7 + Math.random() * 1.8
     m4.makeScale(s, s * 0.7, s).setPosition(x, h + 0.4 * s, z)
     rocks.setMatrixAt(placedRocks, m4)
@@ -3241,7 +3709,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
 
-  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, staticMeshes }
+  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, staticMeshes }
 }
 
 // ------------------------------------------------------------
@@ -3316,12 +3784,22 @@ export function renderMinimap(size: number): HTMLCanvasElement {
   // здания
   for (const t of towns) {
     for (const b of t.buildings) {
-      g.fillStyle = t.kind === 'military' ? 'rgba(210,140,50,0.9)'
+      g.fillStyle = t.kind === 'military' || t.kind === 'airstrip' ? 'rgba(210,140,50,0.9)'
         : t.kind === 'port' ? 'rgba(160,160,175,0.9)'
           : t.kind === 'ruins' ? 'rgba(150,150,145,0.7)'
             : 'rgba(235,225,210,0.85)'
       g.fillRect(toPx(b.cx - b.w / 2), toPx(b.cz - b.d / 2), b.w / MAP_SIZE * size, b.d / MAP_SIZE * size)
     }
+  }
+
+  // v17 «БЕРЁЗА»: ВПП аэродрома — светлая полоса с рулёжкой
+  {
+    const RW = 26, RLEN = 170
+    g.fillStyle = 'rgba(120,118,112,0.95)'
+    g.fillRect(toPx(655 - RW / 2), toPx(-80 - RLEN / 2), RW / MAP_SIZE * size, RLEN / MAP_SIZE * size)
+    g.fillStyle = 'rgba(150,148,140,0.9)'
+    g.fillRect(toPx(612 - 12), toPx(-32 - 15), 24 / MAP_SIZE * size, 30 / MAP_SIZE * size)
+    g.fillRect(toPx(616), toPx(-32 - 4), 24 / MAP_SIZE * size, 8 / MAP_SIZE * size)
   }
 
   // v11: охотничьи вышки — маленькие тёмные ромбы (находки для смелых)

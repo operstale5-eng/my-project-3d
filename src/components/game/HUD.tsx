@@ -525,12 +525,17 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             <span className={hud.molotovs > 0 ? 'text-orange-300' : 'text-white/30'}>🔥 Молотовы: {hud.molotovs}</span>
             <span className={hud.flashes > 0 ? 'text-yellow-200' : 'text-white/30'}>⚡ ЗАРЯ: {hud.flashes}</span>
           </div>
-          {/* стойка */}
+          {/* стойка + заглядывание (v17) */}
           <div className="mt-1.5 flex items-center gap-2">
             <span className={`text-[10px] tracking-widest font-bold ${hud.stance === 'prone' ? 'text-green-300' : hud.stance === 'crouch' ? 'text-yellow-200' : 'text-white/40'}`}>
               {hud.stance === 'prone' ? '▂ ЛЁЖА' : hud.stance === 'crouch' ? '▄ СИДЯ' : '█ СТОЯ'}
             </span>
             <span className="text-[9px] text-white/30">C · Z</span>
+            {Math.abs(hud.lean) > 0.08 && (
+              <span className={`text-[10px] font-bold tracking-widest ${hud.lean < 0 ? 'text-cyan-300' : 'text-cyan-300'}`}>
+                {hud.lean < 0 ? '◀ ЗАГЛЯД' : 'ЗАГЛЯД ▶'}
+              </span>
+            )}
           </div>
         </div>
       )}

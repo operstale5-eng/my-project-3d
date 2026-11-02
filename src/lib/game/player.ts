@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, VESTS, HELMETS, ATTACHMENTS } from './constants'
 import type { AmmoType, WeaponDef, AttachId } from './constants'
-import { terrainHeight, floorHeight, resolveCollisions, groundHeight } from './world'
+import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
 import { buildWeaponModel, applyAttachments } from './weapons3d'
@@ -80,6 +80,11 @@ export class PlayerController {
   // «пульсировать» на нулевой выносливости)
   stamina = 100
   private sprintLock = false
+
+  // v17 «ШТОРМА» — ЗАГЛЯДЫВАНИЕ (Q/E): корпус остаётся за укрытием,
+  // голова выносится вбок. Стена ограничивает вынос (рейкаст).
+  leanTarget = 0        // -1 влево · +1 вправо (желаемое)
+  leanCur = 0           // сглаженное 0..±1 (для камеры и глаз)
 
   inv: PlayerInventory = {
     slots: [
@@ -293,8 +298,21 @@ export class PlayerController {
     ).normalize()
   }
 
+  /** v17: вектор «право» от взгляда (для выноса глаз при заглядывании) */
+  private rightVec(): THREE.Vector3 {
+    return new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
+  }
+
+  /** v17: текущий вынос −1..1 (для крена камеры и индикатора HUD) */
+  get lean(): number { return this.leanCur }
+
   eyePos(): THREE.Vector3 {
-    return new THREE.Vector3(this.pos.x, this.pos.y + (this.crouched || this.prone ? this.eyeCur : this.eyeH), this.pos.z)
+    // v17 «ШТОРМА»: при заглядывании глаза выносятся вбок (до 0.42 м)
+    // и чуть опускаются — стрельба идёт ИЗ-ЗА угла, а не сквозь стену
+    const eyeH2 = (this.crouched || this.prone) ? this.eyeCur : this.eyeH
+    const p = new THREE.Vector3(this.pos.x, this.pos.y + eyeH2 - Math.abs(this.leanCur) * 0.08, this.pos.z)
+    if (this.leanCur !== 0) p.addScaledVector(this.rightVec(), this.leanCur * 0.42)
+    return p
   }
 
   // ------------------------------------------------------------
@@ -331,6 +349,12 @@ export class PlayerController {
     // плавная смена высоты глаз (стоя → сидя → лёжа)
     const targetEye = this.prone ? 0.45 : this.crouched ? 1.05 : this.eyeH
     this.eyeCur += (targetEye - this.eyeCur) * Math.min(1, dt * 7)
+
+    // v17: сглаживание выноса заглядывания (возврат к 0 — тоже плавно);
+    // за рулём/в падении вынос мгновенно гасится
+    const wantLean = this.state === 'ground' && !this.driving ? this.leanTarget : 0
+    this.leanCur += (wantLean - this.leanCur) * Math.min(1, dt * 9)
+    if (Math.abs(this.leanCur) < 0.003) this.leanCur = 0
 
     // viewmodel анимация
     this.updateViewModel(dt)
@@ -402,6 +426,24 @@ export class PlayerController {
 
     // v12: динамический прицел — плавный признак движения
     this.moveBlend += ((len > 0 ? 1 : 0) - this.moveBlend) * Math.min(1, dt * 7)
+
+    // v17 «ШТОРМА» — ЗАГЛЯДЫВАНИЕ Q/E (hold): цель выноса, стена
+    // ограничивает (рейкаст от глаз вправо/влево на 0.6 м)
+    {
+      let want = 0
+      if (k['KeyQ']) want -= 1
+      if (k['KeyE']) want += 1
+      if (want !== 0) {
+        const base = new THREE.Vector3(this.pos.x, this.pos.y + (this.crouched ? this.eyeCur : this.eyeH) - 0.1, this.pos.z)
+        const dir = this.rightVec().multiplyScalar(want)
+        const hit = raycastColliders(base, dir, 0.62)
+        if (hit && hit.dist < 0.55) {
+          // до стены — максимум 85% дистанции, но не меньше нуля
+          want = Math.sign(want) * Math.max(0, (hit.dist - 0.1) / 0.45)
+        }
+      }
+      this.leanTarget = want
+    }
 
     // гравитация и прыжок (лёжа не встаём в прыжок)
     const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
