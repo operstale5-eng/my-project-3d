@@ -22,6 +22,9 @@ export interface Collider {
   hx?: number; hz?: number
   r?: number
   vehicle?: boolean   // коллайдер транспорта (не блокирует лучи — машины через OBB)
+  // v16 «ЗАПРАВКА»: ссылка на взрывную бочку (пуля в такой коллайдер
+  // детонирует бочку, а не рисует просто след на «стене»)
+  barrel?: unknown
 }
 
 // Динамические коллайдеры: закрытые двери + транспорт.
@@ -275,9 +278,12 @@ export function raycastColliders(
     if (bestC && bestT < d) break
   }
   // динамические: закрытые двери (машины — через OBB отдельно)
+  // v16 БАГФИКС: бочки — ЦИЛИНДРЫ, а проверка была только rayBoxT
+  // (hx/hz = 0 у цилиндра → «нулевая» мишень, пули пролетали сквозь).
+  // Теперь диспетч по типу, как в статичной сетке
   for (const c of dynamicColliders) {
     if (c.vehicle) continue
-    const t = rayBoxT(origin, dir, c)
+    const t = c.kind === 'cylinder' ? rayCylinderT(origin, dir, c) : rayBoxT(origin, dir, c)
     if (t !== null && t < bestT) { bestT = t; bestC = c }
   }
   if (!bestC) return null

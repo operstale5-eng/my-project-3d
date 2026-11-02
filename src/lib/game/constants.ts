@@ -67,6 +67,20 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 55, headMul: 2.2, rof: 0.42, magSize: 7, reloadTime: 2.4,
     bulletSpeed: 360, adsZoom: 1.4, spread: 0.014, recoil: 0.028, range: 62, tier: 'mid',
   },
+  // v16 «ЗАПРАВКА»: револьвер «НАГАД» — тяжёлый пистолет .45,
+  // боль в каждом выстреле, но очередь не выдать
+  nagant: {
+    id: 'nagant', name: 'Р-317 «НАГАД»', cls: 'pistol', ammo: '45acp',
+    damage: 62, headMul: 2.4, rof: 0.5, magSize: 7, reloadTime: 3.4,
+    bulletSpeed: 380, adsZoom: 1.45, spread: 0.010, recoil: 0.034, range: 78, tier: 'common',
+  },
+  // v16 «ЗАПРАВКА»: ПП-19 «БИЗОН» — магазин-барабан на 64 патрона,
+  // шквал огня 9мм почти без отдачи
+  bizon: {
+    id: 'bizon', name: 'ПП-19 «БИЗОН»', cls: 'smg', ammo: '9mm',
+    damage: 31, headMul: 2.0, rof: 0.066, magSize: 64, reloadTime: 3.9,
+    bulletSpeed: 420, adsZoom: 1.5, spread: 0.015, recoil: 0.006, range: 115, tier: 'mid',
+  },
   m416: {
     id: 'm416', name: 'М-416', cls: 'ar', ammo: '556',
     damage: 40, headMul: 2.3, rof: 0.088, magSize: 30, reloadTime: 2.1,
@@ -214,7 +228,8 @@ export const HEALS: Record<string, HealDef> = {
   medkit: { id: 'medkit', name: 'Медпакет', useTime: 8, kind: 'hp', value: 100, hpCap: 100, color: 0xe04040 },
   energy: { id: 'energy', name: 'Энергетик', useTime: 3, kind: 'boost', value: 40, color: 0xe8a030 },
   painkiller: { id: 'painkiller', name: 'Обезболивающее', useTime: 5, kind: 'boost', value: 60, color: 0xd8b840 },
-  grenade: { id: 'grenade', name: 'Граната', useTime: 0.9, kind: 'boost', value: 0, color: 0x4a5d3a },
+  // v16: убрана мусорная запись «granate» (kind: boost, value: 0) —
+  // она не использовалась, но путала таблицу медикаментов
 }
 
 export type HealId = keyof typeof HEALS
@@ -279,10 +294,11 @@ export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal
 
 export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   common: [
-    { kind: 'weapon', id: 'p92', weight: 16 },
+    { kind: 'weapon', id: 'p92', weight: 15 },
     { kind: 'weapon', id: 's686', weight: 10 },
     { kind: 'weapon', id: 's1897', weight: 7 },
     { kind: 'weapon', id: 'uzi', weight: 7 },
+    { kind: 'weapon', id: 'nagant', weight: 6 },
     { kind: 'weapon', id: 'ump', weight: 5 },
     { kind: 'weapon', id: 'akm', weight: 3 },
     { kind: 'weapon', id: 'm416', weight: 3 },
@@ -306,12 +322,14 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'suppressor', weight: 2 },
   ],
   mid: [
-    { kind: 'weapon', id: 'ump', weight: 12 },
+    { kind: 'weapon', id: 'ump', weight: 11 },
     { kind: 'weapon', id: 'm416', weight: 11 },
     { kind: 'weapon', id: 'akm', weight: 11 },
+    { kind: 'weapon', id: 'bizon', weight: 7 },
     { kind: 'weapon', id: 's686', weight: 5 },
     { kind: 'weapon', id: 's1897', weight: 5 },
-    { kind: 'weapon', id: 'voron', weight: 6 },
+    { kind: 'weapon', id: 'voron', weight: 5 },
+    { kind: 'weapon', id: 'nagant', weight: 4 },
     { kind: 'weapon', id: 'sks', weight: 4 },
     { kind: 'weapon', id: 'kar98', weight: 2 },
     { kind: 'weapon', id: 'vss', weight: 3 },
@@ -342,6 +360,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   military: [
     { kind: 'weapon', id: 'm416', weight: 16 },
     { kind: 'weapon', id: 'akm', weight: 14 },
+    { kind: 'weapon', id: 'bizon', weight: 9 },
     { kind: 'weapon', id: 'sks', weight: 10 },
     { kind: 'weapon', id: 'kar98', weight: 9 },
     { kind: 'weapon', id: 'awm', weight: 3 },
@@ -380,7 +399,7 @@ export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
 // Цвета предметов для миникарты лута
 export const WEAPON_COLORS: Record<string, number> = {
   p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
-  s1897: 0x7a5a3a, voron: 0x5a5f6a,
+  s1897: 0x7a5a3a, voron: 0x5a5f6a, nagant: 0x6a6a72, bizon: 0x4a5560,
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
   awm: 0x9aa88c, rpk: 0x6a5a5a, vss: 0x4a5a5a,
 }

@@ -11,6 +11,7 @@ import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, 
 import type { Collider } from './world'
 import { raycastVehicle } from './vehicles'
 import type { Vehicle } from './vehicles'
+import type { ExplosiveBarrel } from './barrels'
 import type { GameAudio } from './audio'
 import type { EffectsSystem } from './effects'
 import { buildWeaponModel } from './weapons3d'
@@ -57,6 +58,7 @@ export interface Bot {
   grenades: number           // v13: гранаты в кармане (1-2 у части ботов)
   grenadeCd: number          // v13: кулдаун броска гранаты
   failSearch: number         // v15: подряд НЕудачных поисков цели (после 3 — выход из боя)
+  deathFallV: number         // v16: скорость падения трупа (убитый в воздухе падает на землю)
 }
 
 export interface BotHitEvent {
@@ -338,6 +340,8 @@ export class BotManager {
   onBotGrenade?: (bot: Bot, targetPos: THREE.Vector3) => void
   /** v13: пуля бота попала в машину — урон технике через менеджер */
   damageVehicle?: (v: Vehicle, dmg: number) => void
+  /** v16 «ЗАПРАВКА»: пуля бота попала в бочку — урон/детонация */
+  damageBarrel?: (b: ExplosiveBarrel, dmg: number, byPlayer: boolean) => void
   /** v13: список транспорта (укрытия для линии огня ботов) */
   vehicles: Vehicle[] = []
 
@@ -384,12 +388,13 @@ export class BotManager {
       const vestLevel = rand() < 0.5 ? 0 : rand() < 0.6 ? 1 : rand() < 0.8 ? 2 : 3
       const helmetLevel = rand() < 0.5 ? 0 : rand() < 0.6 ? 1 : rand() < 0.85 ? 2 : 3
       // v13: + С-1897 «ПОЛЕВОЙ» и «ВОРОН» .45
-      const weaponPool = ['p92', 's686', 'uzi', 'voron', 'ump', 'akm', 'm416', 's1897', 'sks', 'kar98', 'rpk', 'vss']
+      // v16: + ПП-19 «БИЗОН» в среднюю группу
+      const weaponPool = ['p92', 's686', 'uzi', 'voron', 'ump', 'akm', 'm416', 's1897', 'bizon', 'sks', 'kar98', 'rpk', 'vss']
       const wq = rand()
       const weaponId = wq < 0.25 ? weaponPool[Math.floor(rand() * 4)] :
-        wq < 0.72 ? weaponPool[4 + Math.floor(rand() * 4)] :
-          wq < 0.9 ? weaponPool[8 + Math.floor(rand() * 2)] :
-            weaponPool[10 + Math.floor(rand() * 2)]
+        wq < 0.72 ? weaponPool[4 + Math.floor(rand() * 5)] :
+          wq < 0.9 ? weaponPool[9 + Math.floor(rand() * 2)] :
+            weaponPool[11 + Math.floor(rand() * 2)]
       const bot: Bot = {
         id: i,
         name,
@@ -429,6 +434,7 @@ export class BotManager {
         grenades: rand() < 0.5 ? (rand() < 0.3 ? 2 : 1) : 0,
         grenadeCd: 20 + rand() * 35,
         failSearch: 0,
+        deathFallV: 0,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
       const fl = gunObj?.getObjectByName('flash')
@@ -544,6 +550,21 @@ export class BotManager {
   }
 
   private updateDeathAnim(bot: Bot, dt: number) {
+    // v16 БАГФИКС «трупы висят в воздухе»: убитый в свободном
+    // падении/на парашюте замирал НА ВЫСОТЕ (позицию мёртвые не
+    // обновляют) — над картой висели «плавающие» тела. Теперь
+    // труп падает с гравитацией до опоры (палуба/рельеф)
+    const floorY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+    if (bot.pos.y > floorY + 0.02) {
+      bot.deathFallV -= 16 * dt
+      bot.pos.y = Math.max(floorY, bot.pos.y + bot.deathFallV * dt)
+      // мёртвым syncMesh не зовётся — двигаем меш вручную
+      bot.mesh.position.copy(bot.pos)
+      // лёгкий крен при падении
+      bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 1.2)
+      return
+    }
+    bot.deathFallV = 0
     // падение замертво (пивот в ногах — корпус ложится наземь)
     if (bot.mesh.rotation.x > -Math.PI / 2) {
       bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 3)
@@ -976,6 +997,13 @@ export class BotManager {
         shotDir.divideScalar(aimDist)
         const wallHit = raycastColliders(muzzle, shotDir, aimDist)
         if (wallHit && wallHit.dist < aimDist - 0.15) {
+          // v16: пуля попала во взрывную бочку — урон ей
+          if (wallHit.collider.barrel) {
+            this.spawnTracer(muzzle, wallHit.point)
+            this.effects?.impact(wallHit.point, wallHit.normal, 'metal')
+            this.damageBarrel?.(wallHit.collider.barrel as ExplosiveBarrel, w.damage * 1.4, false)
+            return
+          }
           // пуля застряла в стене: трассер до стены, урона нет
           this.spawnTracer(muzzle, wallHit.point)
           this.effects?.impact(wallHit.point, wallHit.normal, 'wall')

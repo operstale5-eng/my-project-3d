@@ -26,7 +26,7 @@ import {
   dynamicColliders, buildColliderGrid, collidersNear, resolveCollisions, floorHeight, raycastColliders,
 } from './physics'
 import type { Collider, RayHit } from './physics'
-export { dynamicColliders, resolveCollisions, floorHeight, raycastColliders } from './physics'
+export { dynamicColliders, resolveCollisions, floorHeight, raycastColliders, collidersNear } from './physics'
 export type { Collider, RayHit } from './physics'
 
 export { bridgeAt, groundHeight, roadSurfaceY, BRIDGES, BOAT_SPOTS, type BridgeInfo } from './bridges'
@@ -266,6 +266,8 @@ export interface WorldData {
   colliders: Collider[]
   lootSpots: LootSpot[]
   towns: Town[]
+  /** v16 «ЗАПРАВКА»: точки взрывных бочек (у складов и АЗС) */
+  barrelSpots: { x: number; z: number }[]
   minimapImage: HTMLCanvasElement
   terrainMesh: THREE.Mesh
   waterMesh: THREE.Mesh
@@ -1916,6 +1918,214 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
+  // ============================================================
+  // v16 «ЗАПРАВКА»: АЗС «ГАЛОГЕН» — новая локация на Р-10
+  // (Порт → Железногорск): магазин, навес, колонки, взрывные
+  // бочки. Бонус: точки бочек у складов по всему острову.
+  // ============================================================
+  const barrelSpots: { x: number; z: number }[] = []
+
+  function addGasStation(cx: number, cz: number) {
+    const y = meshHeight(cx, cz)
+    if (y < 2.5) return
+    // v16 БАГФИКС: станция ОСЕВО-ВЫРОВНЕНА (yaw=0) — коллайдеры-АABB
+    // совпадают с визуалом (повёрнутая версия давала «фантомные стены»)
+    const g = new THREE.Group()
+    g.position.set(cx, y, cz)
+    const toW = (lx: number, lz: number): [number, number] => [cx + lx, cz + lz]
+
+    const concMat = lam(0x9a968e)
+    const whiteMat = lam(0xd8d4c8)
+    const trimMat = lam(0xb03a30)
+    const darkMat = lam(0x3c4046)
+    const pumpMat = lam(0xc23a2c)
+
+    // ---- бетонная площадка ----
+    const pad = new THREE.Mesh(boxGeo, concMat)
+    pad.scale.set(15, 0.12, 11)
+    pad.position.set(0, 0.06, 0)
+    pad.receiveShadow = hi
+    g.add(pad)
+
+    // ---- магазин-киоск (дальняя сторона) ----
+    {
+      const shop = new THREE.Group()
+      shop.position.set(0, 0, -4.4)
+      const body = new THREE.Mesh(boxGeo, whiteMat)
+      body.scale.set(8, 3.2, 4.4)
+      body.position.set(0, 1.6, 0)
+      body.castShadow = hi; body.receiveShadow = hi
+      shop.add(body)
+      // плоская крыша с парапетом
+      const roof = new THREE.Mesh(boxGeo, concMat)
+      roof.scale.set(8.5, 0.3, 4.9)
+      roof.position.set(0, 3.3, 0)
+      roof.castShadow = hi
+      shop.add(roof)
+      // витрина + дверь (к навесу)
+      const win = new THREE.Mesh(boxGeo, lam(0x9fb6c2, { transparent: true, opacity: 0.55 }))
+      win.scale.set(4.6, 1.3, 0.08)
+      win.position.set(-1.2, 1.7, 2.24)
+      shop.add(win)
+      const door = new THREE.Mesh(boxGeo, darkMat)
+      door.scale.set(1.1, 2.1, 0.1)
+      door.position.set(2.9, 1.05, 2.24)
+      shop.add(door)
+      // красная полоса фасада
+      const bandF = new THREE.Mesh(boxGeo, trimMat)
+      bandF.scale.set(8.02, 0.5, 0.06)
+      bandF.position.set(0, 2.6, 2.23)
+      shop.add(bandF)
+      g.add(shop)
+      const [scx, scz] = toW(0, -4.4)
+      colliders.push({ kind: 'box', cx: scx, cz: scz, y0: y, y1: y + 3.45, hx: 4.25, hz: 2.45 })
+    }
+
+    // ---- навес над колонками ----
+    {
+      const canopy = new THREE.Group()
+      canopy.position.set(0, 0, 1.6)
+      const slab = new THREE.Mesh(boxGeo, whiteMat)
+      slab.scale.set(12, 0.4, 6.4)
+      slab.position.set(0, 4.5, 0)
+      slab.castShadow = hi
+      canopy.add(slab)
+      // красная кромка навеса
+      for (const dz of [-3.18, 3.18]) {
+        const trim = new THREE.Mesh(boxGeo, trimMat)
+        trim.scale.set(12.04, 0.44, 0.08)
+        trim.position.set(0, 4.5, dz)
+        canopy.add(trim)
+      }
+      // 4 колонны-опоры
+      for (const [px, pz] of [[-5.4, -2.7], [5.4, -2.7], [-5.4, 2.7], [5.4, 2.7]] as [number, number][]) {
+        const col = new THREE.Mesh(boxGeo, concMat)
+        col.scale.set(0.42, 4.3, 0.42)
+        col.position.set(px, 2.15, pz)
+        col.castShadow = hi
+        canopy.add(col)
+        const [wx, wz] = toW(px, 1.6 + pz)
+        colliders.push({ kind: 'cylinder', cx: wx, cz: wz, y0: y, y1: y + 4.3, r: 0.34 })
+      }
+      g.add(canopy)
+    }
+
+    // ---- две топливные колонки на островках ----
+    for (const px of [-2.6, 2.6]) {
+      const base = new THREE.Mesh(boxGeo, concMat)
+      base.scale.set(1.5, 0.28, 1.1)
+      base.position.set(px, 0.14, 1.6)
+      base.receiveShadow = hi
+      g.add(base)
+      const pump = new THREE.Mesh(boxGeo, pumpMat)
+      pump.scale.set(0.66, 1.15, 0.5)
+      pump.position.set(px, 0.86, 1.6)
+      pump.castShadow = hi
+      g.add(pump)
+      const top = new THREE.Mesh(boxGeo, darkMat)
+      top.scale.set(0.72, 0.24, 0.56)
+      top.position.set(px, 1.55, 1.6)
+      g.add(top)
+      // шланг к «бензоколонке» — дуга
+      const hose = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.05, 6, 10, Math.PI), darkMat)
+      hose.position.set(px + 0.5, 1.05, 1.6)
+      hose.rotation.y = Math.PI / 2
+      g.add(hose)
+      const [wx, wz] = toW(px, 1.6)
+      colliders.push({ kind: 'cylinder', cx: wx, cz: wz, y0: y, y1: y + 1.7, r: 0.5 })
+    }
+
+    // ---- бочки: восточный край площадки + пара у западного ----
+    // (не у стены магазина — раньше попадали внутрь его AABB)
+    for (const [lx, lz] of [[6.8, -2.6], [6.8, -1.4], [6.8, -0.2], [-6.6, 2.9], [-6.6, 4.1]] as [number, number][]) {
+      const [wx, wz] = toW(lx, lz)
+      if (terrainHeight(wx, wz) > 1.5) barrelSpots.push({ x: wx, z: wz })
+    }
+
+    // ---- вывеска-пилон у дороги (к северо-востоку от станции) ----
+    {
+      const px = 476.6, pz = 179.7
+      const py = meshHeight(px, pz)
+      if (py > 2.5) {
+        const pylon = new THREE.Group()
+        pylon.position.set(px, py, pz)
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 6.5, 8), lam(0x8a9096))
+        pole.position.set(0, 3.25, 0)
+        pole.castShadow = hi
+        pylon.add(pole)
+        const panel = textPanel(2.6, 1.5, (gc, w, h) => {
+          gc.fillStyle = '#b02020'
+          gc.fillRect(0, 0, w, h)
+          gc.strokeStyle = '#ffffff'
+          gc.lineWidth = 5
+          gc.strokeRect(5, 5, w - 10, h - 10)
+          gc.fillStyle = '#ffffff'
+          gc.font = 'bold 34px Arial'
+          gc.textAlign = 'center'
+          gc.textBaseline = 'middle'
+          gc.fillText('АЗС', w / 2, 34)
+          gc.font = 'bold 22px Arial'
+          gc.fillText('«ГАЛОГЕН»', w / 2, 70)
+          gc.font = 'bold 15px Arial'
+          gc.fillStyle = '#ffe066'
+          gc.fillText('БЕНЗИН · ДТ · ГАЗ', w / 2, h - 20)
+        })
+        panel.position.set(0, 5.6, 0.08)
+        pylon.add(panel)
+        const back2 = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.5), lam(0x9aa0a6))
+        back2.position.set(0, 5.6, -0.08)
+        back2.rotation.y = Math.PI
+        pylon.add(back2)
+        // пилон смотрит ЛИЦОМ на трассу (Р-10 к юго-западу от него)
+        pylon.rotation.y = Math.PI / 2 + 0.595
+        staticRoot.add(pylon)
+        colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: py, y1: py + 6.5, r: 0.22 })
+      }
+    }
+
+    staticRoot.add(g)
+
+    // ---- лут на АЗС ----
+    const lootAt = (lx: number, lz: number) => {
+      const [wx, wz] = toW(lx, lz)
+      lootSpots.push({ x: wx, z: wz, y: terrainHeight(wx, wz) + 0.25, tier: 'mid', inside: false })
+    }
+    lootAt(5.8, -1.5)   // у бочек (восточный край)
+    lootAt(2.9, 2.0)    // у колонки
+    lootAt(-4.0, 2.6)   // под навесом
+    lootAt(6.4, 3.4)    // угол площадки
+    lootSpots.push({ x: cx, z: cz - 4.4, y: y + 0.25, tier: 'mid', inside: true })
+  }
+
+  // АЗС «Галоген» на Р-10 (Порт → Железногорск): 22 м от оси дороги,
+  // осево-выровненная площадка на плоском краю «плашки» Порта
+  addGasStation(465, 172)
+
+  // ---------- v16: взрывные бочки у складов/промзон ----------
+  {
+    const randB = mulberry32(777)
+    for (const t of towns) {
+      // сколько бочек даёт локация
+      const n = t.kind === 'military' || t.kind === 'port' ? 5
+        : t.kind === 'sawmill' ? 4
+          : t.kind === 'town' ? 3
+            : t.kind === 'radio' ? 3 : 1
+      let placed = 0
+      for (let tries = 0; tries < 30 && placed < n; tries++) {
+        const ang = randB() * Math.PI * 2
+        const dist = 10 + randB() * (t.radius - 14)
+        const bx = t.x + Math.cos(ang) * dist
+        const bz = t.z + Math.sin(ang) * dist
+        if (terrainHeight(bx, bz) < 2) continue
+        if (overlapsBuilding(bx, bz, 1.6)) continue
+        // не вплотную к другим бочкам
+        if (barrelSpots.some(s => Math.hypot(s.x - bx, s.z - bz) < 3.5)) continue
+        barrelSpots.push({ x: bx, z: bz })
+        placed++
+      }
+    }
+  }
+
   // ---------- Фонтан в центре Центрального ----------
   const fountainRimGeo = new THREE.CylinderGeometry(3.4, 3.6, 0.8, 18)
   const fountainWaterGeo = new THREE.CylinderGeometry(3.05, 3.05, 0.16, 18)
@@ -3031,7 +3241,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
 
-  return { colliders, lootSpots, towns, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, staticMeshes }
+  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, staticMeshes }
 }
 
 // ------------------------------------------------------------
@@ -3123,6 +3333,20 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillStyle = 'rgba(120,72,42,0.95)'
     g.fillRect(-2.6, -2.6, 5.2, 5.2)
     g.restore()
+  }
+
+  // v16 «ЗАПРАВКА»: АЗС «Галоген» — красная точка-капля у Р-10
+  {
+    const px = toPx(465), py = toPx(172)
+    g.fillStyle = 'rgba(200,50,40,0.95)'
+    g.beginPath()
+    g.arc(px, py, 3.4, 0, Math.PI * 2)
+    g.fill()
+    g.fillStyle = 'rgba(255,255,255,0.9)'
+    g.font = 'bold 7px Arial'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText('АЗС', px, py)
   }
 
   // подписи локаций

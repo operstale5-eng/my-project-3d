@@ -17,6 +17,8 @@ import { PlayerController } from './player'
 import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle } from './vehicles'
 import type { Vehicle } from './vehicles'
+import { BarrelManager } from './barrels'
+import type { ExplosiveBarrel } from './barrels'
 import { audio } from './audio'
 import { EffectsSystem } from './effects'
 import { WeatherSystem } from './weather'
@@ -132,8 +134,13 @@ class Plane {
     const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 3.4), darkMat)
     cockpit.position.set(-10.2, 1.2, 0)
     this.mesh.add(cockpit)
-    // полоса вдоль борта
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(16, 0.5, 4.72), stripeMat)
+    // v16 БАГФИКС «красный потолок в салоне»: полоса была БОКСОМ
+    // (16×0.5×4.72) шире корпуса (⌀4.6) — её нижняя грань висела
+    // ВНУТРИ грузового отсека и заливала пол-экрана тёмно-красным
+    // над головой игрока. Теперь это ПОЛЫЙ цилиндр-бандаж ⌀4.66
+    // вокруг фюзеляжа: снаружи — полоса, изнутри не виден (backface)
+    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(2.33, 2.33, 16, 20, 1, true), stripeMat)
+    stripe.rotation.z = Math.PI / 2
     stripe.position.set(0, 0.6, 0)
     this.mesh.add(stripe)
     // хвостовое оперение
@@ -296,7 +303,8 @@ class Plane {
     }
     const j = i - 14
     const x = -5.4 + (j % 8) * 1.6
-    const z = Math.floor(j / 8) % 2 === 0 ? -0.55 : 0.55
+    // v16: стоящие дальше от оси (±0.55 → ±0.85) — не лезут в камеру игрока
+    const z = Math.floor(j / 8) % 2 === 0 ? -0.85 : 0.85
     // стоят в проходе, лицом к рампе (хвост)
     return { pos: this.localToWorld(x, -1.83, z), yaw: th + Math.PI / 2 }
   }
@@ -366,6 +374,8 @@ export class Game {
   bots: BotManager
   player: PlayerController
   vehicles: VehicleManager
+  // v16 «ЗАПРАВКА»: взрывные бочки
+  barrels: BarrelManager
   plane: Plane | null = null
   airdrop: Airdrop | null = null
   settings: GameSettings
@@ -570,6 +580,13 @@ export class Game {
     this.bots.detectMul = this.weather.foggy ? 0.45 : 1
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
 
+    // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
+    this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
+    this.barrels.hooks = {
+      onExplode: (pos, byPlayer) => this.explosion(pos, 8.5, 100, byPlayer, 'БОЧКА'),
+      onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
+    }
+
     // ---------- ОПТИМИЗАЦИЯ: пул частиц ----------
     // 140 мешей создаётся один раз и переиспользуется:
     // взрывы больше не аллоцируют геометрию/материалы на лету
@@ -652,6 +669,8 @@ export class Game {
     }
     // v13: пуля бота попала в машину — урон технике
     this.bots.damageVehicle = (v, dmg) => this.vehicles.damage(v, dmg, false)
+    // v16: пуля бота попала во взрывную бочку — детонация
+    this.bots.damageBarrel = (b, dmg, byPlayer) => this.barrels.damage(b, dmg, byPlayer)
     // v13: машины — укрытия в линии огня ботов
     this.bots.vehicles = this.vehicles.vehicles
     this.bots.onBotDeath = (bot, killer) => {
@@ -952,8 +971,17 @@ export class Game {
           // бот стреляет в игрока — обрабатывается снаружи
         }
       } else if (hitWall) {
-        // след от пули на стене + пыль
-        this.effects.impact(hitWall.point, hitWall.normal, 'wall')
+        // v16: пуля попала во взрывную бочку — урон (и детонация при пробитии)
+        if (hitWall.collider.barrel) {
+          const barrel = hitWall.collider.barrel as ExplosiveBarrel
+          this.barrels.damage(barrel, w.damage * 1.5, fromPlayer)
+          this.effects.impact(hitWall.point, hitWall.normal, 'metal')
+          this.spawnParticles(hitPoint, 0xffb040, 4, 2)
+          audio.metalHit()
+        } else {
+          // след от пули на стене + пыль
+          this.effects.impact(hitWall.point, hitWall.normal, 'wall')
+        }
       } else {
         // пыль от попадания в землю
         this.effects.impact(hitPoint, UP_NORMAL, 'ground')
@@ -1037,9 +1065,10 @@ export class Game {
       this.player.takeDamage(dmg, false)
       if (this.player.hp <= 0 && this.phase !== 'over') {
         // v13: честная подпись (граната бота → имя бота) + запись в килл-фид
+        // v16: + бочка — свой суффикс у самоубийцы-«поджигателя»
         this.playerKiller = fromPlayer
-          ? (weaponLabel === 'ГРАНАТА' ? `${this.pn()} (граната)` : `${this.pn()} (машина)`)
-          : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : 'ВЗРЫВ МАШИНЫ'))
+          ? (weaponLabel === 'ГРАНАТА' ? `${this.pn()} (граната)` : weaponLabel === 'БОЧКА' ? `${this.pn()} (бочка)` : `${this.pn()} (машина)`)
+          : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : weaponLabel === 'БОЧКА' ? 'ВЗРЫВ БОЧКИ' : 'ВЗРЫВ МАШИНЫ'))
         this.callbacks.onKillFeed?.({ killer: this.playerKiller, victim: this.pn(), weapon: weaponLabel, t: performance.now() })
         this.endMatch(false)
       }
@@ -1060,6 +1089,9 @@ export class Game {
         }
       }
     }
+    // v16 «ЗАПРАВКА»: цепная реакция — бочки в радиусе детонируют
+    // с короткой задержкой (красивая волна взрывов, как в кино)
+    this.barrels.chainFrom(at, radius + 3.5)
   }
 
   // ------------------------------------------------------------
@@ -1234,13 +1266,15 @@ export class Game {
         audio.fireCrackle(f.pos.distanceTo(this.player.eyePos()))
       }
       // игрок
+      // v16: за рулём корпус машины защищает от огня (урон ×0.35) —
+      // раньше Молотов одинаково жёг и пешехода, и водителя в джипе
       if (this.player.state === 'ground' && this.player.hp > 0) {
         const dx = this.player.pos.x - f.pos.x
         const dz = this.player.pos.z - f.pos.z
         const d = Math.hypot(dx, dz)
         if (d < f.r + 0.4) {
           const edge = Math.max(0.35, 1 - d / (f.r + 0.4))
-          this.player.takeDamage(15 * edge * k * dt, false)
+          this.player.takeDamage(15 * edge * k * dt * (this.player.driving ? 0.35 : 1), false)
           if (this.player.hp <= 0 && this.phase !== 'over') {
             this.playerKiller = 'ОГОНЬ (МОЛОТОВ)'
             // v14: смерть от огня — честная запись в килл-фид
@@ -1441,7 +1475,7 @@ export class Game {
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
     const v = this.vehicles.nearest(this.player.pos, 3.4)
-    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : 'БАГГИ «ШИЛО»'}`
+    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : 'БАГГИ «ШИЛО»'}`
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
       && Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z) < 2.6) {
       return 'ОТКРЫТЬ АИРДРОП'
@@ -1661,10 +1695,11 @@ export class Game {
       }
     }
 
-    // ---- гранаты / бомбы / огненные зоны ----
+    // ---- гранаты / бомбы / огненные зоны / бочки ----
     this.updateGrenades(dt)
     this.updateRedZoneBombs(dt)
     this.updateFireZones(dt)
+    this.barrels.update(dt)
 
     // ---- отсечение дальнего лута (раз в 0.25 с — дёшево) ----
     this.lootCullTimer -= dt
@@ -1850,7 +1885,7 @@ export class Game {
       driving: this.player.driving,
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
-      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : 'БАГГИ «ШИЛО»') : '',
+      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : 'БАГГИ «ШИЛО»') : '',
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),
       smokes: this.player.inv.smokes,
@@ -1884,6 +1919,7 @@ export class Game {
     // v14: отложенные звуки (победа/смерть/перезарядка) не играют в меню
     audio.stopMatchSounds()
     this.vehicles.dispose()
+    this.barrels.dispose(this.scene)
     this.bots.dispose()
     this.effects.dispose()
     this.weather.dispose(this.scene)

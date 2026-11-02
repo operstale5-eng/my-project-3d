@@ -475,6 +475,83 @@ function buildVSS(): THREE.Group {
 }
 
 // ------------------------------------------------------------
+// v16 «ЗАПРАВКА»: ПП-19 «БИЗОН» — ПП с барабанным магазином
+// ------------------------------------------------------------
+function buildBizon(): THREE.Group {
+  const g = new THREE.Group()
+  // ствольная коробка
+  box(g, MAT.gunmetal, 0.05, 0.07, 0.30, 0, 0.02, 0.04)
+  // полимерное цевьё-кожух
+  box(g, MAT.olive, 0.048, 0.056, 0.24, 0, 0.018, -0.18)
+  // ствол + дульная гайка
+  cyl(g, MAT.steel, 0.011, 0.14, 0, 0.02, -0.35)
+  cyl(g, MAT.gunmetal, 0.016, 0.05, 0, 0.02, -0.43)
+  // БАРАБАН-магазин под стволом (визитная карточка «Бизона»)
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.17, 14), MAT.oliveDark)
+  drum.rotation.z = Math.PI / 2
+  drum.position.set(0, -0.055, -0.16)
+  drum.castShadow = true
+  g.add(drum)
+  // окно магазина-горловины
+  box(g, MAT.oliveDark, 0.05, 0.05, 0.06, 0, -0.02, -0.07)
+  // мушка/планка сверху
+  box(g, MAT.gunmetal, 0.012, 0.04, 0.012, 0, 0.06, -0.30)
+  for (let i = 0; i < 5; i++) box(g, MAT.steel, 0.028, 0.01, 0.018, 0, 0.062, -0.05 + i * 0.04)
+  // рукоять + скоба
+  box(g, MAT.olive, 0.04, 0.10, 0.05, 0, -0.075, 0.11, [0.28, 0, 0])
+  box(g, MAT.gunmetal, 0.028, 0.008, 0.07, 0, -0.05, 0.03)
+  box(g, MAT.gunmetal, 0.008, 0.038, 0.008, 0, -0.032, 0.05)
+  // складной приклад (сложен направо — компактность)
+  box(g, MAT.steel, 0.055, 0.05, 0.015, 0.033, 0.045, 0.25)
+  box(g, MAT.olive, 0.05, 0.09, 0.05, 0.03, -0.005, 0.29)
+  box(g, MAT.rubber, 0.05, 0.08, 0.015, 0.03, -0.005, 0.32)
+  // рукоятка взведения сверху
+  box(g, MAT.steel, 0.018, 0.014, 0.035, 0.032, 0.055, 0.1)
+  addFlash(g, -0.47)
+  return g
+}
+
+// ------------------------------------------------------------
+// v16 «ЗАПРАВКА»: Р-317 «НАГАД» — револьвер .45
+// ------------------------------------------------------------
+function buildNagant(): THREE.Group {
+  const g = new THREE.Group()
+  // рама
+  box(g, MAT.steel, 0.03, 0.05, 0.13, 0, 0.03, 0.02)
+  // ствол с рёбрами (утолщение у дула)
+  cyl(g, MAT.steel, 0.013, 0.16, 0, 0.035, -0.10)
+  cyl(g, MAT.steel, 0.016, 0.035, 0, 0.035, -0.175)
+  // вентилируемая планка над стволом
+  box(g, MAT.steel, 0.008, 0.01, 0.15, 0, 0.058, -0.09)
+  for (let i = 0; i < 4; i++) box(g, MAT.steel, 0.014, 0.008, 0.012, 0, 0.062, -0.16 + i * 0.036)
+  // БАРАБАН — 7 камор
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.055, 12), MAT.gunmetal)
+  drum.rotation.z = Math.PI / 2
+  drum.position.set(0, 0.03, -0.02)
+  drum.castShadow = true
+  g.add(drum)
+  // фаски барабана
+  for (const zz of [-0.043, 0.003]) {
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.0275, 0.0275, 0.008, 12), MAT.steel)
+    ring.rotation.z = Math.PI / 2
+    ring.position.set(0, 0.03, zz)
+    g.add(ring)
+  }
+  // курок сзади
+  box(g, MAT.gunmetal, 0.012, 0.025, 0.02, 0, 0.055, 0.055, [0.5, 0, 0])
+  // мушка
+  box(g, MAT.gunmetal, 0.008, 0.018, 0.01, 0, 0.052, -0.185)
+  // рукоять — дерево с наклоном
+  box(g, MAT.wood, 0.034, 0.095, 0.05, 0, -0.05, 0.065, [0.38, 0, 0])
+  box(g, MAT.woodDark, 0.036, 0.02, 0.052, 0, -0.09, 0.05, [0.38, 0, 0])
+  // спусковая скоба
+  box(g, MAT.steel, 0.024, 0.006, 0.05, 0, -0.012, 0.02)
+  box(g, MAT.steel, 0.006, 0.028, 0.006, 0, -0.025, 0.045)
+  addFlash(g, -0.20)
+  return g
+}
+
+// ------------------------------------------------------------
 // Кулаки (viewmodel)
 // ------------------------------------------------------------
 function buildFists(): THREE.Group {
@@ -499,6 +576,7 @@ const BUILDERS: Record<string, () => THREE.Group> = {
   ump: buildUMP, uzi: buildUzi, s686: buildS686, p92: buildP92,
   awm: buildAWM, rpk: buildRPK, vss: buildVSS, fists: buildFists,
   s1897: buildS1897, voron: buildVoron,
+  bizon: buildBizon, nagant: buildNagant, // v16 «ЗАПРАВКА»
 }
 
 // ------------------------------------------------------------
@@ -579,6 +657,8 @@ export function weaponLength(id: string): number {
     case 'p92': return 0.35
     case 's1897': return 0.95
     case 'voron': return 0.4
+    case 'bizon': return 0.9   // v16
+    case 'nagant': return 0.42 // v16
     default: return 0.8
   }
 }
@@ -605,6 +685,9 @@ const ATT_ANCHORS: Record<string, AttAnchor> = {
   awm: { muzzleZ: -0.83, barrelY: 0.02, railY: 0.065, railZ: 0.02, magY: -0.085, magZ: 0.03 },
   rpk: { muzzleZ: -0.75, barrelY: 0.02, railY: 0.055, railZ: 0.02, magY: -0.11, magZ: -0.02 },
   vss: { muzzleZ: -0.53, barrelY: 0.02, railY: 0.06, railZ: 0.03, magY: -0.08, magZ: -0.01 },
+  // v16: точки крепления модулей новых стволов
+  bizon: { muzzleZ: -0.43, barrelY: 0.02, railY: 0.062, railZ: -0.05, magY: -0.055, magZ: -0.16 },
+  nagant: { muzzleZ: -0.175, barrelY: 0.035, railY: 0.052, railZ: -0.02, magY: -0.05, magZ: 0.065 },
 }
 
 /** Надеть/снять визуальные модули на модель оружия */

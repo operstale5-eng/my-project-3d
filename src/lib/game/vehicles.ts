@@ -7,13 +7,13 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS } from './world'
+import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS } from './world'
 import type { Collider, Town } from './world'
 import type { PlayerController } from './player'
 import type { Bot } from './bots'
 import type { GameAudio } from './audio'
 
-export type VehicleKind = 'jeep' | 'buggy' | 'boat'
+export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto'
 
 export interface Vehicle {
   id: number
@@ -36,6 +36,7 @@ export interface Vehicle {
   steerRate: number
   smokeT: number
   dustT: number
+  wheelR: number       // v16: радиус колеса (крутятся честно — у мото он другой)
 }
 
 export interface VehicleHooks {
@@ -393,12 +394,126 @@ function buildBoat(paint: number, hi: boolean): { group: THREE.Group; wheels: TH
 }
 
 // ------------------------------------------------------------
+// v16 «ЗАПРАВКА»: Мотоцикл «ВЕПРЬ» (лёгкий и быстрый)
+// нос — локальный +Z; низкий силуэт, глушитель, фара
+// ------------------------------------------------------------
+function buildMoto(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+  const g = new THREE.Group()
+  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x26282c })
+  const metalMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })
+  const chromeMat = new THREE.MeshLambertMaterial({ color: 0x8f949a })
+  const rubberMat = new THREE.MeshLambertMaterial({ color: 0x1a1b1d })
+  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.castShadow = hi
+    g.add(m)
+    return m
+  }
+
+  // рама: две продольные балки
+  box(0.07, 0.09, 1.15, darkMat, -0.13, 0.52, 0.05)
+  box(0.07, 0.09, 1.15, darkMat, 0.13, 0.52, 0.05)
+  // двигатель-блок между рамой
+  box(0.34, 0.30, 0.38, metalMat, 0, 0.55, 0.1)
+  box(0.38, 0.08, 0.30, darkMat, 0, 0.72, 0.1)
+  // бензобак (каплевидный)
+  box(0.30, 0.20, 0.42, paintMat, 0, 0.82, 0.18)
+  box(0.20, 0.10, 0.22, paintMat, 0, 0.91, 0.1)
+  const cap2 = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 8), chromeMat)
+  cap2.position.set(0, 0.99, 0.06)
+  g.add(cap2)
+  // сиденье двухместное
+  box(0.26, 0.09, 0.52, darkMat, 0, 0.80, -0.36)
+  box(0.24, 0.16, 0.14, darkMat, 0, 0.86, -0.62) // задний "бублик"
+  // заднее крыло
+  box(0.24, 0.06, 0.34, paintMat, 0, 0.72, -0.72)
+  box(0.16, 0.16, 0.05, darkMat, 0, 0.86, -0.86) // стоп-сигнал
+  // переднее крыло над колесом
+  box(0.18, 0.06, 0.40, paintMat, 0, 0.62, 0.78)
+
+  // вилка передняя (две трубы под углом) + фара
+  for (const sx of [-0.09, 0.09]) {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.62, 8), chromeMat)
+    tube.position.set(sx, 0.60, 0.68)
+    tube.rotation.x = 0.42
+    tube.castShadow = hi
+    g.add(tube)
+  }
+  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.12, 0.14, 10), lightMat)
+  head.rotation.x = Math.PI / 2 - 0.42
+  head.position.set(0, 0.86, 0.62)
+  g.add(head)
+  // руль: поперечная труба + грипсы + зеркала
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8), chromeMat)
+  bar.rotation.z = Math.PI / 2
+  bar.position.set(0, 0.98, 0.44)
+  bar.castShadow = hi
+  g.add(bar)
+  for (const sx of [-0.27, 0.27]) {
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), rubberMat)
+    grip.rotation.z = Math.PI / 2
+    grip.position.set(sx, 0.98, 0.44)
+    g.add(grip)
+  }
+
+  // глушитель — толстая труба вдоль правого борта вверх
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.85, 8), chromeMat)
+  exhaust.rotation.x = Math.PI / 2 - 0.28
+  exhaust.position.set(0.18, 0.5, -0.28)
+  exhaust.castShadow = hi
+  g.add(exhaust)
+  // багажник-часть сзади
+  box(0.22, 0.05, 0.2, metalMat, 0, 0.95, -0.55)
+
+  // колёса: переднее в поворотной группе, заднее на оси
+  const mkMotoWheel = (): THREE.Group => {
+    const wg = new THREE.Group()
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.12, 14), rubberMat)
+    tire.rotation.z = Math.PI / 2
+    tire.castShadow = hi
+    wg.add(tire)
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 8), chromeMat)
+    hub.rotation.z = Math.PI / 2
+    wg.add(hub)
+    // спицы
+    for (let i = 0; i < 3; i++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.6, 0.02), metalMat)
+      spoke.rotation.x = (i / 3) * Math.PI
+      wg.add(spoke)
+    }
+    return wg
+  }
+  const wheels: THREE.Object3D[] = []
+  const frontSteer: THREE.Group[] = []
+  {
+    const sg = new THREE.Group()
+    sg.position.set(0, 0.33, 0.80)
+    const w = mkMotoWheel()
+    sg.add(w)
+    g.add(sg)
+    frontSteer.push(sg)
+    wheels.push(w)
+  }
+  {
+    const w = mkMotoWheel()
+    w.position.set(0, 0.33, -0.72)
+    g.add(w)
+    wheels.push(w)
+  }
+  return { group: g, wheels, frontSteer }
+}
+
+// ------------------------------------------------------------
 // Луч против ориентированного бокса машины (OBB)
 // ------------------------------------------------------------
 export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vector3): number | null {
   const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
   const ox = origin.x - v.pos.x
-  const oy = origin.y - (v.pos.y + 0.95)
+  const oy = origin.y - (v.pos.y + (v.kind === 'moto' ? 0.7 : 0.95))
   const oz = origin.z - v.pos.z
   const lx = ox * cosY - oz * sinY
   const lz = ox * sinY + oz * cosY
@@ -406,9 +521,9 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   const dx = dir.x * cosY - dir.z * sinY
   const dz = dir.x * sinY + dir.z * cosY
   const dy = dir.y
-  const hx = v.kind === 'jeep' ? 1.0 : 0.88
-  const hz = v.kind === 'jeep' ? 2.25 : 1.7
-  const hy = 0.85
+  const hx = v.kind === 'jeep' ? 1.0 : v.kind === 'moto' ? 0.45 : 0.88
+  const hz = v.kind === 'jeep' ? 2.25 : v.kind === 'moto' ? 1.15 : 1.7
+  const hy = v.kind === 'moto' ? 0.65 : 0.85
   let tmin = 0, tmax = Infinity
   const axes: [number, number, number][] = [[lx, dx, hx], [ly, dy, hy], [lz, dz, hz]]
   for (const [o, d, h] of axes) {
@@ -464,11 +579,25 @@ export class VehicleManager {
         }
       }
       if (bad) continue
+      // v16 БАГФИКС «машина в дереве»: спавн проверяет статические
+      // коллайдеры рядом (деревья/скалы/знаки) — раньше машина могла
+      // оказаться впритык к стволу, «залипнуть» и разбиться об него.
+      // Сетка 40×40 — проверяем 4 точки вокруг, чтобы поймать соседние ячейки
+      for (const [ox, oz] of [[0, 0], [40, 0], [-40, 0], [0, 40], [0, -40]] as [number, number][]) {
+        for (const c of collidersNear(px + ox, pz + oz)) {
+          const ex = (c.hx ?? c.r ?? 0.5)
+          const ez = (c.hz ?? c.r ?? 0.5)
+          if (Math.abs(px - c.cx) < ex + 3.2 && Math.abs(pz - c.cz) < ez + 3.2 && c.y1 > y + 0.5) { bad = true; break }
+        }
+        if (bad) break
+      }
+      if (bad) continue
       if (spots.some(s => Math.hypot(s.x - px, s.z - pz) < 110)) continue
       spots.push(new THREE.Vector3(px, y, pz))
     }
     spots.forEach((s, i) => {
-      this.spawn(i % 3 === 1 ? 'buggy' : 'jeep', s, rand)
+      // v16: каждый 4-й — мотоцикл «ВЕПРЬ» (быстрый, но хрупкий)
+      this.spawn(i % 4 === 3 ? 'moto' : i % 3 === 1 ? 'buggy' : 'jeep', s, rand)
     })
 
     // v10 «МОСТЫ»: катера «Стриж» — у дока порта и под большими мостами
@@ -482,16 +611,18 @@ export class VehicleManager {
     const paint = PAINTS[Math.floor(rand() * PAINTS.length)]
     const built = kind === 'jeep' ? buildJeep(paint, this.hi)
       : kind === 'buggy' ? buildBuggy(paint, this.hi)
-        : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
+        : kind === 'moto' ? buildMoto(paint, this.hi)
+          : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
     const yaw = yawOverride ?? rand() * Math.PI * 2
     built.group.position.copy(pos)
     built.group.rotation.y = yaw
     this.scene.add(built.group)
     const isBoat = kind === 'boat'
+    const isMoto = kind === 'moto'
     const collider: Collider = {
       kind: 'box', cx: pos.x, cz: pos.z,
-      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : 1.9),
-      hx: isBoat ? 1.05 : 1.0, hz: isBoat ? 2.45 : 2.2,
+      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : 1.9),
+      hx: isBoat ? 1.05 : isMoto ? 0.55 : 1.0, hz: isBoat ? 2.45 : isMoto ? 1.25 : 2.2,
       vehicle: true,
     }
     dynamicColliders.push(collider)
@@ -503,19 +634,20 @@ export class VehicleManager {
       yaw,
       speed: 0,
       steerVis: 0,
-      hp: kind === 'jeep' ? 110 : isBoat ? 70 : 75,
-      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : 75,
+      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : 75,
+      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : 75,
       destroyed: false,
       occupied: false,
       hitByPlayer: false,
       wheels: built.wheels,
       frontSteer: built.frontSteer,
       collider,
-      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : 29,
-      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : 8.6,
-      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : 2.15,
+      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isMoto ? 33 : 29,
+      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isMoto ? 10.5 : 8.6,
+      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isMoto ? 2.5 : 2.15,
       smokeT: 0,
       dustT: 0,
+      wheelR: isMoto ? 0.33 : 0.46,
     }
     this.vehicles.push(v)
     return v
@@ -612,8 +744,8 @@ export class VehicleManager {
   // позиция водительского места в мире
   private seatWorld(v: Vehicle): THREE.Vector3 {
     const lx = v.kind === 'jeep' ? -0.42 : 0
-    const lz = v.kind === 'jeep' ? 0.2 : v.kind === 'boat' ? -1.25 : 0.15
-    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : 0.88
+    const lz = v.kind === 'jeep' ? 0.2 : v.kind === 'boat' ? -1.25 : v.kind === 'moto' ? -0.3 : 0.15
+    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'moto' ? 1.06 : 0.88
     const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
     return new THREE.Vector3(
       v.pos.x + lx * cosY + lz * sinY,
@@ -702,9 +834,22 @@ export class VehicleManager {
             break
           }
           // собственный коллайдер исключаем — иначе машина «уезжает» от себя
+          // v16 БАГФИКС «замерзание у бордюра»: любое препятствие в радиусе
+          // 1.3 м от ЦЕНТРА гасило скорость в ноль — даже сбоку (дерево
+          // рядом с дверью = вечная пробуксовка). Теперь боковой контакт
+          // (вытолкнуло преимущественно ПЕРПЕНДИКУЛЯРНО курсу) — скольжение:
+          // машина обтекает препятствие, скорость сохраняется ×0.85.
+          // Лобовой удар — как раньше (отскок/остановка)
+          const preX = v.pos.x, preZ = v.pos.z
           const res = resolveCollisions(v.pos, 1.3, 1.6, v.pos.y, v.collider)
           if (res.hit) {
-            if (Math.abs(v.speed) > 6) {
+            const pushX = v.pos.x - preX, pushZ = v.pos.z - preZ
+            const along = Math.abs(pushX * fwd.x + pushZ * fwd.z)
+            const lateral = Math.abs(pushX * -fwd.z + pushZ * fwd.x)
+            if (lateral > along * 1.6 && Math.abs(v.speed) < 6) {
+              // боковое касание — скользим дальше
+              v.speed *= 0.85
+            } else if (Math.abs(v.speed) > 6) {
               const impact = Math.abs(v.speed)
               v.hp -= (impact - 5) * 2.4
               this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xd8c090, 8, 4)
@@ -763,6 +908,18 @@ export class VehicleManager {
         v.mesh.rotation.z += (Math.sin(t * 0.62) * 0.03 + lean - v.mesh.rotation.z) * k
         v.mesh.position.set(v.pos.x, v.pos.y + Math.sin(t * 1.15) * 0.055, v.pos.z)
         v.mesh.rotation.y = v.yaw
+      } else if (v.kind === 'moto') {
+        // v16: мотоцикл — ПОКАЧИВАНИЕ В ПОВОРОТАХ (крен корпуса до ~28°)
+        // + лёгкий дифферент при разгоне/торможении. По рельефу не
+        // наклоняем (подвеска мото глотает неровности)
+        const speedK = Math.min(1, Math.abs(v.speed) / 12)
+        const leanTarget = -v.steerVis * speedK * 0.5
+        const trim = -Math.min(0.06, Math.abs(v.speed) / v.maxSpeed * 0.09)
+        const k = Math.min(1, dt * 5)
+        v.mesh.rotation.z += (leanTarget - v.mesh.rotation.z) * k
+        v.mesh.rotation.x += (trim - v.mesh.rotation.x) * k
+        v.mesh.position.copy(v.pos)
+        v.mesh.rotation.y = v.yaw
       } else {
         // v12: замеры рельефа для наклона корпуса — с высоты машины
         const hF = groundHeight(v.pos.x + fwd.x * 1.4, v.pos.z + fwd.z * 1.4, v.pos.y + 1.2)
@@ -777,7 +934,7 @@ export class VehicleManager {
       }
 
       // колёса крутятся + передние поворачиваются (у катера их нет)
-      const roll = v.speed * dt / 0.46
+      const roll = v.speed * dt / (v.wheelR || 0.46)
       for (const w of v.wheels) w.rotation.x += roll
       for (const sg of v.frontSteer) sg.rotation.y = v.steerVis
 
@@ -818,10 +975,13 @@ export class VehicleManager {
       c.cz = v.pos.z
       c.y0 = v.pos.y
       const isBoat = v.kind === 'boat'
-      c.y1 = v.pos.y + (isBoat ? 1.15 : 1.9)
+      const isMoto = v.kind === 'moto'
+      c.y1 = v.pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : 1.9)
       const ac = Math.abs(cosY), as = Math.abs(sinY)
-      c.hx = (isBoat ? 1.05 : 1.0) * ac + (isBoat ? 2.45 : 2.2) * as
-      c.hz = (isBoat ? 2.45 : 2.2) * ac + (isBoat ? 1.05 : 1.0) * as
+      const bx = isBoat ? 1.05 : isMoto ? 0.55 : 1.0
+      const bz = isBoat ? 2.45 : isMoto ? 1.25 : 2.2
+      c.hx = bx * ac + bz * as
+      c.hz = bz * ac + bx * as
 
       // ---- игрок в машине: сажаем за руль ----
       if (v.occupied && !v.destroyed) {

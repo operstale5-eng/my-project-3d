@@ -356,7 +356,8 @@ export class Airdrop {
     scene.add(this.beam)
 
     // топовый лут: шанс на тяжёлую снайперку «Арктика»
-    const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm', 'rpk', 'vss']
+    // v16: + ПП-19 «БИЗОН» в пул призов
+    const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm', 'rpk', 'vss', 'bizon']
     const wid = topWeapons[Math.floor(rand() * topWeapons.length)]
     this.contents.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: WEAPONS[wid] })
     const w = WEAPONS[wid]
