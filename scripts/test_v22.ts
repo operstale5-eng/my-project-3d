@@ -137,7 +137,7 @@ detectBridges()
   }
   check('здания разъезда не пересекают полотно/водокачку (фильтр в generateTowns)',
     stTown.buildings.every(b => !violates(b)),
-    `зданий=${stTown.buildings.length} (из ${stTown.buildingCount ?? 3} задуманных)`)
+    `зданий=${stTown.buildings.length}`)
   // повторный вызов (как в renderMinimap) — тот же результат
   const towns2 = generateTowns()
   const st2 = towns2.find(t => t.kind === 'railway')!

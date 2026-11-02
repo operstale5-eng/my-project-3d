@@ -444,6 +444,9 @@ interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife
 interface GrenadeEntity { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; fromPlayer: boolean; smoke?: boolean; molotov?: boolean; flash?: boolean; thrower?: string }
 interface SmokeCloud { pos: THREE.Vector3; t: number; dur: number }
 interface FireZone { pos: THREE.Vector3; r: number; t: number; dur: number; crackleT: number }
+// v23 «ГОРН»: реактивная граната ПГ-7В — прямой полёт 42 м/с,
+// лёгкое падение, дымный след, детонация при любой встрече
+interface RocketEntity { mesh: THREE.Group; vel: THREE.Vector3; life: number; fromPlayer: boolean; smokeT: number }
 
 export class Game {
   renderer: THREE.WebGLRenderer
@@ -487,6 +490,8 @@ export class Game {
   private bloomPass: UnrealBloomPass | null = null
   private particles: Particle[] = []
   private grenades: GrenadeEntity[] = []
+  // v23 «ГОРН»: летящие ракеты РПГ-7
+  private rockets: RocketEntity[] = []
   private sunLight!: THREE.DirectionalLight
   private ambientLight!: THREE.HemisphereLight
   private zoneTickTimer = 0
@@ -821,6 +826,15 @@ export class Game {
 
     // игрок стреляет: с учётом модулей (глушитель уменьшает радиус слуха ботов)
     this.player.onShot = (w, dir, origin, eff) => {
+      // v23 «ГОРН»: РПГ-7 — не хитскан: запускаем реактивную гранату
+      // (дымный след, взрыв при встрече; взрывная волна — честная
+      // physics-функция explosion())
+      if (w.cls === 'launcher') {
+        this.fireRocket(origin, dir, eff.hearRadius)
+        // радиус слуха уже учтён: запуск РПГ слышно за 320 м
+        this.bots.alertFromShot(origin, eff.hearRadius)
+        return
+      }
       this.fireHitscan(w, dir, origin, true, eff)
       // радиус уже учтён в effectiveStats: глушитель сжимает его до ~24 м
       this.bots.alertFromShot(origin, eff.hearRadius)
@@ -1162,6 +1176,162 @@ export class Game {
         }
       }
     }
+  }
+
+  // ------------------------------------------------------------
+  // v23 «ГОРН»: РПГ-7 — реактивная граната ПГ-7В
+  // ------------------------------------------------------------
+  private fireRocket(origin: THREE.Vector3, dir: THREE.Vector3, hearRadius: number) {
+    void hearRadius
+    const g = new THREE.Group()
+    // кумулятивная голова (конус) + корпус двигателя + 4 перья
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.26, 10), new THREE.MeshLambertMaterial({ color: 0x4a5240 }))
+    head.rotation.x = -Math.PI / 2
+    head.position.z = -0.2
+    g.add(head)
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.2, 8), new THREE.MeshLambertMaterial({ color: 0x39402f }))
+    body.rotation.x = Math.PI / 2
+    body.position.z = -0.06
+    g.add(body)
+    for (let i = 0; i < 4; i++) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.07, 0.12), new THREE.MeshLambertMaterial({ color: 0x39402f }))
+      const a = i / 4 * Math.PI * 2
+      fin.position.set(Math.cos(a) * 0.045, Math.sin(a) * 0.045, 0.06)
+      fin.rotation.z = a
+      g.add(fin)
+    }
+    // факел двигателя (аддитивный, мерцает)
+    const flame = new THREE.Mesh(
+      new THREE.ConeGeometry(0.05, 0.5, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffb050, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }),
+    )
+    flame.rotation.x = Math.PI / 2
+    flame.position.z = 0.28
+    flame.name = 'flame'
+    g.add(flame)
+    // ориентация по курсу (нос модели в -Z, как у оружия)
+    g.position.copy(origin).addScaledVector(dir, 0.9)
+    g.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0, 'YXZ')
+    g.rotation.x = Math.asin(Math.max(-1, Math.min(1, dir.y)))
+    this.scene.add(g)
+    this.rockets.push({ mesh: g, vel: dir.clone().multiplyScalar(42), life: 7, fromPlayer: true, smokeT: 0 })
+    audio.rocketLaunch()
+    // дульная вспышка-облако у раструба
+    this.spawnParticles(origin.clone().addScaledVector(dir, 0.7), 0xb0a080, 8, 5)
+  }
+
+  /** Полёт ракеты: интеграция + встреча со стеной/рельефом/ботом/
+   * машиной/водой → взрыв. Дымный след — частицами из пула */
+  private updateRockets(dt: number) {
+    for (let i = this.rockets.length - 1; i >= 0; i--) {
+      const r = this.rockets[i]
+      r.life -= dt
+      if (r.life <= 0) {
+        // выработала топливо далеко в поле — подрыв в воздухе
+        this.explosion(r.mesh.position.clone(), 10, 135, r.fromPlayer, 'РПГ-7')
+        this.removeRocket(i)
+        continue
+      }
+      const prev = r.mesh.position.clone()
+      // лёгкое падение (реактивная граната почти без гравитации)
+      r.vel.y -= 2.6 * dt
+      const next = prev.clone().addScaledVector(r.vel, dt)
+      const seg = next.clone().sub(prev)
+      const segLen = seg.length()
+      const dirN = segLen > 1e-6 ? seg.divideScalar(segLen) : seg.set(0, 0, -1)
+
+      // дымный след (каждые ~0.025 с — «борода» ПГ-7В)
+      r.smokeT -= dt
+      if (r.smokeT <= 0) {
+        r.smokeT = 0.025
+        this.spawnParticles(prev.clone(), 0x9a9a92, 1, 0.4)
+      }
+      // факел мерцает
+      const flame = r.mesh.getObjectByName('flame')
+      if (flame) {
+        const fm = (flame as THREE.Mesh).material as THREE.MeshBasicMaterial
+        fm.opacity = 0.65 + Math.random() * 0.35
+        flame.scale.setScalar(0.85 + Math.random() * 0.4)
+      }
+
+      // ---- столкновения по сегменту полёта ----
+      // стены/двери/стволы/бочки
+      const wallHit = raycastColliders(prev, dirN, segLen)
+      if (wallHit) {
+        // бочка на пути — детонирует от взрыва рядом (цепь как от гранаты)
+        if (wallHit.collider.barrel) {
+          const barrel = wallHit.collider.barrel as ExplosiveBarrel
+          this.barrels.damage(barrel, 200, r.fromPlayer)
+        }
+        this.explosion(wallHit.point.clone(), 10, 135, r.fromPlayer, 'РПГ-7')
+        this.removeRocket(i)
+        continue
+      }
+      // рельеф/вода: ПРЯМАЯ проверка точки назначения (рейкаст-хелпер
+      // шагает по 2.5 м — сегмент кадра ракеты (~0.7 м) короче шага,
+      // луч бы «не заметил» холм; для физического снаряда точка и есть
+      // истина). Точка удара — интерполяцией по сегменту
+      const nextGroundY = terrainHeight(next.x, next.z)
+      if (next.y <= nextGroundY + 0.1) {
+        const prevAbove = prev.y - terrainHeight(prev.x, prev.z)
+        const nextAbove = next.y - nextGroundY
+        const t = prevAbove / Math.max(1e-6, prevAbove - nextAbove)
+        const hitP = prev.clone().lerp(next, Math.max(0, Math.min(1, t)))
+        this.explosion(hitP, 10, 135, r.fromPlayer, 'РПГ-7')
+        this.removeRocket(i)
+        continue
+      }
+      // боты (сферы — прямое попадание = взрыв «в лицо»)
+      let hitBot = false
+      for (const b of this.bots.bots) {
+        if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+        const c = new THREE.Vector3(b.pos.x, b.pos.y + 1.0, b.pos.z)
+        if (c.distanceTo(next) < 0.8) {
+          this.explosion(next.clone(), 10, 135, r.fromPlayer, 'РПГ-7')
+          this.removeRocket(i)
+          hitBot = true
+          break
+        }
+      }
+      if (hitBot) continue
+      // транспорт (OBB) — машина взрывается от детонации рядом
+      let hitVeh = false
+      for (const v of this.vehicles.vehicles) {
+        const t = raycastVehicle(v, prev, dirN)
+        if (t !== null && t < segLen) {
+          this.vehicles.damage(v, 160, r.fromPlayer)
+          this.explosion(prev.clone().addScaledVector(dirN, t), 10, 135, r.fromPlayer, 'РПГ-7')
+          this.removeRocket(i)
+          hitVeh = true
+          break
+        }
+      }
+      if (hitVeh) continue
+      // вода — всплеск и подрыв у поверхности
+      if (next.y < 0.05 && terrainHeight(next.x, next.z) < 0.2) {
+        this.spawnParticles(new THREE.Vector3(next.x, 0.25, next.z), 0xd6e8f2, 8, 4)
+        this.explosion(new THREE.Vector3(next.x, 0.3, next.z), 10, 135, r.fromPlayer, 'РПГ-7')
+        this.removeRocket(i)
+        continue
+      }
+      r.mesh.position.copy(next)
+      // нос по вектору скорости
+      r.mesh.rotation.set(0, Math.atan2(-r.vel.x, -r.vel.z), 0, 'YXZ')
+      r.mesh.rotation.x = Math.asin(Math.max(-1, Math.min(1, r.vel.y / Math.max(1, r.vel.length()))))
+    }
+  }
+
+  private removeRocket(idx: number) {
+    const r = this.rockets[idx]
+    this.scene.remove(r.mesh)
+    r.mesh.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!(m as unknown as { isMesh?: boolean }).isMesh) return
+      m.geometry?.dispose()
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      for (const mm of mats) mm?.dispose()
+    })
+    this.rockets.splice(idx, 1)
   }
 
   private spawnParticles(at: THREE.Vector3, color: number, count: number, speed: number) {
@@ -1903,6 +2073,7 @@ export class Game {
 
     // ---- гранаты / бомбы / огненные зоны / бочки ----
     this.updateGrenades(dt)
+    this.updateRockets(dt)
     this.updateRedZoneBombs(dt)
     this.updateFireZones(dt)
     this.barrels.update(dt)
@@ -2178,6 +2349,18 @@ export class Game {
     this.cargoPlane = null
     this.pendingDrop = null
     this.redShells.length = 0
+    // v23: летящие ракеты РПГ
+    for (const r of this.rockets) {
+      this.scene.remove(r.mesh)
+      r.mesh.traverse(o => {
+        const m = o as THREE.Mesh
+        if (m.geometry) m.geometry.dispose()
+        const mm = m.material as THREE.Material | THREE.Material[] | undefined
+        if (Array.isArray(mm)) mm.forEach(x => x.dispose())
+        else if (mm) mm.dispose()
+      })
+    }
+    this.rockets.length = 0
     this.composer?.dispose()
     this.renderer.dispose()
     // очистка геометрий сцены

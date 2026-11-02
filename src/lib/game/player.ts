@@ -102,7 +102,7 @@ export class PlayerController {
       { weaponId: 'fists', mag: 0, att: [] },
     ],
     activeSlot: 3,
-    ammo: { '9mm': 0, '45acp': 0, '556': 0, '762': 0, '12g': 0, '300mag': 0, '939': 0 },
+    ammo: { '9mm': 0, '45acp': 0, '556': 0, '762': 0, '12g': 0, '300mag': 0, '939': 0, 'rocket': 0 },
     heals: { bandage: 0, firstaid: 0, medkit: 0, energy: 0, painkiller: 0 },
     grenades: 0,
     smokes: 0,
@@ -244,7 +244,7 @@ export class PlayerController {
       silenced: !!w.silenced,
       scope: !!w.scoped,
       stanceMul: this.prone ? 0.5 : this.crouched ? 0.75 : 1,
-      hearRadius: w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : 90,
+      hearRadius: w.cls === 'launcher' ? 320 : w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : 90,
     }
     for (const id of atts) {
       if (id === 'extmag') eff.mag = Math.round(w.magSize * 1.5)
@@ -630,17 +630,25 @@ export class PlayerController {
     this.vmRecoil = Math.min(2, this.vmRecoil + 1)
     this.stats.shotsFired++
     const eff = this.effectiveStats()
-    // подброс камеры (компенсатор гасит отдачу)
-    this.pitch += w.recoil * eff.recoilMul * (0.7 + Math.random() * 0.6)
-    this.yaw += (Math.random() - 0.5) * w.recoil * eff.recoilMul * 0.4
+    // v23 БАГФИКС «выстрел выше прицела»: направление выстрела считалось
+    // ПОСЛЕ подброса отдачи — каждый одиночный выстрел уходил выше
+    // перекрестия на 1.3×отдачи (РПГ на 25 м — на 1.8 м, снайперка —
+    // на 0.7 м). Теперь пуля/ракета летит по прицелу НА МОМЕНТ клика,
+    // а подброс камеры влияет на СЛЕДУЮЩИЙ выстрел (как в жанре:
+    // очередь «лестницей», одиночный — точный)
     const dir = this.lookDir()
     const spread = w.spread * eff.spreadMul * eff.stanceMul * (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1)
     dir.x += (Math.random() - 0.5) * spread * 2
     dir.y += (Math.random() - 0.5) * spread * 2
     dir.z += (Math.random() - 0.5) * spread * 2
     dir.normalize()
+    // подброс камеры (компенсатор гасит отдачу) — уже ПОСЛЕ выстрела
+    this.pitch += w.recoil * eff.recoilMul * (0.7 + Math.random() * 0.6)
+    this.yaw += (Math.random() - 0.5) * w.recoil * eff.recoilMul * 0.4
     this.onShot?.(w, dir, this.eyePos(), eff)
-    this.audio.gunshot(w.cls, 0, 0, eff.silenced)
+    // v23 «ГОРН»: у РПГ свой звук запуска (в game.fireRocket) —
+    // обычный выстрел не играем
+    if (w.cls !== 'launcher') this.audio.gunshot(w.cls, 0, 0, eff.silenced)
     // вспышка на дуле активной модели (глушитель — слабая и короткая)
     if (this.vmFlash) {
       const fm = this.vmFlash.material as THREE.MeshBasicMaterial
@@ -860,7 +868,7 @@ export class PlayerController {
       }
     }
     // масштаб по классу (длинные — компактнее в руках)
-    const scale = w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : 0.88
+    const scale = w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : w.cls === 'launcher' ? 0.72 : 0.88
     this.vmGun.scale.setScalar(scale)
     // положение: у лица / от бедра (без аллокаций в кадре)
     this.viewModel.position.lerp(ads ? VM_POS_ADS : VM_POS_HIP, Math.min(1, dt * 10))

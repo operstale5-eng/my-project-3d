@@ -359,11 +359,20 @@ export class Airdrop {
     // топовый лут: шанс на тяжёлую снайперку «Арктика»
     // v16: + ПП-19 «БИЗОН» в пул призов
     // v22: + СВД-63 «ТАЙГА» — самозарядная снайперка
-    const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm', 'rpk', 'vss', 'bizon', 'svd']
-    const wid = topWeapons[Math.floor(rand() * topWeapons.length)]
-    this.contents.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: WEAPONS[wid] })
-    const w = WEAPONS[wid]
-    if (w.ammo) this.contents.push({ kind: 'ammo', id: w.ammo, amount: w.ammo === '300mag' ? 20 : 40 })
+    // v23 «ГОРН»: 16% — РПГ-7 (ракеты в комплекте). Обычные лут-таблицы
+    // его НЕ содержат: гранатомёт — эксклюзив аирдропа
+    let wid: string
+    if (rand() < 0.16) {
+      wid = 'rpg7'
+      this.contents.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: WEAPONS[wid] })
+      this.contents.push({ kind: 'ammo', id: 'rocket', amount: 3 + Math.floor(rand() * 3) })
+    } else {
+      const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm', 'rpk', 'vss', 'bizon', 'svd']
+      wid = topWeapons[Math.floor(rand() * topWeapons.length)]
+      this.contents.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: WEAPONS[wid] })
+      const w = WEAPONS[wid]
+      if (w.ammo) this.contents.push({ kind: 'ammo', id: w.ammo, amount: w.ammo === '300mag' ? 20 : 40 })
+    }
     this.contents.push({ kind: 'vest', id: 'vest3', amount: 0 })
     this.contents.push({ kind: 'helmet', id: 'helm3', amount: 0 })
     this.contents.push({ kind: 'heal', id: 'medkit', amount: 1 })

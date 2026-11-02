@@ -3,8 +3,8 @@
 // Оригинальная игра в жанре battle royale (офлайн, с ботами)
 // ============================================================
 
-export type AmmoType = '9mm' | '45acp' | '556' | '762' | '12g' | '300mag' | '939'
-export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr'
+export type AmmoType = '9mm' | '45acp' | '556' | '762' | '12g' | '300mag' | '939' | 'rocket'
+export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher'
 export type FireMode = 'single' | 'auto' | 'bolt'
 export type LootTier = 'common' | 'mid' | 'military'
 export type ThrowableKind = 'grenade' | 'smoke' | 'molotov' | 'flash'
@@ -125,17 +125,26 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 66, headMul: 2.5, rof: 0.42, magSize: 10, reloadTime: 3.3,
     bulletSpeed: 830, adsZoom: 4.5, spread: 0.0016, recoil: 0.022, range: 460, tier: 'military', scoped: true,
   },
+  // v23 «ГОРН»: РПГ-7 — ручной противотанковый гранатомёт.
+  // ТОЛЬКО из аирдропа (в лут-таблицах его нет). Настоящая ракета
+  // ПГ-7В: 42 м/с, дымный след, взрыв 10 м / 135 урона — сносит
+  // укрытия, машины и кэмперов. Перезарядка 3.8 с, шум слышен за 320 м
+  rpg7: {
+    id: 'rpg7', name: 'РПГ-7 «ГОРН»', cls: 'launcher', ammo: 'rocket',
+    damage: 135, headMul: 1, rof: 2.2, magSize: 1, reloadTime: 3.8,
+    bulletSpeed: 42, adsZoom: 2.2, spread: 0.006, recoil: 0.055, range: 320, tier: 'military',
+  },
 }
 
 export const AMMO_NAMES: Record<AmmoType, string> = {
   '9mm': 'Патроны 9мм', '45acp': 'Патроны .45', '556': 'Патроны 5.56',
   '762': 'Патроны 7.62', '12g': 'Патроны 12к', '300mag': 'Патроны .300',
-  '939': 'Патроны 9х39 СП-5',
+  '939': 'Патроны 9х39 СП-5', 'rocket': 'Ракеты ПГ-7В',
 }
 
 export const AMMO_COLORS: Record<AmmoType, number> = {
   '9mm': 0xd9c56a, '45acp': 0xb8a04a, '556': 0x7fb069, '762': 0xc98247, '12g': 0xa33d3d, '300mag': 0xd06060,
-  '939': 0x8a9ac0,
+  '939': 0x8a9ac0, 'rocket': 0xd85818,
 }
 
 // ------------------------------------------------------------
@@ -403,7 +412,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
 }
 
 export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
-  '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10], '939': [10, 20],
+  '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10], '939': [10, 20], 'rocket': [1, 2],
 }
 
 // Цвета предметов для миникарты лута

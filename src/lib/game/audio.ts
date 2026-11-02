@@ -181,6 +181,50 @@ export class GameAudio {
   // ---------------- Разное ----------------
   click() { this.tone(700, 0.04, 0.12, 'square') }
 
+  /** v23 «ГОРН»: запуск РПГ-7 — глубокий «бах» раструба + нисходящий
+   *  вой реактивной струи (шум с падающим фильтром) */
+  rocketLaunch() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    // удар запуска (низкий, с телом)
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.5)
+    if (!src.buffer) return
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.setValueAtTime(900, t)
+    lp.frequency.exponentialRampToValueAtTime(90, t + 0.45)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.85, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.5)
+    const osc = ctx.createOscillator()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(70, t)
+    osc.frequency.exponentialRampToValueAtTime(28, t + 0.4)
+    const og = ctx.createGain()
+    og.gain.setValueAtTime(0.7, t)
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.45)
+    src.connect(lp); lp.connect(g); g.connect(this.master)
+    osc.connect(og); og.connect(this.master)
+    src.start(t); src.stop(t + 0.55)
+    osc.start(t); osc.stop(t + 0.5)
+    // струя двигателя (свист со спадом — ракета уходит)
+    const j = ctx.createBufferSource()
+    j.buffer = this.noiseBuffer(1.1)
+    if (!j.buffer) return
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(1700, t + 0.05)
+    bp.frequency.exponentialRampToValueAtTime(420, t + 1.0)
+    bp.Q.value = 1.4
+    const jg = ctx.createGain()
+    jg.gain.setValueAtTime(0.0001, t)
+    jg.gain.exponentialRampToValueAtTime(0.30, t + 0.08)
+    jg.gain.exponentialRampToValueAtTime(0.001, t + 1.05)
+    j.connect(bp); bp.connect(jg); jg.connect(this.master)
+    j.start(t); j.stop(t + 1.15)
+  }
+
   reload() {
     this.tone(500, 0.05, 0.15, 'square')
     this.later(140, () => this.tone(350, 0.06, 0.15, 'square'))

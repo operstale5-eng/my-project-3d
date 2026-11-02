@@ -608,6 +608,57 @@ function buildSVD(): THREE.Group {
 }
 
 // ------------------------------------------------------------
+// v23 «ГОРН»: РПГ-7 «ГОРН» — ручной противотанковый гранатомёт:
+// стальная труба с раструбом, тёплая деревянная обмотка,
+// прицел ПГО-7 (сетка-ступеньки), коническая кумулятивная
+// ракета ПГ-7В с раскрывающимися перьями стабилизатора
+// ------------------------------------------------------------
+function buildRPG7(): THREE.Group {
+  const g = new THREE.Group()
+  // труба (сталь, слегка бочковидная — 2 секции)
+  cyl(g, MAT.gunmetal, 0.045, 0.72, 0, 0.02, -0.16)
+  cyl(g, MAT.gunmetal, 0.048, 0.34, 0, 0.02, 0.28)
+  // раструб-сопло сзади (конус, расширяющийся назад)
+  const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.075, 0.16, 12), MAT.gunmetal)
+  bell.rotation.x = Math.PI / 2
+  bell.position.set(0, 0.02, 0.52)
+  g.add(bell)
+  // деревянные теплоизолирующие накладки на трубе
+  cyl(g, MAT.wood, 0.052, 0.22, 0, 0.02, -0.02)
+  cyl(g, MAT.woodDark, 0.053, 0.05, 0, 0.02, -0.15)
+  // ракета ПГ-7В в стволе: конус-голова + цилиндр двигателя + перья
+  const rocket = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.19, 10), MAT.olive)
+  rocket.rotation.x = -Math.PI / 2
+  rocket.position.set(0, 0.02, -0.60)
+  g.add(rocket)
+  cyl(g, MAT.olive, 0.028, 0.16, 0, 0.02, -0.44)
+  cyl(g, MAT.oliveDark, 0.03, 0.06, 0, 0.02, -0.34)
+  for (let i = 0; i < 4; i++) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.05, 0.09), MAT.oliveDark)
+    const a = i / 4 * Math.PI * 2
+    fin.position.set(Math.cos(a) * 0.032, 0.02 + Math.sin(a) * 0.032, -0.37)
+    fin.rotation.z = a
+    g.add(fin)
+  }
+  // мушка-кронштейн спереди сверху
+  box(g, MAT.gunmetal, 0.014, 0.05, 0.03, 0, 0.075, -0.28)
+  // прицел ПГО-7: окуляр + изогнутая стойка (сбоку слева)
+  cyl(g, MAT.gunmetal, 0.026, 0.09, 0.028, 0.075, 0.12, 'z')
+  cyl(g, MAT.glass, 0.022, 0.008, 0.028, 0.075, 0.075, 'z')
+  box(g, MAT.gunmetal, 0.012, 0.09, 0.02, 0.028, 0.03, 0.12)
+  // рукоять управления под трубой
+  box(g, MAT.woodDark, 0.04, 0.11, 0.055, 0, -0.075, -0.06, [0.2, 0, 0])
+  // складная рукоять спереди (наклонная)
+  box(g, MAT.wood, 0.038, 0.1, 0.045, 0, -0.07, -0.28, [0.45, 0, 0])
+  // плечевой упор-подушка сзади
+  box(g, MAT.rubber, 0.09, 0.11, 0.05, 0, 0.02, 0.61)
+  // антабка-ремень
+  box(g, MAT.steel, 0.02, 0.03, 0.02, 0.05, 0.02, 0.1)
+  addFlash(g, -0.55)
+  return g
+}
+
+// ------------------------------------------------------------
 // Кулаки (viewmodel)
 // ------------------------------------------------------------
 function buildFists(): THREE.Group {
@@ -634,6 +685,7 @@ const BUILDERS: Record<string, () => THREE.Group> = {
   s1897: buildS1897, voron: buildVoron,
   bizon: buildBizon, nagant: buildNagant, // v16 «ЗАПРАВКА»
   svd: buildSVD, // v22 «ПОЛДЕНЬ»
+  rpg7: buildRPG7, // v23 «ГОРН»
 }
 
 // ------------------------------------------------------------
@@ -717,6 +769,7 @@ export function weaponLength(id: string): number {
     case 'bizon': return 0.9   // v16
     case 'nagant': return 0.42 // v16
     case 'svd': return 1.30    // v22 «ПОЛДЕНЬ»
+    case 'rpg7': return 1.15   // v23 «ГОРН» (труба + ракета)
     default: return 0.8
   }
 }
@@ -748,6 +801,9 @@ const ATT_ANCHORS: Record<string, AttAnchor> = {
   nagant: { muzzleZ: -0.175, barrelY: 0.035, railY: 0.052, railZ: -0.02, magY: -0.05, magZ: 0.065 },
   // v22: СВД — оптика уже стоит, точки под глушитель/магазин
   svd: { muzzleZ: -0.76, barrelY: 0.012, railY: 0.062, railZ: 0.09, magY: -0.09, magZ: -0.025 },
+  // v23: РПГ — модули несовместимы (кроме запаса ракет — их нет),
+  // якорь для единообразия
+  rpg7: { muzzleZ: -0.66, barrelY: 0.02, railY: 0.075, railZ: 0.12, magY: -0.07, magZ: -0.06 },
 }
 
 /** Надеть/снять визуальные модули на модель оружия */
