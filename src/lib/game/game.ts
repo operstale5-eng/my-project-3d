@@ -703,12 +703,40 @@ export class Game {
         if (res.killed) this.checkMatchEnd()
       },
       onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
-      onRunOver: (bot, dmg, byPlayer) => {
-        if (!byPlayer) return
+      onRunOver: (bot, dmg, byPlayer, driverName) => {
+        // v20 «РАЗБЕГ»: за рулём бот (или пустая машина катится) —
+        // жертва калечится так же; килл-фид — имя водителя
+        if (!byPlayer) {
+          if (driverName) {
+            this.bots.damageBot(bot, dmg, false, driverName, 'АВТОМОБИЛЬ')
+          } else {
+            this.bots.damageBot(bot, dmg, false, 'МАШИНА', 'АВТОМОБИЛЬ')
+          }
+          return
+        }
         // v14: оружие передаётся в damageBot — килл-фид пишется ОДИН раз
         const res = this.bots.damageBot(bot, dmg, false, this.pn(), 'АВТОМОБИЛЬ')
         this.player.stats.damage += res.actual
         if (res.killed) this.notePlayerKill(bot.name, false)
+      },
+      // v20 «РАЗБЕГ»: наезд на игрока — урон, отброс по курсу машины,
+      // тряска камеры; гибель — килл-фид с виновником
+      onPlayerRunOver: (dmg, killer, dirX, dirZ) => {
+        this.player.takeDamage(dmg, false)
+        // отброс по вектору удара (посчитан в vehicles: «от машины»+
+        // «по ходу»), стены не пускают (resolveCollisions)
+        this.player.pos.x += dirX * 2.6
+        this.player.pos.z += dirZ * 2.6
+        resolveCollisions(this.player.pos, 0.4, 1.8, this.player.pos.y)
+        // тряска как от близкого взрыва
+        this.shakeT = Math.max(this.shakeT, 0.5)
+        this.shakeAmp = Math.max(this.shakeAmp, 0.42)
+        this.shakeCount++
+        if (this.player.state === 'dead' && this.phase !== 'over') {
+          this.playerKiller = killer
+          this.callbacks.onKillFeed?.({ killer, victim: this.pn(), weapon: 'АВТОМОБИЛЬ', t: performance.now() })
+          this.endMatch(false)
+        }
       },
       onPlayerCrash: dmg => {
         this.player.takeDamage(dmg, false)

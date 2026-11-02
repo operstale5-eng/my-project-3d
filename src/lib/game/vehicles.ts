@@ -42,7 +42,8 @@ export interface Vehicle {
   botTarget: THREE.Vector3
   stuckT: number       // сек почти нулевой скорости (раскачка назад)
   unstuckT: number     // сколько ещё сдавать назад
-  unstuckDir: number   // v19.1: руль при заднем ходе (+1/-1), чередуем стороны
+  unstuckDir: number   // v19.1: руль при задном ходе (+1/-1), чередуем стороны
+  runHitCd: number     // v20: кулдаун наезда на игрока (один удар за проезд)
 }
 
 export interface VehicleHooks {
@@ -50,7 +51,11 @@ export interface VehicleHooks {
   /** v19 «ПЕРЕКАТ»: водитель погиб вместе с машиной (взрыв в салоне) */
   onDriverDeath?: (bot: Bot) => void
   onParticles: (pos: THREE.Vector3, color: number, count: number, speed: number) => void
-  onRunOver: (bot: Bot, dmg: number, byPlayer: boolean) => void
+  /** v20 «РАЗБЕГ»: водитель-бот — для честного килл-фида при наезде */
+  onRunOver: (bot: Bot, dmg: number, byPlayer: boolean, driverName: string | null) => void
+  /** v20 «РАЗБЕГ»: машина сбила игрока (в т.ч. за рулём бот) —
+   * урон, отброс, тряска; dirX/dirZ — курс машины в момент удара */
+  onPlayerRunOver?: (dmg: number, killer: string, dirX: number, dirZ: number) => void
   onPlayerCrash: (dmg: number) => void
 }
 
@@ -665,6 +670,7 @@ export class VehicleManager {
       stuckT: 0,
       unstuckT: 0,
       unstuckDir: 0,
+      runHitCd: 0,
     }
     this.vehicles.push(v)
     return v
@@ -940,6 +946,7 @@ export class VehicleManager {
 
       // ---- сбиваем ботов ----
       if (Math.abs(v.speed) > 5) {
+        if (v.runHitCd > 0) v.runHitCd -= dt
         for (const b of bots) {
           if (!b.alive) continue
           // v19: ботов за рулЁм своих/чужих машин не переезжаем
@@ -954,11 +961,41 @@ export class VehicleManager {
           const dz = b.pos.z - v.pos.z
           if (dx * dx + dz * dz < 3.8) {
             const dmg = 55 + Math.abs(v.speed) * 8
-            this.hooks?.onRunOver(b, dmg, v.occupied)
+            // v20: у машины с ботом — честный водитель в килл-фиде;
+            // пустая катящаяся — «МАШИНА» (game.ts решает)
+            this.hooks?.onRunOver(b, dmg, v.occupied, v.botDriver ? v.botDriver.name : null)
             b.pos.x += fwd.x * 1.5
             b.pos.z += fwd.z * 1.5
             v.speed *= 0.82
             this.audio.crash(Math.abs(v.speed))
+          }
+        }
+      } else {
+        v.runHitCd = Math.max(0, v.runHitCd - dt)
+      }
+
+      // ---- v20 «РАЗБЕГ»: сбиваем ИГРОКА ----
+      // раньше машины задевали только ботов: джип с ботом проезжал
+      // сквозь игрока без последствий. Теперь: наезд на пешего = урон
+      // + отброс + тряска; за рулём может быть и бот (килл-фид с именем)
+      if (Math.abs(v.speed) > 5 && !v.occupied && v.runHitCd <= 0
+          && player.state === 'ground' && !player.driving
+          && player.hp > 0) {
+        const pdy = Math.abs(player.pos.y - v.pos.y)
+        if (pdy < 2.2) {
+          const pdx = player.pos.x - v.pos.x
+          const pdz = player.pos.z - v.pos.z
+          if (pdx * pdx + pdz * pdz < 3.2) {
+            v.runHitCd = 0.9
+            const dmg = Math.min(135, 40 + Math.abs(v.speed) * 6.5)
+            const killer = v.botDriver ? v.botDriver.name : 'МАШИНА'
+            // отброс: «от машины» + «по ходу» — игрока выносит с траектории
+            const plen = Math.max(0.001, Math.hypot(pdx, pdz))
+            const dirX = pdx / plen * 0.55 + fwd.x * 0.45
+            const dirZ = pdz / plen * 0.55 + fwd.z * 0.45
+            this.hooks?.onPlayerRunOver?.(dmg, killer, dirX, dirZ)
+            v.speed *= 0.86
+            this.audio.crash(Math.abs(v.speed) + 6)
           }
         }
       }
@@ -1068,6 +1105,31 @@ export class VehicleManager {
       if (v.botDriver && !v.destroyed) {
         v.botDriver.pos.copy(this.seatWorld(v))
         v.botDriver.yaw = v.yaw
+      }
+    }
+
+    // ---- v20 «РАЗБЕГ»: мотор БЛИЖАЙШЕЙ чужой машины ----
+    // (бот за рулём или пустая на ходу) — раньше чужие машины были
+    // НЕСЛЫШНЫ. Громкость — по дистанции (до 90 м), панорама — куда
+    // едет относительно взгляда игрока: слышишь подлёт слева/справа
+    {
+      let best: Vehicle | null = null
+      let bd = 90 * 90
+      for (const v of this.vehicles) {
+        if (v.destroyed || v.occupied) continue
+        if (Math.abs(v.speed) < 1.5) continue
+        const d = (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2
+        if (d < bd) { bd = d; best = v }
+      }
+      if (best) {
+        const dx = best.pos.x - player.pos.x
+        const dz = best.pos.z - player.pos.z
+        const len = Math.max(0.001, Math.hypot(dx, dz))
+        // правый вектор игрока (yaw): forward=(-sin,-cos), right=(cos,-sin)
+        const pan = (dx / len) * Math.cos(player.yaw) - (dz / len) * Math.sin(player.yaw)
+        this.audio.enemyEngineUpdate(true, best.speed, Math.sqrt(bd), pan)
+      } else {
+        this.audio.enemyEngineUpdate(false, 0, 0, 0)
       }
     }
   }
@@ -1230,6 +1292,7 @@ export class VehicleManager {
 
   dispose() {
     this.audio.engineStop()
+    this.audio.enemyEngineStop()
     // v14 БАГФИКС «утечка GPU»: геометрии/материалы машин не
     // освобождались (меши снимались со сцены до общего traverse —
     // обход их уже не видел). Диспозим всё с дедупом

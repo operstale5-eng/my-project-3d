@@ -11,6 +11,9 @@ export class GameAudio {
   volume = 0.7
   private ambientNodes: AudioNode[] = []
   private engineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null = null
+  // v20 «РАЗБЕГ»: мотор БЛИЖАЙШЕЙ чужой машины (бот за рулём) —
+  // с панорамой: слышишь, откуда едет. Громкость — по дистанции
+  private enemyEngineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode; pan: StereoPannerNode } | null = null
   private initialized = false
   /** v14: поколение матча — отложенные setTimeout-звуки не играют
    * в меню после выхода из матча (guard по generation) */
@@ -520,6 +523,64 @@ export class GameAudio {
     gain.gain.setTargetAtTime(0, t, 0.18)
     try { osc.stop(t + 0.8); osc2.stop(t + 0.8) } catch { /* noop */ }
     this.engineNodes = null
+  }
+
+  // ---------------- Мотор чужой машины (v20 «РАЗБЕГ») ----------------
+  /** активна ли ближняя машина с водителем-ботом; speed — её
+   * скорость, dist — дистанция до игрока, pan — [-1..1] слева/справа.
+   * Ноды создаём лениво и живят до deactivate — как engineStart */
+  enemyEngineUpdate(active: boolean, speed: number, dist: number, pan: number) {
+    if (!this.ctx || !this.master) return
+    if (!active) {
+      if (this.enemyEngineNodes) {
+        const { osc, osc2, gain } = this.enemyEngineNodes
+        gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25)
+        try { osc.stop(this.ctx.currentTime + 1); osc2.stop(this.ctx.currentTime + 1) } catch { /* noop */ }
+        this.enemyEngineNodes = null
+      }
+      return
+    }
+    if (!this.enemyEngineNodes) {
+      const ctx = this.ctx
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.value = 46
+      const osc2 = ctx.createOscillator()
+      osc2.type = 'square'
+      osc2.frequency.value = 23
+      // чуть «грязнее» мотора игрока: фильтр пошире
+      const lp = ctx.createBiquadFilter()
+      lp.type = 'lowpass'
+      lp.frequency.value = 520
+      const g = ctx.createGain()
+      g.gain.value = 0
+      const pn = ctx.createStereoPanner()
+      osc.connect(lp)
+      osc2.connect(lp)
+      lp.connect(g)
+      g.connect(pn)
+      pn.connect(this.master)
+      osc.start()
+      osc2.start()
+      this.enemyEngineNodes = { osc, osc2, gain: g, pan: pn }
+    }
+    const t = this.ctx.currentTime
+    const f = 38 + Math.abs(speed) * 3.3
+    this.enemyEngineNodes.osc.frequency.setTargetAtTime(f, t, 0.11)
+    this.enemyEngineNodes.osc2.frequency.setTargetAtTime(f * 0.5, t, 0.11)
+    // слышно до 90 м: у самых колёс — вполголоса (не глушим всё)
+    const vol = Math.max(0, (1 - dist / 90) * 0.085) * (0.6 + Math.min(0.4, Math.abs(speed) / 30))
+    this.enemyEngineNodes.gain.gain.setTargetAtTime(vol, t, 0.15)
+    this.enemyEngineNodes.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan * 0.85)), t, 0.18)
+  }
+
+  enemyEngineStop() {
+    if (!this.enemyEngineNodes || !this.ctx) return
+    const { osc, osc2, gain } = this.enemyEngineNodes
+    const t = this.ctx.currentTime
+    gain.gain.setTargetAtTime(0, t, 0.18)
+    try { osc.stop(t + 0.8); osc2.stop(t + 0.8) } catch { /* noop */ }
+    this.enemyEngineNodes = null
   }
 
   // ---------------- Двери / металл / аварии ----------------
