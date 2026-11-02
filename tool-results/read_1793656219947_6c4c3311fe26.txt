@@ -1,0 +1,642 @@
+   591→      this.sunLight.shadow.camera.far = 700
+   592→      this.sunLight.shadow.bias = -0.00035
+   593→      this.sunLight.shadow.normalBias = 0.11
+   594→    }
+   595→    this.scene.add(this.sunLight)
+   596→    this.scene.add(this.sunLight.target)
+   597→
+   598→    // IBL-окружение: металл оружия и оптика бликуют (PBR)
+   599→    if (hiQ) {
+   600→      const pmrem = new THREE.PMREMGenerator(this.renderer)
+   601→      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+   602→      this.scene.environmentIntensity = 0.5
+   603→      pmrem.dispose()
+   604→    }
+   605→
+   606→    // ---------- мир ----------
+   607→    this.world = buildWorld(this.scene, settings.quality)
+   608→
+   609→    // ---------- погода (дождь + молнии в трети матчей; v15: + туман) ----------
+   610→    this.weather = new WeatherSystem(this.scene, settings.quality, this.rand)
+   611→    this.weather.onThunder = dist => {
+   612→      // гром приходит с задержкой — как в жизни
+   613→      // v13 БАГФИКС: если матч уже закрыт (вышли в меню) — звук не играем
+   614→      // v14 БАГФИКС: задержка теперь СВЯЗАНА с дистанцией молнии
+   615→      // (dist/343 с) — раньше была случайная (близкая молния могла
+   616→      // греметь через 2.6 с, дальняя — через 0.7 с)
+   617→      setTimeout(() => { if (!this.disposed) audio.thunder(dist) }, dist / 343 * 1000)
+   618→    }
+   619→    if (this.weather.active) {
+   620→      // пасмурное небо: меньше света, туман ближе
+   621→      this.ambientLight.intensity *= 0.66
+   622→      this.sunLight.intensity *= 0.45
+   623→      if (this.scene.fog instanceof THREE.Fog) {
+   624→        this.scene.fog.near = 80
+   625→        this.scene.fog.far = Math.min(this.scene.fog.far, 640)
+   626→      }
+   627→    }
+   628→    // v15 «ШТУРМ» — ТУМАН: молочная дымка до ~240 м. Снайперская
+   629→    // перестрелка превращается в ближний бой; боты видят игрока
+   630→    // заметно хуже (детект × 0.45), дальние меши отрезаются раньше
+   631→    if (this.weather.foggy) {
+   632→      this.ambientLight.intensity *= 0.9
+   633→      this.sunLight.intensity *= 0.6
+   634→      if (this.scene.fog instanceof THREE.Fog) {
+   635→        this.scene.fog.near = 22
+   636→        this.scene.fog.far = 250
+   637→      }
+   638→    }
+   639→    this.ambientBase = this.ambientLight.intensity
+   640→
+   641→    // ---------- система эффектов (трассеры, декали, взрывы, свет) ----------
+   642→    this.effects = new EffectsSystem(this.scene, settings.quality)
+   643→
+   644→    // ---------- пост-обработка (только УЛЬТРА): bloom ----------
+   645→    if (ultra) {
+   646→      this.composer = new EffectComposer(this.renderer)
+   647→      this.composer.addPass(new RenderPass(this.scene, this.camera))
+   648→      this.bloomPass = new UnrealBloomPass(
+   649→        new THREE.Vector2(window.innerWidth, window.innerHeight),
+   650→        0.38, 0.55, 0.86,
+   651→      )
+   652→      this.composer.addPass(this.bloomPass)
+   653→      this.composer.addPass(new OutputPass())
+   654→    }
+   655→
+   656→    // ---------- системы ----------
+   657→    this.loot = new LootManager(this.scene, this.rand)
+   658→    this.loot.spawnAll(this.world.lootSpots)
+   659→    this.zone = new ZoneManager(this.scene, this.rand)
+   660→    this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, settings.botCount)
+   661→    this.bots.assignDrops(this.world.towns, this.rand)
+   662→    this.bots.effects = this.effects
+   663→    // v14: отсечение мешей ботов — по дальности тумана (было жёстко
+   664→    // 480 м: на high/ultra боты исчезали задолго до тумана, а стрелять
+   665→    // по ним было можно — снайперская игра >480 м была невозможна)
+   666→    if (this.scene.fog instanceof THREE.Fog) this.bots.cullDist = this.scene.fog.far * 0.95
+   667→    // v15: в тумане боты замечают игрока/друг друга заметно хуже
+   668→    this.bots.detectMul = this.weather.foggy ? 0.45 : 1
+   669→    this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
+   670→
+   671→    // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
+   672→    this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
+   673→    this.barrels.hooks = {
+   674→      onExplode: (pos, byPlayer) => this.explosion(pos, 8.5, 100, byPlayer, 'БОЧКА'),
+   675→      onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
+   676→    }
+   677→
+   678→    // ---------- ОПТИМИЗАЦИЯ: пул частиц ----------
+   679→    // 140 мешей создаётся один раз и переиспользуется:
+   680→    // взрывы больше не аллоцируют геометрию/материалы на лету
+   681→    // (раньше это давало фризы и «дёрганья» GC при бомбардировке)
+   682→    {
+   683→      const POOL = 140
+   684→      for (let i = 0; i < 3; i++) {
+   685→        this.poolGeos.push(new THREE.SphereGeometry(0.06 + i * 0.025, 4, 3))
+   686→      }
+   687→      for (let i = 0; i < POOL; i++) {
+   688→        const geo = this.poolGeos[i % 3]
+   689→        const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 })
+   690→        const mesh = new THREE.Mesh(geo, mat)
+   691→        mesh.visible = false
+   692→        mesh.frustumCulled = false
+   693→        this.scene.add(mesh)
+   694→        this.particlePool.push({ mesh, vel: new THREE.Vector3(), life: 0, maxLife: 0.8, grav: 6 })
+   695→      }
+   696→    }
+   697→    this.vehicles.hooks = {
+   698→      onExplosion: (pos, byPlayer) => this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ'),
+   699→      // v19 «ПЕРЕКАТ»: водитель-бот гибнет в салоне (броня не спасает
+   700→      // от детонации бензобака); килл-фид — честный «ВЗРЫВ МАШИНЫ»
+   701→      onDriverDeath: bot => {
+   702→        const res = this.bots.damageBot(bot, 250, false, 'ВЗРЫВ МАШИНЫ', 'ВЗРЫВ МАШИНЫ')
+   703→        if (res.killed) this.checkMatchEnd()
+   704→      },
+   705→      onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
+   706→      onRunOver: (bot, dmg, byPlayer, driverName) => {
+   707→        // v20 «РАЗБЕГ»: за рулём бот (или пустая машина катится) —
+   708→        // жертва калечится так же; килл-фид — имя водителя
+   709→        if (!byPlayer) {
+   710→          if (driverName) {
+   711→            this.bots.damageBot(bot, dmg, false, driverName, 'АВТОМОБИЛЬ')
+   712→          } else {
+   713→            this.bots.damageBot(bot, dmg, false, 'МАШИНА', 'АВТОМОБИЛЬ')
+   714→          }
+   715→          return
+   716→        }
+   717→        // v14: оружие передаётся в damageBot — килл-фид пишется ОДИН раз
+   718→        const res = this.bots.damageBot(bot, dmg, false, this.pn(), 'АВТОМОБИЛЬ')
+   719→        this.player.stats.damage += res.actual
+   720→        if (res.killed) this.notePlayerKill(bot.name, false)
+   721→      },
+   722→      // v20 «РАЗБЕГ»: наезд на игрока — урон, отброс по курсу машины,
+   723→      // тряска камеры; гибель — килл-фид с виновником
+   724→      onPlayerRunOver: (dmg, killer, dirX, dirZ) => {
+   725→        this.player.takeDamage(dmg, false)
+   726→        // отброс по вектору удара (посчитан в vehicles: «от машины»+
+   727→        // «по ходу»), стены не пускают (resolveCollisions)
+   728→        this.player.pos.x += dirX * 2.6
+   729→        this.player.pos.z += dirZ * 2.6
+   730→        resolveCollisions(this.player.pos, 0.4, 1.8, this.player.pos.y)
+   731→        // тряска как от близкого взрыва
+   732→        this.shakeT = Math.max(this.shakeT, 0.5)
+   733→        this.shakeAmp = Math.max(this.shakeAmp, 0.42)
+   734→        this.shakeCount++
+   735→        if (this.player.state === 'dead' && this.phase !== 'over') {
+   736→          this.playerKiller = killer
+   737→          this.callbacks.onKillFeed?.({ killer, victim: this.pn(), weapon: 'АВТОМОБИЛЬ', t: performance.now() })
+   738→          this.endMatch(false)
+   739→        }
+   740→      },
+   741→      onPlayerCrash: dmg => {
+   742→        this.player.takeDamage(dmg, false)
+   743→        if (this.player.state === 'dead' && this.phase !== 'over') {
+   744→          this.playerKiller = 'АВАРИЯ'
+   745→          this.endMatch(false)
+   746→        }
+   747→      },
+   748→    }
+   749→    this.player = new PlayerController(audio)
+   750→    this.player.sensitivity = settings.sensitivity
+   751→    this.player.fovBase = settings.fov
+   752→    this.playerNick = (settings.nick ?? '').trim() || 'ВЫ'
+   753→    this.player.attachViewModel(this.camera)
+   754→    this.scene.add(this.camera)
+   755→
+   756→    // парашют игрока (виден в фазе спуска)
+   757→    this.playerChute = new THREE.Group()
+   758→    const chuteMat = new THREE.MeshLambertMaterial({ color: 0xd8c8a0, side: THREE.DoubleSide })
+   759→    const canopy = new THREE.Mesh(new THREE.SphereGeometry(3.4, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2.2), chuteMat)
+   760→    canopy.position.y = 0
+   761→    this.playerChute.add(canopy)
+   762→    const lineMat = new THREE.LineBasicMaterial({ color: 0x333333 })
+   763→    for (const [lx, lz] of [[-2.6, -2.6], [2.6, -2.6], [-2.6, 2.6], [2.6, 2.6]] as [number, number][]) {
+   764→      const pts = [new THREE.Vector3(lx * 0.28, -1.6, lz * 0.28), new THREE.Vector3(lx, 2.2, lz)]
+   765→      const lg = new THREE.BufferGeometry().setFromPoints(pts)
+   766→      this.playerChute.add(new THREE.Line(lg, lineMat))
+   767→    }
+   768→    this.playerChute.visible = false
+   769→    this.scene.add(this.playerChute)
+   770→
+   771→    // колбэки ботов
+   772→    this.bots.onKillFeed = (killer, victim, weapon) => {
+   773→      this.callbacks.onKillFeed?.({ killer, victim, weapon, t: performance.now() })
+   774→      // проверяем конец матча
+   775→      this.checkMatchEnd()
+   776→    }
+   777→    // v13: бот бросил гранату — снаряд летит к последней позиции цели
+   778→    this.bots.onBotGrenade = (bot, targetPos) => {
+   779→      const origin = new THREE.Vector3(bot.pos.x, bot.pos.y + 1.5, bot.pos.z)
+   780→      // баллистика: время полёта ~1.5 с, компенсация гравитации гранаты (12 м/с²)
+   781→      const T = 1.5
+   782→      const vel = targetPos.clone().sub(origin).divideScalar(T)
+   783→      vel.y += 0.5 * 12 * T
+   784→      const geo = new THREE.SphereGeometry(0.12, 8, 6)
+   785→      const mat = new THREE.MeshLambertMaterial({ color: 0x4a5d3a })
+   786→      const m = new THREE.Mesh(geo, mat)
+   787→      m.position.copy(origin)
+   788→      this.scene.add(m)
+   789→      this.grenades.push({ mesh: m, vel, fuse: 3.1, fromPlayer: false, thrower: bot.name })
+   790→      if (targetPos.distanceTo(this.player.pos) < 40) audio.molotovThrow()
+   791→    }
+   792→    // v13: пуля бота попала в машину — урон технике
+   793→    this.bots.damageVehicle = (v, dmg) => this.vehicles.damage(v, dmg, false)
+   794→    // v16: пуля бота попала во взрывную бочку — детонация
+   795→    this.bots.damageBarrel = (b, dmg, byPlayer) => this.barrels.damage(b, dmg, byPlayer)
+   796→    // v13: машины — укрытия в линии огня ботов
+   797→    this.bots.vehicles = this.vehicles.vehicles
+   798→    // v19 «ПЕРЕКАТ»: менеджер — боты могут уехать к зоне на машине
+   799→    this.bots.vehicleMgr = this.vehicles
+   800→    this.bots.onBotDeath = (bot, killer) => {
+   801→      // ящик смерти
+   802→      // v12 БАГФИКС: ящик ставится ТАМ, где погиб бот (палуба моста,
+   803→      // 2 этаж), а не по рельефу под ним; в воде — всплывает к поверхности,
+   804→      // чтобы лут не тонул на дне залива
+   805→      const contents = this.loot.deathCrateContents([bot.weaponId], Math.floor(this.rand() * 3))
+   806→      const crateY = Math.max(bot.pos.y - 0.05, -0.6)
+   807→      this.loot.spawnDeathCrate(bot.pos.x, crateY, bot.pos.z, contents)
+   808→    }
+   809→    this.bots.onPlayerDamaged = (dmg, dir, attacker, weaponId, headshot) => {
+   810→      const actual = this.player.takeDamage(dmg, headshot)
+   811→      audio.bodyHit()
+   812→      this.damageDirs.push({ dir, t: 1 })
+   813→      this.callbacks.onHUD?.(this.hudState())
+   814→      if (this.player.state === 'dead') {
+   815→        this.playerKiller = attacker
+   816→        this.callbacks.onKillFeed?.({ killer: attacker, victim: this.pn(), weapon: WEAPONS[weaponId]?.name ?? '', t: performance.now() })
+   817→        this.endMatch(false)
+   818→      }
+   819→    }
+   820→
+   821→    // игрок стреляет: с учётом модулей (глушитель уменьшает радиус слуха ботов)
+   822→    this.player.onShot = (w, dir, origin, eff) => {
+   823→      this.fireHitscan(w, dir, origin, true, eff)
+   824→      // радиус уже учтён в effectiveStats: глушитель сжимает его до ~24 м
+   825→      this.bots.alertFromShot(origin, eff.hearRadius)
+   826→    }
+   827→    this.player.onMelee = () => this.meleeAttack()
+   828→    // v12 «ПАДЕНИЕ»: звук удара + смерть от падения
+   829→    this.player.onFallDamage = (dmg, killed) => {
+   830→      audio.bodyHit()
+   831→      this.hitMarkerT = 0
+   832→      this.hitDmgVal = Math.round(dmg)
+   833→      this.hitKillFlag = killed
+   834→      if (killed) this.hitMarkerT = 0.6
+   835→      if (killed && this.phase !== 'over') {
+   836→        this.playerKiller = 'ПАДЕНИЕ'
+   837→        this.endMatch(false)
+   838→      }
+   839→    }
+   840→
+   841→    // ---------- самолёт ----------
+   842→    this.plane = new Plane(this.scene, this.rand)
+   843→    this.phase = 'plane'
+   844→    // боты сидят/стоят в салоне, пока самолёт летит
+   845→    this.bots.inPlanePose = (bot) => this.plane!.seatPose(bot.id)
+   846→    // игрок стоит в грузовом отсеке и смотрит в сторону открытой рампы
+   847→    const pd = this.plane.dir()
+   848→    this.player.yaw = Math.atan2(pd.x, pd.y)
+   849→    this.player.pitch = -0.15
+   850→    audio.init()
+   851→    audio.setVolume(settings.volume)
+   852→    audio.planeHum()
+   853→    this.player.setState('plane')
+   854→
+   855→    // события зоны
+   856→    this.zone.onWarn = () => audio.zoneWarning()
+   857→    this.zone.onPhaseChange = () => { /* ничего */ }
+   858→    // v18 «БАРРАЖ»: красная зона — сирена + боевой тост (боты в
+   859→    // круге убегают сами: проверка состояния в bots.ts каждый кадр)
+   860→    this.zone.onRedStart = (inside, _px, _pz) => {
+   861→      audio.siren()
+   862→      this.callbacks.onEventToast?.('КРАСНАЯ ЗОНА',
+   863→        inside ? 'ВЫ В КРУГЕ ОБСТРЕЛА — БЕГИТЕ КРАЙ' : 'поблизости артобстрел')
+   864→    }
+   865→
+   866→    window.addEventListener('resize', this.onResize)
+   867→  }
+   868→
+   869→  private onResize = () => {
+   870→    this.camera.aspect = window.innerWidth / window.innerHeight
+   871→    this.camera.updateProjectionMatrix()
+   872→    this.renderer.setSize(window.innerWidth, window.innerHeight)
+   873→    this.composer?.setSize(window.innerWidth, window.innerHeight)
+   874→    this.applyRenderScale()
+   875→  }
+   876→
+   877→  // применить текущий масштаб рендера (адаптивное разрешение)
+   878→  private applyRenderScale() {
+   879→    const pr = this.basePixelRatio * this.renderScale
+   880→    this.renderer.setPixelRatio(pr)
+   881→    this.composer?.setPixelRatio(pr)
+   882→  }
+   883→
+   884→  // ------------------------------------------------------------
+   885→  // Матч
+   886→  // ------------------------------------------------------------
+   887→  start() { this.clock.start() }
+   888→
+   889→  // v21: отладочный луч физики (тесты «усиков» ИИ-водителя, невидимые
+   890→  // препятствия) — доступен из консоли/Playwright
+   891→  probeRay(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxDist: number) {
+   892→    const hit = raycastColliders(
+   893→      new THREE.Vector3(ox, oy, oz),
+   894→      new THREE.Vector3(dx, dy, dz).normalize(),
+   895→      maxDist,
+   896→    )
+   897→    if (!hit) return null
+   898→    return {
+   899→      dist: +hit.dist.toFixed(2),
+   900→      point: [+hit.point.x.toFixed(1), +hit.point.y.toFixed(1), +hit.point.z.toFixed(1)],
+   901→      collider: { kind: hit.collider.kind, cx: +hit.collider.cx.toFixed(1), cz: +hit.collider.cz.toFixed(1), y0: +hit.collider.y0.toFixed(1), y1: +hit.collider.y1.toFixed(1), hx: hit.collider.hx, hz: hit.collider.hz, r: hit.collider.r, vehicle: !!hit.collider.vehicle, barrel: !!hit.collider.barrel },
+   902→    }
+   903→  }
+   904→
+   905→  jumpFromPlane() {
+   906→    if (this.phase !== 'plane' || this.planeJumped) return
+   907→    // выходим через заднюю рампу — за кормой самолёта
+   908→    const p = this.plane!.rampExit()
+   909→    this.player.pos.set(p.x, p.y, p.z)
+   910→    this.planeJumped = true
+   911→    this.player.setState('freefall')
+   912→    audio.stopAmbient()
+   913→    audio.wind()
+   914→  }
+   915→
+   916→  private endMatch(win: boolean) {
+   917→    if (this.phase === 'over') return
+   918→    this.phase = 'over'
+   919→    // если игрок за рулём — высаживаем
+   920→    if (this.player.driving) {
+   921→      const v = this.vehicles.current()
+   922→      if (v) this.vehicles.exitPlayer(v, this.player)
+   923→    }
+   924→    const place = win ? 1 : this.bots.aliveCount() + 1
+   925→    const total = this.bots.bots.length + 1
+   926→    const st = this.player.stats
+   927→    const accuracy = st.shotsFired > 0 ? Math.round(st.shotsHit / st.shotsFired * 100) : 0
+   928→    const medals: string[] = []
+   929→    if (win) medals.push('🏆 ПОБЕДИТЕЛЬ')
+   930→    if (st.kills >= 8) medals.push('💀 МАССАКР')
+   931→    if (st.headshots >= 5) medals.push('🎯 ХЕДШОТЕР')
+   932→    if (!win && place <= 3) medals.push('🥉 ТОП-3')
+   933→    if (st.survivedTime >= 600) medals.push('⏱ ДОЛГОЖИТЕЛЬ')
+   934→    if (accuracy >= 40 && st.shotsFired >= 30) medals.push('⌖ СНАЙПЕР')
+   935→    this.result = {
+   936→      win,
+   937→      place,
+   938→      total,
+   939→      kills: st.kills,
+   940→      damage: Math.round(st.damage),
+   941→      time: Math.round(st.survivedTime),
+   942→      killer: this.playerKiller,
+   943→      accuracy,
+   944→      headshots: st.headshots,
+   945→      medals,
+   946→    }
+   947→    audio.stopAmbient()
+   948→    audio.stopRain()
+   949→    if (win) audio.win(); else audio.death()
+   950→    this.callbacks.onMatchEnd?.(this.result)
+   951→  }
+   952→
+   953→  /** v15 «ПОЗЫВНОЙ»: имя игрока в килл-фиде/статистике */
+   954→  pn(): string { return this.playerNick }
+   955→
+   956→  /** v15 «ШТУРМ»: игрок убил бота — серии, тосты, мёдали на лету.
+   957→   *  Вызывается из всех точек убийства (пуля, кулаки, взрыв,
+   958→   *  огонь, наезд) — одна логика вместо пяти копий */
+   959→  private notePlayerKill(victimName: string, headshot: boolean) {
+   960→    this.player.stats.kills++
+   961→    audio.killBeep()
+   962→    this.checkMatchEnd()
+   963→    const t = this.matchTime
+   964→    if (this.player.stats.kills === 1) {
+   965→      this.killChain = 1
+   966→      this.callbacks.onEventToast?.('ПЕРВАЯ КРОВЬ', 'жертва — ' + victimName)
+   967→    } else {
+   968→      this.killChain = (t - this.lastKillT < 16) ? this.killChain + 1 : 1
+   969→      if (this.killChain === 2) this.callbacks.onEventToast?.('ДУБЛЬ', '2 фрага за 16 секунд')
+   970→      else if (this.killChain === 3) this.callbacks.onEventToast?.('ТРОЙНАЯ', '3 фрага за 16 секунд')
+   971→      else if (this.killChain >= 4) this.callbacks.onEventToast?.('КРОВАВАЯ БАНЯ', `${this.killChain} фрага за 16 секунд`)
+   972→    }
+   973→    this.headChain = headshot ? this.headChain + 1 : 0
+   974→    if (this.headChain === 3) this.callbacks.onEventToast?.('МЕЖ ГЛАЗ', '3 хедшота подряд')
+   975→    if (this.player.stats.kills === 5) this.callbacks.onEventToast?.('ОХОТНИК', '5 фрагов за матч')
+   976→    if (this.player.stats.kills === 10) this.callbacks.onEventToast?.('ЭКСТЕРМИНАТОР', '10 фрагов за матч')
+   977→    this.lastKillT = t
+   978→  }
+   979→
+   980→  // ------------------------------------------------------------
+   981→  // Режим наблюдателя: после смерти смотрим за ботами
+   982→  // ------------------------------------------------------------
+   983→  startSpectate() {
+   984→    if (this.phase !== 'over' || this.player.state !== 'dead') return
+   985→    this.spectating = true
+   986→    this.spectateBot = null
+   987→    this.cycleSpectate()
+   988→    // дождь продолжает шуметь и в наблюдении
+   989→    if (this.weather.active && this.rainStarted) audio.startRain()
+   990→  }
+   991→
+   992→  cycleSpectate() {
+   993→    if (!this.spectating) return
+   994→    const alive = this.bots.bots.filter(b => b.alive
+   995→      && b.state !== 'inplane' && b.state !== 'freefall' && b.state !== 'parachute')
+   996→    if (alive.length === 0) { this.stopSpectate(null); return }
+   997→    const idx = this.spectateBot ? alive.indexOf(this.spectateBot) : -1
+   998→    this.spectateBot = alive[(idx + 1) % alive.length]
+   999→  }
+  1000→
+  1001→  private stopSpectate(winnerName: string | null) {
+  1002→    if (!this.spectating) return
+  1003→    this.spectating = false
+  1004→    this.spectateBot = null
+  1005→    if (winnerName && this.result) {
+  1006→      this.result = { ...this.result, winner: winnerName }
+  1007→    }
+  1008→    audio.stopRain()
+  1009→    this.callbacks.onSpectateEnd?.(winnerName)
+  1010→  }
+  1011→
+  1012→  private checkMatchEnd() {
+  1013→    if (this.phase === 'over') return
+  1014→    const alive = this.bots.aliveCount() + (this.player.state === 'dead' ? 0 : 1)
+  1015→    if (alive <= 1 && this.player.state !== 'dead') {
+  1016→      this.endMatch(true)
+  1017→    }
+  1018→  }
+  1019→
+  1020→  // ------------------------------------------------------------
+  1021→  // Стрельба (hitscan + трассер)
+  1022→  // ------------------------------------------------------------
+  1023→  private fireHitscan(w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3, fromPlayer: boolean, eff?: EffStats) {
+  1024→    const pellets = w.pellets ?? 1
+  1025→    for (let i = 0; i < pellets; i++) {
+  1026→      const d = dir.clone()
+  1027→      if (pellets > 1) {
+  1028→        d.x += (Math.random() - 0.5) * w.spread * 2.5
+  1029→        d.y += (Math.random() - 0.5) * w.spread * 2.5
+  1030→        d.z += (Math.random() - 0.5) * w.spread * 2.5
+  1031→        d.normalize()
+  1032→      }
+  1033→      const maxDist = w.range * 2.2
+  1034→      let hitDist = maxDist
+  1035→      let hitPoint = origin.clone().addScaledVector(d, maxDist)
+  1036→      let hitBot: Bot | null = null
+  1037→      let head = false
+  1038→      let hitVehicle: Vehicle | null = null
+  1039→      // с землёй
+  1040→      const groundHit = raycastTerrain(origin, d, maxDist)
+  1041→      if (groundHit) { hitDist = groundHit.dist; hitPoint = groundHit.point }
+  1042→      // с ботами (сферы)
+  1043→      const targets: { pos: THREE.Vector3; bot: Bot }[] = []
+  1044→      if (fromPlayer) {
+  1045→        for (const b of this.bots.bots) {
+  1046→          if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+  1047→          targets.push({ pos: b.pos, bot: b })
+  1048→        }
+  1049→      } else {
+  1050→        targets.push({ pos: this.player.pos, bot: null as unknown as Bot })
+  1051→      }
+  1052→      for (const t of targets) {
+  1053→        const bodyCenter = new THREE.Vector3(t.pos.x, t.pos.y + 1.1, t.pos.z)
+  1054→        const headCenter = new THREE.Vector3(t.pos.x, t.pos.y + 1.78, t.pos.z)
+  1055→        const bodyHit = raySphere(origin, d, bodyCenter, 0.55)
+  1056→        const headHit = raySphere(origin, d, headCenter, 0.22)
+  1057→        let dist = -1
+  1058→        let isHead = false
+  1059→        if (headHit >= 0 && (bodyHit < 0 || headHit < bodyHit)) { dist = headHit; isHead = true }
+  1060→        else if (bodyHit >= 0) { dist = bodyHit }
+  1061→        if (dist >= 0 && dist < hitDist) {
+  1062→          hitDist = dist
+  1063→          hitPoint = origin.clone().addScaledVector(d, dist)
+  1064→          hitBot = t.bot
+  1065→          head = isHead
+  1066→        }
+  1067→      }
+  1068→      // стены, закрытые двери, стволы, скалы — пули сквозь них не летят
+  1069→      const wallHit = raycastColliders(origin, d, hitDist)
+  1070→      let hitWall: ReturnType<typeof raycastColliders> = null
+  1071→      if (wallHit && wallHit.dist < hitDist) {
+  1072→        hitDist = wallHit.dist
+  1073→        hitPoint = wallHit.point
+  1074→        hitBot = null
+  1075→        head = false
+  1076→        hitWall = wallHit
+  1077→      }
+  1078→      // транспорт (OBB)
+  1079→      if (fromPlayer) {
+  1080→        for (const v of this.vehicles.vehicles) {
+  1081→          const t = raycastVehicle(v, origin, d)
+  1082→          if (t !== null && t < hitDist) {
+  1083→            hitDist = t
+  1084→            hitPoint = origin.clone().addScaledVector(d, t)
+  1085→            hitBot = null
+  1086→            head = false
+  1087→            hitVehicle = v
+  1088→            hitWall = null
+  1089→          }
+  1090→        }
+  1091→      }
+  1092→      // трассер-«штрих» летит от дула + импульсный свет
+  1093→      const muzzle = origin.clone().addScaledVector(d, 0.9)
+  1094→      this.effects.spawnTracer(muzzle, hitPoint)
+  1095→      if (fromPlayer) this.effects.muzzleFlash(origin, d)
+  1096→      if (hitVehicle) {
+  1097→        this.vehicles.damage(hitVehicle, w.damage * 1.6, true)
+  1098→        this.effects.impact(hitPoint, d.clone().negate(), 'metal')
+  1099→        this.spawnParticles(hitPoint, 0xd8b840, 4, 2)
+  1100→        audio.metalHit()
+  1101→      } else if (hitBot) {
+  1102→        if (fromPlayer) {
+  1103→          // точность: попадание засчитано (по любому фрагу очереди)
+  1104→          this.player.stats.shotsHit++
+  1105→          if (head) this.player.stats.headshots++
+  1106→          const dmgFalloff = Math.max(0.45, 1 - hitDist / (w.range * 1.6))
+  1107→          const dmg = w.damage * (head ? w.headMul : 1) * dmgFalloff
+  1108→          const res = this.bots.damageBot(hitBot, dmg, head, this.pn(), w.name)
+  1109→          this.player.stats.damage += res.actual
+  1110→          if (res.killed) this.notePlayerKill(hitBot.name, head)
+  1111→          audio.hitmarker()
+  1112→          this.hitMarkerT = 0.3
+  1113→          this.hitDmgVal = Math.round(res.actual)
+  1114→          this.hitKillFlag = res.killed
+  1115→          this.hitSeqVal++
+  1116→          this.spawnParticles(hitPoint, 0xa02020, 5, 0.7)
+  1117→        } else {
+  1118→          // бот стреляет в игрока — обрабатывается снаружи
+  1119→        }
+  1120→      } else if (hitWall) {
+  1121→        // v16: пуля попала во взрывную бочку — урон (и детонация при пробитии)
+  1122→        if (hitWall.collider.barrel) {
+  1123→          const barrel = hitWall.collider.barrel as ExplosiveBarrel
+  1124→          this.barrels.damage(barrel, w.damage * 1.5, fromPlayer)
+  1125→          this.effects.impact(hitWall.point, hitWall.normal, 'metal')
+  1126→          this.spawnParticles(hitPoint, 0xffb040, 4, 2)
+  1127→          audio.metalHit()
+  1128→        } else {
+  1129→          // след от пули на стене + пыль
+  1130→          this.effects.impact(hitWall.point, hitWall.normal, 'wall')
+  1131→        }
+  1132→      } else {
+  1133→        // пыль от попадания в землю
+  1134→        this.effects.impact(hitPoint, UP_NORMAL, 'ground')
+  1135→      }
+  1136→    }
+  1137→  }
+  1138→
+  1139→  private meleeAttack() {
+  1140→    const origin = this.player.eyePos()
+  1141→    const dir = this.player.lookDir()
+  1142→    for (const b of this.bots.bots) {
+  1143→      if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+  1144→      const d = b.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(origin)
+  1145→      const dist = d.length()
+  1146→      if (dist < 2.4) {
+  1147→        const ang = d.normalize().angleTo(dir)
+  1148→        if (ang < 0.9) {
+  1149→          // БАГФИКС v9: кулаки больше не бьют сквозь стены и закрытые двери
+  1150→          const wall = raycastColliders(origin, d, dist)
+  1151→          if (wall && wall.dist < dist - 0.6) continue
+  1152→          const res = this.bots.damageBot(b, WEAPONS.fists.damage, false, this.pn(), 'КУЛАКИ')
+  1153→          this.player.stats.damage += res.actual
+  1154→          if (res.killed) this.notePlayerKill(b.name, false)
+  1155→          audio.hitmarker()
+  1156→          this.hitMarkerT = 0.3
+  1157→          this.hitDmgVal = Math.round(res.actual)
+  1158→          this.hitKillFlag = res.killed
+  1159→          this.hitSeqVal++
+  1160→          return
+  1161→        }
+  1162→      }
+  1163→    }
+  1164→  }
+  1165→
+  1166→  private spawnParticles(at: THREE.Vector3, color: number, count: number, speed: number) {
+  1167→    for (let i = 0; i < count; i++) {
+  1168→      // из пула — без аллокаций геометрий/материалов на лету
+  1169→      const p = this.particlePool.pop()
+  1170→      if (!p) break // пул исчерпан — лишние частицы просто не рисуем
+  1171→      const mat = p.mesh.material as THREE.MeshBasicMaterial
+  1172→      mat.color.setHex(color)
+  1173→      mat.opacity = 1
+  1174→      p.mesh.position.copy(at)
+  1175→      p.mesh.visible = true
+  1176→      p.vel.set(
+  1177→        (Math.random() - 0.5) * speed,
+  1178→        Math.random() * speed * 0.8,
+  1179→        (Math.random() - 0.5) * speed,
+  1180→      )
+  1181→      p.life = 0.5 + Math.random() * 0.3
+  1182→      p.maxLife = 0.8
+  1183→      p.grav = 6
+  1184→      this.particles.push(p)
+  1185→    }
+  1186→  }
+  1187→
+  1188→  private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА', killerName?: string) {
+  1189→    audio.explosion(at.distanceTo(this.player.eyePos()))
+  1190→    // v18 «БАРРАЖ»: тряска камеры от близких взрывов (гранаты/бочки/
+  1191→    // бомбардировка) — амплитуда до 0.4 м, затухает за 0.45 с
+  1192→    const shakeD = at.distanceTo(this.player.eyePos())
+  1193→    if (shakeD < 70) {
+  1194→      const amp = 0.06 + (1 - shakeD / 70) * 0.36
+  1195→      this.shakeT = Math.max(this.shakeT, 0.45)
+  1196→      this.shakeAmp = Math.max(this.shakeAmp, amp)
+  1197→      this.shakeCount++
+  1198→    }
+  1199→    // УЛЬТРА-взрыв: ударная волна, огненные клубы, вспышка света
+  1200→    this.effects.explosion(at, radius)
+  1201→    this.spawnParticles(at, 0xffaa33, 10, 6)
+  1202→    this.spawnParticles(at, 0x333333, 6, 3)
+  1203→    // v14 БАГФИКС «взрывы сквозь стены»: урон считался чистой
+  1204→    // дистанцией — граната за стеной/в соседней комнате била
+  1205→    // сквозь неё (пули ботов при этом честно рейкастятся).
+  1206→    // Теперь осколки гасятся стеной: урон × 0.25 при перекрытии
+  1207→    // (фуганный «удар» через окно/дверной проём остаётся)
+  1208→    const fragBlocked = (target: THREE.Vector3): number => {
+  1209→      const dir = target.clone().sub(at)
+  1210→      const len = dir.length()
+  1211→      if (len < 0.5) return 1
+  1212→      dir.divideScalar(len)
+  1213→      const wall = raycastColliders(at, dir, len)
+  1214→      if (wall && wall.dist < len - 0.4) return 0.25
+  1215→      return 1
+  1216→    }
+  1217→    // урон игроку
+  1218→    const pd = at.distanceTo(this.player.eyePos())
+  1219→    if (pd < radius && this.player.state === 'ground') {
+  1220→      const dmg = maxDmg * (1 - pd / radius) * fragBlocked(this.player.eyePos())
+  1221→      this.player.takeDamage(dmg, false)
+  1222→      if (this.player.hp <= 0 && this.phase !== 'over') {
+  1223→        // v13: честная подпись (граната бота → имя бота) + запись в килл-фид
+  1224→        // v16: + бочка — свой суффикс у самоубийцы-«поджигателя»
+  1225→        this.playerKiller = fromPlayer
+  1226→          ? (weaponLabel === 'ГРАНАТА' ? `${this.pn()} (граната)` : weaponLabel === 'БОЧКА' ? `${this.pn()} (бочка)` : `${this.pn()} (машина)`)
+  1227→          : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : weaponLabel === 'БОЧКА' ? 'ВЗРЫВ БОЧКИ' : 'ВЗРЫВ МАШИНЫ'))
+  1228→        this.callbacks.onKillFeed?.({ killer: this.playerKiller, victim: this.pn(), weapon: weaponLabel, t: performance.now() })
+  1229→        this.endMatch(false)
+  1230→      }
+
+[showing lines 591-1230 of 2227; use offset=1231 with limit to continue reading]

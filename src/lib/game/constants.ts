@@ -116,6 +116,15 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 44, headMul: 2.4, rof: 0.14, magSize: 10, reloadTime: 3.2,
     bulletSpeed: 330, adsZoom: 4, spread: 0.005, recoil: 0.008, range: 320, tier: 'military', scoped: true, silenced: true,
   },
+  // v22 «ПОЛДЕНЬ»: СВД-63 «ТАЙГА» — самозарядная снайперская винтовка.
+  // Ниша между СКС (55, медленный) и КАР-98 (79, болт): урон 66,
+  // темп 0.42 с — быстрые повторные выстрелы без перезарядки затвора,
+  // магазин 10. ПСО-1 в комплекте. Тир military
+  svd: {
+    id: 'svd', name: 'СВД-63 «ТАЙГА»', cls: 'sniper', ammo: '762',
+    damage: 66, headMul: 2.5, rof: 0.42, magSize: 10, reloadTime: 3.3,
+    bulletSpeed: 830, adsZoom: 4.5, spread: 0.0016, recoil: 0.022, range: 460, tier: 'military', scoped: true,
+  },
 }
 
 export const AMMO_NAMES: Record<AmmoType, string> = {
@@ -363,6 +372,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'bizon', weight: 9 },
     { kind: 'weapon', id: 'sks', weight: 10 },
     { kind: 'weapon', id: 'kar98', weight: 9 },
+    { kind: 'weapon', id: 'svd', weight: 8 },
     { kind: 'weapon', id: 'awm', weight: 3 },
     { kind: 'weapon', id: 'rpk', weight: 5 },
     { kind: 'weapon', id: 'vss', weight: 6 },
@@ -402,6 +412,7 @@ export const WEAPON_COLORS: Record<string, number> = {
   s1897: 0x7a5a3a, voron: 0x5a5f6a, nagant: 0x6a6a72, bizon: 0x4a5560,
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
   awm: 0x9aa88c, rpk: 0x6a5a5a, vss: 0x4a5a5a,
+  svd: 0x6a6448, // v22 «ПОЛДЕНЬ»
 }
 
 export const RARITY_COLORS: Record<LootTier, string> = {
@@ -420,6 +431,7 @@ export const CONTROLS_LIST: [string, string][] = [
   ['R', 'Перезарядка'],
   ['F', 'Прыжок с самолёта / подбор / двери / машина'],
   ['1 2 3 4', 'Оружие (винтовка ×2 / пистолет / кулаки)'],
+  ['ALT (удерж.)', 'Свободный обзор — осмотреться без поворота стрельбы'],
   ['TAB', 'Инвентарь'],
   ['M', 'Карта'],
   ['G', 'Осколочная граната'],

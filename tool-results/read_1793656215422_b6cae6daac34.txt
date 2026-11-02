@@ -1,0 +1,602 @@
+     1→     1→// ============================================================
+     2→     2→// Главный игровой движок: сцена, матч, самолёт, стрельба,
+     3→     3→// трассеры, частицы, гранаты, бомбардировка
+     4→     4→// ============================================================
+     5→     5→
+     6→     6→import * as THREE from 'three'
+     7→     7→import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
+     8→     8→import type { WeaponDef } from './constants'
+     9→     9→import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight } from './world'
+    10→    10→import type { WorldData } from './world'
+    11→    11→import { LootManager, Airdrop } from './loot'
+    12→    12→import type { LootEntity } from './loot'
+    13→    13→import { ZoneManager } from './zone'
+    14→    14→import { BotManager } from './bots'
+    15→    15→import type { Bot } from './bots'
+    16→    16→import { PlayerController } from './player'
+    17→    17→import type { EffStats } from './player'
+    18→    18→import { VehicleManager, raycastVehicle } from './vehicles'
+    19→    19→import type { Vehicle } from './vehicles'
+    20→    20→import { BarrelManager } from './barrels'
+    21→    21→import type { ExplosiveBarrel } from './barrels'
+    22→    22→import { audio } from './audio'
+    23→    23→import { EffectsSystem } from './effects'
+    24→    24→import { WeatherSystem } from './weather'
+    25→    25→import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+    26→    26→import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+    27→    27→import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+    28→    28→import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
+    29→    29→import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+    30→    30→
+    31→    31→export type GamePhase = 'plane' | 'playing' | 'over'
+    32→    32→export type MatchResult = { win: boolean; place: number; total?: number; kills: number; damage: number; time: number; killer: string; winner?: string; accuracy?: number; headshots?: number; medals?: string[] } | null
+    33→    33→
+    34→    34→export interface GameSettings {
+    35→    35→  sensitivity: number
+    36→    36→  fov: number
+    37→    37→  volume: number
+    38→    38→  quality: 'low' | 'high' | 'ultra'
+    39→    39→  difficulty: string
+    40→    40→  botCount: number
+    41→    41→  nick?: string   // v15 «ПОЗЫВНОЙ»: ник игрока в килл-фиде
+    42→    42→}
+    43→    43→
+    44→    44→export interface KillFeedEntry { killer: string; victim: string; weapon: string; t: number }
+    45→    45→
+    46→    46→export interface GameCallbacks {
+    47→    47→  onHUD?: (s: HUDState) => void
+    48→    48→  onKillFeed?: (e: KillFeedEntry) => void
+    49→    49→  onMatchEnd?: (r: NonNullable<MatchResult>) => void
+    50→    50→  onLootPrompt?: (label: string | null) => void
+    51→    51→  onPickupToast?: (label: string) => void
+    52→    52→  onPlaneUpdate?: (t: number, x: number, z: number) => void
+    53→    53→  onSpectateEnd?: (winner: string | null) => void
+    54→    54→  // v15 «ШТУРМ»: боевой тост (ПЕРВАЯ КРОВЬ, ДУБЛЬ, ...)
+    55→    55→  onEventToast?: (title: string, sub: string) => void
+    56→    56→}
+    57→    57→
+    58→    58→export interface HUDState {
+    59→    59→  hp: number; boost: number
+    60→    60→  ammoMag: number; ammoReserve: number
+    61→    61→  weaponName: string; weaponCls: string
+    62→    62→  alive: number; kills: number
+    63→    63→  zoneLabel: string
+    64→    64→  state: string
+    65→    65→  reloading: boolean; healing: boolean; healProgress: number
+    66→    66→  vestLevel: number; helmetLevel: number
+    67→    67→  grenades: number
+    68→    68→  planePrompt: boolean
+    69→    69→  altitude: number
+    70→    70→  hitMarker: number
+    71→    71→  hitDmg: number
+    72→    72→  hitKill: boolean
+    73→    73→  damageDirs: { dir: number; t: number }[]
+    74→    74→  scoped: boolean
+    75→    75→  yaw: number
+    76→    76→  driving: boolean
+    77→    77→  speedKmh: number
+    78→    78→  vehicleHp: number
+    79→    79→  vehicleName: string
+    80→    80→  fps: number
+    81→    81→  renderPct: number
+    82→    82→  smokes: number          // дымовые гранаты в запасе
+    83→    83→  molotovs: number        // коктейли Молотова
+    84→    84→  flashes: number         // v13: светошумовые «ЗАРЯ»
+    85→    85→  atts: string[]          // модули на активном оружии
+    86→    86→  silenced: boolean       // активное оружие с глушителем
+    87→    87→  stance: 'stand' | 'crouch' | 'prone'
+    88→    88→  lean: number            // v17 «ШТОРМА»: заглядывание Q/E (−1..1)
+    89→    89→  rain: boolean           // идёт дождь
+    90→    90→  fog: boolean            // v15 «ШТУРМ»: туман — видимость снижена
+    91→    91→  stamina: number         // v15 «ШТУРМ»: выносливость спринта 0..100
+    92→    92→  hitSeq: number          // v15: номер попадания — ключ анимации урона
+    93→    93→  nick: string            // v15 «ПОЗЫВНОЙ»: ник игрока
+    94→    94→  spectating: boolean     // режим наблюдателя после смерти
+    95→    95→  spectateName: string    // за кем наблюдаем
+    96→    96→  place: string           // v9: ближайшая локация и дистанция («КАМЕНКА · 240 м»)
+    97→    97→  spreadNow: number       // v12: динамический прицел — текущий разброс (рад)
+    98→    98→  zoneRel: number         // v12: азимут на центр зоны относительно взгляда (рад)
+    99→    99→  flashT: number          // v13 «ЗАРЯ»: сколько ещё секунд «белым бело» (0 = зрение в норме)
+   100→   100→  flashPower: number      // v13: сила ослепления 0..1 (насколько плотная пелена)
+   101→   101→  inRed: boolean          // v18 «БАРРАЖ»: игрок в круге обстрела
+   102→   102→  redBombing: boolean     // v18: снаряды уже падают (красная виньетка)
+   103→   103→  redRel: number | null   // v18: азимут на центр красной зоны (для компаса)
+   104→   104→}
+   105→   105→
+   106→   106→// ------------------------------------------------------------
+   107→   107→// Самолёт (транспортный C-130-класс): ПРОНИЦАЕМЫЙ ИНТЕРЬЕР —
+   108→   108→// грузовой отсек с полом, потолком, шпангоутами, лавками, задней
+   109→   109→// рампой и освещением. Игрок находится ВНУТРИ и прыгает с рампы.
+   110→   110→// ------------------------------------------------------------
+   111→   111→class Plane {
+   112→   112→  mesh: THREE.Group
+   113→   113→  propellers: THREE.Group[] = []
+   114→   114→  t = 0 // 0..1 прогресс пути
+   115→   115→  from = new THREE.Vector2()
+   116→   116→  to = new THREE.Vector2()
+   117→   117→  dur = 42 // сек на пролет
+   118→   118→  active = true
+   119→   119→  cabinLight: THREE.PointLight
+   120→   120→
+   121→   121→  constructor(scene: THREE.Scene, rand: () => number) {
+   122→   122→    this.mesh = new THREE.Group()
+   123→   123→    const hullMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8, side: THREE.DoubleSide })
+   124→   124→    const hullMat2 = new THREE.MeshLambertMaterial({ color: 0x848a92, side: THREE.DoubleSide })
+   125→   125→    const stripeMat = new THREE.MeshLambertMaterial({ color: 0xb03a30 })
+   126→   126→    const darkMat = new THREE.MeshLambertMaterial({ color: 0x22262c })
+   127→   127→
+   128→   128→    // ---- фюзеляж: сквозной цилиндр (виден и изнутри, и снаружи) ----
+   129→   129→    const body = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 20, 18, 1, true), hullMat)
+   130→   130→    body.rotation.z = Math.PI / 2
+   131→   131→    this.mesh.add(body)
+   132→   132→    // носовой конус
+   133→   133→    const nose = new THREE.Mesh(new THREE.ConeGeometry(2.3, 4.5, 12), hullMat)
+   134→   134→    nose.rotation.z = Math.PI / 2
+   135→   135→    nose.position.x = -12.2
+   136→   136→    this.mesh.add(nose)
+   137→   137→    // кабина экипажа (остекление — снаружи)
+   138→   138→    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 3.4), darkMat)
+   139→   139→    cockpit.position.set(-10.2, 1.2, 0)
+   140→   140→    this.mesh.add(cockpit)
+   141→   141→    // v16 БАГФИКС «красный потолок в салоне»: полоса была БОКСОМ
+   142→   142→    // (16×0.5×4.72) шире корпуса (⌀4.6) — её нижняя грань висела
+   143→   143→    // ВНУТРИ грузового отсека и заливала пол-экрана тёмно-красным
+   144→   144→    // над головой игрока. Теперь это ПОЛЫЙ цилиндр-бандаж ⌀4.66
+   145→   145→    // вокруг фюзеляжа: снаружи — полоса, изнутри не виден (backface)
+   146→   146→    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(2.33, 2.33, 16, 20, 1, true), stripeMat)
+   147→   147→    stripe.rotation.z = Math.PI / 2
+   148→   148→    stripe.position.set(0, 0.6, 0)
+   149→   149→    this.mesh.add(stripe)
+   150→   150→    // хвостовое оперение
+   151→   151→    const tailV = new THREE.Mesh(new THREE.BoxGeometry(4.6, 6, 0.5), hullMat)
+   152→   152→    tailV.position.set(11.4, 3.4, 0)
+   153→   153→    this.mesh.add(tailV)
+   154→   154→    const tailH = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 11), hullMat)
+   155→   155→    tailH.position.set(11.2, 1.4, 0)
+   156→   156→    this.mesh.add(tailH)
+   157→   157→
+   158→   158→    // ---- крыло (сверху фюзеляжа, снаружи) ----
+   159→   159→    const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 36), hullMat)
+   160→   160→    wing.position.set(-1.5, 1.7, 0)
+   161→   161→    this.mesh.add(wing)
+   162→   162→
+   163→   163→    // ---- 4 двигателя с винтами ----
+   164→   164→    for (const dz of [-11.5, -7.5, 7.5, 11.5]) {
+   165→   165→      const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.75, 4.6, 10), hullMat2)
+   166→   166→      nacelle.rotation.z = Math.PI / 2
+   167→   167→      nacelle.position.set(-2.6, 0.9, dz)
+   168→   168→      this.mesh.add(nacelle)
+   169→   169→      const prop = new THREE.Group()
+   170→   170→      prop.position.set(-5.1, 0.9, dz)
+   171→   171→      const hub = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), darkMat)
+   172→   172→      prop.add(hub)
+   173→   173→      for (let b = 0; b < 4; b++) {
+   174→   174→        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.4, 0.08), darkMat)
+   175→   175→        const ang = (b / 4) * Math.PI * 2
+   176→   176→        blade.rotation.x = ang
+   177→   177→        const dir = new THREE.Vector3(0, 1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), ang)
+   178→   178→        blade.position.copy(dir.multiplyScalar(1.7))
+   179→   179→        prop.add(blade)
+   180→   180→      }
+   181→   181→      this.mesh.add(prop)
+   182→   182→      this.propellers.push(prop)
+   183→   183→    }
+   184→   184→
+   185→   185→    // ================= ИНТЕРЬЕР ГРУЗОВОГО ОТСЕКА =================
+   186→   186→    const floorMat = new THREE.MeshLambertMaterial({ color: 0x4a4d52 })
+   187→   187→    const wallMatIn = new THREE.MeshLambertMaterial({ color: 0x6d737a, side: THREE.DoubleSide })
+   188→   188→    const benchMat = new THREE.MeshLambertMaterial({ color: 0x5f6248 })
+   189→   189→    const ribMat = new THREE.MeshLambertMaterial({ color: 0x565c63 })
+   190→   190→
+   191→   191→    // пол отсека (x: -6.8..10)
+   192→   192→    const floor = new THREE.Mesh(new THREE.BoxGeometry(17, 0.25, 4.1), floorMat)
+   193→   193→    floor.position.set(1.5, -1.95, 0)
+   194→   194→    this.mesh.add(floor)
+   195→   195→    // порог/рама у выхода
+   196→   196→    const threshold = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 4.2), new THREE.MeshLambertMaterial({ color: 0xb03a30 }))
+   197→   197→    threshold.position.set(9.8, -1.85, 0)
+   198→   198→    this.mesh.add(threshold)
+   199→   199→    // потолок
+   200→   200→    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(17, 0.2, 4.3), wallMatIn)
+   201→   201→    ceiling.position.set(1.5, 2.0, 0)
+   202→   202→    this.mesh.add(ceiling)
+   203→   203→    // передняя переборка с дверью (за кабиной)
+   204→   204→    const bulk = new THREE.Mesh(new THREE.BoxGeometry(0.25, 4.3, 4.4), wallMatIn)
+   205→   205→    bulk.position.set(-6.8, 0.05, 0)
+   206→   206→    this.mesh.add(bulk)
+   207→   207→    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.3, 1.1), new THREE.MeshLambertMaterial({ color: 0x3a3f45 }))
+   208→   208→    doorFrame.position.set(-6.65, -0.6, 1.2)
+   209→   209→    this.mesh.add(doorFrame)
+   210→   210→    // шпангоуты-рёбра по бортам
+   211→   211→    for (const rx of [-5, -2.5, 0, 2.5, 5, 7.5]) {
+   212→   212→      for (const rz of [-2.02, 2.02]) {
+   213→   213→        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.8, 0.16), ribMat)
+   214→   214→        rib.position.set(rx, 0.1, rz)
+   215→   215→        this.mesh.add(rib)
+   216→   216→      }
+   217→   217→      const arc = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 3.4), ribMat)
+   218→   218→      arc.position.set(rx, 1.9, 0)
+   219→   219→      this.mesh.add(arc)
+   220→   220→    }
+   221→   221→    // лавки вдоль бортов
+   222→   222→    for (const bz of [-1.62, 1.62]) {
+   223→   223→      const bench = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.16, 0.62), benchMat)
+   224→   224→      bench.position.set(1.8, -1.3, bz)
+   225→   225→      this.mesh.add(bench)
+   226→   226→      const back = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.6, 0.12), benchMat)
+   227→   227→      back.position.set(1.8, -0.95, bz + Math.sign(bz) * 0.28)
+   228→   228→      this.mesh.add(back)
+   229→   229→      const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.14), ribMat)
+   230→   230→      leg1.position.set(-3.5, -1.55, bz)
+   231→   231→      const leg2 = leg1.clone(); leg2.position.x = 7
+   232→   232→      this.mesh.add(leg1, leg2)
+   233→   233→    }
+   234→   234→    // пристёгнутый груз у переборки
+   235→   235→    const crateMat = new THREE.MeshLambertMaterial({ color: 0x6a6248 })
+   236→   236→    for (const [cx2, cz2] of [[-5.6, -1.1], [-5.6, 0.4], [-5.6, 1.6]] as [number, number][]) {
+   237→   237→      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.0), crateMat)
+   238→   238→      crate.position.set(cx2, -1.32, cz2)
+   239→   239→      this.mesh.add(crate)
+   240→   240→    }
+   241→   241→    // светящиеся полосы на потолке + тёплый свет внутри
+   242→   242→    const stripMat = new THREE.MeshBasicMaterial({ color: 0xffe9b8 })
+   243→   243→    for (const sx of [-4.5, -1.5, 1.5, 4.5, 7]) {
+   244→   244→      const strip = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.05, 0.4), stripMat)
+   245→   245→      strip.position.set(sx, 1.86, 0)
+   246→   246→      this.mesh.add(strip)
+   247→   247→    }
+   248→   248→    this.cabinLight = new THREE.PointLight(0xffe6bb, 60, 26, 1.7)
+   249→   249→    this.cabinLight.position.set(2, 1.3, 0)
+   250→   250→    this.mesh.add(this.cabinLight)
+   251→   251→
+   252→   252→    // задняя рампа (опущена вниз — выход)
+   253→   253→    const rampMat = new THREE.MeshLambertMaterial({ color: 0x7d8288, side: THREE.DoubleSide })
+   254→   254→    const ramp = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.22, 4.2), rampMat)
+   255→   255→    ramp.position.set(12.5, -2.95, 0)
+   256→   256→    ramp.rotation.z = -0.42
+   257→   257→    this.mesh.add(ramp)
+   258→   258→    // бортики рампы
+   259→   259→    for (const rz of [-2.1, 2.1]) {
+   260→   260→      const lip = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.5, 0.12), rampMat)
+   261→   261→      lip.position.set(12.5, -2.7, rz)
+   262→   262→      lip.rotation.z = -0.42
+   263→   263→      this.mesh.add(lip)
+   264→   264→    }
+   265→   265→    // гидростойки рампы
+   266→   266→    const strutMat = new THREE.MeshLambertMaterial({ color: 0x555b61 })
+   267→   267→    for (const sz of [-1.6, 1.6]) {
+   268→   268→      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.6, 8), strutMat)
+   269→   269→      strut.position.set(11.6, -0.4, sz)
+   270→   270→      strut.rotation.z = 0.5
+   271→   271→      this.mesh.add(strut)
+   272→   272→    }
+   273→   273→
+   274→   274→    // путь через остров
+   275→   275→    const ang = rand() * Math.PI * 2
+   276→   276→    const cx = (rand() - 0.5) * 300
+   277→   277→    const cz = (rand() - 0.5) * 300
+   278→   278→    const dx = Math.cos(ang), dz = Math.sin(ang)
+   279→   279→    this.from.set(cx - dx * 1100, cz - dz * 1100)
+   280→   280→    this.to.set(cx + dx * 1100, cz + dz * 1100)
+   281→   281→    scene.add(this.mesh)
+   282→   282→  }
+   283→   283→
+   284→   284→  // локальная точка салона → мировые координаты
+   285→   285→  localToWorld(lx: number, ly: number, lz: number): THREE.Vector3 {
+   286→   286→    const th = this.mesh.rotation.y
+   287→   287→    const c = Math.cos(th), s = Math.sin(th)
+   288→   288→    const p = this.pos()
+   289→   289→    return new THREE.Vector3(p.x + lx * c + lz * s, p.y + ly, p.z - lx * s + lz * c)
+   290→   290→  }
+   291→   291→
+   292→   292→  // точка глаз игрока, стоящего в грузовом отсеке
+   293→   293→  camAnchor(): THREE.Vector3 {
+   294→   294→    return this.localToWorld(2.2, -0.25, 0)
+   295→   295→  }
+   296→   296→
+   297→   297→  // поза бота внутри салона: первые 14 — на лавках (сидя),
+   298→   298→  // остальные — стоят в проходе лицом к рампе
+   299→   299→  seatPose(i: number): { pos: THREE.Vector3; yaw: number } {
+   300→   300→    const th = this.mesh.rotation.y
+   301→   301→    if (i < 14) {
+   302→   302→      const side = i % 2 === 0 ? -1.62 : 1.62
+   303→   303→      const row = Math.floor(i / 2)
+   304→   304→      const x = -4.3 + row * 1.95
+   305→   305→      // лицом к проходу (внутрь салона)
+   306→   306→      return { pos: this.localToWorld(x, -1.22, side), yaw: i % 2 === 0 ? th : th + Math.PI }
+   307→   307→    }
+   308→   308→    const j = i - 14
+   309→   309→    const x = -5.4 + (j % 8) * 1.6
+   310→   310→    // v16: стоящие дальше от оси (±0.55 → ±0.85) — не лезут в камеру игрока
+   311→   311→    const z = Math.floor(j / 8) % 2 === 0 ? -0.85 : 0.85
+   312→   312→    // стоят в проходе, лицом к рампе (хвост)
+   313→   313→    return { pos: this.localToWorld(x, -1.83, z), yaw: th + Math.PI / 2 }
+   314→   314→  }
+   315→   315→
+   316→   316→  // точка выхода с рампы (снаружи, за кормой)
+   317→   317→  rampExit(): THREE.Vector3 {
+   318→   318→    return this.localToWorld(11.5, -2.4, 0)
+   319→   319→  }
+   320→   320→
+   321→   321→  pos(): THREE.Vector3 {
+   322→   322→    const x = this.from.x + (this.to.x - this.from.x) * this.t
+   323→   323→    const z = this.from.y + (this.to.y - this.from.y) * this.t
+   324→   324→    return new THREE.Vector3(x, 400, z)
+   325→   325→  }
+   326→   326→
+   327→   327→  dir(): THREE.Vector2 {
+   328→   328→    return new THREE.Vector2(this.to.x - this.from.x, this.to.y - this.from.y).normalize()
+   329→   329→  }
+   330→   330→
+   331→   331→  update(dt: number): boolean {
+   332→   332→    this.t += dt / this.dur
+   333→   333→    const p = this.pos()
+   334→   334→    this.mesh.position.copy(p)
+   335→   335→    // нос модели смотрит в -X → поворачиваем нос по движению
+   336→   336→    this.mesh.rotation.y = Math.atan2(this.dir().y, -this.dir().x)
+   337→   337→    // вращение винтов
+   338→   338→    for (const pr of this.propellers) pr.rotation.x += dt * 32
+   339→   339→    if (this.t >= 1) { this.active = false; this.mesh.visible = false; return false }
+   340→   340→    return true
+   341→   341→  }
+   342→   342→
+   343→   343→  // v15 БАГФИКС «утечка GPU»: геометрии самолёта диспозим явно
+   344→   344→  // (scene.remove раньше оставлял ~30 буферов в памяти — общий
+   345→   345→  // traverse в game.dispose() их уже не видел, меш снят со сцены)
+   346→   346→  dispose(scene: THREE.Scene) {
+   347→   347→    const geos = new Set<THREE.BufferGeometry>()
+   348→   348→    const mats = new Set<THREE.Material>()
+   349→   349→    this.mesh.traverse(o => {
+   350→   350→      const m = o as THREE.Mesh
+   351→   351→      if (m.geometry) geos.add(m.geometry)
+   352→   352→      const mm = m.material as THREE.Material | THREE.Material[] | undefined
+   353→   353→      if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+   354→   354→      else if (mm) mats.add(mm)
+   355→   355→    })
+   356→   356→    for (const g of geos) g.dispose()
+   357→   357→    for (const m of mats) m.dispose()
+   358→   358→    scene.remove(this.mesh)
+   359→   359→  }
+   360→   360→}
+   361→   361→
+   362→   362→// ------------------------------------------------------------
+   363→   363→// v18 «БАРРАЖ»: транспортник-разведчик сбрасывает аирдроп.
+   364→   364→// Компактный силуэт (фюзеляж + крыло + киль + 2 мотогондолы),
+   365→   365→// летит через точку сброса на 240 м, 65 м/с. Ящик выпадает,
+   366→   366→// когда самолёт над точкой — как в «настоящих» аирдропах.
+   367→   367→// ------------------------------------------------------------
+   368→   368→class CargoFlyover {
+   369→   369→  private mesh: THREE.Group
+   370→   370→  private from = new THREE.Vector2()
+   371→   371→  private to = new THREE.Vector2()
+   372→   372→  private alt: number
+   373→   373→  private t = 0
+   374→   374→  private dropped = false
+   375→   375→
+   376→   376→  constructor(scene: THREE.Scene, dropX: number, dropZ: number, rand: () => number) {
+   377→   377→    this.alt = 240
+   378→   378→    const ang = rand() * Math.PI * 2
+   379→   379→    const dx = Math.cos(ang), dz = Math.sin(ang)
+   380→   380→    // путь ±700 м через точку сброса; полный пролёт ~21 с
+   381→   381→    this.from.set(dropX - dx * 700, dropZ - dz * 700)
+   382→   382→    this.to.set(dropX + dx * 700, dropZ + dz * 700)
+   383→   383→    const mat = new THREE.MeshLambertMaterial({ color: 0x5d6b5a })
+   384→   384→    const mat2 = new THREE.MeshLambertMaterial({ color: 0x4a5548 })
+   385→   385→    this.mesh = new THREE.Group()
+   386→   386→    const fus = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 12, 8), mat)
+   387→   387→    fus.rotation.z = Math.PI / 2
+   388→   388→    this.mesh.add(fus)
+   389→   389→    const wing = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.35, 20), mat)
+   390→   390→    wing.position.y = 1.2
+   391→   391→    this.mesh.add(wing)
+   392→   392→    const fin = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.2, 0.3), mat2)
+   393→   393→    fin.position.set(-5.2, 2.0, 0)
+   394→   394→    this.mesh.add(fin)
+   395→   395→    const stab = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.25, 6.5), mat2)
+   396→   396→    stab.position.set(-5.4, 1.2, 0)
+   397→   397→    this.mesh.add(stab)
+   398→   398→    for (const s of [-1, 1]) {
+   399→   399→      const eng = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 2.6, 8), mat2)
+   400→   400→      eng.rotation.z = Math.PI / 2
+   401→   401→      eng.position.set(-0.8, 0.5, s * 6)
+   402→   402→      this.mesh.add(eng)
+   403→   403→    }
+   404→   404→    this.mesh.rotation.y = Math.atan2(dz, dx)
+   405→   405→    scene.add(this.mesh)
+   406→   406→  }
+   407→   407→
+   408→   408→  /** Пролёт: { dropped } — один раз, когда самолёт над точкой сброса;
+   409→   409→   * { done } — путь пройден, самолёт можно убрать */
+   410→   410→  update(dt: number): { dropped: boolean; done: boolean } {
+   411→   411→    this.t += dt * 65 / 1400
+   412→   412→    const x = this.from.x + (this.to.x - this.from.x) * this.t
+   413→   413→    const z = this.from.y + (this.to.y - this.from.y) * this.t
+   414→   414→    this.mesh.position.set(x, this.alt, z)
+   415→   415→    let dropped = false
+   416→   416→    if (!this.dropped && Math.abs(this.t - 0.5) < dt * 65 / 1400) {
+   417→   417→      this.dropped = true
+   418→   418→      dropped = true
+   419→   419→    }
+   420→   420→    return { dropped, done: this.t >= 1 }
+   421→   421→  }
+   422→   422→
+   423→   423→  dispose(scene: THREE.Scene) {
+   424→   424→    const geos = new Set<THREE.BufferGeometry>()
+   425→   425→    const mats = new Set<THREE.Material>()
+   426→   426→    this.mesh.traverse(o => {
+   427→   427→      const m = o as THREE.Mesh
+   428→   428→      if (m.geometry) geos.add(m.geometry)
+   429→   429→      const mm = m.material as THREE.Material | THREE.Material[] | undefined
+   430→   430→      if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+   431→   431→      else if (mm) mats.add(mm)
+   432→   432→    })
+   433→   433→    for (const g of geos) g.dispose()
+   434→   434→    for (const m of mats) m.dispose()
+   435→   435→    scene.remove(this.mesh)
+   436→   436→  }
+   437→   437→}
+   438→   438→
+   439→   439→// ------------------------------------------------------------
+   440→   440→// Частицы и гранаты
+   441→   441→// ------------------------------------------------------------
+   442→   442→interface Particle { mesh: THREE.Mesh; vel: THREE.Vector3; life: number; maxLife: number; grav: number }
+   443→   443→interface GrenadeEntity { mesh: THREE.Mesh; vel: THREE.Vector3; fuse: number; fromPlayer: boolean; smoke?: boolean; molotov?: boolean; flash?: boolean; thrower?: string }
+   444→   444→interface SmokeCloud { pos: THREE.Vector3; t: number; dur: number }
+   445→   445→interface FireZone { pos: THREE.Vector3; r: number; t: number; dur: number; crackleT: number }
+   446→   446→
+   447→   447→export class Game {
+   448→   448→  renderer: THREE.WebGLRenderer
+   449→   449→  scene: THREE.Scene
+   450→   450→  camera: THREE.PerspectiveCamera
+   451→   451→  clock = new THREE.Clock()
+   452→   452→  world: WorldData
+   453→   453→  loot: LootManager
+   454→   454→  zone: ZoneManager
+   455→   455→  bots: BotManager
+   456→   456→  player: PlayerController
+   457→   457→  vehicles: VehicleManager
+   458→   458→  // v16 «ЗАПРАВКА»: взрывные бочки
+   459→   459→  barrels: BarrelManager
+   460→   460→  plane: Plane | null = null
+   461→   461→  airdrop: Airdrop | null = null
+   462→   462→  settings: GameSettings
+   463→   463→  callbacks: GameCallbacks
+   464→   464→  rand: () => number
+   465→   465→
+   466→   466→  phase: GamePhase = 'plane'
+   467→   467→  matchTime = 0
+   468→   468→  result: MatchResult = null
+   469→   469→  playerKiller = ''
+   470→   470→  hudTimer = 0
+   471→   471→  hitMarkerT = 0
+   472→   472→  hitDmgVal = 0
+   473→   473→  hitKillFlag = false
+   474→   474→  damageDirs: { dir: number; t: number }[] = []
+   475→   475→  killFeedLocal: KillFeedEntry[] = []
+   476→   476→
+   477→   477→  // ---- v15 «ШТУРМ»: боевые тосты + ник игрока ----
+   478→   478→  private playerNick = 'ВЫ'
+   479→   479→  private lastKillT = -999
+   480→   480→  private killChain = 0
+   481→   481→  private headChain = 0
+   482→   482→  private hitSeqVal = 0
+   483→   483→
+   484→   484→  private effects!: EffectsSystem
+   485→   485→  private composer: EffectComposer | null = null
+   486→   486→  private bloomPass: UnrealBloomPass | null = null
+   487→   487→  private particles: Particle[] = []
+   488→   488→  private grenades: GrenadeEntity[] = []
+   489→   489→  private sunLight!: THREE.DirectionalLight
+   490→   490→  private ambientLight!: THREE.HemisphereLight
+   491→   491→  private zoneTickTimer = 0
+   492→   492→  private airdropDone = false
+   493→   493→  // v18 «БАРРАЖ»: транспортник над аирдропом + отложенный сброс
+   494→   494→  private cargoPlane: CargoFlyover | null = null
+   495→   495→  private pendingDrop: { x: number; z: number } | null = null
+   496→   496→  private redBombTimer = 0
+   497→   497→  // v18 «БАРРАЖ»: тряска камеры от взрывов + планирующие снаряды
+   498→   498→  private shakeT = 0
+   499→   499→  private shakeAmp = 0
+   500→   500→  shakeCount = 0 // для тестов: сколько взрывов трясли камеру
+   501→   501→  private disposed = false
+   502→   502→  private planeJumped = false
+   503→   503→  private lastHudSent = 0
+   504→   504→  private playerChute!: THREE.Group
+   505→   505→  debugSkipRender = false // для тестов: считать логику без отрисовки
+   506→   506→
+   507→   507→  // ---- ОПТИМИЗАЦИЯ: пул частиц (без аллокаций на каждый взрыв) ----
+   508→   508→  private particlePool: Particle[] = []
+   509→   509→  private poolGeos: THREE.SphereGeometry[] = []
+   510→   510→
+   511→   511→  // ---- АДАПТИВНОЕ РАЗРЕШЕНИЕ: стабильный ФПС ----
+   512→   512→  private basePixelRatio = 1
+   513→   513→  private renderScale = 1
+   514→   514→  private fpsAvg = 60
+   515→   515→  private scaleTimer = 0
+   516→   516→  private lootCullTimer = 0
+   517→   517→  private frameTimes: number[] = []
+   518→   518→
+   519→   519→  // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
+   520→   520→  private weather!: WeatherSystem
+   521→   521→  private rainStarted = false
+   522→   522→  private ambientBase = 1
+   523→   523→
+   524→   524→  // ---- ДЫМОВЫЕ ГРАНАТЫ: активные завесы ----
+   525→   525→  private smokeClouds: SmokeCloud[] = []
+   526→   526→
+   527→   527→  // ---- v13 «ЗАРЯ»: ослепление игрока ----
+   528→   528→  private playerFlashT = 0
+   529→   529→  private playerFlashPower = 0
+   530→   530→
+   531→   531→  // ---- ОГНЕННЫЕ ЗОНЫ (молотов): урон по времени ----
+   532→   532→  private fireZones: FireZone[] = []
+   533→   533→
+   534→   534→  // ---- РЕЖИМ НАБЛЮДАТЕЛЯ ПОСЛЕ СМЕРТИ ----
+   535→   535→  spectating = false
+   536→   536→  private spectateBot: Bot | null = null
+   537→   537→
+   538→   538→  // ---- ОПТИМИЗАЦИЯ: предсозданные объекты кадра (без new в цикле) ----
+   539→   539→  private _sunOff = new THREE.Vector3(80, 140, 60)
+   540→   540→  private _dayTop = new THREE.Color(0x5f97cf)
+   541→   541→  private _duskTop = new THREE.Color(0x7a5878)
+   542→   542→  private _dayBot = new THREE.Color(0xd9e6ec)
+   543→   543→  private _duskBot = new THREE.Color(0xd89a6e)
+   544→   544→  // v15 «ШТУРМ»: цвет молочной дымки (низ неба в туман)
+   545→   545→  private _milkColor = new THREE.Color(0xc5ccd0)
+   546→   546→
+   547→   547→  constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
+   548→   548→    this.settings = settings
+   549→   549→    this.callbacks = callbacks
+   550→   550→    this.rand = mulberryRandom(20261024 + Math.floor(Math.random() * 100000))
+   551→   551→
+   552→   552→    // ---------- рендерер (УЛЬТРА: ACES-тонмаппинг, мягкие тени, bloom) ----------
+   553→   553→    const ultra = settings.quality === 'ultra'
+   554→   554→    const hiQ = settings.quality !== 'low'
+   555→   555→    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ })
+   556→   556→    this.renderer.setSize(window.innerWidth, window.innerHeight)
+   557→   557→    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, ultra ? 2 : hiQ ? 2 : 1)
+   558→   558→    this.renderer.setPixelRatio(this.basePixelRatio)
+   559→   559→    // раньше shadowMap вообще не включался — тени не рисовались вовсе
+   560→   560→    this.renderer.shadowMap.enabled = hiQ
+   561→   561→    // БАГФИКС v9: PCFSoftShadowMap удалён в three r186 (было молчаливое
+   562→   562→    // предупреждение и откат к PCF) — ставим поддерживаемый тип явно
+   563→   563→    this.renderer.shadowMap.type = THREE.PCFShadowMap
+   564→   564→    if (hiQ) {
+   565→   565→      this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+   566→   566→      this.renderer.toneMappingExposure = ultra ? 1.3 : 1.22
+   567→   567→    }
+   568→   568→
+   569→   569→    // ---------- сцена ----------
+   570→   570→    this.scene = new THREE.Scene()
+   571→   571→    const skyColor = new THREE.Color(0x9db8c9)
+   572→   572→    this.scene.background = skyColor
+   573→   573→    this.scene.fog = new THREE.Fog(skyColor, 140, ultra ? 1150 : hiQ ? 950 : 620)
+   574→   574→
+   575→   575→    this.camera = new THREE.PerspectiveCamera(settings.fov, window.innerWidth / window.innerHeight, 0.1, 3000)
+   576→   576→
+   577→   577→    this.ambientLight = new THREE.HemisphereLight(0xdfeaf2, 0x6b7a5a, hiQ ? 1.05 : 0.85)
+   578→   578→    this.scene.add(this.ambientLight)
+   579→   579→    this.sunLight = new THREE.DirectionalLight(0xfff2dd, ultra ? 1.8 : hiQ ? 1.6 : 1.35)
+   580→   580→    this.sunLight.position.set(300, 500, 200)
+   581→   581→    if (hiQ) {
+   582→   582→      this.sunLight.castShadow = true
+   583→   583→      this.sunLight.shadow.mapSize.set(ultra ? 4096 : 2048, ultra ? 4096 : 2048)
+   584→   584→      // компактнее фрустум — выше плотность текселей и меньше
+   585→   585→      // «просвечивания» света сквозь стены и аки
+   586→   586→      const ext = ultra ? 150 : 105
+   587→   587→      this.sunLight.shadow.camera.left = -ext
+   588→   588→      this.sunLight.shadow.camera.right = ext
+   589→   589→      this.sunLight.shadow.camera.top = ext
+   590→   590→      this.sunLight.shadow.camera.bottom = -ext
+   591→   591→      this.sunLight.shadow.camera.far = 700
+   592→   592→      this.sunLight.shadow.bias = -0.00035
+   593→   593→      this.sunLight.shadow.normalBias = 0.11
+   594→   594→    }
+   595→   595→    this.scene.add(this.sunLight)
+   596→   596→    this.scene.add(this.sunLight.target)
+   597→   597→
+   598→   598→    // IBL-окружение: металл оружия и оптика бликуют (PBR)
+   599→   599→    if (hiQ) {
+   600→   600→      const pmrem = new THREE.PMREMGenerator(this.renderer)
+
+[showing lines 1-600 of 2002; use offset=601 with limit to continue reading]

@@ -373,8 +373,10 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
-      {/* ------- Прицел (v12: динамический — расходится от бега и стрельбы) ------- */}
-      {hud.state === 'ground' && !hud.scoped && !hud.driving && (
+      {/* ------- Прицел (v12: динамический — расходится от бега и стрельбы) -------
+          v22: при свободном обзоре (ALT) прицел скрыт — ствол смотрит
+          по корпусу, а не по взгляду ------- */}
+      {hud.state === 'ground' && !hud.scoped && !hud.driving && !hud.freelook && (
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
           <div className="relative" style={{ width: 44, height: 44 }}>
             {(() => {
@@ -397,6 +399,15 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
                 <div className="absolute left-1/2 top-1/2 w-3 h-px bg-red-400 -translate-x-1/2 -translate-y-1/2 -rotate-45" />
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ------- v22 «ПОЛДЕНЬ»: свободный обзор — метка «голова свёрнута» ------- */}
+      {hud.freelook && hud.state === 'ground' && (
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
+          <div className="mt-24 px-2 py-0.5 bg-black/45 rounded text-[10px] font-mono text-white/70 tracking-widest">
+            СВОБОДНЫЙ ОБЗОР · ALT
           </div>
         </div>
       )}

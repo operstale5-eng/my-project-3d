@@ -148,6 +148,8 @@ export default function GameShell() {
         // «во время паузы». Пауза теперь ДЕЙСТВИТЕЛЬНО замораживает
         // матч (инвентарь и карта, как в PUBG, игру НЕ ставят)
         if (!st.paused) g.update()
+        // v22: свободный обзор гасим при любом UI (залипание ALT)
+        if (anyUi) g.player.freeLook = false
       }
       rafRef.current = requestAnimationFrame(loop)
     }
@@ -200,6 +202,15 @@ export default function GameShell() {
       if (anyUi) return
 
       g.player.keys[e.code] = true
+      // v22 «ПОЛДЕНЬ»: СВОБОДНЫЙ ОБЗОР — удерживаем ALT, мышь крутит
+      // голову (камеру), корпус и прицеливание не меняются.
+      // preventDefault: без него keyup ALT в некоторых браузерах
+      // уводит фокус в главное меню страницы
+      if (e.code === 'AltLeft' || e.code === 'AltRight') {
+        e.preventDefault()
+        g.player.freeLook = true
+        return
+      }
       // v12: ПРОБЕЛ тоже раскрывает парашют (раньше — только ЛКМ,
       // хотя подсказка в HUD обещала F)
       if (e.code === 'Space' && g.player.state === 'freefall') {
@@ -244,6 +255,10 @@ export default function GameShell() {
       const g = gameRef.current
       if (!g) return
       g.player.keys[e.code] = false
+      // v22: отпустили ALT — голова плавно возвращается (в player.update)
+      if (e.code === 'AltLeft' || e.code === 'AltRight') {
+        g.player.freeLook = false
+      }
     }
 
     const onMouseDown = (e: MouseEvent) => {
@@ -371,7 +386,7 @@ export default function GameShell() {
             <div className="absolute inset-0 z-[38] flex items-center justify-center pointer-events-none">
               <div className="bg-black/70 border border-white/25 rounded-lg px-8 py-4 text-center font-mono text-white">
                 <div className="text-lg font-bold tracking-widest">КЛИКНИТЕ, ЧТОБЫ ЗАХВАТИТЬ МЫШЬ</div>
-                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · ПКМ — прицел · F — прыжок/подбор · Q/E — заглядывание · C/Z — стойка · G/H/J/K — гранаты · ESC — пауза</div>
+                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · ПКМ — прицел · F — прыжок/подбор · Q/E — заглядывание · ALT — осмотреться · C/Z — стойка · G/H/J/K — гранаты · ESC — пауза</div>
               </div>
             </div>
           )}

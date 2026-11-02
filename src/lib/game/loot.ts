@@ -358,7 +358,8 @@ export class Airdrop {
 
     // топовый лут: шанс на тяжёлую снайперку «Арктика»
     // v16: + ПП-19 «БИЗОН» в пул призов
-    const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm', 'rpk', 'vss', 'bizon']
+    // v22: + СВД-63 «ТАЙГА» — самозарядная снайперка
+    const topWeapons = rand() < 0.38 ? ['awm'] : ['kar98', 'sks', 'm416', 'akm', 'rpk', 'vss', 'bizon', 'svd']
     const wid = topWeapons[Math.floor(rand() * topWeapons.length)]
     this.contents.push({ kind: 'weapon', id: wid, amount: 0, weaponDef: WEAPONS[wid] })
     const w = WEAPONS[wid]

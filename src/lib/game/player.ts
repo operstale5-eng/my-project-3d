@@ -86,6 +86,14 @@ export class PlayerController {
   leanTarget = 0        // -1 влево · +1 вправо (желаемое)
   leanCur = 0           // сглаженное 0..±1 (для камеры и глаз)
 
+  // v22 «ПОЛДЕНЬ» — СВОБОДНЫЙ ОБЗОР (удерж. ALT): голова вертится,
+  // корпус НЕТ — движение и стрельба остаются по основному курсу
+  // (как в PUBG). Пока голова свёрнута — стрелять/бросать нельзя,
+  // прицел скрыт. Отпустил ALT — голова плавно возвращается
+  freeLook = false
+  freeYaw = 0           // смещение взгляда по горизонтали (±2.4 рад)
+  freePitch = 0         // по вертикали (±1.05 рад)
+
   inv: PlayerInventory = {
     slots: [
       { weaponId: null, mag: 0, att: [] },
@@ -279,9 +287,24 @@ export class PlayerController {
   // ------------------------------------------------------------
   onMouseMove(dx: number, dy: number) {
     const sens = this.sensitivity * 0.0022 * (this.ads ? 0.55 : 1)
+    // v22: свободный обзор — мышь крутит ГОЛОВУ (камеру),
+    // корпус/прицеливание не трогаем
+    if (this.freeLook) {
+      this.freeYaw = Math.max(-2.4, Math.min(2.4, this.freeYaw - dx * sens))
+      this.freePitch = Math.max(-1.05, Math.min(1.05, this.freePitch - dy * sens))
+      return
+    }
     this.yaw -= dx * sens
     this.pitch -= dy * sens
     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch))
+  }
+
+  /** v22: угол камеры с учётом свободного обзора (голова + корпус) */
+  viewYaw(): number { return this.yaw + this.freeYaw }
+
+  /** v22: наклон камеры с учётом свободного обзора */
+  viewPitch(): number {
+    return Math.max(-1.45, Math.min(1.45, this.pitch + this.freePitch))
   }
 
   lookDir(): THREE.Vector3 {
@@ -355,6 +378,19 @@ export class PlayerController {
     const wantLean = this.state === 'ground' && !this.driving ? this.leanTarget : 0
     this.leanCur += (wantLean - this.leanCur) * Math.min(1, dt * 9)
     if (Math.abs(this.leanCur) < 0.003) this.leanCur = 0
+
+    // v22: возврат головы после свободного обзора — плавный (~0.15 с),
+    // не дёргает камеру рывком
+    if (!this.freeLook) {
+      if (this.freeYaw !== 0) {
+        this.freeYaw *= Math.exp(-dt * 15)
+        if (Math.abs(this.freeYaw) < 0.002) this.freeYaw = 0
+      }
+      if (this.freePitch !== 0) {
+        this.freePitch *= Math.exp(-dt * 15)
+        if (Math.abs(this.freePitch) < 0.002) this.freePitch = 0
+      }
+    }
 
     // viewmodel анимация
     this.updateViewModel(dt)
@@ -570,6 +606,9 @@ export class PlayerController {
   // Стрельба (вызывается из game.ts при ЛКМ)
   // ------------------------------------------------------------
   tryFire(): boolean {
+    // v22: голова свёрнута свободным обзором — стрелять нельзя
+    // (ствол смотрит по корпусу, прицел скрыт)
+    if (this.freeLook) return false
     if (this.state !== 'ground' || this.driving) return false
     if (this.fireCooldown > 0 || this.reloadTimer > 0 || this.switchTimer > 0 || this.healTimer > 0) return false
     const w = this.activeWeapon()

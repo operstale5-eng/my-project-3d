@@ -101,6 +101,7 @@ export interface HUDState {
   inRed: boolean          // v18 «БАРРАЖ»: игрок в круге обстрела
   redBombing: boolean     // v18: снаряды уже падают (красная виньетка)
   redRel: number | null   // v18: азимут на центр красной зоны (для компаса)
+  freelook: boolean       // v22 «ПОЛДЕНЬ»: свободный обзор (прицел скрыт)
 }
 
 // ------------------------------------------------------------
@@ -1254,7 +1255,8 @@ export class Game {
   // Гранаты (осколочная G / дымовая H)
   // ------------------------------------------------------------
   throwGrenade() {
-    if (this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    // v22: свободный обзор — бросаем по корпусу, не по взгляду: нельзя
+    if (this.player.freeLook || this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving) return
     this.player.inv.grenades--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -1273,7 +1275,7 @@ export class Game {
 
   // Дымовая граната: жестяная банка, после замедлителя — завеса
   throwSmoke() {
-    if (this.player.inv.smokes <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    if (this.player.freeLook || this.player.inv.smokes <= 0 || this.player.state !== 'ground' || this.player.driving) return
     this.player.inv.smokes--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -1293,7 +1295,7 @@ export class Game {
 
   // Коктейль Молотова: бутылка с тряпкой, разбивается при ударе о землю/стену
   throwMolotov() {
-    if (this.player.inv.molotovs <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    if (this.player.freeLook || this.player.inv.molotovs <= 0 || this.player.state !== 'ground' || this.player.driving) return
     this.player.inv.molotovs--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -1330,7 +1332,7 @@ export class Game {
   // v13 «ЗАРЯ»: светошумовая граната
   // ------------------------------------------------------------
   throwFlash() {
-    if (this.player.inv.flashes <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    if (this.player.freeLook || this.player.inv.flashes <= 0 || this.player.state !== 'ground' || this.player.driving) return
     this.player.inv.flashes--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -1717,10 +1719,11 @@ export class Game {
       const exit = this.plane.rampExit()
       for (const b of this.bots.bots) this.bots.jumpIfClose(b, p.x, p.z, exit, this.plane.t)
       // камера ВНУТРИ грузового отсека, пока игрок не прыгнул
+      // v22: обзор по голове (ALT крутит камеру по салону)
       if (this.phase === 'plane' && !this.planeJumped) {
         const anchor = this.plane.camAnchor()
         this.camera.position.copy(anchor)
-        this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ')
+        this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), 0, 'YXZ')
       }
       // если самолёт улетел без игрока — форс-джамп
       if (!this.plane.active && !this.planeJumped) this.jumpFromPlane()
@@ -1822,7 +1825,8 @@ export class Game {
       this.camera.position.copy(eye)
       // v17 «ШТОРМА»: крен камеры при заглядывании Q/E — лёгкий
       // наклон горизонта (±4°) + смещённые глаза из eyePos()
-      this.camera.rotation.set(this.player.pitch, this.player.yaw, -this.player.lean * 0.072, 'YXZ')
+      // v22: углы — по голове (свободный обзор ALT)
+      this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), -this.player.lean * 0.072, 'YXZ')
     }
     // v18 «БАРРАЖ»: тряска камеры — смещение после установки позиции
     // (действует во всех режимах: пешком, за рулём, наблюдатель)
@@ -1872,7 +1876,8 @@ export class Game {
     }
 
     // ---- боты (в режиме наблюдателя «фокус» = камера — дальние боты не отсекаются) ----
-    this.bots.listenerYaw = this.player.yaw
+    // v22: панорама звуков — по направлению ВЗГЛЯДА (свободный обзор)
+    this.bots.listenerYaw = this.player.viewYaw()
     this.bots.playerStance = this.player.stance()
     const dmgFn = (dmg: number, dir: number, attacker: string, weaponId: string, headshot: boolean) => {
       this.bots.onPlayerDamaged?.(dmg, dir, attacker, weaponId, headshot)
@@ -2146,6 +2151,7 @@ export class Game {
       inRed: this.zone.redActive && this.zone.inRed(this.player.pos.x, this.player.pos.z),
       redBombing: this.zone.bombing,
       redRel,
+      freelook: this.player.freeLook,
     }
   }
 

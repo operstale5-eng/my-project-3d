@@ -45,6 +45,8 @@ const BRIDGE_NAMES: Record<number, string[]> = {
   8: ['ЗАТОНСКИЙ'],   // Р-9 Порт «Затон» — Дубки
   10: ['ФОРТОВЫЙ'],   // Р-11 Старый Форт — Приморск
   11: ['ЛУГОВО-ЛЕСНОЙ'], // Р-12 Луговое — Пилорама (пролив с отмелью)
+  14: ['РУМБОВСКИЙ'],  // v21: Р-15 Луговое — Маяк «Румб»
+  15: ['ПОЛДЕНСКИЙ'],  // v22: Р-16 Разъезд «Полдень» — Центральный (северная бухта)
 }
 
 const smooth = (t: number) => t * t * (3 - 2 * t)
@@ -145,8 +147,45 @@ export function detectBridges(towns?: Town[]): void {
       const h1 = terrainHeight(a.x + ux * d1, a.z + uz * d1)
       // палуба над волной (гребень ~1.4 м) и над берегами
       const deckY = Math.max(3.1, h0 + 0.25, h1 + 0.25)
-      let rampLen = Math.max(26, (deckY - Math.min(h0, h1)) * 12)
-      rampLen = Math.min(rampLen, span * 0.45)
+      // v22 БАГФИКС «крутой обрезанный пандус». Было: ОДНА симметричная
+      // рампа = max(26,(deckY−min(h))·12) для ОБЕИХ концов, с капом
+      // span×0.45. На мостах, где один берег высокий, другой низкий
+      // (Р-15: маяк 7.7 → луг 2.1), длина выбиралась по ХУДШЕМУ концу
+      // (70 м), но кап обрезал её до 37.8 — фактический уклон взлетал
+      // до 22.9% (палуба «лесенкой», тест ≤20% провален).
+      // Теперь три стратегии по возрастанию:
+      //  1) АСИММЕТРИЧНЫЕ рампы — каждому въезду своя длина
+      //     (deckY−h_i)·12, минимум 26; если пара помещается —
+      //     классический профиль «рампа-палуба-рампа»;
+      //  2) не помещаются — весь пролёт ОДИН S-профиль h0→h1
+      //     (пик уклона 1.5·Δh/span), с ГВАРДОМ клиренса ≥2.8 м
+      //     над водным интервалом;
+      //  3) S-кривая тонет — асимметричные рампы «сколько влезет»
+      //     (лучшая попытка, как в старом коде).
+      const rampWant0 = Math.max(26, (deckY - h0) * 12)
+      const rampWant1 = Math.max(26, (deckY - h1) * 12)
+      const room = span - 8 // суммарный запас под пару рамп (полоска палубы ≥8 м)
+      let rampLen0 = Math.min(rampWant0, room * 0.62)
+      let rampLen1 = Math.min(rampWant1, room * 0.62)
+      let fullSpanProfile = false
+      if (rampWant0 + rampWant1 > room) {
+        // S-профиль — если держит клиренс над водой
+        const wA = Math.max(0, iv.d0 - d0)
+        const wB = Math.min(span, iv.d1 - d0)
+        let ok = true
+        for (let s = wA; s <= wB + 0.001; s += Math.max(1, (wB - wA) / 10)) {
+          if (h0 + (h1 - h0) * smooth(s / span) < 2.8) { ok = false; break }
+        }
+        if (ok) {
+          fullSpanProfile = true
+          rampLen0 = span; rampLen1 = span
+        } else {
+          // лучшая попытка: длинная рампа у крутого борта
+          if (rampWant0 > rampWant1) { rampLen0 = Math.max(26, room - 26); rampLen1 = 26 }
+          else { rampLen1 = Math.max(26, room - 26); rampLen0 = 26 }
+        }
+      }
+      const rampLen = Math.max(rampLen0, rampLen1)
       // профиль по ячейкам 3.5 м (по центрам ячеек) — мелкая сетка,
       // чтобы ступени палубы были пологими (≤ 0.55 м на ячейку)
       const nCells = Math.max(2, Math.round(span / NODE_STEP))
@@ -162,8 +201,11 @@ export function detectBridges(towns?: Town[]): void {
       for (let i = 0; i < nCells; i++) {
         const s = (i + 0.5) * cellLen
         let y: number
-        if (s < rampLen) y = h0 + (deckY - h0) * smooth(s / rampLen)
-        else if (s > span - rampLen) y = h1 + (deckY - h1) * smooth((span - s) / rampLen)
+        if (fullSpanProfile) {
+          // v22: сплошной спуск/подъём на всю длину моста
+          y = h0 + (h1 - h0) * smooth(s / span)
+        } else if (s < rampLen0) y = h0 + (deckY - h0) * smooth(s / rampLen0)
+        else if (s > span - rampLen1) y = h1 + (deckY - h1) * smooth((span - s) / rampLen1)
         else y = deckY
         profile.push(y)
         terrainMin.push(terrainHeight(x0 + ux * s, z0 + uz * s) + 0.03)
@@ -184,8 +226,10 @@ export function detectBridges(towns?: Town[]): void {
       const nm = base
         ? (base[occ] ?? `${base[0]}-${occ + 1}`)
         : `МОСТ Р-${k + 1}`
+      // v22: у безымянных трасс не клеим второе «МОСТ» (было «МОСТ Р-17 МОСТ»)
+      const bridgeName = base ? `${nm} МОСТ` : nm
       BRIDGES.push({
-        name: `${nm} МОСТ`,
+        name: bridgeName,
         route: `Р-${k + 1}`,
         ai, bi,
         x0, z0,
