@@ -90,7 +90,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse'
 
 export interface Town {
   name: string
@@ -167,6 +167,10 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // radius 135: ВПП длиной 170 м (концы на 127 м от центра) должна
   // целиком лежать в «полностью плоском» круге (он равен radius)
   { name: 'АЭРОДРОМ «БЕРЁЗА»', x: 560, z: -80, flat: 150, baseH: 12, tier: 'military', buildingCount: 5, radius: 135, kind: 'airstrip' },
+  // v21 «РУМБ»: маяк на западном мысу — полосатая башня с галереей,
+  // вращающийся луч, домик смотрителя, причал с катером.
+  // Плато 7.7 м у кромки воды; док уходит на запад в глубину
+  { name: 'МАЯК «РУМБ»', x: -768, z: -135, flat: 55, baseH: 7.7, tier: 'mid', buildingCount: 0, radius: 40, kind: 'lighthouse' },
 ]
 
 // Дорожная сеть (индексы TOWNS_LAYOUT)
@@ -174,6 +178,7 @@ export const ROAD_LINKS: [number, number][] = [
   [0, 4], [1, 4], [2, 4], [3, 4], [5, 4], [6, 4], [7, 4],
   [8, 1], [9, 2], [9, 3], [10, 1], [7, 8], [11, 4],
   [12, 9], // v17: Р-14 Аэродром «Берёза» — Порт «Затон»
+  [13, 7], // v21: Р-15 Луговое — Маяк «Румб» (сухая трасса через холмы)
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -286,6 +291,8 @@ export interface WorldData {
   clouds: THREE.Group
   /** v17 «БЕРЁЗА»: стаи чаек — живой фон у побережий (кружат) */
   birds: THREE.Group[]
+  /** v21 «РУМБ»: вращающиеся лучи маяка (анимация в game.ts) */
+  beacons: THREE.Group[]
   /** Слитая статика мира (для очистки) */
   staticMeshes: THREE.Mesh[]
 }
@@ -605,8 +612,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
 
   // ---------- Дороги (в статику — склеятся в один меш на чанк) ----------
   // v10 «МОСТЫ»: сначала строим мосты через воду — дорожные плиты
-  // на мосту ложатся на палубу (roadSurfaceY), а не тонут в заливе
-  detectBridges()
+  // на мосту ложатся на палубу (roadSurfaceY), а не тонут в заливе;
+  // v21 «ВИАДУК»: detectBridges получает города — въезды мостов
+  // отодвигаются до плато, не накрывая дома виадуком
+  detectBridges(towns)
   buildBridges(staticRoot, colliders, hi)
 
   // ---------- v17 «ЧАЙКИ»: стаи кружат над побережьями ----------
@@ -674,14 +683,19 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   /** плита дороги на мосту или на рельефе (7 м сегменты на мосту,
    *  чтобы совпадать с ячейками палубы шаг-в-шаг).
    *  v11: плита НАКЛОНЯЕТСЯ по высотам концов — на пандусах мостов
-   *  асфальт ложится на наклонную палубу без «ступеней» */
+   *  асфальт ложится на наклонную палубу без «ступеней».
+   *  v21 БАГФИКС «швы-мерцание»: нахлёст концов был +1.2 м — на
+   *  РОВНЫХ участках (палуба, городские плато) соседние плиты
+   *  лежали в одной плоскости и мерцали z-fighting'ом полосами.
+   *  Концы соседних плит и так сходятся в общих точках — достаточно
+   *  микронахлёста 2 см против щелей от округления float. */
   function addRoadPlate(x0: number, z0: number, x1: number, z1: number, alt: boolean) {
     const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
     const len = Math.hypot(x1 - x0, z1 - z0)
     const yA = roadSurfaceY(x0, z0) ?? terrainHeight(x0, z0) + 0.06
     const yB = roadSurfaceY(x1, z1) ?? terrainHeight(x1, z1) + 0.06
     const rise = yB - yA
-    const segGeo = new THREE.PlaneGeometry(len + 1.2, 7)
+    const segGeo = new THREE.PlaneGeometry(len + 0.02, 7)
     segGeo.rotateX(-Math.PI / 2)
     const mid = new THREE.Mesh(segGeo, alt ? roadMat2 : roadMat)
     if (Math.abs(rise) < len * 0.45 + 0.5) {
@@ -706,6 +720,26 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       staticRoot.add(dash)
     }
   }
+  // v21 «ПОД РЕЛЬЕФ»: плита суши режется мельче там, где рельеф
+  // между концами «прыгает» (> 0.35 м у середины) — асфальт не
+  // парит над буграми и не ныряет под них «ступенями». До 2 уровней
+  // → минимальный сегмент 3.5 м (как на мосту).
+  function addLandPlate(x0: number, z0: number, x1: number, z1: number, alt: boolean, depth: number) {
+    const len = Math.hypot(x1 - x0, z1 - z0)
+    if (depth < 2 && len > 4.2) {
+      const yA = terrainHeight(x0, z0) + 0.06
+      const yB = terrainHeight(x1, z1) + 0.06
+      const midX = (x0 + x1) / 2, midZ = (z0 + z1) / 2
+      const plateMid = (yA + yB) / 2
+      const terrMid = terrainHeight(midX, midZ) + 0.06
+      if (Math.abs(terrMid - plateMid) > 0.35) {
+        addLandPlate(x0, z0, midX, midZ, alt, depth + 1)
+        addLandPlate(midX, midZ, x1, z1, alt, depth + 1)
+        return
+      }
+    }
+    addRoadPlate(x0, z0, x1, z1, alt)
+  }
   for (const [ai, bi] of ROAD_LINKS) {
     const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
     const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 14)
@@ -726,7 +760,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         }
         continue
       }
-      addRoadPlate(x0, z0, x1, z1, i % 2 === 0)
+      addLandPlate(x0, z0, x1, z1, i % 2 === 0, 0)
     }
   }
   scene.add(roads)
@@ -757,9 +791,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6)
   // короткие имена для табличек (влезают в щит)
   const SHORT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТРАЛЬНЫЙ',
-    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА']
+    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»']
   // номера трасс (по индексу ROAD_LINKS)
-  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14']
+  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15']
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -2970,6 +3004,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       if (nearTown) continue
       const y0 = terrainHeight(x, z)
       if (y0 < 2.5) continue
+      // v21 БАГФИКС «хутор на асфальте»: случайный разброс ±13 м мог
+      // посадить дом прямо на полотно трассы (примерно 2 из 10 хуторов
+      // стояли НА дороге). Хутор должен быть ПРИ дороге, а не НА ней
+      if (onRoadOrTown(x, z, 0)) continue
       const slope = Math.max(
         Math.abs(terrainHeight(x + 4, z) - y0), Math.abs(terrainHeight(x - 4, z) - y0),
         Math.abs(terrainHeight(x, z + 4) - y0), Math.abs(terrainHeight(x, z - 4) - y0),
@@ -3394,6 +3432,208 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       lootSpots.push({ x: tx - 0.7, z: L1Z + 0.4, y: by + 5.31, tier: 'mid', inside: false })
     }
   }
+
+  // ============================================================
+  // v21 «РУМБ»: МАЯК на западном мысу — полосатая башня 14 м,
+  // внешняя двухмаршевая лестница (восточная сторона), галерея
+  // с перилами, стеклянный фонарь с ВРАЩАЮЩИМСЯ лучом,
+  // домик смотрителя, причал с катером. Военный лут наверху.
+  // ============================================================
+  const beacons: THREE.Group[] = []
+  {
+    const lh = towns.find(t => t.kind === 'lighthouse')
+    if (lh) {
+      const tx = lh.x, tz = lh.z
+      const by = terrainHeight(tx, tz) // 7.7 — плато мыса
+      const stoneMat = lam(0x8f8d86)
+      const whiteMat = lam(0xe8e4da)
+      const redMat = lam(0xc03028)
+      const darkMat = lam(0x3a3f42)
+      const glassMat = new THREE.MeshLambertMaterial({ color: 0xcfe3ea, transparent: true, opacity: 0.5 })
+
+      // ---- каменный цоколь (плита + ступень) ----
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.7, 1.1, 12), stoneMat)
+      plinth.position.set(tx, by + 0.55, tz)
+      plinth.castShadow = hi; plinth.receiveShadow = hi
+      staticRoot.add(plinth)
+      colliders.push({ kind: 'box', cx: tx, cz: tz, y0: by, y1: by + 1.1, hx: 3.2, hz: 3.2 })
+
+      // ---- полосатая башня (красно-белые пояса) ----
+      // высота подобрана: верх галереи = верх 2-го марша + 4 см
+      const TOWER_H = 9.0
+      const towerY0 = by + 1.1
+      const towerY1 = towerY0 + TOWER_H
+      for (let i = 0; i < 6; i++) {
+        const seg = new THREE.Mesh(
+          new THREE.CylinderGeometry(2.5 - i * 0.07, 2.55 - i * 0.07, TOWER_H / 6, 14),
+          i % 2 === 0 ? whiteMat : redMat,
+        )
+        seg.position.set(tx, towerY0 + TOWER_H / 6 * (i + 0.5), tz)
+        seg.castShadow = hi; seg.receiveShadow = hi
+        staticRoot.add(seg)
+      }
+      // дверь смотрителя (юг, на цоколе — визуал)
+      const lhDoor = new THREE.Mesh(boxGeo, darkMat)
+      lhDoor.scale.set(1.1, 1.9, 0.12)
+      lhDoor.position.set(tx, by + 1.05, tz + 3.32)
+      staticRoot.add(lhDoor)
+      // мансардные окошки по поясам (визуал, 4 стороны)
+      for (let i = 1; i < 5; i++) {
+        for (const [ox, oz, ry] of [[0, 2.42, 0], [2.42, 0, Math.PI / 2], [0, -2.42, Math.PI], [-2.42, 0, -Math.PI / 2]] as [number, number, number][]) {
+          const win = new THREE.Mesh(boxGeo, darkMat)
+          win.scale.set(0.5, 0.7, 0.1)
+          win.position.set(tx + ox, towerY0 + TOWER_H / 6 * (i + 0.5), tz + oz)
+          win.rotation.y = ry
+          staticRoot.add(win)
+        }
+      }
+
+      // ---- галерея наверху: диск + перила с ПРОЁМОМ на востоке ----
+      const galY = towerY1 + 0.18 // верх диска
+      const gal = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 0.36, 16), stoneMat)
+      gal.position.set(tx, towerY1, tz)
+      gal.castShadow = hi; gal.receiveShadow = hi
+      staticRoot.add(gal)
+      colliders.push({ kind: 'box', cx: tx, cz: tz, y0: towerY1 - 0.18, y1: galY, hx: 3.5, hz: 3.5 })
+      // перила: 12 сегментов; ПРОЁМ на северо-востоке (43°) — там мостик
+      for (let s = 0; s < 12; s++) {
+        const ang = (s + 0.5) / 12 * Math.PI * 2
+        // пропускаем сегменты, попадающие в сектор мостика (30°…60°)
+        const deg = ((ang * 180 / Math.PI) % 360 + 360) % 360
+        if (deg > 30 && deg < 60) continue
+        const rx = tx + Math.cos(ang) * 3.32
+        const rz = tz + Math.sin(ang) * 3.32
+        const post = new THREE.Mesh(boxGeo, darkMat)
+        post.scale.set(0.09, 1.05, 0.09)
+        post.position.set(rx, galY + 0.52, rz)
+        staticRoot.add(post)
+        const rail = new THREE.Mesh(boxGeo, whiteMat)
+        rail.scale.set(1.85, 0.07, 0.07)
+        rail.position.set(tx + Math.cos(ang + Math.PI / 12) * 3.32, galY + 1.0, tz + Math.sin(ang + Math.PI / 12) * 3.32)
+        rail.rotation.y = -ang - Math.PI / 12 + Math.PI / 2
+        staticRoot.add(rail)
+        colliders.push({ kind: 'box', cx: rx, cz: rz, y0: galY, y1: galY + 1.05, hx: 0.5, hz: 0.5 })
+      }
+
+      // ---- фонарь: стеклянный барабан + купол + ВРАЩАЮЩИЙСЯ луч ----
+      const lampY0 = galY
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 2.2, 12), glassMat)
+      drum.position.set(tx, lampY0 + 1.1, tz)
+      staticRoot.add(drum)
+      for (let i = 0; i < 6; i++) {
+        const ang = i / 6 * Math.PI * 2
+        const mull = new THREE.Mesh(boxGeo, darkMat)
+        mull.scale.set(0.09, 2.2, 0.09)
+        mull.position.set(tx + Math.cos(ang) * 1.55, lampY0 + 1.1, tz + Math.sin(ang) * 1.55)
+        staticRoot.add(mull)
+      }
+      const dome = new THREE.Mesh(new THREE.ConeGeometry(1.9, 1.3, 12), redMat)
+      dome.position.set(tx, lampY0 + 2.2 + 0.62, tz)
+      dome.castShadow = hi
+      staticRoot.add(dome)
+      colliders.push({ kind: 'box', cx: tx, cz: tz, y0: lampY0 + 2.2, y1: lampY0 + 3.4, hx: 1.9, hz: 1.9 })
+      // источник света в фонаре (тёплый, статичный)
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe9a8 }))
+      lamp.position.set(tx, lampY0 + 1.15, tz)
+      staticRoot.add(lamp)
+      // вращающийся луч: 2 крыла-конуса (аддитивные, полупрозрачные)
+      const beacon = new THREE.Group()
+      beacon.position.set(tx, lampY0 + 1.15, tz)
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xffedb0, transparent: true, opacity: 0.16, depthWrite: false,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      })
+      for (const sgn of [-1, 1]) {
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(1.9, 34, 8, 1, true), beamMat)
+        // конус лежит горизонтально: ось Y → X, остриё у фонаря
+        beam.rotation.z = sgn * Math.PI / 2
+        beam.position.x = sgn * 17
+        beacon.add(beam)
+      }
+      scene.add(beacon)
+      beacons.push(beacon)
+
+      // ---- пристрой-лестница (восточное крыло): ДВЕ ПАРАЛЛЕЛЬНЫЕ
+      // дорожки ступеней — западная поднимается на север, восточная
+      // спускается взглядом на юг (обратный марш НАД НИЖНЕЙ не висит:
+      // дорожки рядом, головы не упираются). Разворот — северная
+      // площадка; вход с юга; верх восточной дорожки (юг, +10.24)
+      // выходит по мостику (запад от дорожки) на галерею ----
+      const AX = tx + 3.8 // центр крыла
+      const wingH = 11.2
+      // стены крыла: западная (вдоль башни), восточная, северная, юг с проёмом
+      const mkWall = (cx: number, cz: number, w: number, d: number, mat: THREE.Material) => {
+        const wall = new THREE.Mesh(boxGeo, mat)
+        wall.scale.set(w, wingH, d)
+        wall.position.set(cx, by + wingH / 2, cz)
+        wall.castShadow = hi; wall.receiveShadow = hi
+        staticRoot.add(wall)
+        colliders.push({ kind: 'box', cx, cz, y0: by, y1: by + wingH, hx: w / 2, hz: d / 2 })
+      }
+      mkWall(tx + 2.55, tz, 0.25, 9.1, whiteMat)      // запад (вплотную к башне)
+      mkWall(tx + 5.05, tz, 0.25, 9.1, whiteMat)      // восток
+      mkWall(AX, tz - 4.55, 2.5, 0.25, whiteMat)      // север
+      mkWall(AX - 1.0, tz + 4.55, 1.1, 0.25, whiteMat)   // юг слева от входа
+      mkWall(AX + 1.15, tz + 4.55, 0.95, 0.25, whiteMat) // юг справа
+      const lintel = new THREE.Mesh(boxGeo, redMat)
+      lintel.scale.set(1.3, wingH - 2.15, 0.25)
+      lintel.position.set(AX, by + 2.15 + (wingH - 2.15) / 2, tz + 4.55)
+      lintel.castShadow = hi
+      staticRoot.add(lintel)
+      // частичная крыша крыла над северной половиной (силуэт + зонт)
+      {
+        const wroof = new THREE.Mesh(boxGeo, redMat)
+        wroof.scale.set(2.9, 0.22, 3.6)
+        wroof.position.set(AX, by + wingH + 0.11, tz - 2.7)
+        wroof.castShadow = hi
+        staticRoot.add(wroof)
+      }
+      // дорожка 1 (запад): с юга на север, от земли до +5.12
+      addStairs(AX - 0.62, tz + 4.3, by, 16, 'n')
+      // дорожка 2 (восток): с севера на юг, от +5.12 до +10.24
+      addStairs(AX + 0.5, tz - 4.3, by + 5.12, 16, 's')
+      // северная площадка разворота (перекрывает обе дорожки)
+      {
+        const land = new THREE.Mesh(boxGeo, stoneMat)
+        land.scale.set(2.3, 0.32, 1.7)
+        land.position.set(AX, by + 4.98, tz - 3.85)
+        land.castShadow = hi; land.receiveShadow = hi
+        staticRoot.add(land)
+        colliders.push({ kind: 'box', cx: AX, cz: tz - 3.85, y0: by + 4.82, y1: by + 5.14, hx: 1.15, hz: 0.85 })
+      }
+      // мостик: верх дорожки 2 (юг) → галерея; лежит ЗАПАДНЕЕ дорожки,
+      // чтобы не перекрывать головы над последними ступенями
+      {
+        const gb = new THREE.Mesh(boxGeo, stoneMat)
+        gb.scale.set(1.7, 0.36, 2.2)
+        gb.position.set(tx + 2.9, towerY1, tz + 2.8)
+        gb.castShadow = hi; gb.receiveShadow = hi
+        staticRoot.add(gb)
+        colliders.push({ kind: 'box', cx: tx + 2.9, cz: tz + 2.8, y0: towerY1 - 0.18, y1: galY, hx: 0.85, hz: 1.1 })
+      }
+
+      // ---- домик смотрителя (юго-восток, в плоском круге) ----
+      {
+        const kx = tx + 13, kz = tz + 7
+        const keeper = { cx: kx, cz: kz, w: 6.5, d: 5.5, h: 3.4, rot: 0, doorSide: 3 as 0 | 1 | 2 | 3, type: 'house' as BuildingType }
+        buildHouse(keeper, terrainHeight(kx, kz), 'common')
+        allBuildings.push(keeper)
+      }
+
+      // ---- причал на запад в глубину + катер ----
+      {
+        // док от уреза воды (x≈-840, рельеф ≈ 1.1) на запад к глубине
+        addDock(tx - 72, tz, -1, 0, 26)
+        // катер у дального конца дока (глубина ≈ −2.2)
+        BOAT_SPOTS.push({ x: tx - 100, z: tz + 3, yaw: Math.PI / 2 })
+      }
+
+      // ---- лут: военный на галерее, обычный у домика ----
+      lootSpots.push({ x: tx - 1.2, z: tz + 1.6, y: galY + 0.3, tier: 'military', inside: false })
+      lootSpots.push({ x: tx + 1.4, z: tz - 1.2, y: galY + 0.3, tier: 'military', inside: false })
+      lootSpots.push({ x: tx + 0.8, z: tz + 2.6, y: galY + 0.3, tier: 'mid', inside: false })
+    }
+  }
   // ---------- Ферма: забор, поле, стога ----------
   const fieldMat = lam(0xc2a44e)
   const farm = towns[5]
@@ -3496,11 +3736,18 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
     const len = Math.hypot(b.x - a.x, b.z - a.z)
     const count = Math.floor(len / 46)
+    // v21 БАГФИКС «столб посреди дороги»: столбы стояли РОВНО на оси
+    // трассы (x/z интерполировали центры городов без бокового выноса)
+    // — на Р-2 и Р-4 каждые 46 м посреди асфальта торчала опора ЛЭП с
+    // коллайдером: машины врезались на полном ходу. Выносим линию на
+    // 8.5 м вправо от оси (обочина за кюветом, как в жизни)
+    const perpX = -(b.z - a.z) / len, perpZ = (b.x - a.x) / len
+    const off = 8.5
     const tops: THREE.Vector3[] = []
     for (let i = 0; i <= count; i++) {
       const t = i / count
-      const x = a.x + (b.x - a.x) * t
-      const z = a.z + (b.z - a.z) * t
+      const x = a.x + (b.x - a.x) * t + perpX * off
+      const z = a.z + (b.z - a.z) * t + perpZ * off
       const y = terrainHeight(x, z)
       if (y < 2) continue
       const pole = new THREE.Mesh(powerPoleGeo, powerPoleMat)
@@ -3668,6 +3915,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
     if (inTown) continue
     if (onRunwayPad(x, z)) continue   // v17: камни не на ВПП
+    // v21 БАГФИКС «валун на трассе»: камни не проверяли дорогу —
+    // прямо у съезда с Каменского моста попался валун r≈1.8 м:
+    // машины разбивались об него на полном ходу. Теперь дороги чисты
+    if (onRoadOrTown(x, z, 4)) continue
     const s = 0.7 + Math.random() * 1.8
     m4.makeScale(s, s * 0.7, s).setPosition(x, h + 0.4 * s, z)
     rocks.setMatrixAt(placedRocks, m4)
@@ -3709,7 +3960,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
 
-  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, staticMeshes }
+  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, staticMeshes }
 }
 
 // ------------------------------------------------------------
@@ -3825,6 +4076,24 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.textAlign = 'center'
     g.textBaseline = 'middle'
     g.fillText('АЗС', px, py)
+  }
+
+  // v21 «РУМБ»: маяк — красно-белая точка с лучиками
+  {
+    const px = toPx(-768), py = toPx(-135)
+    g.strokeStyle = 'rgba(230,225,215,0.9)'
+    g.lineWidth = 1
+    for (const da of [0, 90, 180, 270]) {
+      const a = da * Math.PI / 180
+      g.beginPath()
+      g.moveTo(px + Math.cos(a) * 3, py + Math.sin(a) * 3)
+      g.lineTo(px + Math.cos(a) * 6.5, py + Math.sin(a) * 6.5)
+      g.stroke()
+    }
+    g.fillStyle = '#c03028'
+    g.beginPath(); g.arc(px, py, 3.2, 0, Math.PI * 2); g.fill()
+    g.fillStyle = '#e8e4da'
+    g.beginPath(); g.arc(px, py, 1.5, 0, Math.PI * 2); g.fill()
   }
 
   // подписи локаций

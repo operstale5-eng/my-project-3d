@@ -886,6 +886,22 @@ export class Game {
   // ------------------------------------------------------------
   start() { this.clock.start() }
 
+  // v21: отладочный луч физики (тесты «усиков» ИИ-водителя, невидимые
+  // препятствия) — доступен из консоли/Playwright
+  probeRay(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxDist: number) {
+    const hit = raycastColliders(
+      new THREE.Vector3(ox, oy, oz),
+      new THREE.Vector3(dx, dy, dz).normalize(),
+      maxDist,
+    )
+    if (!hit) return null
+    return {
+      dist: +hit.dist.toFixed(2),
+      point: [+hit.point.x.toFixed(1), +hit.point.y.toFixed(1), +hit.point.z.toFixed(1)],
+      collider: { kind: hit.collider.kind, cx: +hit.collider.cx.toFixed(1), cz: +hit.collider.cz.toFixed(1), y0: +hit.collider.y0.toFixed(1), y1: +hit.collider.y1.toFixed(1), hx: hit.collider.hx, hz: hit.collider.hz, r: hit.collider.r, vehicle: !!hit.collider.vehicle, barrel: !!hit.collider.barrel },
+    }
+  }
+
   jumpFromPlane() {
     if (this.phase !== 'plane' || this.planeJumped) return
     // выходим через заднюю рампу — за кормой самолёта
@@ -1983,6 +1999,8 @@ export class Game {
       fl.rotation.y += u.speed * dt
       fl.position.y = u.alt + Math.sin(this.matchTime * 0.45 + u.bobPhase) * u.bobAmp
     }
+    // v21 «РУМБ»: лучи маяка медленно вращаются (полный оборот ~11 с)
+    for (const bc of this.world.beacons) bc.rotation.y += dt * 0.55
     this.world.waterUniforms.uTime.value = this.matchTime
 
     // ---- небо-купол и солнце следуют за камерой ----

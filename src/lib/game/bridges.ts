@@ -10,6 +10,7 @@
 import * as THREE from 'three'
 import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT } from './world'
 import type { Collider } from './physics'
+import type { Town } from './world'
 import { makeConcreteTexture, applyWorldTexture } from './textures'
 
 export interface BridgeInfo {
@@ -51,11 +52,58 @@ const smooth = (t: number) => t * t * (3 - 2 * t)
 let bridgesDetected = false
 
 // ------------------------------------------------------------
+// v21 «ВИАДУК»: насколько отодвинуть въезд моста от воды.
+// Раньше въезд был в 20 м от воды — там, где берег круто
+// поднимается к городской площадке (уступ бленда города),
+// дорога у въезда ныряла на 1-2 м вниз крутой плитой, а рельеф
+// рядом нависал над полотном «ступенями» (главная причина
+// «мост лесенкой»). Теперь идём от воды по склону НАЗАД, пока
+// подъём круче 11% (уступ), максимум +45 м: рампа выходит с
+// уровня плато, уступ проходит ПОД виадуком на колоннах.
+// buildings: не накрывать мостом дома (раскладка городов
+// детерминирована и известна до детекции мостов).
+// ------------------------------------------------------------
+function shoreExtension(
+  a: { x: number; z: number }, ux: number, uz: number,
+  waterEdgeD: number, dir: 1 | -1,
+  buildings: { cx: number; cz: number; w: number; d: number }[],
+  roadLen: number,
+): number {
+  let d = waterEdgeD
+  let walked = 0
+  for (let i = 0; i < 22; i++) {
+    const nd = d + dir * 2
+    if (nd < 8 || nd > roadLen - 8) break
+    const dh = terrainHeight(a.x + ux * nd, a.z + uz * nd)
+      - terrainHeight(a.x + ux * d, a.z + uz * d)
+    if (dh < 0.22) break // склон выположился — плато
+    // дом в полосе будущего виадука? — не заходим
+    let blocked = false
+    for (const b of buildings) {
+      const s = (b.cx - a.x) * ux + (b.cz - a.z) * uz
+      if (s < Math.min(nd, waterEdgeD) - 6 || s > Math.max(nd, waterEdgeD) + 6) continue
+      const p = (b.cx - a.x) * -uz + (b.cz - a.z) * ux
+      const half = Math.max(b.w, b.d) / 2
+      if (Math.abs(p) < HALF_W + half + 3) { blocked = true; break }
+    }
+    if (blocked) break
+    d = nd
+    walked += 2
+  }
+  return Math.max(20, walked)
+}
+
+// ------------------------------------------------------------
 // Детекция: где дороги переходят воду → списки мостов
 // ------------------------------------------------------------
-export function detectBridges(): void {
+export function detectBridges(towns?: Town[]): void {
   BRIDGES.length = 0
   const seen: Record<number, number> = {}
+  // v21: раскладка зданий для защиты виадучных въездов
+  const buildings: { cx: number; cz: number; w: number; d: number }[] = []
+  if (towns) {
+    for (const t of towns) for (const b of t.buildings) buildings.push(b)
+  }
   ROAD_LINKS.forEach(([ai, bi], k) => {
     const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
     const len = Math.hypot(b.x - a.x, b.z - a.z)
@@ -82,10 +130,14 @@ export function detectBridges(): void {
     }
 
     for (const iv of intervals) {
-      // пандусы заходят на сушу с двух сторон
-      const ext = 20
-      const d0 = Math.max(8, iv.d0 - ext)
-      const d1 = Math.min(len - 8, iv.d1 + ext)
+      // пандусы заходят на сушу с двух сторон;
+      // v21 «ВИАДУК»: въезд отодвигается до ПЛАТО над водой —
+      // крутой береговой уступ проходит под мостом, а не «лесенкой»
+      // сбоку от дороги у въезда
+      const ext0 = shoreExtension(a, ux, uz, iv.d0, -1, buildings, len)
+      const ext1 = shoreExtension(a, ux, uz, iv.d1, 1, buildings, len)
+      const d0 = Math.max(8, iv.d0 - ext0)
+      const d1 = Math.min(len - 8, iv.d1 + ext1)
       const span = d1 - d0
       if (span < 18) continue
       const x0 = a.x + ux * d0, z0 = a.z + uz * d0
@@ -99,16 +151,31 @@ export function detectBridges(): void {
       // чтобы ступени палубы были пологими (≤ 0.55 м на ячейку)
       const nCells = Math.max(2, Math.round(span / NODE_STEP))
       const cellLen = span / nCells
-      const nodes: number[] = []
+      // v21: узлы = профиль ∪ конверт рельефа, затем РЕЛАКСАЦИЯ.
+      // Жёсткий попёредечный кламп terrain+0.07 давал «зубцы»
+      // (бугор +0.3, сосед −0.3 → видимая ступень палубы) там, где
+      // берег пересекает профиль рампы. Теперь: кламп, потом 3
+      // прохода сглаживания — узел тянется к среднему соседей,
+      // не опускаясь ниже рельефа и проектного профиля.
+      const profile: number[] = []
+      const terrainMin: number[] = []
       for (let i = 0; i < nCells; i++) {
         const s = (i + 0.5) * cellLen
         let y: number
         if (s < rampLen) y = h0 + (deckY - h0) * smooth(s / rampLen)
         else if (s > span - rampLen) y = h1 + (deckY - h1) * smooth((span - s) / rampLen)
         else y = deckY
-        // палуба никогда не зарывается в землю
-        y = Math.max(y, terrainHeight(x0 + ux * s, z0 + uz * s) + 0.07)
-        nodes.push(y)
+        profile.push(y)
+        terrainMin.push(terrainHeight(x0 + ux * s, z0 + uz * s) + 0.03)
+      }
+      const nodes: number[] = profile.map((y, i) => Math.max(y, terrainMin[i] + 0.04))
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 1; i < nCells - 1; i++) {
+          const avg = (nodes[i - 1] + nodes[i + 1]) / 2
+          if (nodes[i] > avg + 0.02) {
+            nodes[i] = Math.max(profile[i], terrainMin[i], avg + (nodes[i] - avg) * 0.3)
+          }
+        }
       }
       // имя: по трассе, повторные мосты получают следующее имя
       const occ = seen[k] ?? 0

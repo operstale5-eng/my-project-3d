@@ -911,15 +911,20 @@ export class VehicleManager {
           // (вытолкнуло преимущественно ПЕРПЕНДИКУЛЯРНО курсу) — скольжение:
           // машина обтекает препятствие, скорость сохраняется ×0.85.
           // Лобовой удар — как раньше (отскок/остановка)
+          // v21 БАГФИКС «отскок от перил»: боковое касание на СКОРОСТИ
+          // тоже скользим (чиркнули столбик перил/бордюр на 23 м/с —
+          // раньше это считалось лобовым: отскок −25% скорости и −40 HP,
+          // бот на мосту «отскакивал» от перил и застревал в раскачке)
           const preX = v.pos.x, preZ = v.pos.z
           const res = resolveCollisions(v.pos, 1.3, 1.6, v.pos.y, v.collider)
           if (res.hit) {
             const pushX = v.pos.x - preX, pushZ = v.pos.z - preZ
             const along = Math.abs(pushX * fwd.x + pushZ * fwd.z)
             const lateral = Math.abs(pushX * -fwd.z + pushZ * fwd.x)
-            if (lateral > along * 1.6 && Math.abs(v.speed) < 6) {
-              // боковое касание — скользим дальше
-              v.speed *= 0.85
+            if (lateral > along * 1.6) {
+              // боковое касание — скользим дальше (лёгкая потеря и скол)
+              v.hp -= Math.abs(v.speed) * 0.22
+              v.speed *= 0.88
             } else if (Math.abs(v.speed) > 6) {
               const impact = Math.abs(v.speed)
               v.hp -= (impact - 5) * 2.4
@@ -1162,24 +1167,41 @@ export class VehicleManager {
     // ---- v19.1 «УСИКИ»: 3 рейкаста вперёд — дом/дерево впереди
     // замечаем ДО удара и обходим дугой, а не тараном (таран = урон
     // + раскачка на месте). Плюс-луч = yaw+0.55 (туда ведёт руль +)
+    // v21 БАГФИКС «мост»: боковые лучи под ±0.55 ВСЕГДА цепляли
+    // столбики перил мостов (те стоят вдоль дороги каждые 1.75 м) —
+    // руль зажимался в ±0.2, бот не мог держать ось, сносило вбок
+    // к перилам и «отскакивало» от столбика. Теперь для ЗАЖИМА РУЛЯ
+    // боковой луч считается только если точка удара ближе 2 м к оси
+    // машины (настоящая стена рядом), придорожные столбики/перила
+    // (смещение ~3.4 м) — игнорируем: центру они не мешают
     if (!v.unstuckT) {
       const look = 8 + Math.abs(v.speed) * 1.2   // тормозной путь + запас
       const nose = _v1.set(v.pos.x, v.pos.y + 1.1, v.pos.z)
-      const distC = this.feelRay(v.yaw, nose, look)
-      const distP = this.feelRay(v.yaw + 0.55, nose, look * 0.75)
-      const distM = this.feelRay(v.yaw - 0.55, nose, look * 0.75)
-      if (distC < look || distP < look * 0.75 || distM < look * 0.75) {
+      const hitC = this.feelRay(v.yaw, nose, look)
+      const hitP = this.feelRay(v.yaw + 0.55, nose, look * 0.75)
+      const hitM = this.feelRay(v.yaw - 0.55, nose, look * 0.75)
+      // смещение точки удара от оси машины (перпендикуляр курсу)
+      const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+      const latOf = (h: { point: THREE.Vector3 } | null): number => {
+        if (!h) return Infinity
+        const dx = h.point.x - v.pos.x, dz = h.point.z - v.pos.z
+        return Math.abs(dx * cosY - dz * sinY)
+      }
+      const distC = hitC ? hitC.dist : look
+      const blockedP = !!hitP && hitP.dist < look * 0.75 && latOf(hitP) < 2.0
+      const blockedM = !!hitM && hitM.dist < look * 0.75 && latOf(hitM) < 2.0
+      if (distC < look || blockedP || blockedM) {
         // центр перекрыт: рулим к свободному боку (или к цели, если
         // оба бока свободны); газ — по запасу дистанции
         if (distC < look) {
-          if (distP >= look * 0.75 && distM < look * 0.75) steer = -0.95
-          else if (distM >= look * 0.75 && distP < look * 0.75) steer = 0.95
+          if (!blockedP && blockedM) steer = -0.95
+          else if (!blockedM && blockedP) steer = 0.95
           else steer = Math.sign(steer || 1) * 0.85
           throttle *= Math.max(0.12, Math.min(1, distC / look))
         } else {
           // боковой луч зацепил стену углом — не даём рулю уводить туда
-          if (distP < look * 0.75) steer = Math.max(steer, -0.2)
-          if (distM < look * 0.75) steer = Math.min(steer, 0.2)
+          if (blockedP) steer = Math.max(steer, -0.2)
+          if (blockedM) steer = Math.min(steer, 0.2)
         }
       }
     }
@@ -1204,11 +1226,11 @@ export class VehicleManager {
     return { throttle, steer }
   }
 
-  /** v19.1: «усик» — рейкаст от носа машины под углом yaw,
-   * вернём дистанцию до препятствия (или full, если чисто) */
-  private feelRay(yaw: number, from: THREE.Vector3, full: number): number {
-    const hit = raycastColliders(from, _v2.set(Math.sin(yaw), 0, Math.cos(yaw)), full)
-    return hit ? hit.dist : full
+  /** v19.1: «усик» — рейкаст от носа машины под углом yaw.
+   *  v21: возвращает ПОЛНЫЙ хит (дистанция + точка) — вызывающий
+   *  код различает «стена рядом с курсом» и придорожные столбики */
+  private feelRay(yaw: number, from: THREE.Vector3, full: number) {
+    return raycastColliders(from, _v2.set(Math.sin(yaw), 0, Math.cos(yaw)), full)
   }
 
   // ------------------------------------------------------------

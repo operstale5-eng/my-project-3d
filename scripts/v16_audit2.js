@@ -64,8 +64,9 @@ async function main() {
     await page.evaluate(() => {
       const g = window.__gameRef.current
       const pl = g.player
-      // южный въезд Каменского моста: s=0 → (−452.3, 417.5), палуба ≈ 6.22
-      pl.pos.set(-452.3, 6.35, 417.5)
+      // v21: въезд виадука теперь с плато Каменки (d≈70, у=8.0):
+      // мост отодвинут от воды до уровня города — идём с суши на палубу
+      pl.pos.set(-468.6, 8.15, 432.5)
       pl.setState('ground')
       pl.grounded = true
       pl.vel.set(0, 0, 0)
@@ -83,13 +84,13 @@ async function main() {
       }, 100)
       pl.keys['KeyW'] = true
     })
-    await page.waitForTimeout(22000) // ~110 м пути
+    await page.waitForTimeout(26000) // ~130 м пути (запас на рампу)
     const data = await page.evaluate(() => {
       clearInterval(window.__siv)
       window.__gameRef.current.player.keys['KeyW'] = false
       return window.__samples
     })
-    const ax = -183.1 - -452.3, az = 169.0 - 417.5
+    const ax = -183.1 - -468.6, az = 169.0 - 432.5
     const alen = Math.hypot(ax, az)
     const ux = ax / alen, uz = az / alen
     let maxStep = 0
@@ -100,17 +101,17 @@ async function main() {
       if (dHor > 0.05 && dy > maxStep) maxStep = dy
     }
     const last = data[data.length - 1]
-    walked = (last[0] - -452.3) * ux + (last[2] - 417.5) * uz
-    const pOff = Math.abs((last[0] - -452.3) * -uz + (last[2] - 417.5) * ux)
+    walked = (last[0] - -468.6) * ux + (last[2] - 432.5) * uz
+    const pOff = Math.abs((last[0] - -468.6) * -uz + (last[2] - 432.5) * ux)
     check('мост: прошли по палубе ≥ 90 м', walked > 90, `прошли ${walked.toFixed(0)} м, смещение вбок ${pOff.toFixed(1)} м`)
     check('мост: профиль ПЛАВНЫЙ (скачки ≤ 0.25 м)', maxStep <= 0.25, `макс. скачок ${maxStep.toFixed(3)} м`)
-    // на палубе в пролёте высота ≈ 6.4–6.6
+    // на палубе в пролёте высота ≈ 8.3 (v21: палуба над водой поднялась)
     const midYs = data.filter(s => {
-      const sA = (s[0] + 452.3) * ux + (s[2] - 417.5) * uz
-      return sA > 40 && sA < 100
+      const sA = (s[0] + 468.6) * ux + (s[2] - 432.5) * uz
+      return sA > 60 && sA < 120
     }).map(s => s[1])
     const avgY = midYs.reduce((a, b) => a + b, 0) / (midYs.length || 1)
-    check('мост: высота в пролёте ≈ палубе (6.4±0.5)', midYs.length > 0 && Math.abs(avgY - 6.46) < 0.5,
+    check('мост: высота в пролёте ≈ палубе (8.3±0.5)', midYs.length > 0 && Math.abs(avgY - 8.31) < 0.5,
       `сэмплов ${midYs.length}, средняя y=${avgY.toFixed(2)}`)
     console.log('  профиль y:', data.filter((_, i) => i % 8 === 0).map(s => s[1].toFixed(2)).join(' → '))
 
@@ -120,7 +121,7 @@ async function main() {
       g.debugSkipRender = false
       g.player.keys = {}
       // поставим на середину и развернём взгляд вдоль моста
-      g.player.pos.set(-315.0, 6.5, 290.8)
+      g.player.pos.set(-315.0, 8.6, 290.8)
       g.player.setState('ground')
       g.player.grounded = true
       const dx = -183.1 - g.player.pos.x
@@ -194,7 +195,7 @@ async function main() {
   {
     const gt = await page.evaluate(() => {
       const g = window.__gameRef.current
-      g.player.pos.set(-315.0, 6.5, 290.8)
+      g.player.pos.set(-315.0, 8.6, 290.8)
       g.player.setState('ground')
       g.player.grounded = true
       g.player.inv.grenades = 1
