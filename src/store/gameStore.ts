@@ -42,6 +42,12 @@ function saveStats(s: PersistStats) {
   try { window.localStorage.setItem('br_stats', JSON.stringify(s)) } catch { /* noop */ }
 }
 
+export interface EventToast {
+  title: string
+  sub: string
+  t: number
+}
+
 export interface GameStore {
   screen: Screen
   hud: HUDState | null
@@ -70,6 +76,11 @@ export interface GameStore {
   setLootPrompt: (v: string | null) => void
   lastXpGain: number
   rankUp: string | null   // новое звание после матча
+  // v15 «ШТУРМ»: боевые тосты (ПЕРВАЯ КРОВЬ, ДУБЛЬ...) и сброс
+  // «протекающего» состояния между матчами
+  eventToast: EventToast | null
+  pushEventToast: (title: string, sub: string) => void
+  resetTransient: () => void
 }
 
 export const useGameStore = create<GameStore>((set, get) => ({
@@ -105,6 +116,19 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setSpectating: (v) => set({ spectating: v }),
   setLootPrompt: (v) => set({ lootPrompt: v }),
   setPickupToast: (t) => set({ pickupToast: t }),
+  eventToast: null,
+  pushEventToast: (title, sub) => set({ eventToast: { title, sub, t: performance.now() } }),
+  // v15: очистка «прошлого матча» при старте нового / выходе в лобби —
+  // HUD, килл-фид, тосты и звание не должны протекать в новый матч
+  resetTransient: () => set({
+    hud: null,
+    killFeed: [],
+    lootPrompt: null,
+    pickupToast: null,
+    eventToast: null,
+    lastXpGain: 0,
+    rankUp: null,
+  }),
   setSettings: (s) => set({ settings: { ...get().settings, ...s } }),
   recordResult: (r) => {
     const prevRank = rankFor(get().stats.xp).name

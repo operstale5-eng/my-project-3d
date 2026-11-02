@@ -37,6 +37,9 @@ export default function GameShell() {
   const setSettings = useGameStore(s => s.setSettings)
   const setLootPrompt = useGameStore(s => s.setLootPrompt)
   const setPickupToast = useGameStore(s => s.setPickupToast)
+  // v15 «ШТУРМ»: сброс протекающего UI + боевые тосты
+  const resetTransient = useGameStore(s => s.resetTransient)
+  const pushEventToast = useGameStore(s => s.pushEventToast)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const gameRef = useRef<Game | null>(null)
@@ -47,13 +50,26 @@ export default function GameShell() {
 
   useEffect(() => {
     window.__gameRef = gameRef
-    const onLockChange = () => setMouseLocked(document.pointerLockElement === canvasRef.current)
+    // v15 БАГФИКС «ESC не открывает паузу»: при захваченной мыши браузер
+    // ПЕРВЫЙ ESC съедает сам (выход из lock) — keydown до страницы не
+    // доходит, и обещанная подсказкой пауза не открывалась. Теперь потеря
+    // lock-а в игре без открытого UI = запрос паузы (как в десктопных играх)
+    const onLockChange = () => {
+      const locked = document.pointerLockElement === canvasRef.current
+      setMouseLocked(locked)
+      if (!locked) {
+        const st = useGameStore.getState()
+        const inGame = st.screen === 'game' && !st.inventoryOpen && !st.mapOpen
+          && !st.paused && st.result === null
+        if (inGame && gameRef.current && !gameRef.current.spectating) setPaused(true)
+      }
+    }
     document.addEventListener('pointerlockchange', onLockChange)
     return () => {
       document.removeEventListener('pointerlockchange', onLockChange)
       if (window.__gameRef) window.__gameRef.current = null
     }
-  }, [])
+  }, [setPaused])
 
   // ------------------------------------------------------------
   // Запуск матча: игра создаётся в эффекте ниже после монтирования канваса
@@ -63,6 +79,9 @@ export default function GameShell() {
       gameRef.current.dispose()
       gameRef.current = null
     }
+    // v15 БАГФИКС «прошлый матч протекает в новый»: HP/патроны/килл-фид
+    // и тосты прошлого матча оставались на экране первые секунды нового
+    resetTransient()
     setResult(null)
     setSpectating(false)
     setInventoryOpen(false)
@@ -70,21 +89,41 @@ export default function GameShell() {
     setPaused(false)
     setGameKey(k => k + 1)
     setScreen('game')
-  }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused])
+  }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused, resetTransient])
 
   // ------------------------------------------------------------
   // Создание игры + игровой цикл (один эффект — без setState внутри)
+  // v15 КРИТ. БАГФИКС «замерзание при смене настроек»: settings был в
+  // зависимостях эффекта — любое движение ползунка в паузе
+  // пересоздавало эффект, cleanup гасил RAF-цикл, а guard
+  // (gameRef.current уже создан) не давал запустить его заново —
+  // мир замирал навсегда. Теперь настройки читаются из стора
+  // ВНУТРИ эффекта, а эффект зависит только от screen/gameKey.
   // ------------------------------------------------------------
   useEffect(() => {
     if (screen !== 'game' || !canvasRef.current || gameRef.current) return
-    const s: GameSettings = { ...settings }
+    const st0 = useGameStore.getState()
+    // v15 «ПОЗЫВНОЙ»: ник из меню finally доезжает до движка — раньше
+    // собирался в меню, но нигде не использовался (килл-фид всегда «ВЫ»)
+    let nick = 'ВЫ'
+    try { nick = (window.localStorage.getItem('br_nick') ?? '').trim().toUpperCase() || 'ВЫ' } catch { /* noop */ }
+    const s: GameSettings = { ...st0.settings, nick }
     const game = new Game(canvasRef.current, s, {
       onHUD: h => setHUD(h),
       onKillFeed: e => addKill(e),
-      onMatchEnd: r => { setResult(r); recordResult(r) },
+      // v15 БАГФИКС «невидимый курсор на экране смерти»: раньше замок
+      // мыши не снимался — итоговый экран рисовался с заблокированным
+      // (невидимым) курсором, и первой ESC «съедался» браузером
+      onMatchEnd: r => {
+        document.exitPointerLock?.()
+        setResult(r)
+        recordResult(r)
+      },
       onLootPrompt: p => setLootPrompt(p),
+      onEventToast: (title, sub) => pushEventToast(title, sub),
       onSpectateEnd: () => {
         // матч в наблюдении закончился — показываем итог с победителем
+        document.exitPointerLock?.()
         setSpectating(false)
         const g = gameRef.current
         if (g?.result) setResult(g.result)
@@ -104,13 +143,20 @@ export default function GameShell() {
           g.player.keys = {}
           g.player.firing = false
         }
-        g.update()
+        // v15 БАГФИКС «пауза не останавливает мир»: раньше боты/зона/
+        // гранаты жили при открытом меню паузы — игрока могли убить
+        // «во время паузы». Пауза теперь ДЕЙСТВИТЕЛЬНО замораживает
+        // матч (инвентарь и карта, как в PUBG, игру НЕ ставят)
+        if (!st.paused) g.update()
       }
       rafRef.current = requestAnimationFrame(loop)
     }
     rafRef.current = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(rafRef.current)
-  }, [screen, gameKey, settings, setHUD, addKill, setResult, recordResult, setLootPrompt])
+    // v15: settings СОЗНАТЕЛЬНО исключён из зависимостей (см. комментарий выше);
+    // ник — только при создании матча, дальше не меняется
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, gameKey, setHUD, addKill, setResult, recordResult, setLootPrompt, pushEventToast])
 
   // ------------------------------------------------------------
   // Ввод
@@ -203,7 +249,13 @@ export default function GameShell() {
     const onMouseDown = (e: MouseEvent) => {
       const g = gameRef.current
       if (!g) return
-      const anyUi = useGameStore.getState().inventoryOpen || useGameStore.getState().mapOpen || useGameStore.getState().paused
+      const st = useGameStore.getState()
+      // v15 КРИТ. БАГФИКС «кнопки итогового экрана не нажимаются»:
+      // раньше result не учитывался — клик по «В ЛОББИ» сначала
+      // захватывал pointer lock, и click улетал в канвас: кнопка не
+      // срабатывала (soft-lock на экране смерти/победы)
+      const anyUi = st.inventoryOpen || st.mapOpen || st.paused
+        || (st.result !== null && !st.spectating)
       if (anyUi) return
       // клик по канвасу → pointer lock
       if (document.pointerLockElement !== canvasRef.current) {
@@ -291,6 +343,7 @@ export default function GameShell() {
       gameRef.current.dispose()
       gameRef.current = null
     }
+    resetTransient()
     setResult(null)
     setSpectating(false)
     setPaused(false)

@@ -253,6 +253,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
   const lootPrompt = useGameStore(s => s.lootPrompt)
   const mapOpen = useGameStore(s => s.mapOpen)
   const pickupToast = useGameStore(s => s.pickupToast)
+  const eventToast = useGameStore(s => s.eventToast)
 
   if (!hud) return null
 
@@ -261,6 +262,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
   // v13: килл-фид живёт 9 секунд и тает (раньше висел до вытеснения)
   const now = performance.now()
   const feedLive = killFeed.filter(k => now - k.t < 9000)
+  // v15 «ШТУРМ»: боевой тост живёт 2.6 с и тает
+  const toastLive = eventToast && now - eventToast.t < 2600 ? eventToast : null
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none font-mono text-white">
@@ -279,6 +282,9 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         )}
         {hud.rain && (
           <span className="text-sky-300/80"> · ДОЖДЬ</span>
+        )}
+        {hud.fog && (
+          <span className="text-neutral-300/80"> · ТУМАН</span>
         )}
       </div>
 
@@ -302,10 +308,21 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
+      {/* ------- v15 «ШТУРМ»: боевой тост (серии фрагов) ------- */}
+      {toastLive && (
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-20 text-center pointer-events-none">
+          <div className="bg-black/60 px-6 py-1.5 rounded border border-yellow-400/40 toast-pop"
+            style={{ opacity: Math.min(1, (2600 - (now - toastLive.t)) / 500) }}>
+            <div className="text-yellow-300 font-bold tracking-[0.25em] text-sm">{toastLive.title}</div>
+            <div className="text-white/60 text-[10px] mt-0.5">{toastLive.sub}</div>
+          </div>
+        </div>
+      )}
+
       {/* ------- Цифры урона у прицела ------- */}
       {hud.state === 'ground' && hud.hitDmg > 0 && hud.hitMarker > 0 && (
         <div
-          key={`${hud.hitDmg}-${Math.round(hud.hitMarker * 100)}`}
+          key={hud.hitSeq}
           className="absolute left-1/2 top-1/2 z-20 font-bold text-lg dmg-float"
           style={{
             transform: 'translate(-50%, -130%)',
@@ -402,11 +419,11 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       <div className="absolute top-3 right-3 flex flex-col gap-1 items-end z-10">
         {feedLive.map((k, i) => (
           <div key={k.t + '-' + i} className="bg-black/55 px-2.5 py-1 rounded text-xs flex gap-2 items-center border border-white/10" style={{ opacity: Math.min(1 - i * 0.12, (9000 - (now - k.t)) / 3000) }}>
-            <span className={k.killer === 'ВЫ' ? 'text-yellow-300 font-bold' : 'text-white/90'}>{k.killer}</span>
+            <span className={k.killer === hud.nick ? 'text-yellow-300 font-bold' : 'text-white/90'}>{k.killer}</span>
             <span className="text-white/50">›</span>
             <span className="text-red-300/90 text-[10px]">{k.weapon}</span>
             <span className="text-white/50">›</span>
-            <span className={k.victim === 'ВЫ' ? 'text-yellow-300 font-bold' : 'text-white/70'}>{k.victim}</span>
+            <span className={k.victim === hud.nick ? 'text-yellow-300 font-bold' : 'text-white/70'}>{k.victim}</span>
           </div>
         ))}
       </div>
@@ -489,6 +506,16 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
               {hud.hp}
             </span>
           </div>
+          {/* v15 «ШТУРМ» — ВЫНОСЛИВОСТЬ: тонкая полоса под HP; видна,
+              когда запас не полон (спринт — на расход) */}
+          {hud.stamina < 99 && (
+            <div className="h-1.5 bg-black/60 rounded-sm overflow-hidden mt-1 border border-white/10">
+              <div className="h-full transition-all" style={{
+                width: `${hud.stamina}%`,
+                background: hud.stamina < 25 ? '#d05050' : 'linear-gradient(to right, #7db8d9, #a8d0e8)',
+              }} />
+            </div>
+          )}
           {/* броня */}
           <div className="flex gap-3 mt-1.5 text-[11px] text-white/75 flex-wrap">
             <span className={hud.vestLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>◈ Жилет {hud.vestLevel || '—'}</span>
@@ -572,6 +599,12 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           100% { margin-top: -14px; }
         }
         .dmg-float { animation: dmgFloat 0.3s ease-out; }
+        @keyframes toastPop {
+          0% { transform: scale(0.85); opacity: 0; }
+          35% { transform: scale(1.06); opacity: 1; }
+          100% { transform: scale(1); }
+        }
+        .toast-pop { animation: toastPop 0.35s ease-out; }
       `}</style>
     </div>
   )

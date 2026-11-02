@@ -39,7 +39,10 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
 
   useEffect(() => {
     if (!open) return
-    const iv = setInterval(() => {
+    // v15 БАГФИКС «прошлый инвентарь»: снапшот снимался только через
+    // 150 мс после открытия — TAB рисовывал ДАННЫЕ прошлого открытия.
+    // Теперь первый снимок — СИНХРОННО при открытии
+    const take = () => {
       const g = gameRef.current
       if (!g) return
       const p = g.player
@@ -61,7 +64,9 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
         shotsHit: p.stats.shotsHit,
         headshots: p.stats.headshots,
       })
-    }, 150)
+    }
+    take()
+    const iv = setInterval(take, 150)
     return () => clearInterval(iv)
   }, [open, gameRef])
 

@@ -74,6 +74,13 @@ export class PlayerController {
   private eyeCur = 1.62   // текущая высота глаз (плавная смена стойки)
   driving = false   // за рулём транспорта
 
+  // v15 «ШТУРМ» — ВЫНОСЛИВОСТЬ: спринт расходует запас (9/с),
+  // восстановление — 7/с на ходу, 11/с стоя, 14/с сидя/лёжа;
+  // при 0 — «сдох»: спринт блокируется до 25% (чтобы нельзя было
+  // «пульсировать» на нулевой выносливости)
+  stamina = 100
+  private sprintLock = false
+
   inv: PlayerInventory = {
     slots: [
       { weaponId: null, mag: 0, att: [] },
@@ -340,7 +347,22 @@ export class PlayerController {
     if (k['KeyD']) mx += 1
 
     this.crouched = !!k['KeyC'] && !this.prone
-    this.sprinting = !!k['ShiftLeft'] && mz > 0 && !this.crouched && !this.prone && !this.ads
+    // v15: спринт требует выносливости; блок до 25% после полного
+    // исчерпания — бег становится ресурсом, а не «зажал Shift и forgot».
+    // Порог > 0 (а не > 1): иначе у нуля возникало бы «дрожание»
+    // спринт↔реген и блокировка никогда не включалась
+    if (this.sprintLock && this.stamina >= 25) this.sprintLock = false
+    const wantSprint = !!k['ShiftLeft'] && mz > 0 && !this.crouched && !this.prone && !this.ads
+    this.sprinting = wantSprint && !this.sprintLock && this.stamina > 0
+    if (this.sprinting) {
+      this.stamina = Math.max(0, this.stamina - dt * 9)
+      if (this.stamina <= 0) { this.stamina = 0; this.sprintLock = true; this.sprinting = false }
+    } else {
+      // буст > 30 — как энергетик: дыхание восстанавливается быстрее
+      const moving = mz !== 0 || mx !== 0
+      const regen = (this.crouched || this.prone) ? 14 : moving ? 7 : 11
+      this.stamina = Math.min(100, this.stamina + dt * regen * (this.boost > 30 ? 1.4 : 1))
+    }
 
     const boostSpeed = this.boost > 50 ? 1.08 : 1
     let speed = this.prone ? 1.6 : this.crouched ? 3.1 : this.sprinting ? 8.6 : 5.5
@@ -668,12 +690,18 @@ export class PlayerController {
         // если там было оружие — выбрасываем его вместе с модулями
         if (oldWeapon.weaponId && oldWeapon.weaponId !== 'fists') {
           const oldW = WEAPONS[oldWeapon.weaponId]
-          loot.spawn({ kind: 'weapon', id: oldWeapon.weaponId, amount: 0, weaponDef: oldW }, this.pos.x + 0.8, this.pos.y + 0.2, this.pos.z + 0.8)
+          // v15 БАГФИКС «бесконечные магазины»: раньше выброшенное
+          // оружие теряло патроны в стволе, а подбираемое — всегда
+          // давало ПОЛНЫЙ магазин: меняй-подбирай → бесконечные
+          // патроны без тренчкота. Теперь магазин сохраняется в луте
+          loot.spawn({ kind: 'weapon', id: oldWeapon.weaponId, amount: 0, weaponDef: oldW, mag: oldWeapon.mag }, this.pos.x + 0.8, this.pos.y + 0.2, this.pos.z + 0.8)
           for (const att of oldWeapon.att) {
             loot.spawn({ kind: 'attach', id: att, amount: 0 }, this.pos.x + 1.4, this.pos.y + 0.2, this.pos.z + (Math.random() - 0.5))
           }
         }
-        this.inv.slots[slotIdx] = { weaponId: item.id, mag: w.magSize, att: [] }
+        // v15: подбираем СВОЙ магазин (сколько было в стволе),
+        // свежий с земли — полный (mag не задан)
+        this.inv.slots[slotIdx] = { weaponId: item.id, mag: Math.max(0, Math.min(w.magSize, item.mag ?? w.magSize)), att: [] }
         if (this.inv.activeSlot === 3 || (this.inv.activeSlot <= 1 && slotIdx <= 1)) this.inv.activeSlot = slotIdx
         return w.name
       }

@@ -2,6 +2,8 @@
 // Погода: дождь (штрихи-LineSegments в коробке вокруг камеры)
 // + редкие вспышки молний. Один draw call, без аллокаций в кадре.
 // Дождь выпадает примерно в трети матчей — атмосфера + вариативность.
+// v15 «ШТУРМ»: + ТУМАН (~1 матч из 5) — молочная дымка, снайперский
+// матч превращается в игру на подступах.
 // ============================================================
 
 import * as THREE from 'three'
@@ -9,6 +11,10 @@ import { terrainHeight } from './world'
 
 export class WeatherSystem {
   active: boolean
+  /** v15: туман — отдельный режим (взаимоисключающ с дождём) */
+  foggy = false
+  /** v15: множитель видимости для ИИ (в тумане — 0.45) */
+  get visibilityK(): number { return this.foggy ? 0.45 : 1 }
 
   private mesh: THREE.LineSegments | null = null
   private geo: THREE.BufferGeometry | null = null
@@ -28,7 +34,10 @@ export class WeatherSystem {
   onThunder?: (dist: number) => void
 
   constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra', rand: () => number) {
-    this.active = rand() < 0.35
+    // v15: расклад погоды — 32% дождь, 18% туман, 50% ясно
+    const roll = rand()
+    this.active = roll < 0.32
+    this.foggy = !this.active && roll < 0.5
     if (!this.active) return
 
     this.count = quality === 'low' ? 240 : quality === 'high' ? 420 : 640

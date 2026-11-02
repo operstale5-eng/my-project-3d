@@ -36,6 +36,7 @@ export interface GameSettings {
   quality: 'low' | 'high' | 'ultra'
   difficulty: string
   botCount: number
+  nick?: string   // v15 «ПОЗЫВНОЙ»: ник игрока в килл-фиде
 }
 
 export interface KillFeedEntry { killer: string; victim: string; weapon: string; t: number }
@@ -48,6 +49,8 @@ export interface GameCallbacks {
   onPickupToast?: (label: string) => void
   onPlaneUpdate?: (t: number, x: number, z: number) => void
   onSpectateEnd?: (winner: string | null) => void
+  // v15 «ШТУРМ»: боевой тост (ПЕРВАЯ КРОВЬ, ДУБЛЬ, ...)
+  onEventToast?: (title: string, sub: string) => void
 }
 
 export interface HUDState {
@@ -81,6 +84,10 @@ export interface HUDState {
   silenced: boolean       // активное оружие с глушителем
   stance: 'stand' | 'crouch' | 'prone'
   rain: boolean           // идёт дождь
+  fog: boolean            // v15 «ШТУРМ»: туман — видимость снижена
+  stamina: number         // v15 «ШТУРМ»: выносливость спринта 0..100
+  hitSeq: number          // v15: номер попадания — ключ анимации урона
+  nick: string            // v15 «ПОЗЫВНОЙ»: ник игрока
   spectating: boolean     // режим наблюдателя после смерти
   spectateName: string    // за кем наблюдаем
   place: string           // v9: ближайшая локация и дистанция («КАМЕНКА · 240 м»)
@@ -321,7 +328,23 @@ class Plane {
     return true
   }
 
-  dispose(scene: THREE.Scene) { scene.remove(this.mesh) }
+  // v15 БАГФИКС «утечка GPU»: геометрии самолёта диспозим явно
+  // (scene.remove раньше оставлял ~30 буферов в памяти — общий
+  // traverse в game.dispose() их уже не видел, меш снят со сцены)
+  dispose(scene: THREE.Scene) {
+    const geos = new Set<THREE.BufferGeometry>()
+    const mats = new Set<THREE.Material>()
+    this.mesh.traverse(o => {
+      const m = o as THREE.Mesh
+      if (m.geometry) geos.add(m.geometry)
+      const mm = m.material as THREE.Material | THREE.Material[] | undefined
+      if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+      else if (mm) mats.add(mm)
+    })
+    for (const g of geos) g.dispose()
+    for (const m of mats) m.dispose()
+    scene.remove(this.mesh)
+  }
 }
 
 // ------------------------------------------------------------
@@ -359,6 +382,13 @@ export class Game {
   hitKillFlag = false
   damageDirs: { dir: number; t: number }[] = []
   killFeedLocal: KillFeedEntry[] = []
+
+  // ---- v15 «ШТУРМ»: боевые тосты + ник игрока ----
+  private playerNick = 'ВЫ'
+  private lastKillT = -999
+  private killChain = 0
+  private headChain = 0
+  private hitSeqVal = 0
 
   private effects!: EffectsSystem
   private composer: EffectComposer | null = null
@@ -413,6 +443,8 @@ export class Game {
   private _duskTop = new THREE.Color(0x7a5878)
   private _dayBot = new THREE.Color(0xd9e6ec)
   private _duskBot = new THREE.Color(0xd89a6e)
+  // v15 «ШТУРМ»: цвет молочной дымки (низ неба в туман)
+  private _milkColor = new THREE.Color(0xc5ccd0)
 
   constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
     this.settings = settings
@@ -476,7 +508,7 @@ export class Game {
     // ---------- мир ----------
     this.world = buildWorld(this.scene, settings.quality)
 
-    // ---------- погода (дождь + молнии в трети матчей) ----------
+    // ---------- погода (дождь + молнии в трети матчей; v15: + туман) ----------
     this.weather = new WeatherSystem(this.scene, settings.quality, this.rand)
     this.weather.onThunder = dist => {
       // гром приходит с задержкой — как в жизни
@@ -493,6 +525,17 @@ export class Game {
       if (this.scene.fog instanceof THREE.Fog) {
         this.scene.fog.near = 80
         this.scene.fog.far = Math.min(this.scene.fog.far, 640)
+      }
+    }
+    // v15 «ШТУРМ» — ТУМАН: молочная дымка до ~240 м. Снайперская
+    // перестрелка превращается в ближний бой; боты видят игрока
+    // заметно хуже (детект × 0.45), дальние меши отрезаются раньше
+    if (this.weather.foggy) {
+      this.ambientLight.intensity *= 0.9
+      this.sunLight.intensity *= 0.6
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.near = 22
+        this.scene.fog.far = 250
       }
     }
     this.ambientBase = this.ambientLight.intensity
@@ -523,6 +566,8 @@ export class Game {
     // 480 м: на high/ultra боты исчезали задолго до тумана, а стрелять
     // по ним было можно — снайперская игра >480 м была невозможна)
     if (this.scene.fog instanceof THREE.Fog) this.bots.cullDist = this.scene.fog.far * 0.95
+    // v15: в тумане боты замечают игрока/друг друга заметно хуже
+    this.bots.detectMul = this.weather.foggy ? 0.45 : 1
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
 
     // ---------- ОПТИМИЗАЦИЯ: пул частиц ----------
@@ -550,13 +595,9 @@ export class Game {
       onRunOver: (bot, dmg, byPlayer) => {
         if (!byPlayer) return
         // v14: оружие передаётся в damageBot — килл-фид пишется ОДИН раз
-        const res = this.bots.damageBot(bot, dmg, false, 'ВЫ', 'АВТОМОБИЛЬ')
+        const res = this.bots.damageBot(bot, dmg, false, this.pn(), 'АВТОМОБИЛЬ')
         this.player.stats.damage += res.actual
-        if (res.killed) {
-          this.player.stats.kills++
-          audio.killBeep()
-          this.checkMatchEnd()
-        }
+        if (res.killed) this.notePlayerKill(bot.name, false)
       },
       onPlayerCrash: dmg => {
         this.player.takeDamage(dmg, false)
@@ -569,6 +610,7 @@ export class Game {
     this.player = new PlayerController(audio)
     this.player.sensitivity = settings.sensitivity
     this.player.fovBase = settings.fov
+    this.playerNick = (settings.nick ?? '').trim() || 'ВЫ'
     this.player.attachViewModel(this.camera)
     this.scene.add(this.camera)
 
@@ -628,7 +670,7 @@ export class Game {
       this.callbacks.onHUD?.(this.hudState())
       if (this.player.state === 'dead') {
         this.playerKiller = attacker
-        this.callbacks.onKillFeed?.({ killer: attacker, victim: 'ВЫ', weapon: WEAPONS[weaponId]?.name ?? '', t: performance.now() })
+        this.callbacks.onKillFeed?.({ killer: attacker, victim: this.pn(), weapon: WEAPONS[weaponId]?.name ?? '', t: performance.now() })
         this.endMatch(false)
       }
     }
@@ -740,6 +782,33 @@ export class Game {
     audio.stopRain()
     if (win) audio.win(); else audio.death()
     this.callbacks.onMatchEnd?.(this.result)
+  }
+
+  /** v15 «ПОЗЫВНОЙ»: имя игрока в килл-фиде/статистике */
+  pn(): string { return this.playerNick }
+
+  /** v15 «ШТУРМ»: игрок убил бота — серии, тосты, мёдали на лету.
+   *  Вызывается из всех точек убийства (пуля, кулаки, взрыв,
+   *  огонь, наезд) — одна логика вместо пяти копий */
+  private notePlayerKill(victimName: string, headshot: boolean) {
+    this.player.stats.kills++
+    audio.killBeep()
+    this.checkMatchEnd()
+    const t = this.matchTime
+    if (this.player.stats.kills === 1) {
+      this.killChain = 1
+      this.callbacks.onEventToast?.('ПЕРВАЯ КРОВЬ', 'жертва — ' + victimName)
+    } else {
+      this.killChain = (t - this.lastKillT < 16) ? this.killChain + 1 : 1
+      if (this.killChain === 2) this.callbacks.onEventToast?.('ДУБЛЬ', '2 фрага за 16 секунд')
+      else if (this.killChain === 3) this.callbacks.onEventToast?.('ТРОЙНАЯ', '3 фрага за 16 секунд')
+      else if (this.killChain >= 4) this.callbacks.onEventToast?.('КРОВАВАЯ БАНЯ', `${this.killChain} фрага за 16 секунд`)
+    }
+    this.headChain = headshot ? this.headChain + 1 : 0
+    if (this.headChain === 3) this.callbacks.onEventToast?.('МЕЖ ГЛАЗ', '3 хедшота подряд')
+    if (this.player.stats.kills === 5) this.callbacks.onEventToast?.('ОХОТНИК', '5 фрагов за матч')
+    if (this.player.stats.kills === 10) this.callbacks.onEventToast?.('ЭКСТЕРМИНАТОР', '10 фрагов за матч')
+    this.lastKillT = t
   }
 
   // ------------------------------------------------------------
@@ -870,17 +939,14 @@ export class Game {
           if (head) this.player.stats.headshots++
           const dmgFalloff = Math.max(0.45, 1 - hitDist / (w.range * 1.6))
           const dmg = w.damage * (head ? w.headMul : 1) * dmgFalloff
-          const res = this.bots.damageBot(hitBot, dmg, head, 'ВЫ', w.name)
+          const res = this.bots.damageBot(hitBot, dmg, head, this.pn(), w.name)
           this.player.stats.damage += res.actual
-          if (res.killed) {
-            this.player.stats.kills++
-            audio.killBeep()
-            this.checkMatchEnd()
-          }
+          if (res.killed) this.notePlayerKill(hitBot.name, head)
           audio.hitmarker()
           this.hitMarkerT = 0.3
           this.hitDmgVal = Math.round(res.actual)
           this.hitKillFlag = res.killed
+          this.hitSeqVal++
           this.spawnParticles(hitPoint, 0xa02020, 5, 0.7)
         } else {
           // бот стреляет в игрока — обрабатывается снаружи
@@ -908,17 +974,14 @@ export class Game {
           // БАГФИКС v9: кулаки больше не бьют сквозь стены и закрытые двери
           const wall = raycastColliders(origin, d, dist)
           if (wall && wall.dist < dist - 0.6) continue
-          const res = this.bots.damageBot(b, WEAPONS.fists.damage, false, 'ВЫ', 'КУЛАКИ')
+          const res = this.bots.damageBot(b, WEAPONS.fists.damage, false, this.pn(), 'КУЛАКИ')
           this.player.stats.damage += res.actual
-          if (res.killed) {
-            this.player.stats.kills++
-            audio.killBeep()
-            this.checkMatchEnd()
-          }
+          if (res.killed) this.notePlayerKill(b.name, false)
           audio.hitmarker()
           this.hitMarkerT = 0.3
           this.hitDmgVal = Math.round(res.actual)
           this.hitKillFlag = res.killed
+          this.hitSeqVal++
           return
         }
       }
@@ -975,9 +1038,9 @@ export class Game {
       if (this.player.hp <= 0 && this.phase !== 'over') {
         // v13: честная подпись (граната бота → имя бота) + запись в килл-фид
         this.playerKiller = fromPlayer
-          ? (weaponLabel === 'ГРАНАТА' ? 'ВЫ (граната)' : 'ВЫ (машина)')
+          ? (weaponLabel === 'ГРАНАТА' ? `${this.pn()} (граната)` : `${this.pn()} (машина)`)
           : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : 'ВЗРЫВ МАШИНЫ'))
-        this.callbacks.onKillFeed?.({ killer: this.playerKiller, victim: 'ВЫ', weapon: weaponLabel, t: performance.now() })
+        this.callbacks.onKillFeed?.({ killer: this.playerKiller, victim: this.pn(), weapon: weaponLabel, t: performance.now() })
         this.endMatch(false)
       }
     }
@@ -989,14 +1052,11 @@ export class Game {
       if (bd < radius) {
         const dmg = maxDmg * (1 - bd / radius) * fragBlocked(bCenter)
         // v14: киллер/оружие передаются в damageBot — запись в фид ОДНА
-        const res = this.bots.damageBot(b, dmg, false, fromPlayer ? 'ВЫ' : (killerName ?? weaponLabel), weaponLabel)
+        const res = this.bots.damageBot(b, dmg, false, fromPlayer ? this.pn() : (killerName ?? weaponLabel), weaponLabel)
         if (fromPlayer) this.player.stats.damage += res.actual
         if (res.killed) {
-          if (fromPlayer) {
-            this.player.stats.kills++
-            audio.killBeep()
-          }
-          this.checkMatchEnd()
+          if (fromPlayer) this.notePlayerKill(b.name, false)
+          else this.checkMatchEnd()
         }
       }
     }
@@ -1184,7 +1244,7 @@ export class Game {
           if (this.player.hp <= 0 && this.phase !== 'over') {
             this.playerKiller = 'ОГОНЬ (МОЛОТОВ)'
             // v14: смерть от огня — честная запись в килл-фид
-            this.callbacks.onKillFeed?.({ killer: 'ОГОНЬ (МОЛОТОВ)', victim: 'ВЫ', weapon: 'МОЛОТОВ', t: performance.now() })
+            this.callbacks.onKillFeed?.({ killer: 'ОГОНЬ (МОЛОТОВ)', victim: this.pn(), weapon: 'МОЛОТОВ', t: performance.now() })
             this.endMatch(false)
           }
         }
@@ -1197,13 +1257,9 @@ export class Game {
         const d = Math.hypot(dx, dz)
         if (d < f.r + 0.4) {
           const edge = Math.max(0.35, 1 - d / (f.r + 0.4))
-          const res = this.bots.damageBot(b, 17 * edge * k * dt, false, 'ВЫ', 'ОГОНЬ')
+          const res = this.bots.damageBot(b, 17 * edge * k * dt, false, this.pn(), 'ОГОНЬ')
           this.player.stats.damage += res.actual
-          if (res.killed) {
-            this.player.stats.kills++
-            audio.killBeep()
-            this.checkMatchEnd()
-          }
+          if (res.killed) this.notePlayerKill(b.name, false)
         }
       }
       if (f.t > f.dur) this.fireZones.splice(i, 1)
@@ -1488,7 +1544,7 @@ export class Game {
       if (this.player.hp <= 0 && this.phase !== 'over') {
         this.playerKiller = 'ВОДА (МАШИНА УТОНУЛА)'
         // v14: смерть в утонувшей машине — честная запись в килл-фид
-        this.callbacks.onKillFeed?.({ killer: 'ВОДА (МАШИНА УТОНУЛА)', victim: 'ВЫ', weapon: 'ВОДА', t: performance.now() })
+        this.callbacks.onKillFeed?.({ killer: 'ВОДА (МАШИНА УТОНУЛА)', victim: this.pn(), weapon: 'ВОДА', t: performance.now() })
         this.endMatch(false)
       }
     }
@@ -1574,7 +1630,7 @@ export class Game {
         if (this.player.hp <= 0 && this.phase !== 'over') {
           this.playerKiller = 'СИНЯЯ ЗОНА'
           // v14: смерть от зоны — честная запись в килл-фид
-          this.callbacks.onKillFeed?.({ killer: 'СИНЯЯ ЗОНА', victim: 'ВЫ', weapon: 'ЗОНА', t: performance.now() })
+          this.callbacks.onKillFeed?.({ killer: 'СИНЯЯ ЗОНА', victim: this.pn(), weapon: 'ЗОНА', t: performance.now() })
           this.endMatch(false)
         }
       }
@@ -1695,8 +1751,11 @@ export class Game {
     // ---- атмосферное: к концу матча небо краснеет (закат); в дождь — пасмурно ----
     const zoneK = Math.min(1, this.zone.phaseIndex / (ZONE_PHASES.length - 1))
     const rainK = this.weather.active ? 0.55 : 1
-    this.world.skyUniforms.topColor.value.copy(this._dayTop).lerp(this._duskTop, zoneK * 0.85).multiplyScalar(rainK)
+    // v15: в туман небо высветлено в молочно-серое (цвет тумана = низ неба)
+    const fogK = this.weather.foggy ? 0.96 : 1
+    this.world.skyUniforms.topColor.value.copy(this._dayTop).lerp(this._duskTop, zoneK * 0.85).multiplyScalar(rainK * fogK)
     this.world.skyUniforms.bottomColor.value.copy(this._dayBot).lerp(this._duskBot, zoneK * 0.85).multiplyScalar(rainK)
+    if (this.weather.foggy) this.world.skyUniforms.bottomColor.value.lerp(this._milkColor, 0.75)
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.world.skyUniforms.bottomColor.value)
     if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.world.skyUniforms.bottomColor.value)
 
@@ -1803,6 +1862,10 @@ export class Game {
       silenced: eff.silenced,
       stance: this.player.stance(),
       rain: this.weather.active,
+      fog: this.weather.foggy,
+      stamina: Math.round(this.player.stamina),
+      hitSeq: this.hitSeqVal,
+      nick: this.playerNick,
       spectating: this.spectating,
       spectateName: this.spectateBot?.name ?? '',
       place,

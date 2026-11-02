@@ -15,6 +15,9 @@ export interface LootItem {
   id: string
   amount: number      // для патронов/хилок
   weaponDef?: ReturnType<() => (typeof WEAPONS)[string]>
+  /** v15 БАГФИКС «бесконечные магазины»: патроны в стволе
+   *  выброшенного оружия — переносятся в лут и обратно */
+  mag?: number
 }
 
 export interface LootEntity {
@@ -382,8 +385,23 @@ export class Airdrop {
   }
 
   dispose(scene: THREE.Scene) {
-    scene.remove(this.crate)
-    scene.remove(this.chute)
-    scene.remove(this.beam)
+    // v15 БАГФИКС «утечка GPU»: диспозим геометрии/материалы явно —
+    // scene.remove не освобождает буферы, а общий traverse в
+    // game.dispose() эти меши уже не видит
+    const geos = new Set<THREE.BufferGeometry>()
+    const mats = new Set<THREE.Material>()
+    for (const obj of [this.crate, this.chute, this.beam]) {
+      if (!obj) continue
+      obj.traverse(o => {
+        const m = o as THREE.Mesh
+        if (m.geometry) geos.add(m.geometry)
+        const mm = m.material as THREE.Material | THREE.Material[] | undefined
+        if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+        else if (mm) mats.add(mm)
+      })
+      scene.remove(obj)
+    }
+    for (const g of geos) g.dispose()
+    for (const m of mats) m.dispose()
   }
 }

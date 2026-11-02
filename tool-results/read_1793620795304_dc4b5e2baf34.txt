@@ -1,0 +1,579 @@
+     1→// ============================================================
+     2→// HUD: здоровье, боезапас, килл-фид, миникарта, компас, прицел
+     3→// ============================================================
+     4→
+     5→'use client'
+     6→
+     7→import { useEffect, useRef } from 'react'
+     8→import * as THREE from 'three'
+     9→import { useGameStore } from '@/store/gameStore'
+    10→import { MAP_SIZE } from '@/lib/game/constants'
+    11→import { ROAD_LINKS, TOWNS_LAYOUT } from '@/lib/game/world'
+    12→import type { Game } from '@/lib/game/game'
+    13→
+    14→// ------------------------------------------------------------
+    15→// Миникарта (canvas)
+    16→// ------------------------------------------------------------
+    17→function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | null>; big?: boolean }) {
+    18→  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+    19→  const imgRef = useRef<HTMLCanvasElement | null>(null)
+    20→
+    21→  useEffect(() => {
+    22→    let raf = 0
+    23→    const draw = () => {
+    24→      const cv = canvasRef.current
+    25→      const game = gameRef.current
+    26→      if (cv && game) {
+    27→        const g = cv.getContext('2d')
+    28→        if (g) {
+    29→          const size = cv.width
+    30→          // БАГФИКС v9: подтягиваем свежую миникарту при каждом новом матче
+    31→          // (раньше кэш imgRef навсегда держал канвас прошлого мира)
+    32→          if (imgRef.current !== game.world.minimapImage) {
+    33→            imgRef.current = game.world.minimapImage
+    34→          }
+    35→          const img = imgRef.current
+    36→          const scale = size / MAP_SIZE
+    37→
+    38→          // фон — карта
+    39→          g.clearRect(0, 0, size, size)
+    40→          if (big) {
+    41→            g.drawImage(img, 0, 0, size, size)
+    42→            // сетка A-F
+    43→            g.strokeStyle = 'rgba(255,255,255,0.15)'
+    44→            g.lineWidth = 1
+    45→            g.font = `${Math.max(10, size / 42)}px monospace`
+    46→            g.fillStyle = 'rgba(255,255,255,0.5)'
+    47→            for (let i = 1; i < 8; i++) {
+    48→              const p = (i / 8) * size
+    49→              g.beginPath(); g.moveTo(p, 0); g.lineTo(p, size); g.stroke()
+    50→              g.beginPath(); g.moveTo(0, p); g.lineTo(size, p); g.stroke()
+    51→            }
+    52→            const letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+    53→            letters.forEach((L, i) => {
+    54→              g.fillText(L, (i + 0.5) * size / 8 - 4, 14)
+    55→              g.fillText(String(i + 1), 5, (i + 0.5) * size / 8 + 4)
+    56→            })
+    57→            // v9 «НАВИГАТОР»: щиты с номерами трасс Р-1…Р-12 на дорогах
+    58→            // (координаты считаем прямо здесь — toPx объявлен ниже)
+    59→            const midPx = (x: number, z: number): [number, number] =>
+    60→              [x / MAP_SIZE * size + size / 2, z / MAP_SIZE * size + size / 2]
+    61→            for (let k = 0; k < ROAD_LINKS.length; k++) {
+    62→              const [ai, bi] = ROAD_LINKS[k]
+    63→              const ta = TOWNS_LAYOUT[ai], tb = TOWNS_LAYOUT[bi]
+    64→              const [mx, my] = midPx((ta.x + tb.x) / 2, (ta.z + tb.z) / 2)
+    65→              const label = `Р-${k + 1}`
+    66→              const tw = 36
+    67→              g.fillStyle = '#f5f4ef'
+    68→              g.strokeStyle = '#20242a'
+    69→              g.lineWidth = 1.5
+    70→              if (typeof g.roundRect === 'function') {
+    71→                g.beginPath()
+    72→                g.roundRect(mx - tw / 2, my - 11, tw, 22, 5)
+    73→                g.fill(); g.stroke()
+    74→              } else {
+    75→                g.fillRect(mx - tw / 2, my - 11, tw, 22)
+    76→                g.strokeRect(mx - tw / 2, my - 11, tw, 22)
+    77→              }
+    78→              g.fillStyle = '#b02020'
+    79→              g.font = 'bold 13px Arial'
+    80→              g.textAlign = 'center'
+    81→              g.textBaseline = 'middle'
+    82→              g.fillText(label, mx, my + 1)
+    83→            }
+    84→          } else {
+    85→            // малая карта: окно вокруг игрока
+    86→            const viewM = 320
+    87→            const px = game.player.pos.x, pz = game.player.pos.z
+    88→            const srcS = img.width
+    89→            const srcPerM = srcS / MAP_SIZE
+    90→            const sx = (px + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM
+    91→            const sy = (pz + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM
+    92→            const sSize = viewM * srcPerM
+    93→            g.drawImage(img, sx, sy, sSize, sSize, 0, 0, size, size)
+    94→          }
+    95→
+    96→          const toPx = (x: number, z: number): [number, number] => {
+    97→            if (big) return [x / MAP_SIZE * size + size / 2, z / MAP_SIZE * size + size / 2]
+    98→            // малая: игрок в центре
+    99→            const px = game.player.pos.x, pz = game.player.pos.z
+   100→            const viewM = 320
+   101→            return [(x - px) / viewM * size + size / 2, (z - pz) / viewM * size + size / 2]
+   102→          }
+   103→
+   104→          // зона
+   105→          const [zx, zy] = toPx(game.zone.center.x, game.zone.center.y)
+   106→          const zr = game.zone.radius / (big ? MAP_SIZE : 320) * size
+   107→          g.strokeStyle = '#4da6ff'
+   108→          g.lineWidth = 2
+   109→          g.beginPath(); g.arc(zx, zy, Math.max(2, zr), 0, Math.PI * 2); g.stroke()
+   110→          g.fillStyle = 'rgba(77,166,255,0.08)'
+   111→          g.fill()
+   112→
+   113→          // следующая зона (белая)
+   114→          if (game.zone.nextRadius < game.zone.radius - 1) {
+   115→            const [nx, ny] = toPx(game.zone.nextCenter.x, game.zone.nextCenter.y)
+   116→            const nr = game.zone.nextRadius / (big ? MAP_SIZE : 320) * size
+   117→            g.strokeStyle = 'rgba(255,255,255,0.85)'
+   118→            g.lineWidth = 1.5
+   119→            g.beginPath(); g.arc(nx, ny, Math.max(2, nr), 0, Math.PI * 2); g.stroke()
+   120→          }
+   121→
+   122→          // красная зона
+   123→          if (game.zone.redActive) {
+   124→            const [rx, ry] = toPx(game.zone.redCenter.x, game.zone.redCenter.y)
+   125→            const rr = game.zone.redRadius / (big ? MAP_SIZE : 320) * size
+   126→            g.fillStyle = 'rgba(220,50,40,0.25)'
+   127→            g.strokeStyle = 'rgba(220,50,40,0.8)'
+   128→            g.lineWidth = 1.5
+   129→            g.beginPath(); g.arc(rx, ry, Math.max(2, rr), 0, Math.PI * 2); g.fill(); g.stroke()
+   130→          }
+   131→
+   132→          // путь самолёта
+   133→          if (game.plane && game.plane.active) {
+   134→            const [ax, ay] = toPx(game.plane.from.x, game.plane.from.y)
+   135→            const [bx, by] = toPx(game.plane.to.x, game.plane.to.y)
+   136→            const [cx2, cy2] = toPx(game.plane.pos().x, game.plane.pos().z)
+   137→            g.strokeStyle = 'rgba(255,255,255,0.55)'
+   138→            g.setLineDash([6, 5])
+   139→            g.lineWidth = 1.5
+   140→            g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke()
+   141→            g.setLineDash([])
+   142→            g.fillStyle = '#ffffff'
+   143→            g.font = 'bold 12px monospace'
+   144→            g.fillText('✈', cx2 - 5, cy2 + 4)
+   145→          }
+   146→
+   147→          // транспорт
+   148→          if (game.vehicles) {
+   149→            for (const v of game.vehicles.vehicles) {
+   150→              const [vx, vy] = toPx(v.pos.x, v.pos.z)
+   151→              if (vx < -10 || vx > size + 10 || vy < -10 || vy > size + 10) continue
+   152→              g.save()
+   153→              g.translate(vx, vy)
+   154→              g.rotate(Math.atan2(Math.cos(v.yaw), Math.sin(v.yaw)))
+   155→              // v10: катера — голубой ромб, машины — белый прямоугольник
+   156→              g.fillStyle = v.destroyed ? 'rgba(45,45,45,0.95)'
+   157→                : v.kind === 'boat' ? 'rgba(140,200,255,0.95)' : 'rgba(250,250,250,0.95)'
+   158→              g.strokeStyle = 'rgba(0,0,0,0.7)'
+   159→              g.lineWidth = 1
+   160→              const vw = big ? 9 : 7
+   161→              const vh = big ? 5 : 4
+   162→              g.fillRect(-vw / 2, -vh / 2, vw, vh)
+   163→              g.strokeRect(-vw / 2, -vh / 2, vw, vh)
+   164→              g.restore()
+   165→            }
+   166→          }
+   167→
+   168→          // игрок — стрелка
+   169→          const [plX, plY] = big ? toPx(game.player.pos.x, game.player.pos.z) : [size / 2, size / 2]
+   170→          g.save()
+   171→          g.translate(plX, plY)
+   172→          g.rotate(-game.player.yaw + Math.PI)
+   173→          g.fillStyle = '#ffffff'
+   174→          g.strokeStyle = '#222'
+   175→          g.lineWidth = 1
+   176→          g.beginPath()
+   177→          g.moveTo(0, -7)
+   178→          g.lineTo(5, 6)
+   179→          g.lineTo(0, 3)
+   180→          g.lineTo(-5, 6)
+   181→          g.closePath()
+   182→          g.fill(); g.stroke()
+   183→          g.restore()
+   184→        }
+   185→      }
+   186→      raf = requestAnimationFrame(draw)
+   187→    }
+   188→    raf = requestAnimationFrame(draw)
+   189→    return () => cancelAnimationFrame(raf)
+   190→  }, [gameRef, big])
+   191→
+   192→  return (
+   193→    <canvas
+   194→      ref={canvasRef}
+   195→      width={big ? 640 : 190}
+   196→      height={big ? 640 : 190}
+   197→      className={big ? 'rounded-lg' : 'rounded-full'}
+   198→      style={{ border: big ? '2px solid rgba(255,255,255,0.3)' : '2px solid rgba(255,255,255,0.45)' }}
+   199→    />
+   200→  )
+   201→}
+   202→
+   203→// ------------------------------------------------------------
+   204→// Компас (v12: синий ромб — направление на центр синей зоны)
+   205→// ------------------------------------------------------------
+   206→function Compass({ yaw, zoneRel }: { yaw: number; zoneRel: number }) {
+   207→  const deg = ((-yaw * 180 / Math.PI) % 360 + 360) % 360
+   208→  const marks: { d: number; label: string }[] = []
+   209→  const names = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ']
+   210→  for (let i = 0; i < 8; i++) {
+   211→    marks.push({ d: i * 45, label: names[i] })
+   212→  }
+   213→  for (let d = 0; d < 360; d += 15) {
+   214→    if (d % 45 !== 0) marks.push({ d, label: '' })
+   215→  }
+   216→  // v12: метка зоны — относительный азимут (0 = прямо, +90 = справа)
+   217→  let zoneRelDeg = zoneRel * 180 / Math.PI
+   218→  if (zoneRelDeg > 180) zoneRelDeg -= 360
+   219→  if (zoneRelDeg < -180) zoneRelDeg += 360
+   220→  const zoneVisible = Math.abs(zoneRelDeg) <= 55
+   221→  const zoneX = 50 + zoneRelDeg / 55 * 50
+   222→  return (
+   223→    <div className="relative h-7 w-72 overflow-hidden bg-black/40 rounded border border-white/20">
+   224→      {marks.map((m, i) => {
+   225→        let rel = m.d - deg
+   226→        if (rel > 180) rel -= 360
+   227→        if (rel < -180) rel += 360
+   228→        if (Math.abs(rel) > 55) return null
+   229→        const x = 50 + rel / 55 * 50
+   230→        return (
+   231→          <div key={i} className="absolute top-0 h-full flex flex-col items-center justify-center" style={{ left: `${x}%`, transform: 'translateX(-50%)' }}>
+   232→            {m.label ? <span className="text-[11px] font-bold text-white/90">{m.label}</span> : <span className="text-white/40 text-[8px]">|</span>}
+   233→          </div>
+   234→        )
+   235→      })}
+   236→      {/* v12: синяя зона — куда бежать при сжатии */}
+   237→      {zoneVisible && (
+   238→        <div className="absolute bottom-0.5" style={{ left: `${zoneX}%`, transform: 'translateX(-50%)' }} title="Синяя зона">
+   239→          <div className="w-2.5 h-2.5 rotate-45 border border-white/80" style={{ background: '#4da6ff' }} />
+   240→        </div>
+   241→      )}
+   242→      <div className="absolute left-1/2 top-0 h-full w-px bg-yellow-400/80" />
+   243→    </div>
+   244→  )
+   245→}
+   246→
+   247→// ------------------------------------------------------------
+   248→// Основной HUD
+   249→// ------------------------------------------------------------
+   250→export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null> }) {
+   251→  const hud = useGameStore(s => s.hud)
+   252→  const killFeed = useGameStore(s => s.killFeed)
+   253→  const lootPrompt = useGameStore(s => s.lootPrompt)
+   254→  const mapOpen = useGameStore(s => s.mapOpen)
+   255→  const pickupToast = useGameStore(s => s.pickupToast)
+   256→
+   257→  if (!hud) return null
+   258→
+   259→  const hpPct = Math.max(0, Math.min(100, hud.hp))
+   260→  const hpColor = hpPct > 50 ? '#e8e8e8' : hpPct > 25 ? '#e8b830' : '#d03030'
+   261→  // v13: килл-фид живёт 9 секунд и тает (раньше висел до вытеснения)
+   262→  const now = performance.now()
+   263→  const feedLive = killFeed.filter(k => now - k.t < 9000)
+   264→
+   265→  return (
+   266→    <div className="pointer-events-none absolute inset-0 select-none font-mono text-white">
+   267→      {/* ------- Кинематографичная виньетка ------- */}
+   268→      <div className="absolute inset-0" style={{
+   269→        background: 'radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,0.26) 100%)',
+   270→      }} />
+   271→
+   272→      {/* ------- Счётчик ФПС + масштаб рендера + погода ------- */}
+   273→      <div className="absolute top-3 left-3 z-10 bg-black/45 px-2.5 py-1 rounded border border-white/15 text-[11px] leading-4">
+   274→        <span className={hud.fps >= 50 ? 'text-green-400 font-bold' : hud.fps >= 30 ? 'text-yellow-300 font-bold' : 'text-red-400 font-bold'}>
+   275→          {hud.fps} FPS
+   276→        </span>
+   277→        {hud.renderPct < 100 && (
+   278→          <span className="text-white/50"> · рендер {hud.renderPct}%</span>
+   279→        )}
+   280→        {hud.rain && (
+   281→          <span className="text-sky-300/80"> · ДОЖДЬ</span>
+   282→        )}
+   283→      </div>
+   284→
+   285→      {/* ------- v9 «НАВИГАТОР»: где я нахожусь ------- */}
+   286→      {hud.place && hud.state !== 'plane' && (
+   287→        <div className="absolute top-12 left-3 z-10 bg-black/45 px-2.5 py-1 rounded border border-white/15 text-[11px] leading-4">
+   288→          <span className="text-white/45">МЕСТО · </span>
+   289→          <span className="text-yellow-200 font-bold tracking-wider">{hud.place}</span>
+   290→        </div>
+   291→      )}
+   292→
+   293→      {/* ------- Баннер режима наблюдателя ------- */}
+   294→      {hud.spectating && (
+   295→        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 text-center">
+   296→          <div className="bg-black/60 px-4 py-1.5 rounded border border-white/25 flex items-center gap-3">
+   297→            <span className="text-red-300 font-bold text-sm tracking-widest">НАБЛЮДЕНИЕ</span>
+   298→            <span className="text-white/90 text-sm font-bold">{hud.spectateName}</span>
+   299→            <span className="text-white/40 text-[10px]">{hud.alive} В ЖИВЫХ</span>
+   300→          </div>
+   301→          <div className="text-[10px] text-white/50 mt-1 tracking-wider">F — СЛЕДУЮЩИЙ БОЕЦ · ESC — ВЫЙТИ</div>
+   302→        </div>
+   303→      )}
+   304→
+   305→      {/* ------- Цифры урона у прицела ------- */}
+   306→      {hud.state === 'ground' && hud.hitDmg > 0 && hud.hitMarker > 0 && (
+   307→        <div
+   308→          key={`${hud.hitDmg}-${Math.round(hud.hitMarker * 100)}`}
+   309→          className="absolute left-1/2 top-1/2 z-20 font-bold text-lg dmg-float"
+   310→          style={{
+   311→            transform: 'translate(-50%, -130%)',
+   312→            color: hud.hitKill ? '#ff5a5a' : '#ffe9a0',
+   313→            textShadow: '0 1px 3px rgba(0,0,0,0.9)',
+   314→            opacity: Math.min(1, hud.hitMarker * 4),
+   315→          }}
+   316→        >
+   317→          {hud.hitKill ? `☠ ${hud.hitDmg}` : hud.hitDmg}
+   318→        </div>
+   319→      )}
+   320→
+   321→      {/* ------- v13 «ЗАРЯ»: ослепление — белая пелена, тающая по мере восстановления ------- */}
+   322→      {hud.flashT > 0 && (
+   323→        <div className="absolute inset-0 z-[45] pointer-events-none bg-white"
+   324→          style={{ opacity: Math.min(0.97, hud.flashT * (0.25 + hud.flashPower * 0.9)) }} />
+   325→      )}
+   326→
+   327→      {/* ------- Снайперский прицел ------- */}
+   328→      {hud.scoped && (
+   329→        <div className="absolute inset-0 z-30">
+   330→          <div className="absolute inset-0 bg-black" style={{
+   331→            clipPath: 'polygon(0 0, 100% 0, 100% 100%, 0 100%)',
+   332→            maskImage: 'radial-gradient(circle at center, transparent 31%, black 33.5%)',
+   333→            WebkitMaskImage: 'radial-gradient(circle at center, transparent 31%, black 33.5%)',
+   334→          }} />
+   335→          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+   336→            <div className="w-px h-4 bg-black absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-8" />
+   337→            <div className="w-px h-4 bg-black absolute left-1/2 top-1/2 -translate-x-1/2 translate-y-4" />
+   338→            <div className="h-px w-4 bg-black absolute left-1/2 top-1/2 -translate-y-1/2 -translate-x-8" />
+   339→            <div className="h-px w-4 bg-black absolute left-1/2 top-1/2 -translate-y-1/2 translate-x-4" />
+   340→          </div>
+   341→        </div>
+   342→      )}
+   343→
+   344→      {/* ------- Прицел (v12: динамический — расходится от бега и стрельбы) ------- */}
+   345→      {hud.state === 'ground' && !hud.scoped && !hud.driving && (
+   346→        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
+   347→          <div className="relative" style={{ width: 44, height: 44 }}>
+   348→            {(() => {
+   349→              const gap = 5 + Math.min(17, hud.spreadNow * 260)
+   350→              const len = 7
+   351→              const line = 'absolute bg-white/90'
+   352→              return (
+   353→                <>
+   354→                  <div className={line} style={{ left: '50%', top: `calc(50% - ${gap + len}px)`, width: 1, height: len, transform: 'translateX(-50%)' }} />
+   355→                  <div className={line} style={{ left: '50%', top: `calc(50% + ${gap}px)`, width: 1, height: len, transform: 'translateX(-50%)' }} />
+   356→                  <div className={line} style={{ top: '50%', left: `calc(50% - ${gap + len}px)`, height: 1, width: len, transform: 'translateY(-50%)' }} />
+   357→                  <div className={line} style={{ top: '50%', left: `calc(50% + ${gap}px)`, height: 1, width: len, transform: 'translateY(-50%)' }} />
+   358→                </>
+   359→              )
+   360→            })()}
+   361→            <div className="absolute left-1/2 top-1/2 w-1 h-1 bg-white rounded-full -translate-x-1/2 -translate-y-1/2" />
+   362→            {hud.hitMarker > 0 && (
+   363→              <>
+   364→                <div className="absolute left-1/2 top-1/2 w-3 h-px bg-red-400 -translate-x-1/2 -translate-y-1/2 rotate-45" />
+   365→                <div className="absolute left-1/2 top-1/2 w-3 h-px bg-red-400 -translate-x-1/2 -translate-y-1/2 -rotate-45" />
+   366→              </>
+   367→            )}
+   368→          </div>
+   369→        </div>
+   370→      )}
+   371→
+   372→      {/* ------- Индикаторы урона ------- */}
+   373→      {hud.damageDirs.map((d, i) => (
+   374→        <div key={i} className="absolute left-1/2 top-1/2 z-10" style={{ transform: `rotate(${d.dir * 180 / Math.PI}deg)`, opacity: d.t }}>
+   375→          <div className="w-40 h-24 -ml-20 -mt-12 flex items-start justify-center">
+   376→            <div className="w-24 h-2 bg-gradient-to-b from-red-500 to-transparent rounded" />
+   377→          </div>
+   378→        </div>
+   379→      ))}
+   380→
+   381→      {/* ------- Верх: живые + зона ------- */}
+   382→      <div className="absolute top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 z-10">
+   383→        {hud.state !== 'plane' && (
+   384→          <div className="bg-black/50 px-4 py-1 rounded border border-white/20 flex gap-4 items-center">
+   385→            <span className="text-sm"><span className="text-yellow-300 font-bold">{hud.alive}</span> <span className="text-white/70 text-xs">В ЖИВЫХ</span></span>
+   386→            <span className="text-sm"><span className="text-yellow-300 font-bold">{hud.kills}</span> <span className="text-white/70 text-xs">УБИЙСТВ</span></span>
+   387→          </div>
+   388→        )}
+   389→        <div className={`px-3 py-0.5 rounded text-xs ${hud.zoneLabel.includes('СУЖА') ? 'bg-red-900/70 text-red-200 animate-pulse' : 'bg-black/45 text-white/75'}`}>
+   390→          {hud.zoneLabel}
+   391→        </div>
+   392→      </div>
+   393→
+   394→      {/* ------- Компас ------- */}
+   395→      {hud.state !== 'plane' && (
+   396→        <div className="absolute top-3 left-1/2 -translate-x-1/2 translate-y-12 z-10">
+   397→          <Compass yaw={hud.yaw} zoneRel={hud.zoneRel} />
+   398→        </div>
+   399→      )}
+   400→
+   401→      {/* ------- Килл-фид (v13: тает по времени) ------- */}
+   402→      <div className="absolute top-3 right-3 flex flex-col gap-1 items-end z-10">
+   403→        {feedLive.map((k, i) => (
+   404→          <div key={k.t + '-' + i} className="bg-black/55 px-2.5 py-1 rounded text-xs flex gap-2 items-center border border-white/10" style={{ opacity: Math.min(1 - i * 0.12, (9000 - (now - k.t)) / 3000) }}>
+   405→            <span className={k.killer === 'ВЫ' ? 'text-yellow-300 font-bold' : 'text-white/90'}>{k.killer}</span>
+   406→            <span className="text-white/50">›</span>
+   407→            <span className="text-red-300/90 text-[10px]">{k.weapon}</span>
+   408→            <span className="text-white/50">›</span>
+   409→            <span className={k.victim === 'ВЫ' ? 'text-yellow-300 font-bold' : 'text-white/70'}>{k.victim}</span>
+   410→          </div>
+   411→        ))}
+   412→      </div>
+   413→
+   414→      {/* ------- Спидометр в машине ------- */}
+   415→      {hud.driving && (
+   416→        <div className="absolute bottom-5 right-5 z-10 text-right">
+   417→          <div className="text-xs text-white/70 mb-0.5 tracking-widest">{hud.vehicleName}</div>
+   418→          <div className="text-4xl font-bold leading-none">
+   419→            {hud.speedKmh}<span className="text-base text-white/50"> км/ч</span>
+   420→          </div>
+   421→          <div className="h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border border-white/20">
+   422→            <div className="h-full" style={{
+   423→              width: `${hud.vehicleHp}%`,
+   424→              background: hud.vehicleHp > 50 ? '#7dc95e' : hud.vehicleHp > 25 ? '#e8b830' : '#d03030',
+   425→            }} />
+   426→          </div>
+   427→          <div className="text-[10px] text-white/60 mt-1.5">F — ВЫЙТИ · SPACE — ТОРМОЗ</div>
+   428→        </div>
+   429→      )}
+   430→
+   431→      {/* ------- Подсказка лута / дверей / машин ------- */}
+   432→      {lootPrompt && hud.state === 'ground' && (
+   433→        <div className="absolute left-1/2 top-[58%] -translate-x-1/2 z-10 bg-black/60 px-4 py-1.5 rounded border border-white/25 flex items-center gap-3">
+   434→          <span className="w-6 h-6 bg-white/15 border border-white/40 rounded text-center text-xs leading-6 font-bold">F</span>
+   435→          <span className="text-sm">{lootPrompt}</span>
+   436→        </div>
+   437→      )}
+   438→
+   439→      {/* ------- Тост подбора ------- */}
+   440→      {pickupToast && (
+   441→        <div className="absolute left-1/2 top-[64%] -translate-x-1/2 z-10 bg-green-900/60 px-3 py-1 rounded text-xs border border-green-400/30 text-green-200">
+   442→          + {pickupToast}
+   443→        </div>
+   444→      )}
+   445→
+   446→      {/* ------- Высота (падение) ------- */}
+   447→      {(hud.state === 'freefall' || hud.state === 'parachute') && (
+   448→        <div className="absolute left-1/2 top-16 -translate-x-1/2 z-10 text-center">
+   449→          <div className="text-2xl font-bold">{hud.altitude} м</div>
+   450→          <div className="text-xs text-white/70">{hud.state === 'freefall' ? 'СВОБОДНОЕ ПАДЕНИЕ · F / ПРОБЕЛ — парашют' : 'ПАРАШЮТ'}</div>
+   451→        </div>
+   452→      )}
+   453→
+   454→      {/* ------- Прыжок из самолёта ------- */}
+   455→      {hud.planePrompt && (
+   456→        <div className="absolute inset-0 flex items-center justify-center z-20">
+   457→          <div className="bg-yellow-500/90 text-black font-bold text-lg px-8 py-3 rounded-lg animate-pulse">
+   458→            F — ПРЫЖОК С САМОЛЁТА
+   459→          </div>
+   460→        </div>
+   461→      )}
+   462→
+   463→      {/* ------- Лечение прогресс ------- */}
+   464→      {hud.healing && (
+   465→        <div className="absolute left-1/2 top-[55%] -translate-x-1/2 z-10 w-56">
+   466→          <div className="text-center text-xs mb-1 text-green-200">ЛЕЧЕНИЕ...</div>
+   467→          <div className="h-1.5 bg-black/60 rounded overflow-hidden">
+   468→            <div className="h-full bg-green-400" style={{ width: `${hud.healProgress * 100}%` }} />
+   469→          </div>
+   470→        </div>
+   471→      )}
+   472→      {hud.reloading && (
+   473→        <div className="absolute left-1/2 top-[55%] -translate-x-1/2 z-10 text-sm text-white/85 animate-pulse">
+   474→          ПЕРЕЗАРЯДКА...
+   475→        </div>
+   476→      )}
+   477→
+   478→      {/* ------- Здоровье + буст ------- */}
+   479→      {hud.state !== 'plane' && hud.state !== 'dead' && (
+   480→        <div className="absolute bottom-5 left-5 z-10 w-[320px]">
+   481→          {/* буст */}
+   482→          <div className="h-2 bg-black/60 rounded-sm overflow-hidden mb-1 flex">
+   483→            <div className="h-full" style={{ width: `${hud.boost}%`, background: 'linear-gradient(to right, #e8a030, #ffd060)' }} />
+   484→          </div>
+   485→          {/* hp */}
+   486→          <div className="h-4 bg-black/60 rounded-sm overflow-hidden border border-white/25 relative">
+   487→            <div className="h-full transition-all" style={{ width: `${hpPct}%`, background: hpColor }} />
+   488→            <span className="absolute inset-0 flex items-center justify-center text-xs font-bold" style={{ textShadow: '0 1px 2px black' }}>
+   489→              {hud.hp}
+   490→            </span>
+   491→          </div>
+   492→          {/* броня */}
+   493→          <div className="flex gap-3 mt-1.5 text-[11px] text-white/75 flex-wrap">
+   494→            <span className={hud.vestLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>◈ Жилет {hud.vestLevel || '—'}</span>
+   495→            <span className={hud.helmetLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>⌂ Шлем {hud.helmetLevel || '—'}</span>
+   496→            <span className={hud.grenades > 0 ? 'text-green-300' : 'text-white/30'}>✸ Гранаты: {hud.grenades}</span>
+   497→            <span className={hud.smokes > 0 ? 'text-sky-200' : 'text-white/30'}>◍ Дымы: {hud.smokes}</span>
+   498→            <span className={hud.molotovs > 0 ? 'text-orange-300' : 'text-white/30'}>🔥 Молотовы: {hud.molotovs}</span>
+   499→            <span className={hud.flashes > 0 ? 'text-yellow-200' : 'text-white/30'}>⚡ ЗАРЯ: {hud.flashes}</span>
+   500→          </div>
+   501→          {/* стойка */}
+   502→          <div className="mt-1.5 flex items-center gap-2">
+   503→            <span className={`text-[10px] tracking-widest font-bold ${hud.stance === 'prone' ? 'text-green-300' : hud.stance === 'crouch' ? 'text-yellow-200' : 'text-white/40'}`}>
+   504→              {hud.stance === 'prone' ? '▂ ЛЁЖА' : hud.stance === 'crouch' ? '▄ СИДЯ' : '█ СТОЯ'}
+   505→            </span>
+   506→            <span className="text-[9px] text-white/30">C · Z</span>
+   507→          </div>
+   508→        </div>
+   509→      )}
+   510→
+   511→      {/* ------- Оружие + боезапас + модули ------- */}
+   512→      {hud.state === 'ground' && !hud.driving && (
+   513→        <div className="absolute bottom-5 right-5 z-10 text-right">
+   514→          <div className="text-sm text-white/85 mb-0.5 flex items-center gap-2 justify-end">
+   515→            {hud.silenced && <span className="text-[10px] text-cyan-300/90 bg-cyan-900/40 border border-cyan-400/30 px-1.5 py-0.5 rounded tracking-wider">ТИХИЙ</span>}
+   516→            {hud.weaponName}
+   517→          </div>
+   518→          {hud.atts.length > 0 && (
+   519→            <div className="flex gap-1 justify-end mb-1">
+   520→              {hud.atts.map(a => (
+   521→                <span key={a} className="text-[9px] text-white/75 bg-black/50 border border-white/20 px-1.5 py-0.5 rounded tracking-wider">
+   522→                  {a === 'reddot' ? '◎ КОЛЛИМ' : a === 'scope4x' ? '⊕ 4x' : a === 'extmag' ? '▮ МАГ+' : a === 'suppressor' ? '∅ ГЛУШ' : '↧ КОМП'}
+   523→                </span>
+   524→              ))}
+   525→            </div>
+   526→          )}
+   527→          <div className="text-3xl font-bold leading-none">
+   528→            <span className={hud.ammoMag === 0 ? 'text-red-400' : ''}>{hud.ammoMag}</span>
+   529→            <span className="text-white/50 text-lg"> / {hud.ammoReserve}</span>
+   530→          </div>
+   531→        </div>
+   532→      )}
+   533→
+   534→      {/* ------- Миникарта ------- */}
+   535→      {hud.state !== 'plane' && (
+   536→        <div className="absolute bottom-24 right-5 z-10">
+   537→          <Minimap gameRef={gameRef} />
+   538→        </div>
+   539→      )}
+   540→
+   541→      {/* ------- Хоткеи лечения ------- */}
+   542→      {hud.state === 'ground' && !hud.driving && (
+   543→        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-10 flex gap-2 text-[10px] text-white/60 flex-wrap justify-center">
+   544→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">7 бинт</span>
+   545→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">8 аптечка</span>
+   546→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">5 медпакет</span>
+   547→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">9 энергетик</span>
+   548→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">0 обезбол.</span>
+   549→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">G граната</span>
+   550→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
+   551→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">J молотов</span>
+   552→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">K заря</span>
+   553→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Z лёжа</span>
+   554→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">TAB инвентарь</span>
+   555→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">M карта</span>
+   556→        </div>
+   557→      )}
+   558→
+   559→      {/* ------- Большая карта ------- */}
+   560→      {mapOpen && (
+   561→        <div className="absolute inset-0 bg-black/80 z-40 flex items-center justify-center pointer-events-auto">
+   562→          <div className="flex flex-col items-center gap-3">
+   563→            <div className="text-lg font-bold tracking-wide">КАРТА · М — ЗАКРЫТЬ</div>
+   564→            <Minimap gameRef={gameRef} big />
+   565→          </div>
+   566→        </div>
+   567→      )}
+   568→
+   569→      <style>{`
+   570→        @keyframes dmgFloat {
+   571→          0% { margin-top: 0; }
+   572→          100% { margin-top: -14px; }
+   573→        }
+   574→        .dmg-float { animation: dmgFloat 0.3s ease-out; }
+   575→      `}</style>
+   576→    </div>
+   577→  )
+   578→}
+   579→

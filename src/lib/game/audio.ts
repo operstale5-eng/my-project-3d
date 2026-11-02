@@ -50,12 +50,23 @@ export class GameAudio {
     if (this.master) this.master.gain.value = v
   }
 
+  // v15 ОПТИМИЗАЦИЯ «GC-давление»: раньше КАЖДЫЙ звуковой эффект
+  // (выстрел, шаг, гром...) аллоцировал и заполнял случайными
+  // числами НОВЫЙ буфер — в перестрелке это десятки аллокаций в
+  // секунду и микрофризы от сборщика мусора. Теперь буферы шума
+  // кэшируются по длительности (их конечный набор ~11 штук)
+  private noiseBufs = new Map<number, AudioBuffer>()
+
   private noiseBuffer(dur: number): AudioBuffer | null {
     if (!this.ctx) return null
-    const len = Math.floor(this.ctx.sampleRate * dur)
+    const key = Math.round(dur * 1000)
+    const cached = this.noiseBufs.get(key)
+    if (cached) return cached
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur))
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate)
     const data = buf.getChannelData(0)
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1
+    this.noiseBufs.set(key, buf)
     return buf
   }
 

@@ -732,6 +732,12 @@ export class VehicleManager {
       if (Math.abs(v.speed) > 5) {
         for (const b of bots) {
           if (!b.alive) continue
+          // v15 БАГФИКС «сбивание сквозь палубы»: проверка была чисто 2D —
+          // катер ПОД мостом «переезжал» ботов на палубЕ (и наоборот),
+          // а бот в прыжке с парашютом «попадал под колёса» в воздухе.
+          // Теперь: разница высот > 2.2 м — не задеваем + десант не трогаем
+          if (b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+          if (Math.abs(b.pos.y - v.pos.y) > 2.2) continue
           const dx = b.pos.x - v.pos.x
           const dz = b.pos.z - v.pos.z
           if (dx * dx + dz * dz < 3.8) {

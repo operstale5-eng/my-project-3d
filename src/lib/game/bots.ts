@@ -56,6 +56,7 @@ export interface Bot {
   blindT: number             // v13 «ЗАРЯ»: ослеплён — не видит и не стреляет
   grenades: number           // v13: гранаты в кармане (1-2 у части ботов)
   grenadeCd: number          // v13: кулдаун броска гранаты
+  failSearch: number         // v15: подряд НЕудачных поисков цели (после 3 — выход из боя)
 }
 
 export interface BotHitEvent {
@@ -355,6 +356,10 @@ export class BotManager {
    * задолго до тумана, а стрелять по ним было можно) */
   cullDist = 480
 
+  /** v15 «ШТУРМ»: множитель дальности обнаружения (в тумане — 0.45):
+   *  задают game.ts по погоде; влияет только на НАХОЖЕНИЕ цели */
+  detectMul = 1
+
   constructor(
     scene: THREE.Scene,
     zone: ZoneManager,
@@ -423,6 +428,7 @@ export class BotManager {
         blindT: 0,
         grenades: rand() < 0.5 ? (rand() < 0.3 ? 2 : 1) : 0,
         grenadeCd: 20 + rand() * 35,
+        failSearch: 0,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
       const fl = gunObj?.getObjectByName('flash')
@@ -590,6 +596,14 @@ export class BotManager {
     dt: number,
     playerDamageFn: (dmg: number, dir: number, attacker: string, weaponId: string, headshot: boolean) => void,
   ) {
+    // --- v15 БАГФИКС: урон от зоны — ДО ветки ослепления (раньше
+    // «зажмуренный» бот до 5 с был НЕУЯЗВИМ для синей зоны, хотя
+    // стоял за кругом; лечение и так идёт после — порядок честный) ---
+    if (this.zone.outside(bot.pos.x, bot.pos.z)) {
+      bot.hp -= this.zone.dps * dt
+      if (bot.hp <= 0) { this.killBot(bot, 'СИНЯЯ ЗОНА', 'зона'); return }
+    }
+
     // v13 «ЗАРЯ»: ослеплённый бот «жмурится» — не воюет и мечется
     if (bot.blindT > 0) {
       bot.blindT -= dt
@@ -609,12 +623,6 @@ export class BotManager {
     if (bot.doorCheckT <= 0) {
       bot.doorCheckT = 0.45
       autoOpenDoorsNear(bot.pos.x, bot.pos.z, 2.6)
-    }
-
-    // --- урон от зоны ---
-    if (this.zone.outside(bot.pos.x, bot.pos.z)) {
-      bot.hp -= this.zone.dps * dt
-      if (bot.hp <= 0) { this.killBot(bot, 'СИНЯЯ ЗОНА', 'зона'); return }
     }
 
     // --- лечение: раненый бот перевязывается, если его не атакуют ---
@@ -819,8 +827,10 @@ export class BotManager {
       // v14 «СНАЙПЕРЫ»: дальность обнаружения зависит от класса
       // оружия — бот с КАР-98 замечает игрока с 340 м (и точнее
       // на дистанции), с СКС — с 240 м, остальные — 160 м
+      // v15: в тумане всё это — × detectMul (0.45): снайпер видит
+      // лишь со 153 м, обычный бот — с 72 м
       const wSelf = WEAPONS[bot.weaponId]
-      const detectR = wSelf?.cls === 'sniper' ? 340 : wSelf?.cls === 'dmr' ? 240 : 160
+      const detectR = (wSelf?.cls === 'sniper' ? 340 : wSelf?.cls === 'dmr' ? 240 : 160) * this.detectMul
       // игрок (лёжа/сидя замечают дальше не так быстро)
       if (this.playerAlive) {
         const stanceMul = this.playerStance === 'prone' ? 0.55 : this.playerStance === 'crouch' ? 0.8 : 1
@@ -842,6 +852,7 @@ export class BotManager {
         }
       }
       if (bestTarget !== null) {
+        bot.failSearch = 0
         if (bot.target !== bestTarget) {
           bot.reactTimer = this.difficulty.reaction * (0.6 + Math.random() * 0.8)
         }
@@ -850,9 +861,24 @@ export class BotManager {
           bot.state = 'combat'
           bot.stateTimer = 8 + Math.random() * 10
         }
-      } else if (bot.state === 'combat' && bot.searchT > 0.4) {
-        bot.state = 'roam'; bot.stateTimer = 12; bot.target = null
-        bot.waypoint = this.pickWaypoint(bot)
+      } else if (bot.state === 'combat') {
+        // v15 БАГФИКС «боты бросают бой»: проверка bot.searchT > 0.4 была
+        // ВСЕГДА истинной (searchT только что выставлен в 0.55..1.05) —
+        // первая же неудачная проверка LOS мгновенно выкидывала бота
+        // из боя со СЛУЧАЙНОЙ точкой маршрута, а задуманная погоня за
+        // lastSeenPos (noLosT > 3.5) не успевала сработать. Теперь нужно
+        // 3 подряд неудачных поиска (~2 с), и бот идёт ПРОВЕРЯТЬ
+        // последнюю известную позицию цели, а не гулять
+        bot.failSearch++
+        if (bot.failSearch >= 3) {
+          bot.failSearch = 0
+          bot.target = null
+          bot.state = 'roam'
+          bot.stateTimer = 14
+          bot.waypoint = bot.lastSeenPos.lengthSq() > 0.01
+            ? bot.lastSeenPos.clone()
+            : this.pickWaypoint(bot)
+        }
       }
     }
 
@@ -1265,6 +1291,25 @@ export class BotManager {
   }
 
   dispose() {
-    for (const b of this.bots) this.scene.remove(b.mesh)
+    // v15 БАГФИКС «утечка GPU»: раньше меши ботов просто снимались
+    // со сцены ДО общего traverse в game.dispose() — обход их уже
+    // не видел, и ~10 геометрий × 30 ботов за матч оставались в
+    // памяти видеокарты. Диспозим всё явно (с дедупом: материалы
+    // у ботов общие — BOT_BODY_MAT и парочка на бот)
+    const geos = new Set<THREE.BufferGeometry>()
+    const mats = new Set<THREE.Material>()
+    for (const b of this.bots) {
+      b.mesh.traverse(o => {
+        const m = o as THREE.Mesh
+        if (m.geometry) geos.add(m.geometry)
+        const mm = m.material as THREE.Material | THREE.Material[] | undefined
+        if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+        else if (mm) mats.add(mm)
+      })
+      this.scene.remove(b.mesh)
+    }
+    for (const g of geos) g.dispose()
+    for (const m of mats) m.dispose()
+    this.bots.length = 0
   }
 }
