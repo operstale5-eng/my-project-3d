@@ -7,7 +7,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS } from './world'
+import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS } from './world'
 import type { Collider, Town } from './world'
 import type { PlayerController } from './player'
 import type { Bot } from './bots'
@@ -37,16 +37,28 @@ export interface Vehicle {
   smokeT: number
   dustT: number
   wheelR: number       // v16: радиус колеса (крутятся честно — у мото он другой)
+  // v19 «ПЕРЕКАТ»: бот-водитель (ИИ-руление к botTarget)
+  botDriver: Bot | null
+  botTarget: THREE.Vector3
+  stuckT: number       // сек почти нулевой скорости (раскачка назад)
+  unstuckT: number     // сколько ещё сдавать назад
+  unstuckDir: number   // v19.1: руль при заднем ходе (+1/-1), чередуем стороны
 }
 
 export interface VehicleHooks {
   onExplosion: (pos: THREE.Vector3, byPlayer: boolean) => void
+  /** v19 «ПЕРЕКАТ»: водитель погиб вместе с машиной (взрыв в салоне) */
+  onDriverDeath?: (bot: Bot) => void
   onParticles: (pos: THREE.Vector3, color: number, count: number, speed: number) => void
   onRunOver: (bot: Bot, dmg: number, byPlayer: boolean) => void
   onPlayerCrash: (dmg: number) => void
 }
 
 const PAINTS = [0x5c6b4a, 0x8a7a56, 0x565a5e, 0x7a5a46, 0x4a5a62]
+
+// v19.1: переиспользуемые векторы для «усиков» ИИ-водителя
+const _v1 = new THREE.Vector3()
+const _v2 = new THREE.Vector3()
 
 // ------------------------------------------------------------
 // Колесо (пневматик + ступица), ось вдоль локального X
@@ -648,6 +660,11 @@ export class VehicleManager {
       smokeT: 0,
       dustT: 0,
       wheelR: isMoto ? 0.33 : 0.46,
+      botDriver: null,
+      botTarget: new THREE.Vector3(),
+      stuckT: 0,
+      unstuckT: 0,
+      unstuckDir: 0,
     }
     this.vehicles.push(v)
     return v
@@ -663,6 +680,7 @@ export class VehicleManager {
     let bd = maxD * maxD
     for (const v of this.vehicles) {
       if (v.destroyed) continue
+      if (v.botDriver) continue // v19: за рулём бот — игрока не сажаем
       // v14 БАГФИКС «посадка сквозь палубу»: дистанция была только
       // по XZ — игрок на палубе моста «садился» в катер ПОД мостом
       // (горизонтально близко). Теперь и по высоте: транспорт на
@@ -674,8 +692,49 @@ export class VehicleManager {
     return best
   }
 
+  // ------------------------------------------------------------
+  // v19 «ПЕРЕКАТ»: боты за рулём — сев в машину при далёкой зоне,
+  // бот доезжает до круга и продолжает пешком. Максимум 3 машины
+  // одновременно, только джипы/багги/мото (катера — отдельная физика)
+  // ------------------------------------------------------------
+  freeVehicleNear(x: number, z: number, r: number): Vehicle | null {
+    let best: Vehicle | null = null
+    let bd = r * r
+    for (const v of this.vehicles) {
+      if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat') continue
+      const d = (v.pos.x - x) ** 2 + (v.pos.z - z) ** 2
+      if (d < bd) { bd = d; best = v }
+    }
+    return best
+  }
+
+  botDriverCount(): number {
+    let n = 0
+    for (const v of this.vehicles) if (v.botDriver) n++
+    return n
+  }
+
+  enterBot(v: Vehicle, bot: Bot): boolean {
+    if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat') return false
+    v.botDriver = bot
+    v.stuckT = 0
+    v.unstuckT = 0
+    v.botTarget.copy(bot.pos)
+    return true
+  }
+
+  exitBot(v: Vehicle, bot: Bot) {
+    if (v.botDriver !== bot) return
+    v.botDriver = null
+    // высадить сбоку от машины (не под колёса)
+    const side = new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw))
+    bot.pos.set(v.pos.x + side.x * 1.7, v.pos.y, v.pos.z + side.z * 1.7)
+    bot.drivingVehicle = null
+  }
+
   enter(v: Vehicle, player: PlayerController): boolean {
     if (v.destroyed || v.occupied) return false
+    if (v.botDriver) return false // v19: за рулём бот
     v.occupied = true
     v.hitByPlayer = true
     player.driving = true
@@ -741,8 +800,8 @@ export class VehicleManager {
     })
   }
 
-  // позиция водительского места в мире
-  private seatWorld(v: Vehicle): THREE.Vector3 {
+  // позиция водительского места в мире (v19: public — боты тоже садятся)
+  seatWorld(v: Vehicle): THREE.Vector3 {
     const lx = v.kind === 'jeep' ? -0.42 : 0
     const lz = v.kind === 'jeep' ? 0.2 : v.kind === 'boat' ? -1.25 : v.kind === 'moto' ? -0.3 : 0.15
     const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'moto' ? 1.06 : 0.88
@@ -770,6 +829,12 @@ export class VehicleManager {
         throttle = k['KeyW'] ? 1 : k['KeyS'] ? -1 : 0
         steerIn = k['KeyA'] ? 1 : k['KeyD'] ? -1 : 0
         braking = !!k['Space']
+      } else if (v.botDriver && !v.destroyed) {
+        // v19 «ПЕРЕКАТ»: бот за рулём — рулит к botTarget,
+        // в повороты входит накатом, из «глины» раскачивается назад
+        const ai = this.botDriveControls(v, dt)
+        throttle = ai.throttle
+        steerIn = ai.steer
       }
 
       const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
@@ -877,6 +942,8 @@ export class VehicleManager {
       if (Math.abs(v.speed) > 5) {
         for (const b of bots) {
           if (!b.alive) continue
+          // v19: ботов за рулЁм своих/чужих машин не переезжаем
+          if (b.drivingVehicle) continue
           // v15 БАГФИКС «сбивание сквозь палубы»: проверка была чисто 2D —
           // катер ПОД мостом «переезжал» ботов на палубЕ (и наоборот),
           // а бот в прыжке с парашютом «попадал под колёса» в воздухе.
@@ -966,6 +1033,13 @@ export class VehicleManager {
       // ---- взрыв ----
       if (v.hp <= 0 && !v.destroyed) {
         if (v.occupied) this.exitPlayer(v, player)
+        // v19: водитель взрывается ВНУТРИ машины (уровень брони не
+        // спасает от детонации бензобака под сиденьем)
+        if (v.botDriver) {
+          const driver = v.botDriver
+          this.exitBot(v, driver)
+          this.hooks?.onDriverDeath?.(driver)
+        }
         this.explode(v)
       }
 
@@ -989,7 +1063,90 @@ export class VehicleManager {
         player.pos.copy(seat)
         this.audio.engineUpdate(v.speed, Math.abs(throttle))
       }
+      // v19 «ПЕРЕКАТ»: бот-водитель — позиция за рулём (в его update
+      // бот сам решает, когда выйти; здесь только синхронизация)
+      if (v.botDriver && !v.destroyed) {
+        v.botDriver.pos.copy(this.seatWorld(v))
+        v.botDriver.yaw = v.yaw
+      }
     }
+  }
+
+  /** v19 «ПЕРЕКАТ»: ИИ-руление — курс на botTarget через ошибку курса
+   * (atan2-разница, пропорциональный руль с ограничением — без
+   * «рысканья»), накат перед крутыми дугами, раскачка назад при
+   * буксовке */
+  private botDriveControls(v: Vehicle, dt: number): { throttle: number; steer: number } {
+    const dx = v.botTarget.x - v.pos.x
+    const dz = v.botTarget.z - v.pos.z
+    const dist = Math.max(0.001, Math.hypot(dx, dz))
+    // курсовой угол: yawT — курс «носом в цель» (fwd = (sin,cos))
+    let err = Math.atan2(dx, dz) - v.yaw
+    while (err > Math.PI) err -= Math.PI * 2
+    while (err < -Math.PI) err += Math.PI * 2
+    // пропорциональный руль: на малых ошибках — мягко
+    let steer = Math.max(-1, Math.min(1, err * 1.15))
+    let throttle = 1
+    // цель за спиной → разворот на месте (газ слабый, руль в упор)
+    if (Math.abs(err) > 2.2) {
+      throttle = 0.25
+      steer = Math.sign(err)
+    } else {
+      // крутая дуга на скорости — накат (не вылетаем с трассы)
+      if (Math.abs(err) > 0.55 && Math.abs(v.speed) > 8) throttle = 0
+      if (dist < 14) throttle = 0.4
+    }
+
+    // ---- v19.1 «УСИКИ»: 3 рейкаста вперёд — дом/дерево впереди
+    // замечаем ДО удара и обходим дугой, а не тараном (таран = урон
+    // + раскачка на месте). Плюс-луч = yaw+0.55 (туда ведёт руль +)
+    if (!v.unstuckT) {
+      const look = 8 + Math.abs(v.speed) * 1.2   // тормозной путь + запас
+      const nose = _v1.set(v.pos.x, v.pos.y + 1.1, v.pos.z)
+      const distC = this.feelRay(v.yaw, nose, look)
+      const distP = this.feelRay(v.yaw + 0.55, nose, look * 0.75)
+      const distM = this.feelRay(v.yaw - 0.55, nose, look * 0.75)
+      if (distC < look || distP < look * 0.75 || distM < look * 0.75) {
+        // центр перекрыт: рулим к свободному боку (или к цели, если
+        // оба бока свободны); газ — по запасу дистанции
+        if (distC < look) {
+          if (distP >= look * 0.75 && distM < look * 0.75) steer = -0.95
+          else if (distM >= look * 0.75 && distP < look * 0.75) steer = 0.95
+          else steer = Math.sign(steer || 1) * 0.85
+          throttle *= Math.max(0.12, Math.min(1, distC / look))
+        } else {
+          // боковой луч зацепил стену углом — не даём рулю уводить туда
+          if (distP < look * 0.75) steer = Math.max(steer, -0.2)
+          if (distM < look * 0.75) steer = Math.min(steer, 0.2)
+        }
+      }
+    }
+
+    // застряли (дерево/угол дома): 1.2 с буксовки → 1.6 с назад
+    // с ПОЛНЫМ рулём в одну сторону (не -steer: при err≈0 тот давал
+    // почти прямой задний ход → снова в ту же стену). Стороны
+    // чередуем: v19.1 unstuckDir. Совсем безнадёжно — бот выйдет
+    // и пойдёт пешком (bots.ts, driveStuckT > 6)
+    if (Math.abs(v.speed) < 0.6) v.stuckT += dt
+    else v.stuckT = 0
+    if (v.stuckT > 1.2) {
+      v.unstuckT = 1.6
+      v.stuckT = 0
+      v.unstuckDir = -v.unstuckDir || 1
+    }
+    if (v.unstuckT > 0) {
+      v.unstuckT -= dt
+      throttle = -1
+      steer = v.unstuckDir
+    }
+    return { throttle, steer }
+  }
+
+  /** v19.1: «усик» — рейкаст от носа машины под углом yaw,
+   * вернём дистанцию до препятствия (или full, если чисто) */
+  private feelRay(yaw: number, from: THREE.Vector3, full: number): number {
+    const hit = raycastColliders(from, _v2.set(Math.sin(yaw), 0, Math.cos(yaw)), full)
+    return hit ? hit.dist : full
   }
 
   // ------------------------------------------------------------

@@ -696,6 +696,12 @@ export class Game {
     }
     this.vehicles.hooks = {
       onExplosion: (pos, byPlayer) => this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ'),
+      // v19 «ПЕРЕКАТ»: водитель-бот гибнет в салоне (броня не спасает
+      // от детонации бензобака); килл-фид — честный «ВЗРЫВ МАШИНЫ»
+      onDriverDeath: bot => {
+        const res = this.bots.damageBot(bot, 250, false, 'ВЗРЫВ МАШИНЫ', 'ВЗРЫВ МАШИНЫ')
+        if (res.killed) this.checkMatchEnd()
+      },
       onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
       onRunOver: (bot, dmg, byPlayer) => {
         if (!byPlayer) return
@@ -761,6 +767,8 @@ export class Game {
     this.bots.damageBarrel = (b, dmg, byPlayer) => this.barrels.damage(b, dmg, byPlayer)
     // v13: машины — укрытия в линии огня ботов
     this.bots.vehicles = this.vehicles.vehicles
+    // v19 «ПЕРЕКАТ»: менеджер — боты могут уехать к зоне на машине
+    this.bots.vehicleMgr = this.vehicles
     this.bots.onBotDeath = (bot, killer) => {
       // ящик смерти
       // v12 БАГФИКС: ящик ставится ТАМ, где погиб бот (палуба моста,

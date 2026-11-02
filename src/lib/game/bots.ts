@@ -10,7 +10,7 @@ import type { ZoneManager } from './zone'
 import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders } from './world'
 import type { Collider } from './world'
 import { raycastVehicle } from './vehicles'
-import type { Vehicle } from './vehicles'
+import type { Vehicle, VehicleManager } from './vehicles'
 import type { ExplosiveBarrel } from './barrels'
 import type { GameAudio } from './audio'
 import type { EffectsSystem } from './effects'
@@ -59,6 +59,8 @@ export interface Bot {
   grenadeCd: number          // v13: кулдаун броска гранаты
   failSearch: number         // v15: подряд НЕудачных поисков цели (после 3 — выход из боя)
   deathFallV: number         // v16: скорость падения трупа (убитый в воздухе падает на землю)
+  drivingVehicle: Vehicle | null  // v19 «ПЕРЕКАТ»: машина, за рулём которой бот
+  driveStuckT: number        // v19: суммарное время буксовки — после 6 с выходим пешком
 }
 
 export interface BotHitEvent {
@@ -364,6 +366,10 @@ export class BotManager {
    *  задают game.ts по погоде; влияет только на НАХОЖЕНИЕ цели */
   detectMul = 1
 
+  /** v19 «ПЕРЕКАТ»: менеджер транспорта (прокидывает game.ts; сам
+   * список машин для укрытий — в vehicles выше) */
+  vehicleMgr: VehicleManager | null = null
+
   constructor(
     scene: THREE.Scene,
     zone: ZoneManager,
@@ -435,6 +441,8 @@ export class BotManager {
         grenadeCd: 20 + rand() * 35,
         failSearch: 0,
         deathFallV: 0,
+        drivingVehicle: null,
+        driveStuckT: 0,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
       const fl = gunObj?.getObjectByName('flash')
@@ -532,6 +540,28 @@ export class BotManager {
         const dz0 = bot.pos.z - playerPos.z
         bot.mesh.visible = bot.deathTime > 0 && dx0 * dx0 + dz0 * dz0 < cullDistSq
         this.updateDeathAnim(bot, dt)
+        continue
+      }
+      // v19 «ПЕРЕКАТ»: бот за рулём — позицией владеет машина.
+      // Проверяем выход: доехал до зоны / машина дымит / застрял —
+      // дальше пешком (движение/бой для водителя пропускаем)
+      if (bot.drivingVehicle) {
+        const v = bot.drivingVehicle
+        if (v.destroyed) {
+          this.vehicleMgr?.exitBot(v, bot)
+        } else {
+          const safe = this.zone.safePoint(bot.pos.x, bot.pos.z)
+          const d = Math.hypot(safe.x - bot.pos.x, safe.y - bot.pos.z)
+          // буксовка: копим общее время — 6 с и выходим
+          if (Math.abs(v.speed) < 0.6) bot.driveStuckT += dt
+          else bot.driveStuckT = 0
+          if (d < 140 || v.hp < 30 || bot.driveStuckT > 6) {
+            this.vehicleMgr?.exitBot(v, bot)
+          } else {
+            v.botTarget.set(safe.x, 0, safe.y)
+          }
+        }
+        bot.mesh.visible = false
         continue
       }
       const dx = bot.pos.x - playerPos.x
@@ -716,6 +746,20 @@ export class BotManager {
         break
       }
       case 'tozone': {
+        // v19 «ПЕРЕКАТ»: до зоны далеко (>220 м) и рядом стоит машина —
+        // за руль! Максимум 3 бота-водителя, не в первой фазе (пусть
+        // сначала все разбредутся по луту). Дальше — обычная логика
+        if (this.vehicleMgr && this.zone.phaseIndex >= 1
+          && this.vehicleMgr.botDriverCount() < 3
+          && Math.hypot(bot.pos.x - this.zone.center.x, bot.pos.z - this.zone.center.y) > 220) {
+          const v = this.vehicleMgr.freeVehicleNear(bot.pos.x, bot.pos.z, 26)
+          if (v && this.vehicleMgr.enterBot(v, bot)) {
+            bot.drivingVehicle = v
+            bot.driveStuckT = 0
+            bot.target = null
+            break
+          }
+        }
         const safe = this.zone.safePoint(bot.pos.x, bot.pos.z)
         const wp = new THREE.Vector3(safe.x, 0, safe.y)
         this.moveTowards(bot, wp, dt, 7.2)
