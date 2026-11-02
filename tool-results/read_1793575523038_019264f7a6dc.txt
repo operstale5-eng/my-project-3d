@@ -1,0 +1,892 @@
+     1→// ============================================================
+     2→// Транспорт: полноприводные джипы и багги. Езда по рельефу,
+     3→// столкновения, урон, взрыв, пыль из-под колёс, звук двигателя.
+     4→// v10 «МОСТЫ»: езда по палубам мостов (groundHeight) и КАТЕР
+     5→// «СТРИЖ» — плавсредство у порта и под мостами.
+     6→// Ориентация: нос модели смотрит в локальный +Z (как у ботов)
+     7→// ============================================================
+     8→
+     9→import * as THREE from 'three'
+    10→import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS } from './world'
+    11→import type { Collider, Town } from './world'
+    12→import type { PlayerController } from './player'
+    13→import type { Bot } from './bots'
+    14→import type { GameAudio } from './audio'
+    15→
+    16→export type VehicleKind = 'jeep' | 'buggy' | 'boat'
+    17→
+    18→export interface Vehicle {
+    19→  id: number
+    20→  kind: VehicleKind
+    21→  mesh: THREE.Group
+    22→  pos: THREE.Vector3
+    23→  yaw: number
+    24→  speed: number          // м/с, + вперёд
+    25→  steerVis: number
+    26→  hp: number
+    27→  maxHp: number
+    28→  destroyed: boolean
+    29→  occupied: boolean      // игрок за рулём
+    30→  hitByPlayer: boolean
+    31→  wheels: THREE.Object3D[]
+    32→  frontSteer: THREE.Group[]
+    33→  collider: Collider
+    34→  maxSpeed: number
+    35→  accel: number
+    36→  steerRate: number
+    37→  smokeT: number
+    38→  dustT: number
+    39→}
+    40→
+    41→export interface VehicleHooks {
+    42→  onExplosion: (pos: THREE.Vector3, byPlayer: boolean) => void
+    43→  onParticles: (pos: THREE.Vector3, color: number, count: number, speed: number) => void
+    44→  onRunOver: (bot: Bot, dmg: number, byPlayer: boolean) => void
+    45→  onPlayerCrash: (dmg: number) => void
+    46→}
+    47→
+    48→const PAINTS = [0x5c6b4a, 0x8a7a56, 0x565a5e, 0x7a5a46, 0x4a5a62]
+    49→
+    50→// ------------------------------------------------------------
+    51→// Колесо (пневматик + ступица), ось вдоль локального X
+    52→// ------------------------------------------------------------
+    53→function makeWheel(radius: number, width: number, hi: boolean): THREE.Group {
+    54→  const g = new THREE.Group()
+    55→  const tire = new THREE.Mesh(
+    56→    new THREE.CylinderGeometry(radius, radius, width, 12),
+    57→    new THREE.MeshLambertMaterial({ color: 0x1f2022 }),
+    58→  )
+    59→  tire.rotation.z = Math.PI / 2
+    60→  tire.castShadow = hi
+    61→  g.add(tire)
+    62→  const hub = new THREE.Mesh(
+    63→    new THREE.CylinderGeometry(radius * 0.48, radius * 0.48, width + 0.03, 8),
+    64→    new THREE.MeshLambertMaterial({ color: 0x8f9296 }),
+    65→  )
+    66→  hub.rotation.z = Math.PI / 2
+    67→  g.add(hub)
+    68→  // болты-спицы на ступице
+    69→  const boltMat = new THREE.MeshLambertMaterial({ color: 0x3a3d40 })
+    70→  for (let i = 0; i < 4; i++) {
+    71→    const bolt = new THREE.Mesh(new THREE.BoxGeometry(width + 0.05, radius * 0.7, 0.05), boltMat)
+    72→    bolt.rotation.x = (i / 4) * Math.PI
+    73→    g.add(bolt)
+    74→  }
+    75→  return g
+    76→}
+    77→
+    78→// ------------------------------------------------------------
+    79→// Джип (открытый, в духе армейского «козлика»)
+    80→// ------------------------------------------------------------
+    81→function buildJeep(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+    82→  const g = new THREE.Group()
+    83→  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+    84→  const paintDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(paint).multiplyScalar(0.72) })
+    85→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2e3134 })
+    86→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x565b60 })
+    87→  const glassMat = new THREE.MeshLambertMaterial({ color: 0xa8c4d4, transparent: true, opacity: 0.45 })
+    88→  const seatMat = new THREE.MeshLambertMaterial({ color: 0x3a3d33 })
+    89→  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+    90→  const tailMat = new THREE.MeshLambertMaterial({ color: 0x8a2820, emissive: 0x40100a })
+    91→
+    92→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    93→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    94→    m.position.set(x, y, z)
+    95→    m.castShadow = hi
+    96→    m.receiveShadow = hi
+    97→    g.add(m)
+    98→    return m
+    99→  }
+   100→
+   101→  // рама
+   102→  box(0.14, 0.16, 3.7, darkMat, -0.42, 0.36, 0)
+   103→  box(0.14, 0.16, 3.7, darkMat, 0.42, 0.36, 0)
+   104→  // кузов-корыто
+   105→  box(1.74, 0.5, 2.95, paintMat, 0, 0.72, -0.3)
+   106→  // капот с боковинами
+   107→  box(1.62, 0.1, 1.2, paintMat, 0, 1.02, 1.5)
+   108→  box(0.12, 0.36, 1.2, paintDark, -0.78, 0.84, 1.5)
+   109→  box(0.12, 0.36, 1.2, paintDark, 0.78, 0.84, 1.5)
+   110→  // решётка + бамперы
+   111→  box(1.5, 0.42, 0.1, darkMat, 0, 0.88, 2.13)
+   112→  box(1.86, 0.16, 0.24, metalMat, 0, 0.5, 2.24)
+   113→  box(1.86, 0.16, 0.24, metalMat, 0, 0.5, -2.24)
+   114→  // крылья
+   115→  box(0.36, 0.42, 1.05, paintDark, -0.88, 0.78, 1.5)
+   116→  box(0.36, 0.42, 1.05, paintDark, 0.88, 0.78, 1.5)
+   117→  box(0.36, 0.36, 0.95, paintDark, -0.88, 0.74, -1.4)
+   118→  box(0.36, 0.36, 0.95, paintDark, 0.88, 0.74, -1.4)
+   119→  // фары
+   120→  for (const sx of [-0.55, 0.55]) {
+   121→    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 10), lightMat)
+   122→    hl.rotation.x = Math.PI / 2
+   123→    hl.position.set(sx, 0.98, 2.2)
+   124→    g.add(hl)
+   125→  }
+   126→  box(0.28, 0.14, 0.06, tailMat, -0.6, 0.86, -2.26)
+   127→  box(0.28, 0.14, 0.06, tailMat, 0.6, 0.86, -2.26)
+   128→  // салон: пол, сиденья, панель
+   129→  box(1.6, 0.08, 1.95, darkMat, 0, 0.9, -0.25)
+   130→  for (const sx of [-0.42, 0.42]) {
+   131→    box(0.64, 0.16, 0.58, seatMat, sx, 1.06, 0.18)
+   132→    const back = box(0.64, 0.6, 0.14, seatMat, sx, 1.42, -0.2)
+   133→    back.rotation.x = -0.14
+   134→  }
+   135→  box(1.58, 0.34, 0.28, paintDark, 0, 1.24, 1.05)
+   136→  // руль
+   137→  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.03, 8, 16), darkMat)
+   138→  sw.position.set(-0.42, 1.34, 0.72)
+   139→  sw.rotation.x = -0.55
+   140→  g.add(sw)
+   141→  // лобовое стекло
+   142→  box(1.56, 0.06, 0.06, metalMat, 0, 1.74, 1.02)
+   143→  for (const sx of [-0.78, 0.78]) {
+   144→    const post = box(0.07, 0.62, 0.07, metalMat, sx, 1.44, 1.06)
+   145→    post.rotation.x = -0.1
+   146→  }
+   147→  const ws = box(1.5, 0.56, 0.04, glassMat, 0, 1.46, 1.1)
+   148→  ws.rotation.x = -0.16
+   149→  // каркас безопасности (открытый верх)
+   150→  const post = (x: number, z: number, h: number, tilt = 0) => {
+   151→    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, h, 6), metalMat)
+   152→    c.position.set(x, 0.9 + h / 2, z)
+   153→    c.rotation.x = tilt
+   154→    c.castShadow = hi
+   155→    g.add(c)
+   156→  }
+   157→  post(-0.72, -0.75, 1.05, -0.08)
+   158→  post(0.72, -0.75, 1.05, -0.08)
+   159→  post(-0.72, -1.75, 0.82)
+   160→  post(0.72, -1.75, 0.82)
+   161→  for (const x of [-0.72, 0.72]) {
+   162→    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.05, 6), metalMat)
+   163→    rail.rotation.x = Math.PI / 2
+   164→    rail.position.set(x, 1.94, -1.25)
+   165→    g.add(rail)
+   166→  }
+   167→  const cross = (z: number, y: number) => {
+   168→    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.44, 6), metalMat)
+   169→    c.rotation.z = Math.PI / 2
+   170→    c.position.set(0, y, z)
+   171→    g.add(c)
+   172→  }
+   173→  cross(-0.75, 1.94)
+   174→  cross(-1.75, 1.7)
+   175→  // запаска сзади
+   176→  const spare = makeWheel(0.44, 0.3, hi)
+   177→  spare.rotation.y = Math.PI / 2
+   178→  spare.position.set(0, 0.98, -2.28)
+   179→  g.add(spare)
+   180→  // пороги
+   181→  box(0.16, 0.12, 2.2, metalMat, -0.95, 0.55, 0)
+   182→  box(0.16, 0.12, 2.2, metalMat, 0.95, 0.55, 0)
+   183→  // канистра на корме
+   184→  box(0.36, 0.42, 0.18, new THREE.MeshLambertMaterial({ color: 0x5a3a2a }), 0.55, 1.2, -1.95)
+   185→
+   186→  // колёса
+   187→  const wheels: THREE.Object3D[] = []
+   188→  const frontSteer: THREE.Group[] = []
+   189→  const layout: [number, number, boolean][] = [
+   190→    [-0.92, 1.32, true], [0.92, 1.32, true], [-0.92, -1.32, false], [0.92, -1.32, false],
+   191→  ]
+   192→  for (const [x, z, front] of layout) {
+   193→    const w = makeWheel(0.46, 0.36, hi)
+   194→    if (front) {
+   195→      const sg = new THREE.Group()
+   196→      sg.position.set(x, 0.46, z)
+   197→      w.position.set(0, 0, 0)
+   198→      sg.add(w)
+   199→      g.add(sg)
+   200→      frontSteer.push(sg)
+   201→    } else {
+   202→      w.position.set(x, 0.46, z)
+   203→      g.add(w)
+   204→    }
+   205→    wheels.push(w)
+   206→  }
+   207→  return { group: g, wheels, frontSteer }
+   208→}
+   209→
+   210→// ------------------------------------------------------------
+   211→// Багги (открытый карт cross-country)
+   212→// ------------------------------------------------------------
+   213→function buildBuggy(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+   214→  const g = new THREE.Group()
+   215→  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+   216→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2b2e30 })
+   217→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })
+   218→  const seatMat = new THREE.MeshLambertMaterial({ color: 0x35382e })
+   219→  const engMat = new THREE.MeshLambertMaterial({ color: 0x3a3f44 })
+   220→
+   221→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+   222→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+   223→    m.position.set(x, y, z)
+   224→    m.castShadow = hi
+   225→    m.receiveShadow = hi
+   226→    g.add(m)
+   227→    return m
+   228→  }
+   229→
+   230→  // днище и корпус
+   231→  box(1.42, 0.14, 2.5, darkMat, 0, 0.5, -0.1)
+   232→  box(1.5, 0.42, 2.2, paintMat, 0, 0.74, -0.15)
+   233→  // острый нос
+   234→  box(1.0, 0.3, 0.85, paintMat, 0, 0.66, 1.2)
+   235→  box(0.5, 0.22, 0.5, paintMat, 0, 0.6, 1.7)
+   236→  // боковые пороги-дуги
+   237→  box(0.18, 0.16, 1.9, metalMat, -0.78, 0.62, -0.2)
+   238→  box(0.18, 0.16, 1.9, metalMat, 0.78, 0.62, -0.2)
+   239→  // сиденье пилота (центральное)
+   240→  box(0.6, 0.18, 0.55, seatMat, 0, 1.0, 0.15)
+   241→  const back = box(0.6, 0.78, 0.16, seatMat, 0, 1.42, -0.22)
+   242→  back.rotation.x = -0.18
+   243→  box(0.66, 0.1, 0.62, seatMat, 0, 1.82, -0.16)
+   244→  // двигатель сзади
+   245→  box(0.95, 0.5, 0.75, engMat, 0, 1.0, -1.15)
+   246→  box(0.7, 0.2, 0.5, darkMat, 0, 1.32, -1.15)
+   247→  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.6, 8), metalMat)
+   248→  pipe.position.set(0.4, 1.6, -1.25)
+   249→  pipe.rotation.z = 0.12
+   250→  g.add(pipe)
+   251→  // руль
+   252→  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.028, 8, 16), darkMat)
+   253→  sw.position.set(0, 1.28, 0.68)
+   254→  sw.rotation.x = -0.6
+   255→  g.add(sw)
+   256→  // каркас безопасности
+   257→  const post = (x: number, z: number, h: number, tilt = 0) => {
+   258→    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, h, 6), metalMat)
+   259→    c.position.set(x, 0.95 + h / 2, z)
+   260→    c.rotation.x = tilt
+   261→    c.castShadow = hi
+   262→    g.add(c)
+   263→  }
+   264→  post(-0.62, 0.72, 1.0, -0.22)
+   265→  post(0.62, 0.72, 1.0, -0.22)
+   266→  post(-0.62, -0.62, 1.0, 0.18)
+   267→  post(0.62, -0.62, 1.0, 0.18)
+   268→  for (const x of [-0.62, 0.62]) {
+   269→    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.4, 6), metalMat)
+   270→    rail.rotation.x = Math.PI / 2
+   271→    rail.position.set(x, 1.9, 0.05)
+   272→    g.add(rail)
+   273→  }
+   274→  const cross = (z: number, y: number) => {
+   275→    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.24, 6), metalMat)
+   276→    c.rotation.z = Math.PI / 2
+   277→    c.position.set(0, y, z)
+   278→    g.add(c)
+   279→  }
+   280→  cross(0.7, 1.88)
+   281→  cross(-0.62, 1.88)
+   282→  // крылья-фендеры
+   283→  box(0.3, 0.3, 0.9, paintMat, -0.85, 0.86, 1.05)
+   284→  box(0.3, 0.3, 0.9, paintMat, 0.85, 0.86, 1.05)
+   285→  box(0.34, 0.34, 1.0, paintMat, -0.88, 0.95, -1.0)
+   286→  box(0.34, 0.34, 1.0, paintMat, 0.88, 0.95, -1.0)
+   287→  // фара-искатель на дуге
+   288→  const spot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.16, 10), new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 }))
+   289→  spot.rotation.x = Math.PI / 2
+   290→  spot.position.set(0, 1.98, 0.75)
+   291→  g.add(spot)
+   292→
+   293→  // колёса: передние меньше, задние большие
+   294→  const wheels: THREE.Object3D[] = []
+   295→  const frontSteer: THREE.Group[] = []
+   296→  const layout: [number, number, number, boolean][] = [
+   297→    [-0.85, 1.05, 0.44, true], [0.85, 1.05, 0.44, true],
+   298→    [-0.85, -1.0, 0.56, false], [0.85, -1.0, 0.56, false],
+   299→  ]
+   300→  for (const [x, z, r, front] of layout) {
+   301→    const w = makeWheel(r, front ? 0.34 : 0.42, hi)
+   302→    if (front) {
+   303→      const sg = new THREE.Group()
+   304→      sg.position.set(x, r, z)
+   305→      sg.add(w)
+   306→      g.add(sg)
+   307→      frontSteer.push(sg)
+   308→    } else {
+   309→      w.position.set(x, r, z)
+   310→      g.add(w)
+   311→    }
+   312→    wheels.push(w)
+   313→  }
+   314→  return { group: g, wheels, frontSteer }
+   315→}
+   316→
+   317→// ------------------------------------------------------------
+   318→// v10: Катер «Стриж» (алюминиевый прогулочный корпус)
+   319→// нос — локальный +Z; плавает на уровне воды, кильватерный след
+   320→// ------------------------------------------------------------
+   321→function buildBoat(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+   322→  const g = new THREE.Group()
+   323→  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+   324→  const paintDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(paint).multiplyScalar(0.7) })
+   325→  const hullMat = new THREE.MeshLambertMaterial({ color: 0x8f9499 })
+   326→  const deckMat = new THREE.MeshLambertMaterial({ color: 0xb8ab8f })
+   327→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2b2e30 })
+   328→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })
+   329→  const glassMat = new THREE.MeshLambertMaterial({ color: 0xa8c4d4, transparent: true, opacity: 0.45 })
+   330→  const seatMat = new THREE.MeshLambertMaterial({ color: 0x3a4038 })
+   331→  const redMat = new THREE.MeshBasicMaterial({ color: 0xd23c2e })
+   332→  const greenMat = new THREE.MeshBasicMaterial({ color: 0x2ea44f })
+   333→  const whiteMat = new THREE.MeshBasicMaterial({ color: 0xfff4d8 })
+   334→
+   335→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+   336→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+   337→    m.position.set(x, y, z)
+   338→    m.castShadow = hi
+   339→    m.receiveShadow = hi
+   340→    g.add(m)
+   341→    return m
+   342→  }
+   343→
+   344→  // корпус: корма-ванна + зауженная носовая половина
+   345→  box(1.9, 0.52, 2.6, paintMat, 0, 0.34, -0.9)      // кормовая часть
+   346→  box(1.54, 0.5, 1.5, paintMat, 0, 0.35, 0.55)      // середина (уже)
+   347→  box(1.0, 0.44, 1.05, paintMat, 0, 0.38, 1.55)     // нос (ещё уже)
+   348→  // острая форштевень-призма (треугольное сечение в плане, остриё вперёд)
+   349→  const bow = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.44, 3), paintDark)
+   350→  bow.scale.set(1, 1, 1.2)
+   351→  bow.position.set(0, 0.4, 2.16)
+   352→  bow.castShadow = hi
+   353→  g.add(bow)
+   354→  // привальный брус по борту
+   355→  box(0.1, 0.16, 2.6, paintDark, -0.95, 0.62, -0.9)
+   356→  box(0.1, 0.16, 2.6, paintDark, 0.95, 0.62, -0.9)
+   357→  box(0.08, 0.14, 1.5, paintDark, -0.77, 0.62, 0.55)
+   358→  box(0.08, 0.14, 1.5, paintDark, 0.77, 0.62, 0.55)
+   359→  // палуба-настил (видна сверху) + рундук на носу
+   360→  box(1.7, 0.07, 2.5, deckMat, 0, 0.6, -0.85)
+   361→  box(1.34, 0.07, 1.4, deckMat, 0, 0.61, 0.6)
+   362→  box(0.9, 0.3, 0.55, hullMat, 0, 0.78, 1.7)
+   363→  // cockpit: пол и банки-сиденья
+   364→  box(1.6, 0.06, 1.9, hullMat, 0, 0.63, -0.85)
+   365→  box(1.5, 0.16, 0.5, seatMat, 0, 0.7, -1.5)
+   366→  box(1.5, 0.16, 0.5, seatMat, 0, 0.7, 0.25)
+   367→  // консоль управления + ветровое стекло
+   368→  box(1.3, 0.5, 0.42, paintDark, 0, 0.92, 0.85)
+   369→  box(1.2, 0.06, 0.5, metalMat, 0, 1.18, 0.9)
+   370→  const ws = box(1.24, 0.5, 0.05, glassMat, 0, 1.4, 1.02)
+   371→  ws.rotation.x = -0.22
+   372→  // штурвал на консоли
+   373→  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.026, 8, 16), darkMat)
+   374→  sw.position.set(0, 1.06, 0.62)
+   375→  sw.rotation.x = -0.7
+   376→  g.add(sw)
+   377→  // кормовой рым + флагшток
+   378→  box(0.5, 0.1, 0.14, metalMat, 0, 0.66, -2.2)
+   379→  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.0, 6), metalMat)
+   380→  mast.position.set(0, 1.2, -2.12)
+   381→  g.add(mast)
+   382→  // навигационные огни: красный (левый борт), зелёный (правый), белый кормовой
+   383→  box(0.12, 0.1, 0.1, redMat, -0.72, 0.72, 1.35)
+   384→  box(0.12, 0.1, 0.1, greenMat, 0.72, 0.72, 1.35)
+   385→  box(0.1, 0.1, 0.1, whiteMat, 0, 1.72, -2.12)
+   386→  // подвесной мотор на транце
+   387→  box(0.42, 0.62, 0.34, metalMat, 0, 0.78, -2.3)
+   388→  box(0.16, 0.5, 0.12, darkMat, 0, 0.46, -2.44)
+   389→  box(0.3, 0.16, 0.2, darkMat, 0, 1.14, -2.3)
+   390→
+   391→  // колес нет — но интерфейс единый
+   392→  return { group: g, wheels: [], frontSteer: [] }
+   393→}
+   394→
+   395→// ------------------------------------------------------------
+   396→// Луч против ориентированного бокса машины (OBB)
+   397→// ------------------------------------------------------------
+   398→export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vector3): number | null {
+   399→  const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+   400→  const ox = origin.x - v.pos.x
+   401→  const oy = origin.y - (v.pos.y + 0.95)
+   402→  const oz = origin.z - v.pos.z
+   403→  const lx = ox * cosY - oz * sinY
+   404→  const lz = ox * sinY + oz * cosY
+   405→  const ly = oy
+   406→  const dx = dir.x * cosY - dir.z * sinY
+   407→  const dz = dir.x * sinY + dir.z * cosY
+   408→  const dy = dir.y
+   409→  const hx = v.kind === 'jeep' ? 1.0 : 0.88
+   410→  const hz = v.kind === 'jeep' ? 2.25 : 1.7
+   411→  const hy = 0.85
+   412→  let tmin = 0, tmax = Infinity
+   413→  const axes: [number, number, number][] = [[lx, dx, hx], [ly, dy, hy], [lz, dz, hz]]
+   414→  for (const [o, d, h] of axes) {
+   415→    if (Math.abs(d) < 1e-9) {
+   416→      if (o < -h || o > h) return null
+   417→      continue
+   418→    }
+   419→    let t1 = (-h - o) / d, t2 = (h - o) / d
+   420→    if (t1 > t2) { const s = t1; t1 = t2; t2 = s }
+   421→    if (t1 > tmin) tmin = t1
+   422→    if (t2 < tmax) tmax = t2
+   423→    if (tmin > tmax) return null
+   424→  }
+   425→  return tmin > 0.2 ? tmin : null
+   426→}
+   427→
+   428→// ------------------------------------------------------------
+   429→// Менеджер транспорта
+   430→// ------------------------------------------------------------
+   431→export class VehicleManager {
+   432→  vehicles: Vehicle[] = []
+   433→  hooks: VehicleHooks | null = null
+   434→  private scene: THREE.Scene
+   435→  private audio: GameAudio
+   436→  private hi: boolean
+   437→  private nextId = 1
+   438→  private time = 0 // для качки катера на волнах
+   439→
+   440→  constructor(scene: THREE.Scene, rand: () => number, towns: Town[], audio: GameAudio, quality: 'low' | 'high' | 'ultra') {
+   441→    this.scene = scene
+   442→    this.audio = audio
+   443→    this.hi = quality !== 'low'
+   444→
+   445→    // точки спавна вдоль дорог между локациями
+   446→    const spots: THREE.Vector3[] = []
+   447→    let guard = 0
+   448→    while (spots.length < 8 && guard < 800) {
+   449→      guard++
+   450→      const [ai, bi] = ROAD_LINKS[Math.floor(rand() * ROAD_LINKS.length)]
+   451→      const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+   452→      const t = 0.16 + rand() * 0.68
+   453→      const px = a.x + (b.x - a.x) * t + (rand() - 0.5) * 36
+   454→      const pz = a.z + (b.z - a.z) * t + (rand() - 0.5) * 36
+   455→      // v10: groundHeight — машина может заспавниться прямо на палубе моста
+   456→      // (v12: «сверху» — палуба засчитывается, как при падении с неба)
+   457→      const y = groundHeight(px, pz, 999)
+   458→      if (y < 2.3 || y > 32) continue
+   459→      // не внутри здания
+   460→      let bad = false
+   461→      outer: for (const tn of towns) {
+   462→        for (const bb of tn.buildings) {
+   463→          if (Math.abs(px - bb.cx) < bb.w / 2 + 6 && Math.abs(pz - bb.cz) < bb.d / 2 + 6) { bad = true; break outer }
+   464→        }
+   465→      }
+   466→      if (bad) continue
+   467→      if (spots.some(s => Math.hypot(s.x - px, s.z - pz) < 110)) continue
+   468→      spots.push(new THREE.Vector3(px, y, pz))
+   469→    }
+   470→    spots.forEach((s, i) => {
+   471→      this.spawn(i % 3 === 1 ? 'buggy' : 'jeep', s, rand)
+   472→    })
+   473→
+   474→    // v10 «МОСТЫ»: катера «Стриж» — у дока порта и под большими мостами
+   475→    for (const bs of BOAT_SPOTS) {
+   476→      if (terrainHeight(bs.x, bs.z) > -1.2) continue // insufficient depth
+   477→      this.spawn('boat', new THREE.Vector3(bs.x, 0.15, bs.z), rand, bs.yaw)
+   478→    }
+   479→  }
+   480→
+   481→  private spawn(kind: VehicleKind, pos: THREE.Vector3, rand: () => number, yawOverride?: number): Vehicle {
+   482→    const paint = PAINTS[Math.floor(rand() * PAINTS.length)]
+   483→    const built = kind === 'jeep' ? buildJeep(paint, this.hi)
+   484→      : kind === 'buggy' ? buildBuggy(paint, this.hi)
+   485→        : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
+   486→    const yaw = yawOverride ?? rand() * Math.PI * 2
+   487→    built.group.position.copy(pos)
+   488→    built.group.rotation.y = yaw
+   489→    this.scene.add(built.group)
+   490→    const isBoat = kind === 'boat'
+   491→    const collider: Collider = {
+   492→      kind: 'box', cx: pos.x, cz: pos.z,
+   493→      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : 1.9),
+   494→      hx: isBoat ? 1.05 : 1.0, hz: isBoat ? 2.45 : 2.2,
+   495→      vehicle: true,
+   496→    }
+   497→    dynamicColliders.push(collider)
+   498→    const v: Vehicle = {
+   499→      id: this.nextId++,
+   500→      kind,
+   501→      mesh: built.group,
+   502→      pos: pos.clone(),
+   503→      yaw,
+   504→      speed: 0,
+   505→      steerVis: 0,
+   506→      hp: kind === 'jeep' ? 110 : isBoat ? 70 : 75,
+   507→      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : 75,
+   508→      destroyed: false,
+   509→      occupied: false,
+   510→      hitByPlayer: false,
+   511→      wheels: built.wheels,
+   512→      frontSteer: built.frontSteer,
+   513→      collider,
+   514→      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : 29,
+   515→      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : 8.6,
+   516→      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : 2.15,
+   517→      smokeT: 0,
+   518→      dustT: 0,
+   519→    }
+   520→    this.vehicles.push(v)
+   521→    return v
+   522→  }
+   523→
+   524→  current(): Vehicle | null {
+   525→    for (const v of this.vehicles) if (v.occupied) return v
+   526→    return null
+   527→  }
+   528→
+   529→  nearest(pos: THREE.Vector3, maxD: number): Vehicle | null {
+   530→    let best: Vehicle | null = null
+   531→    let bd = maxD * maxD
+   532→    for (const v of this.vehicles) {
+   533→      if (v.destroyed) continue
+   534→      const d = (v.pos.x - pos.x) ** 2 + (v.pos.z - pos.z) ** 2
+   535→      if (d < bd) { bd = d; best = v }
+   536→    }
+   537→    return best
+   538→  }
+   539→
+   540→  enter(v: Vehicle, player: PlayerController): boolean {
+   541→    if (v.destroyed || v.occupied) return false
+   542→    v.occupied = true
+   543→    v.hitByPlayer = true
+   544→    player.driving = true
+   545→    player.crouched = false
+   546→    player.cancelActions()
+   547→    this.audio.engineStart()
+   548→    return true
+   549→  }
+   550→
+   551→  exitPlayer(v: Vehicle, player: PlayerController) {
+   552→    v.occupied = false
+   553→    player.driving = false
+   554→    const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+   555→    // правый борт машины: right = (-cosY, sinY)
+   556→    const ex = v.pos.x - cosY * 2.7
+   557→    const ez = v.pos.z + sinY * 2.7
+   558→    if (v.kind === 'boat') {
+   559→      // из катера выпрыгиваем в воду — пловцом (не на дно залива)
+   560→      player.pos.set(ex, Math.max(terrainHeight(ex, ez), -1.15), ez)
+   561→    } else {
+   562→      // v10: выход и на палубе моста (groundHeight), и на рельефе;
+   563→      // v12 — с учётом высоты машины: под путепроводом не выбросит наверх
+   564→      player.pos.set(ex, groundHeight(ex, ez, v.pos.y + 1) + 0.05, ez)
+   565→    }
+   566→    this.audio.engineStop()
+   567→  }
+   568→
+   569→  damage(v: Vehicle, dmg: number, byPlayer: boolean) {
+   570→    if (v.destroyed) return
+   571→    v.hp -= dmg
+   572→    if (byPlayer) v.hitByPlayer = true
+   573→  }
+   574→
+   575→  private explode(v: Vehicle) {
+   576→    v.destroyed = true
+   577→    v.hp = 0
+   578→    v.speed = 0
+   579→    this.hooks?.onExplosion(v.pos.clone().add(new THREE.Vector3(0, 1, 0)), v.hitByPlayer)
+   580→    // обгоревший остов
+   581→    v.mesh.traverse(o => {
+   582→      const m = o as THREE.Mesh
+   583→      if (m.material) {
+   584→        const mats = Array.isArray(m.material) ? m.material : [m.material]
+   585→        for (const mm of mats) {
+   586→          if (mm instanceof THREE.MeshLambertMaterial) mm.color.multiplyScalar(0.28)
+   587→        }
+   588→      }
+   589→    })
+   590→  }
+   591→
+   592→  // позиция водительского места в мире
+   593→  private seatWorld(v: Vehicle): THREE.Vector3 {
+   594→    const lx = v.kind === 'jeep' ? -0.42 : 0
+   595→    const lz = v.kind === 'jeep' ? 0.2 : v.kind === 'boat' ? -1.25 : 0.15
+   596→    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : 0.88
+   597→    const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+   598→    return new THREE.Vector3(
+   599→      v.pos.x + lx * cosY + lz * sinY,
+   600→      v.pos.y + ly,
+   601→      v.pos.z - lx * sinY + lz * cosY,
+   602→    )
+   603→  }
+   604→
+   605→  update(dt: number, player: PlayerController, bots: Bot[]) {
+   606→    this.time += dt
+   607→    for (const v of this.vehicles) {
+   608→      // если игрок погиб или вышел из состояния — высаживаем
+   609→      if (v.occupied && (player.state !== 'ground' || !player.driving)) {
+   610→        this.exitPlayer(v, player)
+   611→      }
+   612→
+   613→      let throttle = 0
+   614→      let steerIn = 0
+   615→      let braking = false
+   616→      if (v.occupied && !v.destroyed) {
+   617→        const k = player.keys
+   618→        throttle = k['KeyW'] ? 1 : k['KeyS'] ? -1 : 0
+   619→        steerIn = k['KeyA'] ? 1 : k['KeyD'] ? -1 : 0
+   620→        braking = !!k['Space']
+   621→      }
+   622→
+   623→      const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+   624→
+   625→      if (!v.destroyed && v.kind === 'boat') {
+   626→        // v10: катер — своя физика (вода, мель, кильватер)
+   627→        this.updateBoat(v, dt, throttle, steerIn, braking)
+   628→      } else if (!v.destroyed) {
+   629→        // ---- продольная динамика ----
+   630→        if (braking) {
+   631→          const s = Math.sign(v.speed)
+   632→          v.speed -= s * Math.min(Math.abs(v.speed), 16 * dt)
+   633→        } else if (throttle > 0) {
+   634→          v.speed += v.accel * dt * Math.max(0.25, 1 - v.speed / v.maxSpeed)
+   635→        } else if (throttle < 0) {
+   636→          if (v.speed > 0.4) v.speed -= 18 * dt
+   637→          else v.speed -= v.accel * 0.5 * dt
+   638→        } else {
+   639→          v.speed *= Math.exp(-0.55 * dt)
+   640→          if (Math.abs(v.speed) < 0.15) v.speed = 0
+   641→        }
+   642→        v.speed = Math.max(-9, Math.min(v.maxSpeed, v.speed))
+   643→
+   644→        // вода сильно мешает ехать (v10: на палубе моста — сухо!;
+   645→        // v12 — с учётом высоты: под путепроводом в воде — всё же вода)
+   646→        const th = groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6)
+   647→        if (th < 0.35) v.speed *= Math.exp(-2.4 * dt)
+   648→        // v13: застрял в глубокой воде — двигатель захлебнулся
+   649→        if (th < -0.5) {
+   650→          v.speed *= Math.exp(-5 * dt)
+   651→          if (Math.abs(v.speed) < 0.3) v.speed = 0
+   652→        }
+   653→
+   654→        // ---- руление ----
+   655→        const sf = Math.max(-1, Math.min(1, v.speed / 9))
+   656→        v.yaw += steerIn * v.steerRate * sf * dt
+   657→        v.steerVis += (steerIn * 0.42 - v.steerVis) * Math.min(1, dt * 8)
+   658→        fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+   659→
+   660→        // ---- движение подтактами + столкновения ----
+   661→        const dist = v.speed * dt
+   662→        const steps = Math.max(1, Math.min(10, Math.ceil(Math.abs(dist) / 0.5)))
+   663→        for (let s = 0; s < steps; s++) {
+   664→          v.pos.x += fwd.x * dist / steps
+   665→          v.pos.z += fwd.z * dist / steps
+   666→          // v13 БАГФИКС «джип-подлодка»: в ГЛУБОКУЮ воду машина не заезжает —
+   667→          // нос упирается в берег и глохнет (мелководье форсировать можно)
+   668→          if (terrainHeight(v.pos.x, v.pos.z) < -0.7) {
+   669→            v.pos.x -= fwd.x * dist / steps
+   670→            v.pos.z -= fwd.z * dist / steps
+   671→            if (Math.abs(v.speed) > 5) {
+   672→              this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.8, 0.6, fwd.z * 1.8)), 0xd2e3ec, 6, 3)
+   673→              this.audio.crash(Math.abs(v.speed) * 0.7)
+   674→            }
+   675→            v.speed = 0
+   676→            break
+   677→          }
+   678→          // собственный коллайдер исключаем — иначе машина «уезжает» от себя
+   679→          const res = resolveCollisions(v.pos, 1.3, 1.6, v.pos.y, v.collider)
+   680→          if (res.hit) {
+   681→            if (Math.abs(v.speed) > 6) {
+   682→              const impact = Math.abs(v.speed)
+   683→              v.hp -= (impact - 5) * 2.4
+   684→              this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xd8c090, 8, 4)
+   685→              this.audio.crash(impact)
+   686→              if (v.occupied) this.hooks?.onPlayerCrash((impact - 6) * 1.1)
+   687→              v.speed *= -0.25
+   688→            } else {
+   689→              v.speed = 0
+   690→            }
+   691→            break
+   692→          }
+   693→        }
+   694→
+   695→        // ---- уклон: в гору медленнее, под гору быстрее (мосты учтены; v12 — с высотой) ----
+   696→        const ahead = groundHeight(v.pos.x + fwd.x * 2.2, v.pos.z + fwd.z * 2.2, v.pos.y + 1.2)
+   697→        const slope = ahead - th
+   698→        if (slope > 0.3 && v.speed > 0) v.speed = Math.max(0, v.speed - slope * 7 * dt)
+   699→        else if (slope < -0.3 && v.speed > 0) v.speed = Math.min(v.maxSpeed, v.speed - slope * 3 * dt)
+   700→
+   701→        // ---- вертикаль (пандусы мостов — плавные ступени палубы) ----
+   702→        v.pos.y += (th - v.pos.y) * Math.min(1, dt * 9)
+   703→      }
+   704→
+   705→      // ---- сбиваем ботов ----
+   706→      if (Math.abs(v.speed) > 5) {
+   707→        for (const b of bots) {
+   708→          if (!b.alive) continue
+   709→          const dx = b.pos.x - v.pos.x
+   710→          const dz = b.pos.z - v.pos.z
+   711→          if (dx * dx + dz * dz < 3.8) {
+   712→            const dmg = 55 + Math.abs(v.speed) * 8
+   713→            this.hooks?.onRunOver(b, dmg, v.occupied)
+   714→            b.pos.x += fwd.x * 1.5
+   715→            b.pos.z += fwd.z * 1.5
+   716→            v.speed *= 0.82
+   717→            this.audio.crash(Math.abs(v.speed))
+   718→          }
+   719→        }
+   720→      }
+   721→
+   722→      // ---- визуал: наклон корпуса по рельефу / качка на волнах ----
+   723→      const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+   724→      if (v.kind === 'boat') {
+   725→        // лёгкая качка + дифферент на разгон + крен в повороте
+   726→        const t = this.time + v.id * 2.13
+   727→        const trim = -Math.min(1, Math.abs(v.speed) / v.maxSpeed) * 0.075
+   728→        const lean = v.steerVis * Math.min(1, Math.abs(v.speed) / 9) * 0.06
+   729→        const k = Math.min(1, dt * 3)
+   730→        v.mesh.rotation.x += (Math.sin(t * 0.85) * 0.022 + trim - v.mesh.rotation.x) * k
+   731→        v.mesh.rotation.z += (Math.sin(t * 0.62) * 0.03 + lean - v.mesh.rotation.z) * k
+   732→        v.mesh.position.set(v.pos.x, v.pos.y + Math.sin(t * 1.15) * 0.055, v.pos.z)
+   733→        v.mesh.rotation.y = v.yaw
+   734→      } else {
+   735→        // v12: замеры рельефа для наклона корпуса — с высоты машины
+   736→        const hF = groundHeight(v.pos.x + fwd.x * 1.4, v.pos.z + fwd.z * 1.4, v.pos.y + 1.2)
+   737→        const hB = groundHeight(v.pos.x - fwd.x * 1.4, v.pos.z - fwd.z * 1.4, v.pos.y + 1.2)
+   738→        const hL = groundHeight(v.pos.x + cosY * 0.9, v.pos.z - sinY * 0.9, v.pos.y + 1.2)
+   739→        const hR = groundHeight(v.pos.x - cosY * 0.9, v.pos.z + sinY * 0.9, v.pos.y + 1.2)
+   740→        const k = Math.min(1, dt * 6)
+   741→        v.mesh.rotation.x += (Math.atan2(hB - hF, 2.8) - v.mesh.rotation.x) * k
+   742→        v.mesh.rotation.z += (Math.atan2(hL - hR, 1.8) - v.mesh.rotation.z) * k
+   743→        v.mesh.position.copy(v.pos)
+   744→        v.mesh.rotation.y = v.yaw
+   745→      }
+   746→
+   747→      // колёса крутятся + передние поворачиваются (у катера их нет)
+   748→      const roll = v.speed * dt / 0.46
+   749→      for (const w of v.wheels) w.rotation.x += roll
+   750→      for (const sg of v.frontSteer) sg.rotation.y = v.steerVis
+   751→
+   752→      // ---- пыль из-под колёс (у катера — след в updateBoat) ----
+   753→      if (v.kind !== 'boat' && Math.abs(v.speed) > 7) {
+   754→        v.dustT -= dt
+   755→        if (v.dustT <= 0) {
+   756→          v.dustT = 0.13
+   757→          for (const sx of [-0.9, 0.9]) {
+   758→            const wx = v.pos.x - fwd.x * 1.3 + cosY * sx
+   759→            const wz = v.pos.z - fwd.z * 1.3 - sinY * sx
+   760→            this.hooks?.onParticles(new THREE.Vector3(wx, v.pos.y + 0.25, wz), 0x9a8a70, 2, 1.4)
+   761→          }
+   762→        }
+   763→      }
+   764→
+   765→      // ---- дым: повреждена / горит ----
+   766→      v.smokeT -= dt
+   767→      if (v.smokeT <= 0) {
+   768→        if (v.destroyed) {
+   769→          v.smokeT = 0.3
+   770→          this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(0, 1.4, 0.6)), 0x2a2a2a, 3, 1.1)
+   771→        } else if (v.hp < 35) {
+   772→          v.smokeT = 0.22
+   773→          this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.6, 1.25, fwd.z * 1.6)), 0x666666, 2, 1.0)
+   774→        }
+   775→      }
+   776→
+   777→      // ---- взрыв ----
+   778→      if (v.hp <= 0 && !v.destroyed) {
+   779→        if (v.occupied) this.exitPlayer(v, player)
+   780→        this.explode(v)
+   781→      }
+   782→
+   783→      // ---- коллайдер (примерный AABB по курсу) ----
+   784→      const c = v.collider
+   785→      c.cx = v.pos.x
+   786→      c.cz = v.pos.z
+   787→      c.y0 = v.pos.y
+   788→      const isBoat = v.kind === 'boat'
+   789→      c.y1 = v.pos.y + (isBoat ? 1.15 : 1.9)
+   790→      const ac = Math.abs(cosY), as = Math.abs(sinY)
+   791→      c.hx = (isBoat ? 1.05 : 1.0) * ac + (isBoat ? 2.45 : 2.2) * as
+   792→      c.hz = (isBoat ? 2.45 : 2.2) * ac + (isBoat ? 1.05 : 1.0) * as
+   793→
+   794→      // ---- игрок в машине: сажаем за руль ----
+   795→      if (v.occupied && !v.destroyed) {
+   796→        const seat = this.seatWorld(v)
+   797→        player.pos.copy(seat)
+   798→        this.audio.engineUpdate(v.speed, Math.abs(throttle))
+   799→      }
+   800→    }
+   801→  }
+   802→
+   803→  // ------------------------------------------------------------
+   804→  // v10: физика катера — вода вместо рельефа, мель, кильватер
+   805→  // ------------------------------------------------------------
+   806→  private updateBoat(v: Vehicle, dt: number, throttle: number, steerIn: number, braking: boolean) {
+   807→    const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+   808→    // ---- продольная динамика (вязкость воды) ----
+   809→    if (braking) {
+   810→      const s = Math.sign(v.speed)
+   811→      v.speed -= s * Math.min(Math.abs(v.speed), 5 * dt)
+   812→    } else if (throttle > 0) {
+   813→      v.speed += v.accel * dt * Math.max(0.3, 1 - v.speed / v.maxSpeed)
+   814→    } else if (throttle < 0) {
+   815→      if (v.speed > 0.4) v.speed -= 8 * dt
+   816→      else v.speed = Math.max(-4, v.speed - v.accel * 0.45 * dt)
+   817→    } else {
+   818→      v.speed *= Math.exp(-0.75 * dt)
+   819→      if (Math.abs(v.speed) < 0.1) v.speed = 0
+   820→    }
+   821→    v.speed = Math.max(-4, Math.min(v.maxSpeed, v.speed))
+   822→
+   823→    // ---- руление: катер поворачивает только на ходу ----
+   824→    const sf = Math.max(-0.55, Math.min(1, v.speed / 7))
+   825→    v.yaw += steerIn * v.steerRate * sf * dt
+   826→    v.steerVis += (steerIn * 0.42 - v.steerVis) * Math.min(1, dt * 8)
+   827→    fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+   828→
+   829→    // ---- движение подтактами: мель/берег — мягкая остановка ----
+   830→    const dist = v.speed * dt
+   831→    const steps = Math.max(1, Math.min(10, Math.ceil(Math.abs(dist) / 0.5)))
+   832→    for (let s = 0; s < steps; s++) {
+   833→      const nx = v.pos.x + fwd.x * dist / steps
+   834→      const nz = v.pos.z + fwd.z * dist / steps
+   835→      if (terrainHeight(nx, nz) > -0.5) {
+   836→        // сели на мель / нос упёрся в берег
+   837→        if (Math.abs(v.speed) > 5) {
+   838→          const impact = Math.abs(v.speed)
+   839→          v.hp -= (impact - 4) * 1.6
+   840→          this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.8, 0.5, fwd.z * 1.8)), 0xd2e3ec, 6, 3)
+   841→          this.audio.crash(impact)
+   842→          if (v.occupied) this.hooks?.onPlayerCrash((impact - 5) * 0.8)
+   843→          v.speed = -2
+   844→        } else {
+   845→          v.speed = 0
+   846→        }
+   847→        break
+   848→      }
+   849→      v.pos.x = nx
+   850→      v.pos.z = nz
+   851→      // опоры мостов и столбы — отталкиваемся (на уровне воды)
+   852→      const res = resolveCollisions(v.pos, 1.2, 0.9, 0.15, v.collider)
+   853→      if (res.hit) {
+   854→        v.speed *= 0.4
+   855→        break
+   856→      }
+   857→    }
+   858→
+   859→    // ---- плавучесть: корпус на поверхности ----
+   860→    v.pos.y += (0.16 - v.pos.y) * Math.min(1, dt * 5)
+   861→
+   862→    // ---- кильватерный след + брызги с носа ----
+   863→    v.dustT -= dt
+   864→    if (v.dustT <= 0 && Math.abs(v.speed) > 2.2) {
+   865→      v.dustT = 0.11
+   866→      const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+   867→      for (const sx of [-0.85, 0.85]) {
+   868→        const wx = v.pos.x - fwd.x * 2.3 + cosY * sx
+   869→        const wz = v.pos.z - fwd.z * 2.3 - sinY * sx
+   870→        this.hooks?.onParticles(new THREE.Vector3(wx, 0.22, wz), 0xe8f0f4, 2, 1.1)
+   871→      }
+   872→      if (Math.abs(v.speed) > 6.5) {
+   873→        for (const sx of [-0.55, 0.55]) {
+   874→          const wx = v.pos.x + fwd.x * 2.0 + cosY * sx
+   875→          const wz = v.pos.z + fwd.z * 2.0 - sinY * sx
+   876→          this.hooks?.onParticles(new THREE.Vector3(wx, 0.35, wz), 0xd6e8f2, 2, 2.0)
+   877→        }
+   878→      }
+   879→    }
+   880→  }
+   881→
+   882→  dispose() {
+   883→    this.audio.engineStop()
+   884→    for (const v of this.vehicles) {
+   885→      this.scene.remove(v.mesh)
+   886→      const i = dynamicColliders.indexOf(v.collider)
+   887→      if (i >= 0) dynamicColliders.splice(i, 1)
+   888→    }
+   889→    this.vehicles.length = 0
+   890→  }
+   891→}
+   892→

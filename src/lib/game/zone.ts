@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { ZONE_PHASES, ISLAND_RADIUS } from './constants'
 import type { ZonePhase } from './constants'
 
-export type ZoneState = 'idle' | 'waiting' | 'shrinking'
+export type ZoneState = 'idle' | 'waiting' | 'shrinking' | 'final'
 
 export class ZoneManager {
   center = new THREE.Vector2(0, 0)
@@ -112,6 +112,14 @@ export class ZoneManager {
 
   update(dt: number): { shrank: boolean } {
     let shrank = false
+    // v14 БАГФИКС «вечный финал»: после последней фазы цикл
+    // waiting→shrinking повторялся бесконечно — каждые ~20 с зона
+    // «сжималась» ещё в 1000 раз и заново дёргала колбэки. Теперь
+    // терминальное состояние: финальная точка — конец сжатий
+    if (this.state === 'final') {
+      this.updateRed(dt)
+      return { shrank: false }
+    }
     this.timer -= dt
 
     if (this.state === 'waiting' && this.timer <= 0) {
@@ -130,8 +138,15 @@ export class ZoneManager {
         this.center.copy(this.nextCenter)
         this.radius = this.nextRadius
         this.phaseIndex = Math.min(this.phaseIndex + 1, ZONE_PHASES.length - 1)
-        this.state = 'waiting'
-        this.timer = this.currentPhase().wait
+        // v14: последняя фаза отыграна — стоп (не крутим её по кругу)
+        if (this.phaseIndex >= ZONE_PHASES.length - 1) {
+          this.state = 'final'
+          this.timer = 0
+          this.nextWallMesh.visible = false
+        } else {
+          this.state = 'waiting'
+          this.timer = this.currentPhase().wait
+        }
         this.planNext()
         shrank = true
         this.onPhaseChange?.(this.phaseIndex, ZONE_PHASES.length)
@@ -182,11 +197,26 @@ export class ZoneManager {
 
   label(): string {
     const ph = this.currentPhase()
+    if (this.state === 'final') return 'Финальная зона — решающий бой'
     if (this.state === 'waiting') {
       const m = Math.floor(this.timer / 60), s = Math.floor(this.timer % 60)
       return `Синяя зона сузится через ${m}:${s.toString().padStart(2, '0')}`
     }
     const m = Math.floor(Math.max(0, this.timer) / 60), s = Math.floor(Math.max(0, this.timer) % 60)
     return `Зона СУЖАЕТСЯ! ${m}:${s.toString().padStart(2, '0')}`
+  }
+
+  /** v14 БАГФИКС: у зоны не было dispose — материалы стен/красной
+   * зоны никогда не освобождались (геометрии чистил обход сцены) */
+  dispose(scene: THREE.Scene) {
+    scene.remove(this.wallMesh)
+    scene.remove(this.nextWallMesh)
+    scene.remove(this.redMesh)
+    this.wallMesh.geometry.dispose()
+    this.nextWallMesh.geometry.dispose()
+    this.redMesh.geometry.dispose()
+    ;(this.wallMesh.material as THREE.Material).dispose()
+    ;(this.nextWallMesh.material as THREE.Material).dispose()
+    ;(this.redMesh.material as THREE.Material).dispose()
   }
 }

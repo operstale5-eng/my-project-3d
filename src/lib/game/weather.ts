@@ -5,6 +5,7 @@
 // ============================================================
 
 import * as THREE from 'three'
+import { terrainHeight } from './world'
 
 export class WeatherSystem {
   active: boolean
@@ -17,6 +18,13 @@ export class WeatherSystem {
   private wind = 5        // снос по ветру, м/с
   private boltT = 0       // таймер до следующей молнии
   private flashT = 0      // сколько ещё держится вспышка
+  // v14 «ГРОЗА»: видимый болт — ЛЕНТА-канал (к ядру и свечению)
+  // + ветвь. Лента развёрнута к камере — видна с любой точки
+  private boltCore: THREE.Mesh | null = null
+  private boltGlow: THREE.Mesh | null = null
+  private boltBranch: THREE.Line | null = null
+  private boltTTL = 0
+  private boltPts: THREE.Vector3[] = []
   onThunder?: (dist: number) => void
 
   constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra', rand: () => number) {
@@ -45,6 +53,37 @@ export class WeatherSystem {
     this.mesh.frustumCulled = false
     scene.add(this.mesh)
     this.boltT = 10 + Math.random() * 14
+
+    // v14 «ГРОЗА»: болт — пара лент (ядро + свечение) и ветвь.
+    // Геометрия — 16 точек × 2 края (заполняется при ударе)
+    const mkRibbon = (color: number, opacity: number, additive: boolean) => {
+      const g2 = new THREE.BufferGeometry()
+      g2.setAttribute('position', new THREE.BufferAttribute(new Float32Array(16 * 2 * 3), 3))
+      const idx: number[] = []
+      for (let i = 0; i < 15; i++) {
+        const a = i * 2, b = i * 2 + 1, c = (i + 1) * 2, d = (i + 1) * 2 + 1
+        idx.push(a, b, c, b, d, c)
+      }
+      g2.setIndex(idx)
+      const m2 = new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity, fog: false, side: THREE.DoubleSide,
+        depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      })
+      const mesh = new THREE.Mesh(g2, m2)
+      mesh.frustumCulled = false
+      mesh.visible = false
+      scene.add(mesh)
+      return mesh
+    }
+    this.boltCore = mkRibbon(0xf4f8ff, 0.92, false)
+    this.boltGlow = mkRibbon(0x9fc0ff, 0.35, true)
+    const branchGeo = new THREE.BufferGeometry()
+    branchGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6 * 3), 3))
+    this.boltBranch = new THREE.Line(branchGeo, new THREE.LineBasicMaterial({ color: 0xd7e4ff, transparent: true, opacity: 0.7, fog: false }))
+    this.boltBranch.frustumCulled = false
+    this.boltBranch.visible = false
+    scene.add(this.boltBranch)
+    for (let i = 0; i < 16; i++) this.boltPts.push(new THREE.Vector3())
   }
 
   /** Обновление: дождь следует за камерой; возвращает силу вспышки молнии 0..1 */
@@ -74,20 +113,90 @@ export class WeatherSystem {
     this.geo.attributes.position.needsUpdate = true
     this.mesh.position.copy(cameraPos)
 
-    // молнии: вспышка + гром (со задержкой, как в жизни)
+    // молнии: вспышка + видимый болт + гром (со задержкой, как в жизни)
     let flash = 0
     this.boltT -= dt
     if (this.boltT <= 0) {
       this.boltT = 14 + Math.random() * 24
       this.flashT = 0.22
       const dist = 150 + Math.random() * 600
+      this.spawnBolt(cameraPos, dist)
       this.onThunder?.(dist)
     }
     if (this.flashT > 0) {
       this.flashT -= dt
       flash = Math.max(0, Math.sin((0.22 - Math.max(0, this.flashT)) / 0.22 * Math.PI))
     }
+    // v14: болт живёт ~0.26 с и мерцает (двойная вспышка, как настоящий)
+    if (this.boltTTL > 0 && this.boltCore && this.boltGlow && this.boltBranch) {
+      this.boltTTL -= dt
+      const k = Math.max(0, this.boltTTL / 0.26)
+      const flicker = k > 0.55 ? 1 : k > 0.42 ? 0.12 : k > 0.2 ? 0.85 : Math.max(0, k / 0.2)
+      ;(this.boltCore.material as THREE.MeshBasicMaterial).opacity = 0.92 * flicker
+      ;(this.boltGlow.material as THREE.MeshBasicMaterial).opacity = 0.35 * flicker
+      ;(this.boltBranch.material as THREE.LineBasicMaterial).opacity = 0.7 * flicker
+      if (this.boltTTL <= 0) {
+        this.boltCore.visible = false
+        this.boltGlow.visible = false
+        this.boltBranch.visible = false
+      }
+    }
     return { flash }
+  }
+
+  /** v14 «ГРОЗА»: ломаный канал от неба до земли + ветвь.
+   * Точка удара — на реальной дистанции молнии от камеры
+   * (гром теперь приходит с честной задержкой dist/343 c).
+   * Канал — ЛЕНТА, развёрнутая к камере: ядро ~1.2 м + свечение ~3.5 м */
+  private spawnBolt(cameraPos: THREE.Vector3, dist: number) {
+    if (!this.boltCore || !this.boltGlow || !this.boltBranch) return
+    const ang = Math.random() * Math.PI * 2
+    const gx = cameraPos.x + Math.cos(ang) * dist
+    const gz = cameraPos.z + Math.sin(ang) * dist
+    const topY = 185
+    const botY = Math.max(terrainHeight(gx, gz), 0) + 2
+    // канал: 16 точек, дрожь сильнее в середине
+    for (let i = 0; i < 16; i++) {
+      const t = i / 15
+      const sway = (1 - Math.abs(t - 0.5) * 2) * 13
+      this.boltPts[i]!.set(
+        gx + (Math.random() - 0.5) * sway,
+        topY + (botY - topY) * t,
+        gz + (Math.random() - 0.5) * sway)
+    }
+    // лента развёрнута к камере: перпендикуляр к лучу камера→удар
+    const toCam = new THREE.Vector3(cameraPos.x - gx, 0, cameraPos.z - gz).normalize()
+    const perp = new THREE.Vector3(-toCam.z, 0, toCam.x)
+    const fillRibbon = (mesh: THREE.Mesh, halfW: number) => {
+      const attr = mesh.geometry.attributes.position as THREE.BufferAttribute
+      for (let i = 0; i < 16; i++) {
+        const p = this.boltPts[i]!
+        attr.setXYZ(i * 2, p.x + perp.x * halfW, p.y, p.z + perp.z * halfW)
+        attr.setXYZ(i * 2 + 1, p.x - perp.x * halfW, p.y, p.z - perp.z * halfW)
+      }
+      attr.needsUpdate = true
+      mesh.geometry.computeBoundingSphere()
+      mesh.visible = true
+    }
+    // ядро 0.6 м полуширины + свечение 1.8 м (аддитивное)
+    fillRibbon(this.boltCore, 0.6)
+    fillRibbon(this.boltGlow, 1.8)
+    // ветвь от середины канала вниз-вбок
+    const bp = this.boltBranch.geometry.attributes.position as THREE.BufferAttribute
+    const mid = this.boltPts[8]!
+    const dirX = (Math.random() - 0.5) * 46
+    const dirZ = (Math.random() - 0.5) * 46
+    for (let i = 0; i < 6; i++) {
+      const t = i / 5
+      bp.setXYZ(i,
+        mid.x + dirX * t + (Math.random() - 0.5) * 7,
+        mid.y - (mid.y - botY) * 0.55 * t,
+        mid.z + dirZ * t + (Math.random() - 0.5) * 7)
+    }
+    bp.needsUpdate = true
+    this.boltBranch.geometry.computeBoundingSphere()
+    this.boltBranch.visible = true
+    this.boltTTL = 0.26
   }
 
   dispose(scene: THREE.Scene) {
@@ -98,6 +207,20 @@ export class WeatherSystem {
       this.mesh = null
       this.geo = null
       this.positions = null
+    }
+    for (const m of [this.boltCore, this.boltGlow]) {
+      if (!m) continue
+      scene.remove(m)
+      m.geometry.dispose()
+      ;(m.material as THREE.Material).dispose()
+    }
+    this.boltCore = null
+    this.boltGlow = null
+    if (this.boltBranch) {
+      scene.remove(this.boltBranch)
+      this.boltBranch.geometry.dispose()
+      ;(this.boltBranch.material as THREE.Material).dispose()
+      this.boltBranch = null
     }
   }
 }

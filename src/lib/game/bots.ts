@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
 import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
-import { terrainHeight, groundHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders } from './world'
+import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders } from './world'
 import type { Collider } from './world'
 import { raycastVehicle } from './vehicles'
 import type { Vehicle } from './vehicles'
@@ -350,6 +350,11 @@ export class BotManager {
   /** Активные дымовые завесы: сквозь них боты не видят и не стреляют */
   smokeZones: { x: number; y: number; z: number; r: number }[] = []
 
+  /** v14: дальность отсечения мешей ботов — привязана к туману
+   * (раньше жёсткие 480 м при тумане 950-1150: боты исчезали
+   * задолго до тумана, а стрелять по ним было можно) */
+  cullDist = 480
+
   constructor(
     scene: THREE.Scene,
     zone: ZoneManager,
@@ -441,8 +446,16 @@ export class BotManager {
         const t = towns[Math.floor(rand() * towns.length)]
         const ang = rand() * Math.PI * 2
         const off = rand() * t.radius
-        const x = t.x + Math.cos(ang) * off
-        const z = t.z + Math.sin(ang) * off
+        let x = t.x + Math.cos(ang) * off
+        let z = t.z + Math.sin(ang) * off
+        // v14 БАГФИКС «боты ходят по дну»: городская точка не
+        // проверялась на сушу — часть ботов приземлялась в воду
+        // и «ходила» по дну залива. Мокрая точка → ближе к центру
+        if (terrainHeight(x, z) < 2) {
+          x = t.x + Math.cos(ang) * t.radius * 0.25
+          z = t.z + Math.sin(ang) * t.radius * 0.25
+          if (terrainHeight(x, z) < 2) { x = t.x; z = t.z }
+        }
         b.landingSpot.set(x, terrainHeight(x, z), z)
       } else {
         // одиночный дроп в случайной точке суши
@@ -489,9 +502,10 @@ export class BotManager {
     this.playerAlive = playerAlive
 
     // ОПТИМИЗАЦИЯ: дальних ботов не рисуем (туман всё равно скрывает,
-    // а вот draw calls и тени экономим). Порог — чуть меньше дальности
-    // тумана на минималке; в самолёте/при десанте все рядом.
-    const cullDistSq = 480 * 480
+    // а вот draw calls и тени экономим). v14: порог привязан к дальности
+    // тумана (cullDist задаёт game.ts по качеству); в самолёте/при
+    // десанте все рядом.
+    const cullDistSq = this.cullDist * this.cullDist
     for (const bot of this.bots) {
       if (!bot.alive) {
         const dx0 = bot.pos.x - playerPos.x
@@ -618,6 +632,10 @@ export class BotManager {
     // --- стрельба по игроку и другим ботам (стаггер) ---
     bot.aimTimer -= dt
     bot.reactTimer -= dt
+    // v14 БАГФИКС «вечная погоня»: таймер потери линии огня рос
+    // только в моменты ПОПЫТОК выстрела (реже реального времени —
+    // паузы между очередями не считались). Теперь — реальным временем
+    if (bot.target !== null) bot.noLosT += dt
     this.combatLogic(bot, dt, playerDamageFn)
 
     // --- смена состояний ---
@@ -710,8 +728,11 @@ export class BotManager {
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
     // v12: высота — с учётом текущей высоты бота (под мостом
-    // бот остаётся на берегу, а не «выпрыгивает» на палубу)
-    bot.pos.y = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+    // бот остаётся на берегу, а не «выпрыгивает» на палубу).
+    // v14 БАГФИКС: floorHeight вместо groundHeight — боты теперь
+    // ЗАХОДЯТ НА лестницы и стоят на перекрытиях/крышах ящиков,
+    // а не «врастают» в них
+    bot.pos.y = floorHeight(bot.pos.x, bot.pos.z, bot.pos.y)
     bot.yaw = Math.atan2(dx, dz)
     bot.speedNow = speed
     bot.legsPhase += dt * speed * 1.8
@@ -749,8 +770,9 @@ export class BotManager {
       bot.pos.x = tx; bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
-    // v12: высота — с учётом текущей высоты бота (как в moveTowards)
-    bot.pos.y = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+    // v12: высота — с учётом текущей высоты бота (как в moveTowards);
+    // v14: floorHeight — боты поднимаются по лестницам/на перекрытия
+    bot.pos.y = floorHeight(bot.pos.x, bot.pos.z, bot.pos.y)
     bot.speedNow = speed
     bot.legsPhase += dt * 5
     // шаги в бою тоже слышны
@@ -772,6 +794,12 @@ export class BotManager {
   // ------------------------------------------------------------
   // Боевая логика: обнаружение и стрельба
   // ------------------------------------------------------------
+  /** v14: высота глаз игрока по стойке (раньше всегда 1.5 м —
+   * лежащего за низким забором боты «видели» сквозь укрытие) */
+  private playerEyeH(): number {
+    return this.playerStance === 'prone' ? 0.45 : this.playerStance === 'crouch' ? 0.95 : 1.5
+  }
+
   private combatLogic(
     bot: Bot,
     dt: number,
@@ -788,12 +816,17 @@ export class BotManager {
       bot.searchT = 0.55 + Math.random() * 0.5
       let bestD = 999999
       let bestTarget: number | 'player' | null = null
+      // v14 «СНАЙПЕРЫ»: дальность обнаружения зависит от класса
+      // оружия — бот с КАР-98 замечает игрока с 340 м (и точнее
+      // на дистанции), с СКС — с 240 м, остальные — 160 м
+      const wSelf = WEAPONS[bot.weaponId]
+      const detectR = wSelf?.cls === 'sniper' ? 340 : wSelf?.cls === 'dmr' ? 240 : 160
       // игрок (лёжа/сидя замечают дальше не так быстро)
       if (this.playerAlive) {
         const stanceMul = this.playerStance === 'prone' ? 0.55 : this.playerStance === 'crouch' ? 0.8 : 1
         const d = eyeBot.distanceTo(this.playerPos)
-        if (d < 160 * stanceMul) {
-          const eyePlayer = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.5, this.playerPos.z)
+        if (d < detectR * stanceMul) {
+          const eyePlayer = new THREE.Vector3(this.playerPos.x, this.playerPos.y + this.playerEyeH(), this.playerPos.z)
           if (this.los(eyeBot, eyePlayer)) { bestD = d; bestTarget = 'player' }
         }
       }
@@ -831,9 +864,11 @@ export class BotManager {
       if (!targetPos) return
 
       // ---- линия огня: СКВОЗЬ СТЕНЫ И ДЫМ БОТЫ НЕ СТРЕЛЯЮТ ----
+      // v14: высота глаз цели — по стойке игрока (лежачего не
+      // «видно» сквозь бруствер)
       const eyeTarget = new THREE.Vector3(
         targetPos.x,
-        targetPos.y + (bot.target === 'player' ? 1.5 : 1.4),
+        targetPos.y + (bot.target === 'player' ? this.playerEyeH() : 1.4),
         targetPos.z,
       )
       if (this.los(eyeBot, eyeTarget)) {
@@ -853,7 +888,6 @@ export class BotManager {
           }
         }
       } else {
-        bot.noLosT += Math.max(w.rof, 0.12)
         // долго не видим — бросаем погоню, идём проверять последнюю точку
         if (bot.noLosT > 3.5) {
           bot.target = null
@@ -867,6 +901,14 @@ export class BotManager {
 
       const dist = eyeBot.distanceTo(targetPos)
       if (dist > w.range * 1.15) return
+      // v14 БАГФИКС «исчезающий хит»: решение отступить принималось
+      // ПОСЛЕ расчёта попадания — 40% точных попаданий бот «проглатывал».
+      // Теперь отступление решается ДО выстрела (и это настоящий
+      // отход от противника, а не «стояние» в центре зоны)
+      if (bot.hp < 50 && Math.random() < 0.4) {
+        this.retreatFrom(bot, targetPos)
+        return
+      }
       // очередь
       if (bot.burstLeft <= 0) {
         bot.burstLeft = Math.max(1, Math.round(this.difficulty.fireBurst * (0.5 + Math.random() * 0.7)))
@@ -877,17 +919,29 @@ export class BotManager {
       bot.aimTimer = Math.max(w.rof, 0.09)
 
       // звук выстрела (с направлением относительно игрока)
+      // v14 БАГФИКС: ВСС «Винторез» у бота звучал как обычная
+      // винтовка — не передавался флаг глушителя
       const relDir = this.soundDir(bot)
       const distToPlayer = eyeBot.distanceTo(this.playerPos)
-      this.audio.gunshot(w.cls, distToPlayer, relDir)
+      this.audio.gunshot(w.cls, distToPlayer, relDir, w.silenced)
+      // v14 «ЖИВАЯ КАРТА»: выстрелы ботов тоже СЛЫШНО — соседние
+      // боты в радиусе ~130 м идут проверять точку (ВСС — 14 м).
+      // Перестрелки теперь стягивают бойцов: можно «подслушать» бой
+      // и зайти во фланг
+      this.alertFromShot(bot.pos, w.silenced ? 14 : 130)
 
       // ---- точка прицеливания с ошибкой + стена на пути пули ----
       bot.flashT = 0.07
       const fx = Math.sin(bot.yaw), fz = Math.cos(bot.yaw)
       const muzzle = new THREE.Vector3(bot.pos.x + fx * 0.55, bot.pos.y + 1.32, bot.pos.z + fz * 0.55)
+      // v14: прицеливание по стойке игрока — по лежачему трассеры
+      // больше не летят «над головой» на полметра
+      const aimCenterY = bot.target === 'player'
+        ? (this.playerStance === 'prone' ? 0.35 : this.playerStance === 'crouch' ? 0.85 : 1.1)
+        : 1.1
       const aim = new THREE.Vector3(
         targetPos.x + (Math.random() - 0.5) * 2.4,
-        targetPos.y + 1.1 + (Math.random() - 0.5) * 1.6,
+        targetPos.y + aimCenterY + (Math.random() - 0.5) * (bot.target === 'player' ? 0.7 : 1.6),
         targetPos.z + (Math.random() - 0.5) * 2.4,
       )
       const shotDir = aim.clone().sub(muzzle)
@@ -918,8 +972,10 @@ export class BotManager {
       }
 
       // вероятность попадания (по ботам — ниже: цели маневрируют)
+      // v14 «СНАЙПЕРЫ»: ошибка прицеливания растёт с дистанцией
+      // медленнее у снайперских стволов — на 300 м снайпер опасен
       const errBase = this.difficulty.aimError
-      const distFactor = Math.min(1.6, dist / 60)
+      const distFactor = Math.min(1.6, dist / (w.cls === 'sniper' ? 300 : w.cls === 'dmr' ? 160 : 60))
       const err = errBase * distFactor * (1.2 - Math.min(1, bot.hp / 100) * 0.4)
       const vsBot = bot.target !== 'player'
       const hitProb = Math.max(0.04, Math.min(0.85, 1 / (1 + err * err * 2.2))) * (vsBot ? 0.3 : 1)
@@ -928,13 +984,6 @@ export class BotManager {
 
       const headshot = Math.random() < (vsBot ? 0.05 : 0.12)
       let dmg = w.damage * (headshot ? w.headMul : 1)
-      // отступление при низком HP — бой не всегда до смерти
-      if (bot.hp < 50 && Math.random() < 0.4) {
-        bot.state = 'tozone'
-        bot.target = null
-        bot.stateTimer = 20
-        return
-      }
       // броня цели
       if (bot.target === 'player') {
         playerDamageFn(dmg, relDir, bot.name, bot.weaponId, headshot)
@@ -952,11 +1001,13 @@ export class BotManager {
             t.reactTimer = this.difficulty.reaction * 0.8
             t.lastSeenPos.copy(bot.pos)
             t.noLosT = 0
+            // v14 БАГФИКС «перевязка под огнём»: жертва бросала лечиться
+            // только от урона ИГРОКА — под огнём другого бота стояла
+            // «перевязывалась» до 3.5 с, не отстреливаясь
+            t.healT = 0
           }
           if (t.hp > 0 && t.hp < 50 && Math.random() < 0.4) {
-            t.state = 'tozone'
-            t.target = null
-            t.stateTimer = 20
+            this.retreatFrom(t, bot.pos)
           }
           if (t.hp <= 0) {
             this.killBot(t, bot.name, w.name)
@@ -967,6 +1018,27 @@ export class BotManager {
         }
       }
     }
+  }
+
+  /** v14: отход от противника (раньше «отступление» ставило состояние
+   * tozone — внутри зоны бот ПОЛЮБО стоял на месте, т.к. safePoint
+   * возвращал его собственную позицию). Теперь — реальный бег ОТ
+   * атакующего с последующей перевязкой */
+  private retreatFrom(bot: Bot, from: THREE.Vector3) {
+    bot.target = null
+    bot.state = 'roam'
+    bot.stateTimer = 7 + Math.random() * 5
+    const dx = bot.pos.x - from.x, dz = bot.pos.z - from.z
+    const d = Math.hypot(dx, dz) || 1
+    let wx = bot.pos.x + dx / d * 45
+    let wz = bot.pos.z + dz / d * 45
+    // не в воду и не наружу зоны — иначе бежим к центру зоны
+    if (terrainHeight(wx, wz) < 1.5 || this.zone.outside(wx, wz)) {
+      const safe = this.zone.safePoint(bot.pos.x, bot.pos.z)
+      wx = safe.x; wz = safe.y
+    }
+    bot.waypoint = new THREE.Vector3(wx, terrainHeight(wx, wz), wz)
+    bot.healT = 0
   }
 
   private soundDir(bot: Bot): number {
@@ -993,29 +1065,51 @@ export class BotManager {
       bot.blindT = Math.max(bot.blindT, 1.8 + 3.2 * power)
       bot.aimTimer = Math.max(bot.aimTimer, bot.blindT)
       bot.burstLeft = 0
-      // цель «потеряна» — после восстановления пойдут проверять
-      bot.lastSeenPos.copy(bot.pos)
+      // v14 БАГФИКС: lastSeenPos больше НЕ затирается собственной
+      // позицией (после ослепления боты шли «проверять» точку, в
+      // которой уже стоят) — остаётся последняя позиция ЦЕЛИ
     }
   }
 
   // СЛУХ: громкий выстрел игрока привлекает ботов в радиусе.
   // Глушитель (или ВСС) сжимает радиус с ~90-150 м до 24 м.
+  // v14: вызывается и для ВЫСТРЕЛОВ БОТОВ — перестрелки стягивают
+  // соседей; спасающихся в зону (tozone) не отвлекаем
   alertFromShot(pos: THREE.Vector3, radius: number) {
     const r2 = radius * radius
     for (const bot of this.bots) {
       if (!bot.alive) continue
-      if (bot.state === 'combat' || bot.state === 'inplane' || bot.state === 'freefall' || bot.state === 'parachute') continue
+      if (bot.state === 'combat' || bot.state === 'tozone' || bot.state === 'inplane' || bot.state === 'freefall' || bot.state === 'parachute') continue
       const dx = bot.pos.x - pos.x
       const dz = bot.pos.z - pos.z
       const d2 = dx * dx + dz * dz
       if (d2 > r2) continue
-      // заинтересовалсь: идут проверять точку (не знают, где именно игрок)
+      // заинтересовались: идут проверять точку (не знают, где именно игрок)
       const ang = Math.random() * Math.PI * 2
       const off = 4 + Math.random() * 12
       bot.waypoint = new THREE.Vector3(pos.x + Math.cos(ang) * off, 0, pos.z + Math.sin(ang) * off)
       bot.state = 'roam'
       bot.stateTimer = 12 + Math.random() * 10
       if (d2 < r2 * 0.2) bot.lastSeenPos.set(pos.x, pos.y, pos.z) // совсем рядом — слышали точно
+    }
+  }
+
+  /** v14 «ПРИМАНКА»: аирдроп приземлился — боты в радиусе бросают
+   * лут/кемп и идут к ящику (с разбросом — не толпой в точку).
+   * Появляются стычки за топовый лут */
+  alertAirdrop(pos: THREE.Vector3, radius: number) {
+    const r2 = radius * radius
+    for (const bot of this.bots) {
+      if (!bot.alive) continue
+      if (bot.state === 'combat' || bot.state === 'tozone' || bot.state === 'inplane' || bot.state === 'freefall' || bot.state === 'parachute') continue
+      const dx = bot.pos.x - pos.x
+      const dz = bot.pos.z - pos.z
+      if (dx * dx + dz * dz > r2) continue
+      const ang = Math.random() * Math.PI * 2
+      const off = 3 + Math.random() * 9
+      bot.waypoint = new THREE.Vector3(pos.x + Math.cos(ang) * off, 0, pos.z + Math.sin(ang) * off)
+      bot.state = 'roam'
+      bot.stateTimer = 25 + Math.random() * 15
     }
   }
 
@@ -1046,7 +1140,12 @@ export class BotManager {
   }
 
   // Урон боту от игрока
-  damageBot(bot: Bot, damage: number, headshot: boolean, killerName: string): { killed: boolean; actual: number } {
+  // v14 БАГФИКС «двойной килл-фид»: раньше killBot внутри брал оружие
+  // ЖЕРТВЫ, а каждый call-site в game.ts после этого пушрил ВТОРУЮ
+  // запись со своим оружием — каждый килл = 2 строки в фиде, первая
+  // с неверным оружием. Теперь оружие убийцы передаётся сюда,
+  // а дублирующие пуши из game.ts убраны
+  damageBot(bot: Bot, damage: number, headshot: boolean, killerName: string, weaponLabel = ''): { killed: boolean; actual: number } {
     if (!bot.alive) return { killed: false, actual: 0 }
     const red = headshot ? [0, 0.3, 0.4, 0.55][bot.helmetLevel] : [0, 0.3, 0.4, 0.55][bot.vestLevel]
     const actual = damage * (1 - red)
@@ -1063,7 +1162,7 @@ export class BotManager {
     bot.lastSeenPos.copy(this.playerPos)
     bot.noLosT = 0
     if (bot.hp <= 0) {
-      this.killBot(bot, killerName, WEAPONS[bot.weaponId]?.name ?? '')
+      this.killBot(bot, killerName, weaponLabel)
       return { killed: true, actual }
     }
     return { killed: false, actual }

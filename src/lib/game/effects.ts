@@ -102,7 +102,16 @@ export class EffectsSystem {
   // ------------------------------------------------------------
   impact(point: THREE.Vector3, normal: THREE.Vector3, kind: 'wall' | 'ground' | 'metal') {
     // декаль (кроме металла машин — они уезжают)
-    if (kind !== 'metal' && this.decals.length < MAX_DECALS) {
+    // v14 БАГФИКС «следы пропадают»: при 56 деках новые попадания
+    // вообще не оставляли следов до истечения старых (22 с) —
+    // в затяжной перестрелке следов не было. Теперь FIFO:
+    // вытесняем самый старый
+    if (kind !== 'metal') {
+      while (this.decals.length >= MAX_DECALS) {
+        const old = this.decals.shift()!
+        this.scene.remove(old.mesh)
+        old.mat.dispose()
+      }
       const mat = new THREE.MeshBasicMaterial({
         map: getDecalTexture(), transparent: true, opacity: 0.85,
         depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4,
@@ -266,16 +275,30 @@ export class EffectsSystem {
     }
 
     // импульсный свет (пул из 4)
+    // v14 БАГФИКС «протухший пул»: при переиспользовании света
+    // оставались peak/color/distance/maxLife от ПРОШЛОГО эффекта —
+    // «Заря» на взрывном свете была оранжевой и тусклой, взрыв
+    // на «заря»-свете — слепяще-белым. Теперь параметры задаются
+    // при каждом взятии из пула
+    this.flashPulse(pos, 0xffa050, 90, radius * 6, 0.3, 1.6)
+  }
+
+  /** Взять свет из пула и задать ему СВЕЖИЕ параметры */
+  private flashPulse(pos: THREE.Vector3, color: number, peak: number, distance: number, maxLife: number, upY: number) {
     let fl = this.flashes.find(f => f.life <= 0)
     if (!fl && this.flashes.length < 4) {
-      fl = { light: new THREE.PointLight(0xffa050, 0, radius * 6, 1.6), life: 0, maxLife: 0.3, peak: 90 }
+      fl = { light: new THREE.PointLight(color, 0, distance, 1.6), life: 0, maxLife, peak }
       this.scene.add(fl.light)
       this.flashes.push(fl)
     }
     if (fl) {
-      fl.light.position.copy(pos).add(new THREE.Vector3(0, 1.6, 0))
-      fl.light.intensity = fl.peak
-      fl.life = fl.maxLife
+      fl.light.color.setHex(color)
+      fl.light.distance = distance
+      fl.peak = peak
+      fl.maxLife = maxLife
+      fl.light.position.copy(pos).add(new THREE.Vector3(0, upY, 0))
+      fl.light.intensity = peak
+      fl.life = maxLife
     }
   }
 
@@ -293,18 +316,9 @@ export class EffectsSystem {
     sprite.scale.setScalar(0.8)
     this.scene.add(sprite)
     this.bangOrbs.push({ sprite, life: 0.42, maxLife: 0.42 })
-    // ослепляющий свет на 0.4 с
-    let fl = this.flashes.find(f => f.life <= 0)
-    if (!fl && this.flashes.length < 4) {
-      fl = { light: new THREE.PointLight(0xffffff, 0, 90, 1.4), life: 0, maxLife: 0.42, peak: 200 }
-      this.scene.add(fl.light)
-      this.flashes.push(fl)
-    }
-    if (fl) {
-      fl.light.position.copy(pos).add(new THREE.Vector3(0, 1.4, 0))
-      fl.light.intensity = fl.peak
-      fl.life = fl.maxLife
-    }
+    // ослепляющий свет на 0.4 с (пул общий с взрывами — параметры
+    // задаются при каждом взятии, v14)
+    this.flashPulse(pos, 0xffffff, 200, 90, 0.42, 1.4)
   }
 
   // ------------------------------------------------------------
@@ -353,8 +367,12 @@ export class EffectsSystem {
         s.vel.y += 1.2 * dt // клубы всплывают
         s.vel.multiplyScalar(1 - Math.min(1, dt * 1.1))
         s.sprite.position.addScaledVector(s.vel, dt)
-        const k = 1 + s.grow * dt
-        s.sprite.scale.x *= k; s.sprite.scale.y *= k
+        // v14 БАГФИКС «дым-гигант»: рост был ЭКСПОНЕНЦИАЛЬНЫМ
+        // (умножение каждый кадр = e^(grow·life), до 512×) — клубы
+        // взрыва раздувались до сотен метров. Теперь линейный
+        // прирост (м/с): клуб взрыва дорастает до ~5-9 м — как задумано
+        s.sprite.scale.x += s.grow * dt
+        s.sprite.scale.y += s.grow * dt
         const t = Math.max(0, s.life / s.maxLife)
         ;(s.sprite.material as THREE.SpriteMaterial).opacity = t * s.baseOp
       }

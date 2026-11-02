@@ -12,6 +12,21 @@ export class GameAudio {
   private ambientNodes: AudioNode[] = []
   private engineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null = null
   private initialized = false
+  /** v14: поколение матча — отложенные setTimeout-звуки не играют
+   * в меню после выхода из матча (guard по generation) */
+  private matchGen = 0
+
+  /** v14: матч закрыт — «хвосты» (победа/смерть/перезарядка/двери)
+   * больше не звучат в меню */
+  stopMatchSounds() {
+    this.matchGen++
+  }
+
+  /** v14: отложенный звук с проверкой, что матч ещё жив */
+  private later(ms: number, fn: () => void) {
+    const gen = this.matchGen
+    setTimeout(() => { if (gen === this.matchGen) fn() }, ms)
+  }
 
   init() {
     if (this.initialized) return
@@ -154,13 +169,13 @@ export class GameAudio {
 
   reload() {
     this.tone(500, 0.05, 0.15, 'square')
-    setTimeout(() => this.tone(350, 0.06, 0.15, 'square'), 140)
-    setTimeout(() => this.tone(650, 0.05, 0.18, 'square'), 320)
+    this.later(140, () => this.tone(350, 0.06, 0.15, 'square'))
+    this.later(320, () => this.tone(650, 0.05, 0.18, 'square'))
   }
 
   pickup() {
     this.tone(880, 0.05, 0.15, 'sine')
-    setTimeout(() => this.tone(1320, 0.07, 0.12, 'sine'), 60)
+    this.later(60, () => this.tone(1320, 0.07, 0.12, 'sine'))
   }
 
   eat() {
@@ -283,7 +298,7 @@ export class GameAudio {
 
   zoneWarning() {
     this.tone(520, 0.25, 0.22, 'sine')
-    setTimeout(() => this.tone(440, 0.35, 0.22, 'sine'), 300)
+    this.later(300, () => this.tone(440, 0.35, 0.22, 'sine'))
   }
 
   zoneTick() { this.tone(300, 0.12, 0.1, 'sawtooth') }
@@ -395,7 +410,9 @@ export class GameAudio {
     for (let i = 0; i < 3; i++) {
       const src = ctx.createBufferSource()
       src.buffer = this.noiseBuffer(0.05)
-      if (!src.buffer) return
+      // v14 БАГФИКС: ранний return обрывал ВСЮ функцию (остальные
+      // два потрескивания не играли) — теперь только итерация
+      if (!src.buffer) break
       const bp = ctx.createBiquadFilter()
       bp.type = 'bandpass'
       bp.frequency.value = 1400 + Math.random() * 2200
@@ -456,7 +473,7 @@ export class GameAudio {
   // ---------------- Двери / металл / аварии ----------------
   door() {
     this.tone(150, 0.26, 0.09, 'sawtooth')
-    setTimeout(() => this.tone(98, 0.2, 0.07, 'sawtooth'), 130)
+    this.later(130, () => this.tone(98, 0.2, 0.07, 'sawtooth'))
   }
 
   metalHit() {
@@ -540,17 +557,17 @@ export class GameAudio {
 
   win() {
     const notes = [523, 659, 784, 1047]
-    notes.forEach((f, i) => setTimeout(() => this.tone(f, 0.3, 0.25, 'triangle'), i * 220))
+    notes.forEach((f, i) => this.later(i * 220, () => this.tone(f, 0.3, 0.25, 'triangle')))
   }
 
   death() {
     const notes = [392, 330, 262, 196]
-    notes.forEach((f, i) => setTimeout(() => this.tone(f, 0.4, 0.25, 'triangle'), i * 260))
+    notes.forEach((f, i) => this.later(i * 260, () => this.tone(f, 0.4, 0.25, 'triangle')))
   }
 
   killBeep() {
     this.tone(1100, 0.08, 0.2, 'sine')
-    setTimeout(() => this.tone(1500, 0.12, 0.2, 'sine'), 90)
+    this.later(90, () => this.tone(1500, 0.12, 0.2, 'sine'))
   }
 
   private tone(freq: number, dur: number, vol: number, type: OscillatorType) {

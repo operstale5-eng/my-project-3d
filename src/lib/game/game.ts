@@ -481,7 +481,10 @@ export class Game {
     this.weather.onThunder = dist => {
       // гром приходит с задержкой — как в жизни
       // v13 БАГФИКС: если матч уже закрыт (вышли в меню) — звук не играем
-      setTimeout(() => { if (!this.disposed) audio.thunder(dist) }, 700 + Math.random() * 1900)
+      // v14 БАГФИКС: задержка теперь СВЯЗАНА с дистанцией молнии
+      // (dist/343 с) — раньше была случайная (близкая молния могла
+      // греметь через 2.6 с, дальняя — через 0.7 с)
+      setTimeout(() => { if (!this.disposed) audio.thunder(dist) }, dist / 343 * 1000)
     }
     if (this.weather.active) {
       // пасмурное небо: меньше света, туман ближе
@@ -516,6 +519,10 @@ export class Game {
     this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, settings.botCount)
     this.bots.assignDrops(this.world.towns, this.rand)
     this.bots.effects = this.effects
+    // v14: отсечение мешей ботов — по дальности тумана (было жёстко
+    // 480 м: на high/ultra боты исчезали задолго до тумана, а стрелять
+    // по ним было можно — снайперская игра >480 м была невозможна)
+    if (this.scene.fog instanceof THREE.Fog) this.bots.cullDist = this.scene.fog.far * 0.95
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
 
     // ---------- ОПТИМИЗАЦИЯ: пул частиц ----------
@@ -542,12 +549,12 @@ export class Game {
       onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
       onRunOver: (bot, dmg, byPlayer) => {
         if (!byPlayer) return
-        const res = this.bots.damageBot(bot, dmg, false, 'ВЫ')
+        // v14: оружие передаётся в damageBot — килл-фид пишется ОДИН раз
+        const res = this.bots.damageBot(bot, dmg, false, 'ВЫ', 'АВТОМОБИЛЬ')
         this.player.stats.damage += res.actual
         if (res.killed) {
           this.player.stats.kills++
           audio.killBeep()
-          this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: bot.name, weapon: 'АВТОМОБИЛЬ', t: performance.now() })
           this.checkMatchEnd()
         }
       },
@@ -863,12 +870,11 @@ export class Game {
           if (head) this.player.stats.headshots++
           const dmgFalloff = Math.max(0.45, 1 - hitDist / (w.range * 1.6))
           const dmg = w.damage * (head ? w.headMul : 1) * dmgFalloff
-          const res = this.bots.damageBot(hitBot, dmg, head, 'ВЫ')
+          const res = this.bots.damageBot(hitBot, dmg, head, 'ВЫ', w.name)
           this.player.stats.damage += res.actual
           if (res.killed) {
             this.player.stats.kills++
             audio.killBeep()
-            this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: hitBot.name, weapon: w.name, t: performance.now() })
             this.checkMatchEnd()
           }
           audio.hitmarker()
@@ -902,12 +908,11 @@ export class Game {
           // БАГФИКС v9: кулаки больше не бьют сквозь стены и закрытые двери
           const wall = raycastColliders(origin, d, dist)
           if (wall && wall.dist < dist - 0.6) continue
-          const res = this.bots.damageBot(b, WEAPONS.fists.damage, false, 'ВЫ')
+          const res = this.bots.damageBot(b, WEAPONS.fists.damage, false, 'ВЫ', 'КУЛАКИ')
           this.player.stats.damage += res.actual
           if (res.killed) {
             this.player.stats.kills++
             audio.killBeep()
-            this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: b.name, weapon: 'КУЛАКИ', t: performance.now() })
             this.checkMatchEnd()
           }
           audio.hitmarker()
@@ -948,10 +953,24 @@ export class Game {
     this.effects.explosion(at, radius)
     this.spawnParticles(at, 0xffaa33, 10, 6)
     this.spawnParticles(at, 0x333333, 6, 3)
+    // v14 БАГФИКС «взрывы сквозь стены»: урон считался чистой
+    // дистанцией — граната за стеной/в соседней комнате била
+    // сквозь неё (пули ботов при этом честно рейкастятся).
+    // Теперь осколки гасятся стеной: урон × 0.25 при перекрытии
+    // (фуганный «удар» через окно/дверной проём остаётся)
+    const fragBlocked = (target: THREE.Vector3): number => {
+      const dir = target.clone().sub(at)
+      const len = dir.length()
+      if (len < 0.5) return 1
+      dir.divideScalar(len)
+      const wall = raycastColliders(at, dir, len)
+      if (wall && wall.dist < len - 0.4) return 0.25
+      return 1
+    }
     // урон игроку
     const pd = at.distanceTo(this.player.eyePos())
     if (pd < radius && this.player.state === 'ground') {
-      const dmg = maxDmg * (1 - pd / radius)
+      const dmg = maxDmg * (1 - pd / radius) * fragBlocked(this.player.eyePos())
       this.player.takeDamage(dmg, false)
       if (this.player.hp <= 0 && this.phase !== 'over') {
         // v13: честная подпись (граната бота → имя бота) + запись в килл-фид
@@ -965,17 +984,18 @@ export class Game {
     // урон ботам
     for (const b of this.bots.bots) {
       if (!b.alive) continue
-      const bd = at.distanceTo(new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z))
+      const bCenter = new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z)
+      const bd = at.distanceTo(bCenter)
       if (bd < radius) {
-        const dmg = maxDmg * (1 - bd / radius)
-        const res = this.bots.damageBot(b, dmg, false, fromPlayer ? 'ВЫ' : (killerName ?? 'БОМБАРДИРОВКА'))
+        const dmg = maxDmg * (1 - bd / radius) * fragBlocked(bCenter)
+        // v14: киллер/оружие передаются в damageBot — запись в фид ОДНА
+        const res = this.bots.damageBot(b, dmg, false, fromPlayer ? 'ВЫ' : (killerName ?? weaponLabel), weaponLabel)
         if (fromPlayer) this.player.stats.damage += res.actual
         if (res.killed) {
           if (fromPlayer) {
             this.player.stats.kills++
             audio.killBeep()
           }
-          this.callbacks.onKillFeed?.({ killer: fromPlayer ? 'ВЫ' : (killerName ?? 'БОМБАРДИРОВКА'), victim: b.name, weapon: weaponLabel, t: performance.now() })
           this.checkMatchEnd()
         }
       }
@@ -1106,7 +1126,9 @@ export class Game {
         const power = (1 - d / 22) * (0.3 + 0.7 * facing)
         if (power > 0.1) {
           // вспышка рядом и в лицо → «белым бело» до ~3.8 с
-          this.playerFlashT = 1.0 + 2.8 * power
+          // v14 БАГФИКС: вторая (слабее) «ЗАРЯ» ЗАТИРАЛА остаток
+          // действия первой — теперь только продлевает
+          this.playerFlashT = Math.max(this.playerFlashT, 1.0 + 2.8 * power)
           this.playerFlashPower = Math.max(this.playerFlashPower, power)
         }
       }
@@ -1161,6 +1183,8 @@ export class Game {
           this.player.takeDamage(15 * edge * k * dt, false)
           if (this.player.hp <= 0 && this.phase !== 'over') {
             this.playerKiller = 'ОГОНЬ (МОЛОТОВ)'
+            // v14: смерть от огня — честная запись в килл-фид
+            this.callbacks.onKillFeed?.({ killer: 'ОГОНЬ (МОЛОТОВ)', victim: 'ВЫ', weapon: 'МОЛОТОВ', t: performance.now() })
             this.endMatch(false)
           }
         }
@@ -1173,12 +1197,11 @@ export class Game {
         const d = Math.hypot(dx, dz)
         if (d < f.r + 0.4) {
           const edge = Math.max(0.35, 1 - d / (f.r + 0.4))
-          const res = this.bots.damageBot(b, 17 * edge * k * dt, false, 'ВЫ')
+          const res = this.bots.damageBot(b, 17 * edge * k * dt, false, 'ВЫ', 'ОГОНЬ')
           this.player.stats.damage += res.actual
           if (res.killed) {
             this.player.stats.kills++
             audio.killBeep()
-            this.callbacks.onKillFeed?.({ killer: 'ВЫ', victim: b.name, weapon: 'ОГОНЬ', t: performance.now() })
             this.checkMatchEnd()
           }
         }
@@ -1212,7 +1235,7 @@ export class Game {
         if (g.molotov) {
           // бутылка разбилась о стену — огонь у стены
           this.igniteFire(next.clone())
-          this.scene.remove(g.mesh)
+          this.removeGrenade(g.mesh)
           this.grenades.splice(i, 1)
           continue
         }
@@ -1228,7 +1251,7 @@ export class Game {
         if (g.molotov) {
           // разбилась о землю / палубу / перекрытие
           this.igniteFire(next.clone())
-          this.scene.remove(g.mesh)
+          this.removeGrenade(g.mesh)
           this.grenades.splice(i, 1)
           continue
         }
@@ -1251,10 +1274,24 @@ export class Game {
         } else {
           this.explosion(g.mesh.position.clone(), 9, 105, g.fromPlayer, 'ГРАНАТА', g.thrower)
         }
-        this.scene.remove(g.mesh)
+        this.removeGrenade(g.mesh)
         this.grenades.splice(i, 1)
       }
     }
+  }
+
+  /** v14 БАГФИКС «утечка GPU»: каждый бросок создавал НОВУЮ геометрию
+   * и материал, а при удалении делался только scene.remove — за матч
+   * (до ~40 снарядов) память текла. Теперь диспозим всё */
+  private removeGrenade(mesh: THREE.Mesh | THREE.Group) {
+    this.scene.remove(mesh)
+    mesh.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!(m as unknown as { isMesh?: boolean }).isMesh) return
+      m.geometry?.dispose()
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      for (const mm of mats) mm?.dispose()
+    })
   }
 
   // ------------------------------------------------------------
@@ -1280,8 +1317,9 @@ export class Game {
       }
       // v12: бомба ложится на ПАЛУБУ моста (если точка над ним) или
       // взрывается у ПОВЕРХНОСТИ воды — раньше «тоняла» ко дну залива
+      // v14: честная подпись «БОМБАРДИРОВКА» вместо дефолтной «ГРАНАТА»
       const y = Math.max(groundHeight(bx, bz, 999), -0.3)
-      this.explosion(new THREE.Vector3(bx, y + 0.5, bz), 11, 80, false)
+      this.explosion(new THREE.Vector3(bx, y + 0.5, bz), 11, 80, false, 'БОМБАРДИРОВКА')
     }
   }
 
@@ -1449,6 +1487,8 @@ export class Game {
       this.player.takeDamage(14 * dt, false)
       if (this.player.hp <= 0 && this.phase !== 'over') {
         this.playerKiller = 'ВОДА (МАШИНА УТОНУЛА)'
+        // v14: смерть в утонувшей машине — честная запись в килл-фид
+        this.callbacks.onKillFeed?.({ killer: 'ВОДА (МАШИНА УТОНУЛА)', victim: 'ВЫ', weapon: 'ВОДА', t: performance.now() })
         this.endMatch(false)
       }
     }
@@ -1533,6 +1573,8 @@ export class Game {
         if (this.zoneTickTimer <= 0) { this.zoneTickTimer = 1.2; audio.zoneTick() }
         if (this.player.hp <= 0 && this.phase !== 'over') {
           this.playerKiller = 'СИНЯЯ ЗОНА'
+          // v14: смерть от зоны — честная запись в килл-фид
+          this.callbacks.onKillFeed?.({ killer: 'СИНЯЯ ЗОНА', victim: 'ВЫ', weapon: 'ЗОНА', t: performance.now() })
           this.endMatch(false)
         }
       }
@@ -1580,17 +1622,36 @@ export class Game {
       this.airdropDone = true
       // БАГФИКС v10: крэй больше не падает в залив — ищем сушу
       // (раньше тонул с лутом, если зона накрывала воду)
+      // v14 БАГФИКС «крэй протыкает крыши»: точка также избегает
+      // площадок зданий — ящик не приземляется на недоступную крышу
       let ax = this.zone.center.x, az = this.zone.center.y
-      for (let tries = 0; tries < 14; tries++) {
+      for (let tries = 0; tries < 20; tries++) {
         const a = Math.random() * Math.PI * 2
         const r = Math.random() * this.zone.radius * 0.7
         ax = this.zone.center.x + Math.cos(a) * r
         az = this.zone.center.y + Math.sin(a) * r
-        if (terrainHeight(ax, az) > 1.5) break
+        if (terrainHeight(ax, az) <= 1.5) continue
+        let onBuilding = false
+        outerAirdrop: for (const t of this.world.towns) {
+          for (const bb of t.buildings) {
+            if (Math.abs(ax - bb.cx) < bb.w / 2 + 3 && Math.abs(az - bb.cz) < bb.d / 2 + 3) { onBuilding = true; break outerAirdrop }
+          }
+        }
+        if (!onBuilding) break
       }
       this.airdrop = new Airdrop(this.scene, ax, az, terrainHeight(ax, az), this.rand)
     }
-    if (this.airdrop) this.airdrop.update(dt, terrainHeight(this.airdrop.pos.x, this.airdrop.pos.z))
+    if (this.airdrop) {
+      // v14: посадка по floorHeight — ящик ложится на крышу/плиту,
+      // а не протыкает их насквозь до первого этажа
+      const wasLanded = this.airdrop.landed
+      this.airdrop.update(dt, floorHeight(this.airdrop.pos.x, this.airdrop.pos.z, this.airdrop.pos.y + 1))
+      // v14 «ПРИМАНКА»: крэй коснулся земли — боты в радиусе 380 м
+      // бросают лут/кемп и идут к ящику (стычки за топовый лут)
+      if (!wasLanded && this.airdrop.landed) {
+        this.bots.alertAirdrop(this.airdrop.pos, 380)
+      }
+    }
 
     // ---- эффекты (трассеры, декали, дым, вспышки, кольца) ----
     this.effects.update(dt)
@@ -1757,11 +1818,16 @@ export class Game {
     window.removeEventListener('resize', this.onResize)
     audio.stopAmbient()
     audio.stopRain()
+    // v14: отложенные звуки (победа/смерть/перезарядка) не играют в меню
+    audio.stopMatchSounds()
     this.vehicles.dispose()
     this.bots.dispose()
     this.effects.dispose()
     this.weather.dispose(this.scene)
     this.plane?.dispose(this.scene)
+    this.zone.dispose(this.scene)
+    this.airdrop?.dispose(this.scene)
+    this.airdrop = null
     this.composer?.dispose()
     this.renderer.dispose()
     // очистка геометрий сцены
@@ -1804,8 +1870,9 @@ function raycastTerrain(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: numb
     const p = origin.clone().addScaledVector(dir, d)
     const dy = p.y - terrainHeight(p.x, p.z)
     if (dy <= 0) {
-      // интерполяция
-      const k = prevY / (prevY - dy)
+      // интерполяция (v14: защита от деления на ноль — глаз ниже
+      // рельефа больше не даёт NaN-точку попадания)
+      const k = prevY - dy > 1e-6 ? prevY / (prevY - dy) : 0.5
       const hit = origin.clone().addScaledVector(dir, d - step + step * k)
       return { point: hit, dist: d - step + step * k }
     }

@@ -531,6 +531,11 @@ export class VehicleManager {
     let bd = maxD * maxD
     for (const v of this.vehicles) {
       if (v.destroyed) continue
+      // v14 БАГФИКС «посадка сквозь палубу»: дистанция была только
+      // по XZ — игрок на палубе моста «садился» в катер ПОД мостом
+      // (горизонтально близко). Теперь и по высоте: транспорт на
+      // другом уровне (±2.5 м) не считается ближайшим
+      if (Math.abs(v.pos.y - pos.y) > 2.5) continue
       const d = (v.pos.x - pos.x) ** 2 + (v.pos.z - pos.z) ** 2
       if (d < bd) { bd = d; best = v }
     }
@@ -552,9 +557,24 @@ export class VehicleManager {
     v.occupied = false
     player.driving = false
     const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
-    // правый борт машины: right = (-cosY, sinY)
-    const ex = v.pos.x - cosY * 2.7
-    const ez = v.pos.z + sinY * 2.7
+    // v14 БАГФИКС «выход в стену»: точка выхода не проверялась на
+    // стены/здания — игрока могло «втиснуть» в геометрию. Пробуем
+    // правый борт, левый и корму — где нет столкновений
+    // кандидаты: правый борт (2.7 м), левый (-2.7), корма (-3.2)
+    const cands: [number, number][] = []
+    for (const [ox, oz] of [[-cosY * 2.7, sinY * 2.7], [cosY * 2.7, -sinY * 2.7], [-sinY * 3.2, -cosY * 3.2]] as [number, number][]) {
+      cands.push([v.pos.x + ox, v.pos.z + oz])
+    }
+    let ex = cands[0][0], ez = cands[0][1]
+    let ok = false
+    for (const [cx2, cz2] of cands) {
+      const probe = new THREE.Vector3(cx2, groundHeight(cx2, cz2, v.pos.y + 1) + 0.05, cz2)
+      const before = probe.clone()
+      const res = resolveCollisions(probe, 0.4, 1.8, probe.y)
+      // точка пригодна, если вытолкнуло не сильно (в стене не оказались)
+      if (probe.distanceTo(before) < 1.2) { ex = cx2; ez = cz2; ok = true; break }
+    }
+    if (!ok) { ex = cands[0][0]; ez = cands[0][1] }
     if (v.kind === 'boat') {
       // из катера выпрыгиваем в воду — пловцом (не на дно залива)
       player.pos.set(ex, Math.max(terrainHeight(ex, ez), -1.15), ez)
@@ -664,8 +684,14 @@ export class VehicleManager {
           v.pos.x += fwd.x * dist / steps
           v.pos.z += fwd.z * dist / steps
           // v13 БАГФИКС «джип-подлодка»: в ГЛУБОКУЮ воду машина не заезжает —
-          // нос упирается в берег и глохнет (мелководье форсировать можно)
-          if (terrainHeight(v.pos.x, v.pos.z) < -0.7) {
+          // нос упирается в берег и глохнет (мелководье форсировать можно).
+          // v14 БАГФИКС «замерз на мосту»: раньше проверялся голый
+          // terrainHeight (ДНО залива) — джип на ПАЛУБЕ моста над глубокой
+          // водой навсегда замирал (не мог ехать ни вперёд, ни назад).
+          // Теперь проверяем поверхность ПОД КОЛЁСАМИ (groundHeight
+          // с высотой машины): на палубе — сухо, под путепроводом в
+          // воде — всё равно топим
+          if (groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6) < -0.7) {
             v.pos.x -= fwd.x * dist / steps
             v.pos.z -= fwd.z * dist / steps
             if (Math.abs(v.speed) > 5) {
@@ -881,11 +907,25 @@ export class VehicleManager {
 
   dispose() {
     this.audio.engineStop()
+    // v14 БАГФИКС «утечка GPU»: геометрии/материалы машин не
+    // освобождались (меши снимались со сцены до общего traverse —
+    // обход их уже не видел). Диспозим всё с дедупом
+    const geoSet = new Set<THREE.BufferGeometry>()
+    const matSet = new Set<THREE.Material>()
     for (const v of this.vehicles) {
+      v.mesh.traverse(o => {
+        const m = o as THREE.Mesh
+        if (!(m as unknown as { isMesh?: boolean }).isMesh) return
+        if (m.geometry) geoSet.add(m.geometry)
+        const mats = Array.isArray(m.material) ? m.material : [m.material]
+        for (const mm of mats) if (mm) matSet.add(mm)
+      })
       this.scene.remove(v.mesh)
       const i = dynamicColliders.indexOf(v.collider)
       if (i >= 0) dynamicColliders.splice(i, 1)
     }
+    for (const g of geoSet) g.dispose()
+    for (const m of matSet) m.dispose()
     this.vehicles.length = 0
   }
 }
