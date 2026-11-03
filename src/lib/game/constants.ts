@@ -153,6 +153,14 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 39, headMul: 2.3, rof: 0.1, magSize: 30, reloadTime: 2.4,
     bulletSpeed: 715, adsZoom: 1.5, spread: 0.014, recoil: 0.013, range: 200, tier: 'mid',
   },
+  // v26 «СОСНА»: МАЧЕТЕ «ЛЕСНИК» — холодное оружие в слот 4:
+  // находитесь без патронов — не беззащитны. Замах медленнее
+  // кулаков, но урон 42 и дистанция 3 м (кулаки: 18 / 2.2 м)
+  machete: {
+    id: 'machete', name: 'МАЧЕТЕ «ЛЕСНИК»', cls: 'melee', ammo: null,
+    damage: 42, headMul: 2.0, rof: 0.62, magSize: 0, reloadTime: 0,
+    bulletSpeed: 0, adsZoom: 1, spread: 0, recoil: 0, range: 3.0, tier: 'common',
+  },
   // v25 «ЗЕНИТ»: БИНОКЛЬ «ЗЕНИТ-10» — оптика наблюдателя.
   // НЕ стреляет: оружие-«предмет». ПКМ — 9-кратное приближение
   // со «стеклянной» сеткой (как снайперская, но с дальномерной
@@ -349,6 +357,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'akm', weight: 3 },
     { kind: 'weapon', id: 'm416', weight: 3 },
     { kind: 'weapon', id: 'aks74u', weight: 4 }, // v25 «ЗЕНИТ»
+    { kind: 'weapon', id: 'machete', weight: 6 }, // v26 «СОСНА»: мачете — оружие отчаяния новичка
     { kind: 'ammo', id: '9mm', weight: 22 },
     { kind: 'ammo', id: '45acp', weight: 8 },
     { kind: 'ammo', id: '12g', weight: 9 },
@@ -382,6 +391,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'vss', weight: 3 },
     { kind: 'weapon', id: 'aks74u', weight: 8 }, // v25 «ЗЕНИТ»
     { kind: 'weapon', id: 'binoc', weight: 4 },  // v25 «ЗЕНИТ»
+    { kind: 'weapon', id: 'machete', weight: 3 }, // v26 «СОСНА»
     { kind: 'ammo', id: '9mm', weight: 10 },
     { kind: 'ammo', id: '45acp', weight: 8 },
     { kind: 'ammo', id: '556', weight: 16 },
@@ -476,7 +486,7 @@ export const CONTROLS_LIST: [string, string][] = [
   ['ПКМ', 'Прицеливание (ADS)'],
   ['R', 'Перезарядка'],
   ['F', 'Прыжок с самолёта / подбор / двери / машина'],
-  ['1 2 3 4', 'Оружие (винтовка ×2 / пистолет / кулаки)'],
+  ['1 2 3 4', 'Оружие (винтовка ×2 / пистолет / ближний бой)'],
   ['ALT (удерж.)', 'Свободный обзор — осмотреться без поворота стрельбы'],
   ['TAB', 'Инвентарь'],
   ['M', 'Карта'],

@@ -1220,7 +1220,15 @@ export class VehicleManager {
         const k = Math.min(1, dt * 3)
         v.mesh.rotation.x += (Math.sin(t * 0.85) * 0.022 + trim - v.mesh.rotation.x) * k
         v.mesh.rotation.z += (Math.sin(t * 0.62) * 0.03 + lean - v.mesh.rotation.z) * k
-        v.mesh.position.set(v.pos.x, v.pos.y + Math.sin(t * 1.15) * 0.055, v.pos.z)
+        // v26 «СОСНА»: катер СЕДИТ НА ВОЛНАХ — раньше корпус висел
+        // на y≈0.16, а гребни (до +1.4 м) накрывали его: лодка то
+        // «тонула», то висела. Синхронизируем визуал с функцией
+        // волн воды (та же тригонометрия, амплитуда ×0.75 — корпус
+        // режет гребень, а не летает с ним). Физика (v.pos) не тронута
+        const wave = Math.sin(v.pos.x * 0.085 + t * 1.15) * 0.5
+          + Math.sin(v.pos.z * 0.12 + t * 0.85) * 0.6
+          + Math.sin((v.pos.x + v.pos.z) * 0.05 + t * 0.6) * 0.3
+        v.mesh.position.set(v.pos.x, v.pos.y + wave * 0.75, v.pos.z)
         v.mesh.rotation.y = v.yaw
       } else if (v.kind === 'moto') {
         // v16: мотоцикл — ПОКАЧИВАНИЕ В ПОВОРОТАХ (крен корпуса до ~28°)

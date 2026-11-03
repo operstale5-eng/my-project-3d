@@ -134,11 +134,15 @@ export class LootManager {
   spawnAll(spots: LootSpot[]) {
     for (const s of spots) {
       // v25 «ЗЕНИТ»: «фирменный» предмет локации — без рандома
-      // (бинокль «ЗЕНИТ-10» на галерее обсерватории)
+      // (бинокль «ЗЕНИТ-10» на галерее обсерватории).
+      // v26 «СОСНА»: + медикаменты — фирменный МЕДПАКЕТ санатория
       if (s.forceId) {
         const wdef = WEAPONS[s.forceId]
         if (wdef) {
           this.spawn({ kind: 'weapon', id: s.forceId, amount: 0, weaponDef: wdef, mag: wdef.magSize } as LootItem, s.x, s.y, s.z, s.tier)
+        } else {
+          const hdef = HEALS[s.forceId]
+          if (hdef) this.spawn({ kind: 'heal', id: s.forceId, amount: 1 } as LootItem, s.x, s.y, s.z, s.tier)
         }
         continue
       }

@@ -181,6 +181,28 @@ export class GameAudio {
   // ---------------- Разное ----------------
   click() { this.tone(700, 0.04, 0.12, 'square') }
 
+  /** v26 «СОСНА»: замах ближнего боя — «вжух» рассекаемого воздуха.
+   *  Шум через полосовой фильтр с НАСТУПАЮЩИМ переносом вверх (свист
+   *  клинка): у мачете шире и ниже (тяжёлый тесак), у кулаков — тише */
+  meleeSwing(heavy: boolean) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.22)
+    if (!src.buffer) return
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'; bp.Q.value = 1.4
+    // свист: фильтр едет 900→2400 Гц (тяжёлый) / 700→1700 (кулак)
+    bp.frequency.setValueAtTime(heavy ? 900 : 700, t)
+    bp.frequency.exponentialRampToValueAtTime(heavy ? 2400 : 1700, t + 0.14)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(heavy ? 0.22 : 0.1, t + 0.08)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2)
+    src.connect(bp); bp.connect(g); g.connect(this.master)
+    src.start(t); src.stop(t + 0.22)
+  }
+
   /** v23 «ГОРН»: запуск РПГ-7 — глубокий «бах» раструба + нисходящий
    *  вой реактивной струи (шум с падающим фильтром) */
   rocketLaunch() {

@@ -1156,22 +1156,28 @@ export class Game {
   }
 
   private meleeAttack() {
+    // v26 «СОСНА»: ближний бой берёт урон/дальность/имя из АКТИВНОГО
+    // оружия — мачете «ЛЕСНИК» (42 урона / 3 м) бьёт больнее и дальше
+    // кулаков (18 / 2.2 м); замах озвучен свистом клинка
+    const w = this.player.activeWeapon()
     const origin = this.player.eyePos()
     const dir = this.player.lookDir()
+    audio.meleeSwing(w.id === 'machete')
     for (const b of this.bots.bots) {
       if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
       const d = b.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(origin)
       const dist = d.length()
-      if (dist < 2.4) {
+      if (dist < w.range + 0.2) {
         const ang = d.normalize().angleTo(dir)
         if (ang < 0.9) {
           // БАГФИКС v9: кулаки больше не бьют сквозь стены и закрытые двери
           const wall = raycastColliders(origin, d, dist)
           if (wall && wall.dist < dist - 0.6) continue
-          const res = this.bots.damageBot(b, WEAPONS.fists.damage, false, this.pn(), 'КУЛАКИ')
+          const res = this.bots.damageBot(b, w.damage, false, this.pn(), w.name)
           this.player.stats.damage += res.actual
           if (res.killed) this.notePlayerKill(b.name, false)
           audio.hitmarker()
+          audio.bodyHit()
           this.hitMarkerT = 0.3
           this.hitDmgVal = Math.round(res.actual)
           this.hitKillFlag = res.killed

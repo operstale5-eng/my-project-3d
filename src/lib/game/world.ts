@@ -95,7 +95,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium'
 
 export interface Town {
   name: string
@@ -168,6 +168,19 @@ export function terrainHeight(x: number, z: number): number {
       }
     }
   }
+  // v26 «СОСНА»: променад-полка санатория у пляжа — эллипс 16×16 м
+  // на 2.3 м ниже площадки. Маленькая и ДАЛЕКО от коридора ЖЕЛЕЗНОГО
+  // моста (тот высаживается на площадку 5.5 — профиль аппарели моста
+  // не задевается). БЛЕНД-кольцо 0.9 полуосей (внешний эллипс 1.9х):
+  // бленд гарантированно доходит до нуля БЕЗ обрыва
+  {
+    const S = SANATORIUM
+    const core = Math.hypot((x - S.shelfX) / S.shelfRX, (z - S.shelfZ) / S.shelfRZ)
+    if (core < 1.9) {
+      const w = core <= 1 ? 1 : 1 - ss01((core - 1) / 0.9)
+      h = h * (1 - w) + S.shelfH * w
+    }
+  }
   return h // отрицательные значения = глубина под водой
 }
 
@@ -216,6 +229,10 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // астрограф, смотровая площадка над северной бухтой.
   // Трасса Р-17 спускается к Руинам «Старый Форт»
   { name: 'ОБСЕРВАТОРИЯ «ЗЕНИТ»', x: -150, z: -420, flat: 85, baseH: 16.5, tier: 'mid', buildingCount: 0, radius: 46, kind: 'observatory' },
+  // v26 «СОСНА»: санаторий на берегу бухты (юго-восток) — главный
+  // корпус с колоннадой и крышей-террасой, дачи, пирс с лодкой.
+  // baseH 5.5 ≈ уровень въезда ЖЕЛЕЗНОГО моста (Р-4) — без «ямы»
+  { name: 'САНАТОРИЙ «СОСНОВЫЙ»', x: 145, z: 192, flat: 56, baseH: 5.5, tier: 'mid', buildingCount: 0, radius: 44, kind: 'sanatorium' },
 ]
 
 // ------------------------------------------------------------
@@ -247,6 +264,30 @@ export const OBSERVATORY = {
   domeR: 7,      // радиус купола/основания
   domeH: 5.2,    // высота цилиндрического основания = уровень галереи
   galleryR: 7.7, // радиус кольца-галереи (центр сегментов)
+}
+
+// v26 «СОСНА»: геометрия санатория «СОСНОВЫЙ» (западный берег бухты).
+// ВАЖНО: у северо-западного угла площадки высаживается ЖЕЛЕЗНЫЙ МОСТ
+// (Р-4 Железногорск↔Центральный) — площадка (5.5) держит уровень
+// въезда, променад-полка (3.2) уходит к пирсу НЕ задевая коридор моста
+export const SANATORIUM = {
+  x: 145, z: 192,
+  baseH: 5.5,      // площадка корпуса (≈ уровень берега у моста)
+  // главный корпус: центр, габариты (вдоль X — фасад на восток)
+  corpsX: 138, corpsZ: 195, corpsW: 26, corpsD: 14,
+  floorH: 3.2,     // высота этажа (3 этажа + крыша-терраса)
+  colN: 8,         // колонн в портике (фасад +X)
+  // променад-полка у пляжа (эллипс террейна) + лестница по склону
+  shelfX: 202, shelfZ: 195, shelfRX: 8, shelfRZ: 8, shelfH: 3.2,
+  // парадная лестница: с площадки 5.5 на полку 3.2 (ступени
+  // «по рельефу» — верх каждой на 0.14 над землёй)
+  stairX0: 188, stairZ0: 195, stairN: 7, stairTread: 1.15,
+  // пирс: основание на пляже (сухой подход!) → Т-конец в бухте.
+  // ДЕК НА 2.0 м: гребни волн ходят до +1.4 — дек 1.15 «утопал»
+  pierX: 214, pierZ: 195, pierLen: 34, pierY: 2.0,
+  // беседка (южная лужайка) и лодочный дом (у пирса)
+  gazeboX: 160, gazeboZ: 218,
+  boatX: 250, boatZ: 202,
 }
 
 // спираль-серпантин: полилиния (x, z, h) шагом ~2 м
@@ -330,6 +371,7 @@ export const ROAD_LINKS: [number, number][] = [
   [13, 7], // v21: Р-15 Луговое — Маяк «Румб» (сухая трасса через холмы)
   [14, 4], // v22: Р-16 Разъезд «Полдень» — Центральный (мост над бухтой)
   [16, 10], // v25: Р-17 Обсерватория «ЗЕНИТ» — Руины «Старый Форт»
+  [17, 5], // v26: Р-18 Санаторий «СОСНОВЫЙ» — Ферма «Заречье» (спуск с холма к бухте)
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -373,6 +415,8 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     case 'quarry': return r < 0.6 ? 'shed' : 'warehouse'
     // v25: обсерватория — лабораторный корпус/домик (ставятся вручную)
     case 'observatory': return r < 0.5 ? 'house' : r < 0.8 ? 'shed' : 'warehouse'
+    // v26: санаторий — дачи и кладовая (ставятся вручную)
+    case 'sanatorium': return r < 0.7 ? 'house' : 'shed'
     case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
@@ -478,6 +522,22 @@ export function generateTowns(): Town[] {
       addB(-17, 18, 12, 9, 6.4, 'twostory', 0)  // лабораторный корпус (дверь к куполу)
       addB(22, 12, 7, 6, 3.4, 'house', 3)       // домик смотрителя
       addB(6, 26, 4, 3.4, 2.6, 'shed', 0)       // кладовая
+    }
+  }
+  // v26 «СОСНА»: санаторий — 3 дачи-коттеджа на площадке и
+  // кладовая-гардероб. Главный корпус/пирс/беседка/фонтан —
+  // вручную в buildWorld (двери дач — к променаду/двору)
+  {
+    const s = towns.find(t => t.kind === 'sanatorium')
+    if (s) {
+      s.buildings.length = 0
+      const addB = (dx: number, dz: number, w: number, d: number, h: number, type: BuildingType, doorSide: 0 | 1 | 2 | 3) => {
+        s.buildings.push({ cx: s.x + dx, cz: s.z + dz, w, d, h, rot: 0, doorSide, type })
+      }
+      addB(15, -34, 8, 7, 3.4, 'house', 1)     // дача «Северная» (дверь к корпусу; вне трассы Р-4!)
+      addB(-35, 13, 8, 7, 3.4, 'house', 1)     // дача «Западная» (дверь к двору)
+      addB(-25, -24, 7.5, 6.5, 3.4, 'house', 1)// дача «Лесная» (дверь к корпусу)
+      addB(21, 17, 4.5, 3.5, 2.6, 'shed', 2)   // гардероб-кладовая (юго-восток площадки, дверь к югу)
     }
   }
   return towns
@@ -646,6 +706,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // топим на 6 м — она никогда не прорезает мелкую геометрию уступов
     let sunk = false
     if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 30) { h -= 6; sunk = true }
+    // v26 «СОСНА»: под крышкой-променада санатория — РОВНО зона
+    // крышки (урок первого подхода: sink был шире крышки на 4 м →
+    // вдоль кромки рылся 6-метровый ров, видный сквозь воду)
+    if (x > 188 && x < 218 && z > 183 && z < 207) { h -= 6; sunk = true }
     pos.setY(i, h)
     const hPaint = sunk ? h + 6 : h // истинная высота — для окраски
     let c: THREE.Color
@@ -699,6 +763,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // (точный диск +0.13 м), грубая сетка утоплена — берём функцию
     const dq = Math.hypot(x - QUARRY.x, z - QUARRY.z)
     if (dq < QUARRY.rimR + 28) return terrainHeight(x, z) + 0.13
+    // v26 «СОСНА»: в зоне променада — своя крышка (+0.13 м)
+    if (x > 188 && x < 218 && z > 183 && z < 207) return terrainHeight(x, z) + 0.13
     const cf = Math.max(0, Math.min(gridN - 1.001, (x + MAP_SIZE / 2) / gridStep))
     const rf = Math.max(0, Math.min(gridN - 1.001, (z + MAP_SIZE / 2) / gridStep))
     const c0 = Math.floor(cf), r0 = Math.floor(rf)
@@ -803,6 +869,87 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const capMesh = new THREE.Mesh(capGeo, terrainMat)
     capMesh.receiveShadow = hi
     scene.add(capMesh)
+  }
+
+  // ============================================================
+  // v26 «СОСНА»: ТОЧНАЯ «КРЫШКА» ПРОМЕНАДА САНАТОРИЯ. Полка 16×16 м
+  // и лестница по склону мельче ячейки грубой сетки — сглаживались
+  // бы. Прямоугольный патч 2.5 м (188..218 × 183..207) + юбка-
+  // герметизация, грубая сетка под ним утоплена на 6 м (цикл выше)
+  // ============================================================
+  {
+    const X0 = 188, X1 = 218, Z0 = 183, Z1 = 207
+    const ST = 2.5
+    const NC = Math.round((X1 - X0) / ST), NR = Math.round((Z1 - Z0) / ST)
+    const CAP_LIFT = 0.13
+    const paintCap = (y: number, x: number, z: number): THREE.Color =>
+      y < -1.1 ? cDeep : y < 2.4 ? cSand : y > 30 ? cRock
+        : (() => {
+          const n = noise2D(x * 0.01, z * 0.01)
+          const n2 = noise2D(x * 0.035 + 300, z * 0.035 + 300)
+          let c = n > 0.25 ? cGrass2 : n < -0.45 ? cDirt : n2 > 0.3 ? cGrass3 : cGrass
+          if (y > 24) c = c.clone().lerp(cRock, (y - 24) / 8)
+          return c
+        })()
+    const vArr: number[] = [], cArr: number[] = [], iArr: number[] = []
+    const push = (x: number, z: number, y: number) => {
+      vArr.push(x, y, z)
+      const c = paintCap(y, x, z)
+      cArr.push(c.r, c.g, c.b)
+      return vArr.length / 3 - 1
+    }
+    // сетка (row 0 → z0, col 0 → x0)
+    const idx = (r: number, c: number) => r * (NC + 1) + c
+    for (let r = 0; r <= NR; r++) {
+      for (let c = 0; c <= NC; c++) {
+        push(X0 + c * ST, Z0 + r * ST, terrainHeight(X0 + c * ST, Z0 + r * ST) + CAP_LIFT)
+      }
+    }
+    for (let r = 0; r < NR; r++) {
+      for (let c = 0; c < NC; c++) {
+        iArr.push(idx(r, c), idx(r + 1, c), idx(r + 1, c + 1))
+        iArr.push(idx(r, c), idx(r + 1, c + 1), idx(r, c + 1))
+      }
+    }
+    // юбка-герметизация: кольцо на 5 м НАРУЖУ от крышки, высота
+    // terrainHeight-6.2 — подныривает под НЕУТОПЛЕННУЮ грубую сетку
+    // (как юбка карьера v24: стык закрыт, «рва» вдоль кромки нет)
+    const skirtStart = vArr.length / 3
+    const SK = 5
+    const perim: [number, number][] = []
+    for (let c = 0; c <= NC; c++) perim.push([X0 + c * ST, Z0])
+    for (let r = 1; r <= NR; r++) perim.push([X1, Z0 + r * ST])
+    for (let c = NC - 1; c >= 0; c--) perim.push([X0 + c * ST, Z1])
+    for (let r = NR - 1; r >= 1; r--) perim.push([X0, Z0 + r * ST])
+    // внешнее кольцо: та же последовательность, но на 5 м наружу
+    const outer: [number, number][] = perim.map(([px, pz]) => {
+      const ox2 = Math.max(0, Math.min(1, (px - X0) / (X1 - X0))) * 2 - 1   // -1..1 по X
+      const oz2 = Math.max(0, Math.min(1, (pz - Z0) / (Z1 - Z0))) * 2 - 1   // -1..1 по Z
+      // ближайшая сторона прямоугольника → отступ наружу
+      const dxOut = Math.abs(px - X0) < Math.abs(px - X1) ? -1 : 1
+      const dzOut = Math.abs(pz - Z0) < Math.abs(pz - Z1) ? -1 : 1
+      return [px + Math.abs(ox2) >= Math.abs(oz2) ? dxOut * SK : 0, pz + Math.abs(oz2) > Math.abs(ox2) ? dzOut * SK : 0] as [number, number]
+    })
+    for (const [px, pz] of outer) push(px, pz, terrainHeight(px, pz) - 6.2)
+    // стык: верхний периметр ↔ внешняя юбка (порядок вершин согласован)
+    const topIdxOf = (k: number): number => {
+      const [px, pz] = perim[k]
+      const c = Math.round((px - X0) / ST), r = Math.round((pz - Z0) / ST)
+      return idx(r, c)
+    }
+    for (let k = 0; k < perim.length; k++) {
+      const k2 = (k + 1) % perim.length
+      iArr.push(topIdxOf(k), skirtStart + k2, skirtStart + k)
+      iArr.push(topIdxOf(k), topIdxOf(k2), skirtStart + k2)
+    }
+    const scapGeo = new THREE.BufferGeometry()
+    scapGeo.setAttribute('position', new THREE.Float32BufferAttribute(vArr, 3))
+    scapGeo.setAttribute('color', new THREE.Float32BufferAttribute(cArr, 3))
+    scapGeo.setIndex(iArr)
+    scapGeo.computeVertexNormals()
+    const scapMesh = new THREE.Mesh(scapGeo, terrainMat)
+    scapMesh.receiveShadow = hi
+    scene.add(scapMesh)
   }
 
   // ---------- Вода (анимированные волны + солнечные блики) ----------
@@ -1113,9 +1260,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6)
   // короткие имена для табличек (влезают в щит)
   const SHORT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТРАЛЬНЫЙ',
-    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»', 'ПОЛДЕНЬ', 'ГЛУБИНА', 'ЗЕНИТ']
+    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»', 'ПОЛДЕНЬ', 'ГЛУБИНА', 'ЗЕНИТ', 'СОСНОВЫЙ']
   // номера трасс (по индексу ROAD_LINKS)
-  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17']
+  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18']
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -2313,6 +2460,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v25 «ЗЕНИТ»: обсерватория — научная станция, случайные
     // бочки/разбитые машины не раскидываем (всё вручную в блоке ниже)
     if (t.kind === 'observatory') continue
+    // v26 «СОСНА»: санаторий — курортная зона: рандомные развалины
+    // не в духе места, всё ставим вручную (блок санатория ниже)
+    if (t.kind === 'sanatorium') continue
     const rand2 = mulberry32(Math.floor((t.x + 1000) * 31 + t.z))
     const propsN = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 10 : 6
     for (let i = 0; i < propsN; i++) {
@@ -4957,6 +5107,542 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
+  // ============================================================
+  // v26 «СОСНА»: САНАТОРИЙ «СОСНОВЫЙ» — 18-я локация, западный
+  // берег бухты. Кремовый корпус с КОЛОННАДОЙ (открытая галерея-
+  // веранда + закрытые кабинеты), ПАРАДНАЯ лестница с фонтаном,
+  // променад со скамейками и фонарями к пирсу, крыша-терраса
+  // (двухмаршевая служебная лестница с запада, медпакет —
+  // «фирменный» лут), беседка на лужайке, лодочный сарай.
+  // Террейн: площадка 9 м → променад-терраса 3.2 м → пляж → пирс
+  // ============================================================
+  {
+    const s = towns.find(t => t.kind === 'sanatorium')
+    if (s) {
+      const S = SANATORIUM
+      const gy = S.baseH            // 5.5 — уровень площадки
+      // v26: «виртуальные здания» — корпус/беседка/лодочный сарай
+      // не в t.buildings (строятся вручную), но кусты/трава сверяются
+      // с allBuildings — без записей они прорастали бы сквозь полы
+      allBuildings.push({ cx: S.corpsX, cz: S.corpsZ, w: S.corpsW, d: S.corpsD, h: 3 * S.floorH, rot: 0, doorSide: 0, type: 'house' })
+      allBuildings.push({ cx: S.gazeboX, cz: S.gazeboZ, w: 5.5, d: 5.5, h: 4.6, rot: 0, doorSide: 0, type: 'house' })
+      allBuildings.push({ cx: S.pierX - 4, cz: S.pierZ - 10, w: 5.5, d: 4.5, h: 3.2, rot: 0, doorSide: 0, type: 'shed' })
+      const cx = S.corpsX, cz = S.corpsZ
+      const W = S.corpsW, D = S.corpsD
+      const FH = S.floorH           // 3.2 — высота этажа
+      const x0 = cx - W / 2, x1 = cx + W / 2   // 125..151
+      const z0 = cz - D / 2, z1 = cz + D / 2   // 188..202
+      const cream = lam(0xded6c2)
+      const creamDark = lam(0xbfb49c)
+      const trim = lam(0xa89e88)
+      const roofGreen = lam(0x6e7f6a)   // медная зелень крыш
+      const glassM = lam(0x2a3e46)      // тёмное стекло окон
+      const concM = lam(0x8f8a80)
+      const woodM = lam(0x7a5c38)
+      const woodDarkM = lam(0x5c4426)
+      const steelM = lam(0x565b60)
+      const whiteM = lam(0xe8e2d4)
+
+      // ---- 1. ГЛАВНЫЙ КОРПУС ----
+      {
+        // 1а. верхний массив: 2 закрытых этажа (12.2..18.6)
+        const upper = new THREE.Mesh(boxGeo, cream)
+        upper.scale.set(W, 2 * FH, D)
+        upper.position.set(cx, gy + FH + FH, cz)
+        upper.castShadow = hi; upper.receiveShadow = hi
+        staticRoot.add(upper)
+        colliders.push({ kind: 'box', cx, cz, y0: gy + FH, y1: gy + 3 * FH, hx: W / 2, hz: D / 2 })
+        // междуэтажные и венчающий карнизы (пояса)
+        for (const [yy, hh] of [[gy + FH + 0.04, 0.3], [gy + 2 * FH + 0.04, 0.3], [gy + 3 * FH - 0.02, 0.4]] as [number, number][]) {
+          const belt = new THREE.Mesh(boxGeo, trim)
+          belt.scale.set(W + 0.5, hh, D + 0.5)
+          belt.position.set(cx, yy + hh / 2, cz)
+          staticRoot.add(belt)
+        }
+        // пилястры по фасадам (вертикальные лопатки тонируют плоскость)
+        for (const fx of [-W / 2 + 1.5, -W / 2 + 6.5, W / 2 - 6.5, W / 2 - 1.5]) {
+          for (const sgn of [-1, 1]) {
+            const pil = new THREE.Mesh(boxGeo, creamDark)
+            pil.scale.set(0.4, 2 * FH, 0.18)
+            pil.position.set(cx + fx, gy + FH + FH, cz + sgn * (D / 2 + 0.09))
+            staticRoot.add(pil)
+            const pil2 = new THREE.Mesh(boxGeo, creamDark)
+            pil2.scale.set(0.18, 2 * FH, 0.4)
+            pil2.position.set(cx + sgn * (W / 2 + 0.09), gy + FH + FH, cz + fx * D / W)
+            staticRoot.add(pil2)
+          }
+        }
+        // окна 2/3 этажей: тёмное стекло с рамой-наличником
+        const winW = 1.15, winH = 1.5
+        for (const floor of [0, 1]) {
+          const wy = gy + FH + 0.85 + floor * FH
+          // восточный/западный фасад: 7 окон
+          for (let i = 0; i < 7; i++) {
+            const wx = cx - W / 2 + 2 + i * (W - 4) / 6
+            for (const sgn of [-1, 1]) {
+              const wf = new THREE.Mesh(boxGeo, glassM)
+              wf.scale.set(winW, winH, 0.08)
+              wf.position.set(wx, wy, cz + sgn * (D / 2 + 0.05))
+              staticRoot.add(wf)
+              const wf2 = new THREE.Mesh(boxGeo, glassM)
+              wf2.scale.set(0.08, winH, winW)
+              wf2.position.set(cx + sgn * (W / 2 + 0.05), wy, wx)
+              staticRoot.add(wf2)
+            }
+          }
+          // северный/южный фасад: 4 окна
+          for (let i = 0; i < 4; i++) {
+            const wz = cz - D / 2 + 1.8 + i * (D - 3.6) / 3
+            for (const sgn of [-1, 1]) {
+              const wf = new THREE.Mesh(boxGeo, glassM)
+              wf.scale.set(0.08, winH, winW)
+              wf.position.set(cx + sgn * (W / 2 + 0.05), wy, wz)
+              staticRoot.add(wf)
+            }
+          }
+        }
+
+        // 1б. цокольный этаж: ЗАКРЫТЫЕ кабинеты (запад) + открытая
+        // галерея-колоннада (восток, x=146.5..151) с лутом
+        const closedX1 = x1 - 4.5   // 146.5
+        // пол кабинетов + пол галереи (цоколь-плита 0.25)
+        const slb = new THREE.Mesh(boxGeo, concM)
+        slb.scale.set(closedX1 - x0 + 0.3, 0.25, D + 0.3)
+        slb.position.set((x0 + closedX1) / 2, gy + 0.125, cz)
+        slb.receiveShadow = hi
+        staticRoot.add(slb)
+        const gsl = new THREE.Mesh(boxGeo, concM)
+        gsl.scale.set(x1 - closedX1 + 0.3, 0.25, D + 0.3)
+        gsl.position.set((closedX1 + x1) / 2, gy + 0.125, cz)
+        gsl.receiveShadow = hi
+        staticRoot.add(gsl)
+        colliders.push({ kind: 'box', cx: (x0 + closedX1) / 2, cz, y0: gy, y1: gy + 0.25, hx: (closedX1 - x0) / 2, hz: D / 2 })
+        colliders.push({ kind: 'box', cx: (closedX1 + x1) / 2, cz, y0: gy, y1: gy + 0.25, hx: (x1 - closedX1) / 2, hz: D / 2 })
+        // стены кабинетов: запад (глухая), север/юг (с окнами),
+        // восточная — с 2 дверными проёмами в галерею
+        const mkWall = (wx: number, wz: number, ww: number, wd: number, wh: number) => {
+          const m = new THREE.Mesh(boxGeo, cream)
+          m.scale.set(ww, wh, wd)
+          m.position.set(wx, gy + 0.25 + wh / 2, wz)
+          m.castShadow = hi; m.receiveShadow = hi
+          staticRoot.add(m)
+        }
+        mkWall(x0 + 0.15, cz, 0.3, D, FH - 0.25)                    // запад
+        mkWall((x0 + closedX1) / 2, z0 + 0.15, closedX1 - x0, 0.3, FH - 0.25) // север
+        mkWall((x0 + closedX1) / 2, z1 - 0.15, closedX1 - x0, 0.3, FH - 0.25) // юг
+        // восточная стена: 3 сегмента + 2 ДВЕРНЫХ ПРОЁМА (z 191.95..193.05,
+        // 196.95..198.05 — проход 1.1 м) с перемычками над ними
+        mkWall(closedX1 + 0.15, (z0 + 191.95) / 2, 0.3, 191.95 - z0, FH - 0.25)
+        mkWall(closedX1 + 0.15, cz, 0.3, 196.95 - 193.05, FH - 0.25)
+        mkWall(closedX1 + 0.15, (198.05 + z1) / 2, 0.3, z1 - 198.05, FH - 0.25)
+        for (const doorC of [191.95 + 0.55, 196.95 + 0.55]) {
+          // перемычка над проёмом (визуал + коллайдер: пули/гранаты)
+          const lin = new THREE.Mesh(boxGeo, cream)
+          lin.scale.set(0.3, FH - 0.25 - 2.15, 1.1)
+          lin.position.set(closedX1 + 0.15, gy + 0.25 + 2.15 + (FH - 0.25 - 2.15) / 2, doorC)
+          staticRoot.add(lin)
+          colliders.push({ kind: 'box', cx: closedX1 + 0.15, cz: doorC, y0: gy + 0.25 + 2.15, y1: gy + FH, hx: 0.15, hz: 0.55 })
+        }
+        colliders.push({ kind: 'box', cx: x0 + 0.15, cz, y0: gy + 0.25, y1: gy + FH, hx: 0.15, hz: D / 2 })
+        colliders.push({ kind: 'box', cx: (x0 + closedX1) / 2, cz: z0 + 0.15, y0: gy + 0.25, y1: gy + FH, hx: (closedX1 - x0) / 2, hz: 0.15 })
+        colliders.push({ kind: 'box', cx: (x0 + closedX1) / 2, cz: z1 - 0.15, y0: gy + 0.25, y1: gy + FH, hx: (closedX1 - x0) / 2, hz: 0.15 })
+        colliders.push({ kind: 'box', cx: closedX1 + 0.15, cz: (z0 + 191.95) / 2, y0: gy + 0.25, y1: gy + FH, hx: 0.15, hz: (191.95 - z0) / 2 })
+        colliders.push({ kind: 'box', cx: closedX1 + 0.15, cz, y0: gy + 0.25, y1: gy + FH, hx: 0.15, hz: (196.95 - 193.05) / 2 })
+        colliders.push({ kind: 'box', cx: closedX1 + 0.15, cz: (198.05 + z1) / 2, y0: gy + 0.25, y1: gy + FH, hx: 0.15, hz: (z1 - 198.05) / 2 })
+        // двери-полотна в проёмах (приоткрыты — визуал)
+        for (const doorC of [191.95 + 0.55, 196.95 + 0.55]) {
+          const dr = new THREE.Mesh(boxGeo, woodDarkM)
+          dr.scale.set(0.09, 2.05, 1.0)
+          dr.position.set(closedX1 + 0.15, gy + 0.25 + 1.025, doorC - 0.42)
+          dr.rotation.y = 0.55
+          staticRoot.add(dr)
+        }
+        // окна цоколя кабинетов (визуал снаружи)
+        for (const side of [-1, 1]) {
+          for (const fx of [-W / 2 + 4, -W / 2 + 9]) {
+            const wf = new THREE.Mesh(boxGeo, glassM)
+            wf.scale.set(1.0, 1.1, 0.08)
+            wf.position.set(cx + fx, gy + 1.6, cz + side * (D / 2 + 0.05))
+            staticRoot.add(wf)
+          }
+        }
+
+        // 1в. КОЛОННАДА галереи: 7 колонн по восточной линии + углы
+        const colGeo = new THREE.CylinderGeometry(0.32, 0.36, FH - 0.25, 10)
+        const capGeo = new THREE.BoxGeometry(0.78, 0.22, 0.78)
+        const mkCol = (px: number, pz: number) => {
+          const c = new THREE.Mesh(colGeo, whiteM)
+          c.position.set(px, gy + 0.25 + (FH - 0.25) / 2, pz)
+          c.castShadow = hi
+          staticRoot.add(c)
+          const cap = new THREE.Mesh(capGeo, trim)
+          cap.position.set(px, gy + FH - 0.11, pz)
+          staticRoot.add(cap)
+          const base = new THREE.Mesh(capGeo, trim)
+          base.position.set(px, gy + 0.36, pz)
+          staticRoot.add(base)
+          colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: gy, y1: gy + FH, r: 0.36 })
+        }
+        for (let i = 0; i < 7; i++) mkCol(x1 - 0.8, cz - 6 + i * 2)          // восточный ряд
+        for (const pz of [z0 + 0.8, z1 - 0.8]) for (const px of [x1 - 0.8, x1 - 2.9]) mkCol(px, pz) // углы галереи
+        // антаблемент-фриз над колоннами (гордый вынос от грани массива)
+        const frieze = new THREE.Mesh(boxGeo, trim)
+        frieze.scale.set(0.9, 0.42, D + 0.4)
+        frieze.position.set(x1 + 0.45, gy + FH + 0.21, cz)
+        staticRoot.add(frieze)
+        // ступени входа на галерею (2 шага по 0.125)
+        for (let i = 0; i < 2; i++) {
+          const st = new THREE.Mesh(boxGeo, concM)
+          st.scale.set(3.2, 0.125, D + 0.2 - i * 0.3)
+          st.position.set(x1 + 0.75 + i * 0.4, gy + 0.0625 + i * 0.125, cz)
+          st.receiveShadow = hi
+          staticRoot.add(st)
+          colliders.push({ kind: 'box', cx: x1 + 0.75 + i * 0.4, cz, y0: gy, y1: gy + 0.125 * (i + 1), hx: 1.6, hz: (D + 0.2 - i * 0.3) / 2 })
+        }
+        // лут галереи
+        lootSpots.push({ x: x1 - 1.2, z: cz - 3.5, y: gy + 0.5, tier: 'mid', inside: false })
+        lootSpots.push({ x: x1 - 1.2, z: cz + 3.5, y: gy + 0.5, tier: 'mid', inside: false })
+
+        // 1г. КРЫША-ТЕРРАСА: плита + парапет + павильон + шезлонги
+        const roofY = gy + 3 * FH   // 18.6
+        const rslab = new THREE.Mesh(boxGeo, concM)
+        rslab.scale.set(W + 0.5, 0.2, D + 0.5)
+        rslab.position.set(cx, roofY + 0.1, cz)
+        rslab.receiveShadow = hi
+        staticRoot.add(rslab)
+        colliders.push({ kind: 'box', cx, cz, y0: roofY, y1: roofY + 0.2, hx: W / 2 + 0.25, hz: D / 2 + 0.25 })
+        // парапет: восток/север/юг целиком, запад с проёмом у мостика
+        const mkPar = (px: number, pz: number, pw: number, pd: number) => {
+          const m = new THREE.Mesh(boxGeo, cream)
+          m.scale.set(pw, 1.05, pd)
+          m.position.set(px, roofY + 0.2 + 0.525, pz)
+          m.castShadow = hi
+          staticRoot.add(m)
+          colliders.push({ kind: 'box', cx: px, cz: pz, y0: roofY + 0.2, y1: roofY + 1.25, hx: pw / 2, hz: pd / 2 })
+        }
+        mkPar(x1 + 0.1, cz, 0.22, D)               // восток
+        mkPar(cx, z0 - 0.1, W, 0.22)               // север
+        mkPar(cx, z1 + 0.1, W, 0.22)               // юг
+        mkPar(x0 - 0.1, (z0 + z1 - 3.6) / 2, 0.22, z1 - 3.6 - z0) // запад (проём у юга 3.6)
+        // павильон-вестибюль лестницы (юго-запад крыши)
+        {
+          const pvx = x0 + 2.2, pvz = z1 - 2.2
+          for (const [ox2, oz2] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]] as [number, number][]) {
+            const post = new THREE.Mesh(boxGeo, whiteM)
+            post.scale.set(0.16, 2.2, 0.16)
+            post.position.set(pvx + ox2, roofY + 1.3, pvz + oz2)
+            staticRoot.add(post)
+          }
+          const pvRoof = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.1, 4), roofGreen)
+          pvRoof.rotation.y = Math.PI / 4
+          pvRoof.position.set(pvx, roofY + 2.95, pvz)
+          pvRoof.castShadow = hi
+          staticRoot.add(pvRoof)
+        }
+        // шезлонги (2) + кашпо
+        for (const lz of [cz - 4, cz - 1]) {
+          const loung = new THREE.Group()
+          const seat = new THREE.Mesh(boxGeo, woodM)
+          seat.scale.set(0.55, 0.08, 1.7)
+          seat.position.set(0, 0.35, 0)
+          loung.add(seat)
+          const back = new THREE.Mesh(boxGeo, woodM)
+          back.scale.set(0.55, 0.08, 0.8)
+          back.position.set(0, 0.62, -0.68)
+          back.rotation.x = -0.6
+          loung.add(back)
+          for (const lx of [-0.24, 0.24]) {
+            const leg = new THREE.Mesh(boxGeo, steelM)
+            leg.scale.set(0.06, 0.35, 1.55)
+            leg.position.set(lx, 0.175, 0)
+            loung.add(leg)
+          }
+          loung.position.set(x1 - 2.4, roofY + 0.2, lz)
+          loung.rotation.y = -Math.PI / 2
+          staticRoot.add(loung)
+          colliders.push({ kind: 'box', cx: x1 - 2.4, cz: lz, y0: roofY + 0.2, y1: roofY + 0.6, hx: 0.85, hz: 0.3 })
+        }
+        // «фирменный» лут: МЕДПАКЕТ на крыше-террасе (санаторий!)
+        lootSpots.push({ x: cx + 4, z: cz, y: roofY + 0.45, tier: 'mid', inside: false, guaranteed: true, forceId: 'medkit' })
+        lootSpots.push({ x: x0 + 2.2, z: z1 - 2.2, y: roofY + 0.45, tier: 'mid', inside: false })
+        // лут в кабинетах цоколя (через двери галереи)
+        lootSpots.push({ x: cx - 4, z: cz - 3, y: gy + 0.5, tier: 'mid', inside: true })
+        lootSpots.push({ x: cx - 8, z: cz + 3, y: gy + 0.5, tier: 'common', inside: true })
+
+        // 1д. СЛУЖЕБНАЯ ЛЕСТНИЦА на крышу (запад, 2 марша по 16 ступеней)
+        const rise = (FH * 3) / 32   // 0.3
+        const mkStep = (px: number, pz: number, top: number, fromY: number) => {
+          const st = new THREE.Mesh(boxGeo, concM)
+          st.scale.set(1.5, top - fromY, 0.78)
+          st.position.set(px, fromY + (top - fromY) / 2, pz)
+          st.castShadow = hi; st.receiveShadow = hi
+          staticRoot.add(st)
+          colliders.push({ kind: 'box', cx: px, cz: pz, y0: fromY, y1: top, hx: 0.75, hz: 0.39 })
+        }
+        // марш А: юг→север (z 202→190), подъём 9→13.8
+        for (let i = 0; i < 16; i++) mkStep(x0 - 1.7, z1 - 0.5 - (i + 0.5) * 0.78, gy + (i + 1) * rise, gy)
+        // площадка между маршами (север, уровень 13.8)
+        const land1 = new THREE.Mesh(boxGeo, concM)
+        land1.scale.set(1.5, 0.2, 2.2)
+        land1.position.set(x0 - 1.7, gy + 16 * rise - 0.1, z0 + 1.1)
+        land1.castShadow = hi
+        staticRoot.add(land1)
+        colliders.push({ kind: 'box', cx: x0 - 1.7, cz: z0 + 1.1, y0: gy, y1: gy + 16 * rise, hx: 0.75, hz: 1.1 })
+        // марш Б: север→юг (z 190→202), подъём 13.8→18.6
+        for (let i = 0; i < 16; i++) mkStep(x0 - 3.4, z0 + 0.5 + (i + 0.5) * 0.78, gy + 16 * rise + (i + 1) * rise, gy + 16 * rise)
+        // мостик: верх марша Б (x0-3.4) → проём парапета (x0)
+        const bridge = new THREE.Mesh(boxGeo, concM)
+        bridge.scale.set(2.9, 0.2, 1.4)
+        bridge.position.set(x0 - 1.6, roofY - 0.1, z1 - 1.6)
+        staticRoot.add(bridge)
+        colliders.push({ kind: 'box', cx: x0 - 1.6, cz: z1 - 1.6, y0: roofY - 0.2, y1: roofY, hx: 1.45, hz: 0.7 })
+      }
+
+      // ---- 2. ПАРАДНАЯ ЛЕСТНИЦА: площадка 5.5 → полка 3.2 ----
+      // ступени «по рельефу»: верх каждой на 0.14 над землёй —
+      // лестница врезана в S-склон бленда, без «висящих» ступеней
+      {
+        const N = S.stairN
+        const tread = S.stairTread
+        for (let i = 0; i < N; i++) {
+          const px = S.stairX0 + (i + 0.5) * tread
+          const top = Math.max(S.shelfH + 0.14, Math.min(gy, terrainHeight(px, S.stairZ0) + 0.14))
+          const st = new THREE.Mesh(boxGeo, concM)
+          st.scale.set(tread, top - S.shelfH, 8)
+          st.position.set(px, S.shelfH + (top - S.shelfH) / 2, S.stairZ0)
+          st.castShadow = hi; st.receiveShadow = hi
+          staticRoot.add(st)
+          colliders.push({ kind: 'box', cx: px, cz: S.stairZ0, y0: S.shelfH, y1: top, hx: tread / 2, hz: 4 })
+        }
+        // боковые парапеты (сегменты по ступеням, верх повторяет рельеф)
+        for (const side of [-1, 1]) {
+          for (let i = 0; i < N; i++) {
+            const px = S.stairX0 + (i + 0.5) * tread
+            const top = Math.max(S.shelfH + 0.14, Math.min(gy, terrainHeight(px, S.stairZ0) + 0.14))
+            const wall = new THREE.Mesh(boxGeo, cream)
+            wall.scale.set(tread, top - S.shelfH + 0.9, 0.25)
+            wall.position.set(px, S.shelfH + (top - S.shelfH + 0.9) / 2, S.stairZ0 + side * 4.1)
+            wall.castShadow = hi
+            staticRoot.add(wall)
+          }
+          colliders.push({ kind: 'box', cx: S.stairX0 + N * tread / 2, cz: S.stairZ0 + side * 4.1, y0: S.shelfH, y1: gy + 0.9, hx: N * tread / 2, hz: 0.125 })
+          const ballGeo2 = new THREE.SphereGeometry(0.3, 10, 8)
+          for (const ex of [S.stairX0, S.stairX0 + N * tread]) {
+            const ball = new THREE.Mesh(ballGeo2, whiteM)
+            ball.position.set(ex, gy + 1.2, S.stairZ0 + side * 4.1)
+            ball.castShadow = hi
+            staticRoot.add(ball)
+          }
+        }
+        lootSpots.push({ x: S.stairX0 + N * tread + 1.2, z: S.stairZ0, y: S.shelfH + 0.25, tier: 'common', inside: false })
+      }
+
+      // ---- 3. ФОНТААН на парадном дворе (между корпусом и лестницей) ----
+      {
+        const fx = (S.corpsX + S.corpsW / 2 + S.stairX0) / 2, fz = S.stairZ0
+        const basin = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 0.75, 18), concM)
+        basin.position.set(fx, gy + 0.375, fz)
+        basin.castShadow = hi
+        staticRoot.add(basin)
+        colliders.push({ kind: 'cylinder', cx: fx, cz: fz, y0: gy, y1: gy + 0.75, r: 2.7 })
+        const water = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.35, 0.06, 18), lam(0x4a86a8))
+        water.position.set(fx, gy + 0.73, fz)
+        staticRoot.add(water)
+        const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 1.5, 10), whiteM)
+        ped.position.set(fx, gy + 1.45, fz)
+        ped.castShadow = hi
+        staticRoot.add(ped)
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 0.7, 0.35, 14), whiteM)
+        bowl.position.set(fx, gy + 2.3, fz)
+        bowl.castShadow = hi
+        staticRoot.add(bowl)
+        const jet = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.6, 8), lam(0x9fd0e8))
+        ;(jet.material as THREE.MeshLambertMaterial).transparent = true
+        ;(jet.material as THREE.MeshLambertMaterial).opacity = 0.55
+        jet.position.set(fx, gy + 3.2, fz)
+        staticRoot.add(jet)
+        lootSpots.push({ x: fx + 3.4, z: fz, y: gy + 0.25, tier: 'common', inside: false })
+      }
+
+      // ---- 4. ПРОМЕНАД-ПОЛКА: скамейки + фонари + борт ----
+      {
+        const mkBench2 = (bx: number, bz: number, rotY: number) => {
+          const g = new THREE.Group()
+          g.position.set(bx, meshHeight(bx, bz), bz)
+          g.rotation.y = rotY
+          const seat = new THREE.Mesh(boxGeo, woodM)
+          seat.scale.set(1.7, 0.09, 0.45)
+          seat.position.set(0, 0.45, 0)
+          seat.castShadow = hi
+          g.add(seat)
+          const back = new THREE.Mesh(boxGeo, woodM)
+          back.scale.set(1.7, 0.5, 0.07)
+          back.position.set(0, 0.78, -0.19)
+          g.add(back)
+          for (const lx of [-0.7, 0.7]) {
+            const leg = new THREE.Mesh(boxGeo, steelM)
+            leg.scale.set(0.09, 0.45, 0.4)
+            leg.position.set(lx, 0.225, 0)
+            g.add(leg)
+          }
+          staticRoot.add(g)
+          colliders.push({ kind: 'box', cx: bx, cz: bz, y0: S.shelfH, y1: S.shelfH + 0.5, hx: 0.85, hz: 0.3 })
+        }
+        for (const bx of [197, 202, 207]) {
+          mkBench2(bx, 191.8, Math.PI / 2)     // северная линия, лицом к бухте
+          mkBench2(bx, 198.2, Math.PI / 2)    // южная линия
+        }
+        // фонари: по полке + один на верхней площадке у лестницы
+        for (const [lx, lz] of [[195, 189.9], [204, 200.1], [210, 189.9], [S.stairX0 - 2, 201.5]] as [number, number][]) {
+          addStreetlight(lx, lz, lz < 195 ? Math.PI / 2 : -Math.PI / 2)
+        }
+        // борт-ограждение полки (низкий, визуал)
+        for (const side of [-1, 1]) {
+          const curb = new THREE.Mesh(boxGeo, concM)
+          curb.scale.set(14, 0.3, 0.24)
+          curb.position.set(203, S.shelfH + 0.15, 195 + side * 7.4)
+          staticRoot.add(curb)
+        }
+        lootSpots.push({ x: 199, z: 196.6, y: S.shelfH + 0.25, tier: 'common', inside: false })
+        lootSpots.push({ x: 206, z: 193.4, y: S.shelfH + 0.25, tier: 'common', inside: false })
+      }
+
+      // ---- 5. БЕСЕДКА на южной лужайке ----
+      {
+        const gx = S.gazeboX, gz = S.gazeboZ     // 160, 218
+        const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.6, 0.3, 6), woodM)
+        floor.position.set(gx, gy + 0.15, gz)
+        floor.castShadow = hi; floor.receiveShadow = hi
+        staticRoot.add(floor)
+        colliders.push({ kind: 'cylinder', cx: gx, cz: gz, y0: gy, y1: gy + 0.3, r: 2.5 })
+        const postGeo2 = new THREE.CylinderGeometry(0.09, 0.09, 2.7, 8)
+        for (let k = 0; k < 6; k++) {
+          const a = k / 6 * Math.PI * 2 + Math.PI / 6
+          const post = new THREE.Mesh(postGeo2, whiteM)
+          post.position.set(gx + Math.cos(a) * 2.3, gy + 1.65, gz + Math.sin(a) * 2.3)
+          post.castShadow = hi
+          staticRoot.add(post)
+          colliders.push({ kind: 'cylinder', cx: gx + Math.cos(a) * 2.3, cz: gz + Math.sin(a) * 2.3, y0: gy + 0.3, y1: gy + 3, r: 0.1 })
+          // сегментная лавочка между стойками
+          const a2 = a + Math.PI / 6
+          const seat = new THREE.Mesh(boxGeo, woodM)
+          seat.scale.set(1.9, 0.08, 0.4)
+          seat.position.set(gx + Math.cos(a2) * 1.75, gy + 0.75, gz + Math.sin(a2) * 1.75)
+          seat.rotation.y = -a2 + Math.PI / 2
+          staticRoot.add(seat)
+        }
+        const groof = new THREE.Mesh(new THREE.ConeGeometry(3.0, 1.5, 6), roofGreen)
+        groof.position.set(gx, gy + 3.75, gz)
+        groof.castShadow = hi
+        staticRoot.add(groof)
+        const finial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), whiteM)
+        finial.position.set(gx, gy + 4.55, gz)
+        staticRoot.add(finial)
+        lootSpots.push({ x: gx, z: gz, y: gy + 0.55, tier: 'mid', inside: false })
+      }
+
+      // ---- 6. ПИРС + ЛОДОЧНЫЙ САРАЙ + ЛОДКА ----
+      {
+        const PY = S.pierY    // 1.15
+        const deckMat = lam(0x8a6a42)
+        const pileGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 8)
+        // настил сегментами по 4.2 м
+        for (let px = S.pierX + 2.1; px < S.pierX + S.pierLen - 2; px += 4.2) {
+          const deck = new THREE.Mesh(boxGeo, deckMat)
+          deck.scale.set(4.2, 0.22, 3.6)
+          deck.position.set(px, PY - 0.11, S.pierZ)
+          deck.castShadow = hi; deck.receiveShadow = hi
+          staticRoot.add(deck)
+          colliders.push({ kind: 'box', cx: px, cz: S.pierZ, y0: PY - 0.22, y1: PY, hx: 2.1, hz: 1.8 })
+          // сваи (до дна)
+          for (const side of [-1, 1]) {
+            const bed = terrainHeight(px, S.pierZ + side * 1.5)
+            const pile = new THREE.Mesh(pileGeo, woodDarkM)
+            pile.scale.y = PY - bed + 0.6
+            pile.position.set(px, (PY + bed) / 2 - 0.2, S.pierZ + side * 1.5)
+            staticRoot.add(pile)
+          }
+        }
+        // Т-образная головка (7 м вдоль Z)
+        const headX = S.pierX + S.pierLen - 2
+        const head = new THREE.Mesh(boxGeo, deckMat)
+        head.scale.set(3.8, 0.22, 7)
+        head.position.set(headX, PY - 0.11, S.pierZ)
+        head.castShadow = hi; head.receiveShadow = hi
+        staticRoot.add(head)
+        colliders.push({ kind: 'box', cx: headX, cz: S.pierZ, y0: PY - 0.22, y1: PY, hx: 1.9, hz: 3.5 })
+        for (const [dx2, dz2] of [[-1.5, -3], [1.5, -3], [-1.5, 3], [1.5, 3]] as [number, number][]) {
+          const bed = terrainHeight(headX + dx2, S.pierZ + dz2)
+          const pile = new THREE.Mesh(pileGeo, woodDarkM)
+          pile.scale.y = PY - bed + 0.6
+          pile.position.set(headX + dx2, (PY + bed) / 2 - 0.2, S.pierZ + dz2)
+          staticRoot.add(pile)
+        }
+        // леерное ограждение (стойки+поручень по бокам)
+        for (const side of [-1, 1]) {
+          for (let px = S.pierX + 2; px < headX - 1; px += 3.2) {
+            const post = new THREE.Mesh(boxGeo, woodDarkM)
+            post.scale.set(0.09, 0.95, 0.09)
+            post.position.set(px, PY + 0.48, S.pierZ + side * 1.74)
+            staticRoot.add(post)
+          }
+          const rail = new THREE.Mesh(boxGeo, woodDarkM)
+          rail.scale.set(headX - S.pierX - 2, 0.07, 0.07)
+          rail.position.set((S.pierX + headX) / 2, PY + 0.95, S.pierZ + side * 1.74)
+          staticRoot.add(rail)
+        }
+        lootSpots.push({ x: headX - 0.8, z: S.pierZ + 2, y: PY + 0.25, tier: 'mid', inside: false })
+        lootSpots.push({ x: S.pierX + 6, z: S.pierZ - 1, y: PY + 0.25, tier: 'common', inside: false })
+        // лодка у головки пирса (носом на юг, в бухту)
+        BOAT_SPOTS.push({ x: S.boatX, z: S.boatZ, yaw: 0 })
+
+        // лодочный сарай на пляже (открытый навес: 4 столба + крыша)
+        {
+          const bx = S.pierX - 4, bz = S.pierZ - 10    // 210, 185
+          const floorY = meshHeight(bx, bz)
+          const posts: [number, number][] = [[-2.2, -1.8], [2.2, -1.8], [-2.2, 1.8], [2.2, 1.8]]
+          for (const [ox2, oz2] of posts) {
+            const py = meshHeight(bx + ox2, bz + oz2)
+            const post = new THREE.Mesh(boxGeo, woodDarkM)
+            post.scale.set(0.22, py - floorY + 2.6, 0.22)
+            post.position.set(bx + ox2, floorY + (py - floorY + 2.6) / 2, bz + oz2)
+            post.castShadow = hi
+            staticRoot.add(post)
+            colliders.push({ kind: 'cylinder', cx: bx + ox2, cz: bz + oz2, y0: floorY - 1, y1: floorY + 2.6, r: 0.16 })
+          }
+          const roofG = new THREE.Group()
+          const rsl = new THREE.Mesh(boxGeo, woodM)
+          rsl.scale.set(5.6, 0.14, 4.6)
+          rsl.position.set(0, 0.35, 0)
+          rsl.castShadow = hi
+          roofG.add(rsl)
+          const ridge2 = new THREE.Mesh(boxGeo, roofGreen)
+          ridge2.scale.set(5.8, 0.12, 0.5)
+          ridge2.position.set(0, 0.62, 0)
+          roofG.add(ridge2)
+          roofG.position.set(bx, floorY + 2.6, bz)
+          staticRoot.add(roofG)
+          // задняя стенка-вешалка (весла/спасжилеты — визуал)
+          const backW = new THREE.Mesh(boxGeo, woodM)
+          backW.scale.set(4.6, 1.8, 0.14)
+          backW.position.set(bx - 0.6, floorY + 1.3, bz - 2.0)
+          backW.castShadow = hi
+          staticRoot.add(backW)
+          colliders.push({ kind: 'box', cx: bx - 0.6, cz: bz - 2.0, y0: floorY, y1: floorY + 2.2, hx: 2.3, hz: 0.07 })
+          // слип-рельсы в воду (визуал)
+          for (const side of [-1, 1]) {
+            const slip = new THREE.Mesh(boxGeo, woodDarkM)
+            slip.scale.set(7, 0.12, 0.18)
+            slip.position.set(bx + 5.2, 0.55, bz + side * 0.9)
+            slip.rotation.z = -0.1
+            staticRoot.add(slip)
+          }
+          lootSpots.push({ x: bx, z: bz + 0.6, y: floorY + 0.25, tier: 'mid', inside: false })
+        }
+      }
+    }
+  }
+
   // ---------- Ферма: забор, поле, стога ----------
   const fieldMat = lam(0xc2a44e)
   const farm = towns[5]
@@ -5121,6 +5807,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
     // v24 «ГЛУБИНА»: котлован чист от деревьев/валунов — порода
     if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + pad + 4) return true
+    // v26 «СОСНА»: берег санатория — парадная лестница, променад-
+    // полка, пляж и пирс ухожены (за кругом города, но курортная
+    // зона): без этого ёлки росли прямо на полке и у настила
+    if (x > 176 && x < 226 && z > 176 && z < 214) return true
     for (const [ai, bi] of ROAD_LINKS) {
       const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
       const abx = b.x - a.x, abz = b.z - a.z
