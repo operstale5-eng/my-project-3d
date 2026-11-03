@@ -373,10 +373,49 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
+      {/* ------- v25 «ЗЕНИТ»: сетка бинокля (крупный круг + дальномер) ------- */}
+      {hud.binoc && (
+        <div className="absolute inset-0 z-30">
+          <div className="absolute inset-0 bg-black" style={{
+            maskImage: 'radial-gradient(circle at center, transparent 42%, black 44.5%)',
+            WebkitMaskImage: 'radial-gradient(circle at center, transparent 42%, black 44.5%)',
+          }} />
+          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+            {/* центральный крест */}
+            <div className="w-px h-8 bg-black/85 absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2" />
+            <div className="h-px w-8 bg-black/85 absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2" />
+            {/* дальномерная шкала: деления по горизонтали (каждое 5-е выше) */}
+            {[-8, -7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7, 8].map(m => (
+              <div key={m} className="absolute bg-black/80" style={{
+                left: m * 30, top: 0, width: 1,
+                height: Math.abs(m) % 4 === 0 ? 12 : 6,
+                transform: 'translate(-50%, 0)',
+              }} />
+            ))}
+            {/* вертикальные деления (дальность) */}
+            {[-8, -6, -4, -2, 2, 4, 6, 8].map(m => (
+              <div key={'v' + m} className="absolute bg-black/80" style={{
+                left: 0, top: m * 16, width: Math.abs(m) % 4 === 0 ? 12 : 6, height: 1,
+                transform: 'translate(-50%, -50%)',
+              }} />
+            ))}
+            {/* подпись оптики */}
+            <div className="absolute bg-black/70 text-white/85 text-[10px] font-mono tracking-widest px-1.5 py-0.5"
+              style={{ left: 0, top: 150, transform: 'translateX(-50%)' }}>
+              ЗЕНИТ-10 · ×10
+            </div>
+            {/* риски дальномера (изогнутая «дальномерная» нить снизу) */}
+            <div className="absolute bg-black/80" style={{ left: 0, top: 78, width: 90, height: 1, transform: 'translateX(-50%) rotate(0.6deg)' }} />
+            <div className="absolute bg-black/80" style={{ left: 0, top: 78, width: 90, height: 1, transform: 'translateX(-50%) rotate(-0.6deg)' }} />
+          </div>
+        </div>
+      )}
+
       {/* ------- Прицел (v12: динамический — расходится от бега и стрельбы) -------
           v22: при свободном обзоре (ALT) прицел скрыт — ствол смотрит
-          по корпусу, а не по взгляду ------- */}
-      {hud.state === 'ground' && !hud.scoped && !hud.driving && !hud.freelook && (
+          по корпусу, а не по взгляду
+          v25: при бинокле «ЗЕНИТ-10» прицел тоже скрыт — рисуем сетку бинокля ------- */}
+      {hud.state === 'ground' && !hud.scoped && !hud.driving && !hud.freelook && !hud.binoc && (
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
           <div className="relative" style={{ width: 44, height: 44 }}>
             {(() => {

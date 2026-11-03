@@ -11,7 +11,7 @@ import { WEAPONS, HEALS, AMMO_NAMES, ATTACHMENTS } from '@/lib/game/constants'
 import type { AmmoType } from '@/lib/game/constants'
 import type { Game } from '@/lib/game/game'
 
-const AMMO_ORDER: AmmoType[] = ['9mm', '45acp', '556', '762', '12g', '300mag', '939', 'rocket']
+const AMMO_ORDER: AmmoType[] = ['9mm', '45acp', '556', '545', '762', '12g', '300mag', '939', 'rocket'] // v25: + '545'
 const HEAL_ORDER = ['bandage', 'firstaid', 'medkit', 'energy', 'painkiller']
 
 interface InvSnapshot {
@@ -94,11 +94,13 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
                 {w ? (
                   <>
                     <div className="text-sm font-bold">{w.name}</div>
+                    {/* v25 «ЗЕНИТ»: бинокль — не оружие: вместо магазина/урона
+                        строка оптики (раньше рисовал «0 / N 9мм» и «урон 0») */}
                     <div className="text-xs text-white/60 mt-1">
-                      {w.cls === 'melee' ? '—' : `${s.mag} / ${inv.ammo[w.ammo ?? '9mm']}`}
+                      {w.cls === 'melee' || w.cls === 'binocular' ? '—' : `${s.mag} / ${inv.ammo[w.ammo ?? '9mm']}`}
                     </div>
                     <div className="text-[10px] text-white/40 mt-1">
-                      {w.cls === 'melee' ? '' : `урон ${w.damage} · ${w.ammo === '9mm' ? '9мм' : w.ammo === '45acp' ? '.45' : w.ammo === '556' ? '5.56' : w.ammo === '762' ? '7.62' : w.ammo === '12g' ? '12к' : w.ammo === '939' ? '9х39' : w.ammo === 'rocket' ? 'ПГ-7В' : '.300'}`}
+                      {w.cls === 'melee' ? '' : w.cls === 'binocular' ? 'ОПТИКА ×10 · наблюдение' : `урон ${w.damage} · ${w.ammo === '9mm' ? '9мм' : w.ammo === '45acp' ? '.45' : w.ammo === '556' ? '5.56' : w.ammo === '545' ? '5.45' : w.ammo === '762' ? '7.62' : w.ammo === '12g' ? '12к' : w.ammo === '939' ? '9х39' : w.ammo === 'rocket' ? 'ПГ-7В' : '.300'}`}
                     </div>
                     {s.att.length > 0 && (
                       <div className="mt-1.5 space-y-0.5">

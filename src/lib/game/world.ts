@@ -90,10 +90,12 @@ export interface LootSpot {
   /** v24: гарантированный спот — лут не пропускается рандомом
    * (фирменные точки локаций: баржа-земснаряд в карьере) */
   guaranteed?: boolean
+  /** v25: фиксированный предмет (фирменный лут: бинокль обсерватории) */
+  forceId?: string
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory'
 
 export interface Town {
   name: string
@@ -208,6 +210,12 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // земснарядом-баржей в центре. Дороги НЕ привязана (грунтовка
   // от Пилорамы строится вручную — асфальт в котлован не заворачиваем)
   { name: 'КАРЬЕР «ГЛУБИНЫЙ»', x: -455, z: -75, flat: 150, baseH: 13.5, tier: 'mid', buildingCount: 0, radius: 55, kind: 'quarry' },
+  // v25 «ЗЕНИТ»: горная обсерватория на северо-западе — белый купол
+  // на основании с ВНЕШНЕЙ лестницей на галерею-кольцо (круговой
+  // обзор 360°, «фирменный» бинокль наверху), лабораторный корпус,
+  // астрограф, смотровая площадка над северной бухтой.
+  // Трасса Р-17 спускается к Руинам «Старый Форт»
+  { name: 'ОБСЕРВАТОРИЯ «ЗЕНИТ»', x: -150, z: -420, flat: 85, baseH: 16.5, tier: 'mid', buildingCount: 0, radius: 46, kind: 'observatory' },
 ]
 
 // ------------------------------------------------------------
@@ -231,6 +239,15 @@ export const TRUCK_SPOTS: { x: number; z: number; yaw: number }[] = [
   { x: -350, z: -70, yaw: -1.618 },  // носом к спуску в карьер
   { x: -326, z: 44, yaw: 2.55 },     // носом по грунтовке к карьеру
 ]
+
+// v25 «ЗЕНИТ»: геометрия обсерватории «ЗЕНИТ» (холм северо-запада)
+export const OBSERVATORY = {
+  x: -150, z: -420,
+  baseH: 16.5,   // плато вершины (плоский круг = radius города)
+  domeR: 7,      // радиус купола/основания
+  domeH: 5.2,    // высота цилиндрического основания = уровень галереи
+  galleryR: 7.7, // радиус кольца-галереи (центр сегментов)
+}
 
 // спираль-серпантин: полилиния (x, z, h) шагом ~2 м
 const SPIRAL = (() => {
@@ -312,6 +329,7 @@ export const ROAD_LINKS: [number, number][] = [
   [12, 9], // v17: Р-14 Аэродром «Берёза» — Порт «Затон»
   [13, 7], // v21: Р-15 Луговое — Маяк «Румб» (сухая трасса через холмы)
   [14, 4], // v22: Р-16 Разъезд «Полдень» — Центральный (мост над бухтой)
+  [16, 10], // v25: Р-17 Обсерватория «ЗЕНИТ» — Руины «Старый Форт»
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -353,6 +371,8 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     case 'railway': return r < 0.45 ? 'house' : r < 0.8 ? 'shed' : 'barn'
     // v24: карьер — бытовки/склад ГСМ (ставятся вручную в buildWorld)
     case 'quarry': return r < 0.6 ? 'shed' : 'warehouse'
+    // v25: обсерватория — лабораторный корпус/домик (ставятся вручную)
+    case 'observatory': return r < 0.5 ? 'house' : r < 0.8 ? 'shed' : 'warehouse'
     case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
@@ -443,6 +463,21 @@ export function generateTowns(): Town[] {
       addB(95.5, -52.7, 7.5, 6, 3.4, 'house', 1)      // бытовка-контора
       addB(67, -84.4, 13, 9.5, 5.6, 'warehouse', 1)  // ангар-ремонтник
       addB(89.6, -67.4, 4, 3.4, 2.6, 'shed', 2)      // склад ГСМ
+    }
+  }
+  // v25 «ЗЕНИТ»: обсерватория — здания фиксированно вокруг купола:
+  // лабораторный корпус (2 этажа), домик смотрителя, кладовая.
+  // Купол/астрограф/площадка/лестница — вручную в buildWorld
+  {
+    const o = towns.find(t => t.kind === 'observatory')
+    if (o) {
+      o.buildings.length = 0
+      const addB = (dx: number, dz: number, w: number, d: number, h: number, type: BuildingType, doorSide: 0 | 1 | 2 | 3) => {
+        o.buildings.push({ cx: o.x + dx, cz: o.z + dz, w, d, h, rot: 0, doorSide, type })
+      }
+      addB(-17, 18, 12, 9, 6.4, 'twostory', 0)  // лабораторный корпус (дверь к куполу)
+      addB(22, 12, 7, 6, 3.4, 'house', 3)       // домик смотрителя
+      addB(6, 26, 4, 3.4, 2.6, 'shed', 0)       // кладовая
     }
   }
   return towns
@@ -1078,9 +1113,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6)
   // короткие имена для табличек (влезают в щит)
   const SHORT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТРАЛЬНЫЙ',
-    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»', 'ПОЛДЕНЬ', 'ГЛУБИНА']
+    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»', 'ПОЛДЕНЬ', 'ГЛУБИНА', 'ЗЕНИТ']
   // номера трасс (по индексу ROAD_LINKS)
-  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16']
+  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17']
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -2275,6 +2310,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // радиус «города» накрывает котлован; бочки/ящики ставим вручную
     // на бермах (блок карьера ниже)
     if (t.kind === 'quarry') continue
+    // v25 «ЗЕНИТ»: обсерватория — научная станция, случайные
+    // бочки/разбитые машины не раскидываем (всё вручную в блоке ниже)
+    if (t.kind === 'observatory') continue
     const rand2 = mulberry32(Math.floor((t.x + 1000) * 31 + t.z))
     const propsN = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 10 : 6
     for (let i = 0; i < propsN; i++) {
@@ -4684,6 +4722,238 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       lootSpots.push({ x: -480, z: -20.5, y: terrainHeight(-480, -20.5) + 0.25, tier: 'common', inside: false })
       lootSpots.push({ x: -407.2, z: -42.2, y: terrainHeight(-407.2, -42.2) + 0.25, tier: 'mid', inside: false })
       lootSpots.push({ x: -489.4, z: -151, y: terrainHeight(-489.4, -151) + 0.25, tier: 'common', inside: false })
+    }
+  }
+
+  // ============================================================
+  // v25 «ЗЕНИТ»: ОБСЕРВАТОРИЯ — астрономическая станция на холме.
+  // Белый купол на цилиндрическом основании, ВНЕШНЯЯ прямая
+  // лестница с севера (16 ступеней) на галерею-кольцо 360° —
+  // снайперское гнездо с «фирменным» биноклем; астрограф на
+  // бетонном пирсе, смотровая площадка над бухтой, скамейки
+  // ============================================================
+  {
+    const o = towns.find(t => t.kind === 'observatory')
+    if (o) {
+      const O = OBSERVATORY
+      const ox = O.x, oz = O.z
+      const gy = O.baseH
+      const ivory = lam(0xd8d2c4)
+      const ivoryDark = lam(0xb9b2a2)
+      const concrete = lam(0x8f8a80)
+      const steelM = lam(0x565b60)
+      const darkM2 = lam(0x2e3134)
+      const woodM = lam(0x7a5c38)
+
+      // ---- 1. КУПОЛ: основание + полусфера + щель-створка ----
+      {
+        const R = O.domeR
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(R, R + 0.35, O.domeH, 20), ivory)
+        base.position.set(ox, gy + O.domeH / 2, oz)
+        base.castShadow = hi; base.receiveShadow = hi
+        staticRoot.add(base)
+        // пояс-рустовка + цоколь
+        const belt = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.14, R + 0.14, 0.55, 20), ivoryDark)
+        belt.position.set(ox, gy + 2.3, oz)
+        staticRoot.add(belt)
+        const plinth = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.55, R + 0.7, 0.35, 20), concrete)
+        plinth.position.set(ox, gy + 0.17, oz)
+        plinth.receiveShadow = hi
+        staticRoot.add(plinth)
+        // полусфера купола
+        const dome = new THREE.Mesh(new THREE.SphereGeometry(R, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), ivory)
+        dome.position.set(ox, gy + O.domeH, oz)
+        dome.castShadow = hi
+        staticRoot.add(dome)
+        // щель-створка: тёмная полоса на куполе (азимут на бухту)
+        const SLIT_AZ = 0.9
+        const slitMat = lam(0x23262a)
+        for (let i = 0; i < 4; i++) {
+          const phi = 0.55 - i * 0.28 // от зенита вниз
+          const rr = Math.sin(phi) * (R + 0.07)
+          const yy = gy + O.domeH + Math.cos(phi) * (R + 0.07)
+          const seg = new THREE.Mesh(boxGeo, slitMat)
+          seg.scale.set(0.44, 0.07, 0.95)
+          seg.position.set(ox + Math.sin(SLIT_AZ) * rr, yy, oz + Math.cos(SLIT_AZ) * rr)
+          seg.rotation.y = SLIT_AZ
+          staticRoot.add(seg)
+        }
+        // шахта-створка сверху
+        const shutter = new THREE.Mesh(boxGeo, slitMat)
+        shutter.scale.set(1.5, 1.1, 1.3)
+        shutter.position.set(ox + Math.sin(SLIT_AZ) * R * 0.42, gy + O.domeH + R * 0.92, oz + Math.cos(SLIT_AZ) * R * 0.42)
+        shutter.castShadow = hi
+        staticRoot.add(shutter)
+        // мачта-флюгер на макушке
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.6, 6), steelM)
+        mast.position.set(ox, gy + O.domeH + R + 0.7, oz)
+        staticRoot.add(mast)
+        // коллайдер купола (сплошной, до верха)
+        colliders.push({ kind: 'cylinder', cx: ox, cz: oz, y0: gy, y1: gy + O.domeH + R, r: R })
+      }
+
+      // ---- 2. ГАЛЕРЕЯ-КОЛЬЦО 360° + ВНЕШНЯЯ ЛЕСТНИЦА (север) ----
+      {
+        const SEGN = 12
+        for (let i = 0; i < SEGN; i++) {
+          const a = (i + 0.5) / SEGN * Math.PI * 2
+          const cx = ox + Math.cos(a) * O.galleryR
+          const cz = oz + Math.sin(a) * O.galleryR
+          const segLen = 2 * Math.PI * O.galleryR / SEGN - 0.15
+          const seg = new THREE.Mesh(boxGeo, ivoryDark)
+          seg.scale.set(1.6, 0.18, segLen)
+          seg.position.set(cx, gy + O.domeH - 0.09, cz)
+          // v25 БАГФИКС: поворот -a (НЕ -a+PI/2 — тот разворачивал
+          // сегменты радиальными «спицами»); длина сегмента идёт
+          // по касательной — кольцо собирается без разрывов
+          seg.rotation.y = -a
+          seg.castShadow = hi; seg.receiveShadow = hi
+          staticRoot.add(seg)
+          // перила: стойка + поручень (визуал, collider не нужен)
+          const post = new THREE.Mesh(boxGeo, steelM)
+          post.scale.set(0.07, 1.0, 0.07)
+          post.position.set(ox + Math.cos(a) * (O.galleryR + 0.72), gy + O.domeH + 0.5, oz + Math.sin(a) * (O.galleryR + 0.72))
+          staticRoot.add(post)
+          const rail = new THREE.Mesh(boxGeo, steelM)
+          rail.scale.set(0.06, 0.06, 2 * Math.PI * (O.galleryR + 0.72) / SEGN - 0.1)
+          rail.position.set(ox + Math.cos(a) * (O.galleryR + 0.72), gy + O.domeH + 0.98, oz + Math.sin(a) * (O.galleryR + 0.72))
+          rail.rotation.y = -a   // v25 БАГФИКС: касательная (как у пола)
+          staticRoot.add(rail)
+          // коллайдер сегмента пола галереи (v25 БАГФИКС: тангенциальная
+          // ориентация — полудлина сегмента по касательной, 0.8 —
+          // радиальная полуширина; лестница с севера попадает на стык
+          // сегментов 8/9, их боксы перекрываются — проход есть)
+          const hx = Math.abs(Math.sin(a)) * (segLen / 2) + Math.abs(Math.cos(a)) * 0.8
+          const hz = Math.abs(Math.cos(a)) * (segLen / 2) + Math.abs(Math.sin(a)) * 0.8
+          colliders.push({ kind: 'box', cx, cz, y0: gy + O.domeH - 0.18, y1: gy + O.domeH, hx, hz })
+        }
+        // лестница: 16 сплошных ступеней с севера (подъём к галерее)
+        const STEPS = 16
+        const rise = O.domeH / STEPS // 0.325 ≤ 0.65 — проходимо
+        for (let i = 0; i < STEPS; i++) {
+          const cz = oz - 20.4 + (i + 0.5) * 0.8
+          const top = gy + (i + 1) * rise
+          const step = new THREE.Mesh(boxGeo, concrete)
+          step.scale.set(1.5, top - gy, 0.8)
+          step.position.set(ox, gy + (top - gy) / 2, cz)
+          step.castShadow = hi; step.receiveShadow = hi
+          staticRoot.add(step)
+          colliders.push({ kind: 'box', cx: ox, cz, y0: gy, y1: top, hx: 0.75, hz: 0.4 })
+        }
+      }
+
+      // ---- 3. АСТРОГРАФ на бетонном пирсе (восток) ----
+      {
+        const tx = ox + 13, tz = oz - 8
+        const pier = new THREE.Mesh(boxGeo, concrete)
+        pier.scale.set(1.1, 1.3, 1.1)
+        pier.position.set(tx, gy + 0.65, tz)
+        pier.castShadow = hi; pier.receiveShadow = hi
+        staticRoot.add(pier)
+        const head = new THREE.Mesh(boxGeo, darkM2)
+        head.scale.set(0.55, 0.45, 0.55)
+        head.position.set(tx, gy + 1.5, tz)
+        staticRoot.add(head)
+        // труба (белая, 45° вверх-на-восток)
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.38, 2.6, 12), ivory)
+        tube.rotation.z = Math.PI / 4
+        tube.position.set(tx + 0.75, gy + 2.35, tz)
+        tube.castShadow = hi
+        staticRoot.add(tube)
+        // искатель
+        const finder = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.7, 8), darkM2)
+        finder.rotation.z = Math.PI / 4
+        finder.position.set(tx + 0.5, gy + 2.62, tz)
+        staticRoot.add(finder)
+        // противовес
+        const cw = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.5, 10), steelM)
+        cw.position.set(tx - 0.55, gy + 1.9, tz)
+        staticRoot.add(cw)
+        colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + 1.7, r: 0.62 })
+        lootSpots.push({ x: tx + 1.3, z: tz + 0.9, y: gy + 0.25, tier: 'mid', inside: false })
+      }
+
+      // ---- 4. СМОТРОВАЯ ПЛОЩАДКА над бухтой (восток) ----
+      {
+        const px = ox + 21, pz = oz - 3
+        const deckY = gy + 0.55
+        const deck = new THREE.Mesh(boxGeo, woodM)
+        deck.scale.set(4.4, 0.16, 3.2)
+        deck.position.set(px, deckY - 0.08, pz)
+        deck.castShadow = hi; deck.receiveShadow = hi
+        staticRoot.add(deck)
+        for (const dx of [-1.9, 1.9]) for (const dz of [-1.3, 1.3]) {
+          const post = new THREE.Mesh(boxGeo, woodM)
+          post.scale.set(0.16, deckY - gy, 0.16)
+          post.position.set(px + dx, gy + (deckY - gy) / 2, pz + dz)
+          staticRoot.add(post)
+        }
+        // ограждение с 3 сторон (восток открыт — вид на бухту)
+        for (const side of [-1, 1]) {
+          const rail = new THREE.Mesh(boxGeo, woodM)
+          rail.scale.set(0.08, 0.08, 3.2)
+          rail.position.set(px, deckY + 0.95, pz + side * 1.56)
+          staticRoot.add(rail)
+          for (const rx of [-1.5, 0, 1.5]) {
+            const post = new THREE.Mesh(boxGeo, woodM)
+            post.scale.set(0.07, 0.95, 0.07)
+            post.position.set(px + rx, deckY + 0.475, pz + side * 1.56)
+            staticRoot.add(post)
+          }
+        }
+        {
+          const rail = new THREE.Mesh(boxGeo, woodM)
+          rail.scale.set(4.4, 0.08, 0.08)
+          rail.position.set(px - 2.16, deckY + 0.95, pz)
+          staticRoot.add(rail)
+          for (const rz of [-1.2, 0, 1.2]) {
+            const post = new THREE.Mesh(boxGeo, woodM)
+            post.scale.set(0.07, 0.95, 0.07)
+            post.position.set(px - 2.16, deckY + 0.475, pz + rz)
+            staticRoot.add(post)
+          }
+        }
+        colliders.push({ kind: 'box', cx: px, cz: pz, y0: deckY - 0.16, y1: deckY, hx: 2.2, hz: 1.6 })
+        lootSpots.push({ x: px + 0.6, z: pz + 0.4, y: deckY + 0.25, tier: 'mid', inside: false })
+      }
+
+      // ---- 5. СКАМЕЙКИ ДВОРА (2 шт) + лут у кладовой ----
+      {
+        const mkBench = (bx: number, bz: number, rotY: number) => {
+          const g = new THREE.Group()
+          g.position.set(ox + bx, gy, oz + bz)
+          g.rotation.y = rotY
+          const seat = new THREE.Mesh(boxGeo, woodM)
+          seat.scale.set(1.7, 0.09, 0.45)
+          seat.position.set(0, 0.45, 0)
+          seat.castShadow = hi
+          g.add(seat)
+          const back = new THREE.Mesh(boxGeo, woodM)
+          back.scale.set(1.7, 0.5, 0.07)
+          back.position.set(0, 0.78, -0.19)
+          g.add(back)
+          for (const lx of [-0.7, 0.7]) {
+            const leg = new THREE.Mesh(boxGeo, darkM2)
+            leg.scale.set(0.09, 0.45, 0.4)
+            leg.position.set(lx, 0.225, 0)
+            g.add(leg)
+          }
+          staticRoot.add(g)
+          colliders.push({ kind: 'box', cx: ox + bx, cz: oz + bz, y0: gy, y1: gy + 0.5, hx: 0.85, hz: 0.3 })
+        }
+        mkBench(-10, 5, 0.5)   // лицом к куполу
+        mkBench(9, -14, -2.2)  // у лестницы
+        lootSpots.push({ x: ox + 4.5, z: oz + 28.5, y: gy + 0.25, tier: 'common', inside: false })
+        lootSpots.push({ x: ox + 7.5, z: oz + 28, y: gy + 0.25, tier: 'common', inside: false })
+      }
+
+      // ---- 6. ФИРМЕННЫЙ ЛУТ: бинокль «ЗЕНИТ-10» на галерее ----
+      {
+        // южная точка кольца — награда за подъём по лестнице
+        lootSpots.push({ x: ox, z: oz + O.galleryR, y: gy + O.domeH + 0.25, tier: 'mid', inside: false, guaranteed: true, forceId: 'binoc' })
+        lootSpots.push({ x: ox + O.galleryR, z: oz, y: gy + O.domeH + 0.25, tier: 'mid', inside: false })
+        lootSpots.push({ x: ox - O.galleryR, z: oz, y: gy + O.domeH + 0.25, tier: 'mid', inside: false })
+      }
     }
   }
 

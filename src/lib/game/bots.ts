@@ -471,11 +471,31 @@ export class BotManager {
         let z = t.z + Math.sin(ang) * off
         // v14 БАГФИКС «боты ходят по дну»: городская точка не
         // проверялась на сушу — часть ботов приземлялась в воду
-        // и «ходила» по дну залива. Мокрая точка → ближе к центру
+        // и «ходила» по дну залива.
+        // v25 БАГФИКС «карьер топит ботов»: старая цепочка фолбэков
+        // (25% радиуса → центр) упиралась в ЗАТОПЛЕННЫЙ центр карьера
+        // «ГЛУБИНЫЙ» (v24, вода на r<50 при радиусе локации 55) — боты
+        // падали в озеро. Теперь: несколько случайных проб в городе,
+        // затем радиальный поиск суши от центра наружу (для карьера
+        // находит берег/уступ, для прибрежных городов — сушу рядом)
         if (terrainHeight(x, z) < 2) {
-          x = t.x + Math.cos(ang) * t.radius * 0.25
-          z = t.z + Math.sin(ang) * t.radius * 0.25
-          if (terrainHeight(x, z) < 2) { x = t.x; z = t.z }
+          let dry = false
+          for (let i = 0; i < 8 && !dry; i++) {
+            const a2 = rand() * Math.PI * 2
+            const o2 = t.radius * (0.45 + rand() * 0.55)
+            x = t.x + Math.cos(a2) * o2
+            z = t.z + Math.sin(a2) * o2
+            dry = terrainHeight(x, z) >= 2
+          }
+          if (!dry) {
+            search: for (let r = 6; r <= 220; r += 6) {
+              for (let a = 0; a < Math.PI * 2; a += Math.PI / 10) {
+                const x2 = t.x + Math.cos(a) * r
+                const z2 = t.z + Math.sin(a) * r
+                if (terrainHeight(x2, z2) >= 2) { x = x2; z = z2; break search }
+              }
+            }
+          }
         }
         b.landingSpot.set(x, terrainHeight(x, z), z)
       } else {
@@ -490,11 +510,22 @@ export class BotManager {
         } while (terrainHeight(x, z) < 2 && tries < 20)
         // v17 БАГФИКС: после 20 неудачных попыток точка оставалась ВОДЯНОЙ
         // (бот падал в океан и «ходил» по дну) — фолбэк на центр случайного
-        // города: суша гарантирована towns-layout «плашками»
+        // города: суша гарантирована towns-layout «плашками».
+        // v25: центр города тоже проверяем на воду (карьер «ГЛУБИНЫЙ» —
+        // центр в затопленном котловане): мокро → радиальный поиск суши
         if (terrainHeight(x, z) < 2 && towns.length) {
           const t = towns[Math.floor(rand() * towns.length)]
           x = t.x + (rand() - 0.5) * t.radius * 0.3
           z = t.z + (rand() - 0.5) * t.radius * 0.3
+          if (terrainHeight(x, z) < 2) {
+            search: for (let r = 6; r <= 220; r += 6) {
+              for (let a = 0; a < Math.PI * 2; a += Math.PI / 10) {
+                const x2 = t.x + Math.cos(a) * r
+                const z2 = t.z + Math.sin(a) * r
+                if (terrainHeight(x2, z2) >= 2) { x = x2; z = z2; break search }
+              }
+            }
+          }
         }
         b.landingSpot.set(x, terrainHeight(x, z), z)
       }

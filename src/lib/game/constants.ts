@@ -3,8 +3,8 @@
 // Оригинальная игра в жанре battle royale (офлайн, с ботами)
 // ============================================================
 
-export type AmmoType = '9mm' | '45acp' | '556' | '762' | '12g' | '300mag' | '939' | 'rocket'
-export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher'
+export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket'
+export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular'
 export type FireMode = 'single' | 'auto' | 'bolt'
 export type LootTier = 'common' | 'mid' | 'military'
 export type ThrowableKind = 'grenade' | 'smoke' | 'molotov' | 'flash'
@@ -143,16 +143,35 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 40, headMul: 2.3, rof: 0.092, magSize: 20, reloadTime: 3.0,
     bulletSpeed: 310, adsZoom: 3.2, spread: 0.007, recoil: 0.009, range: 300, tier: 'military', silenced: true,
   },
+  // v25 «ЗЕНИТ»: АКС-74У «КСЮХА» — укороченный автомат под 5.45.
+  // Компакт: урон 39 (минус от короткого ствола), темп 0.1, но
+  // скорость пули/дальность ниже полноразмерных AR (715/200).
+  // Разброс чуть выше — газы бьют из короткого ствола. Тир mid:
+  // классика «нашёл рано — держишь долго». Складной приклад
+  aks74u: {
+    id: 'aks74u', name: 'АКС-74У «КСЮХА»', cls: 'ar', ammo: '545',
+    damage: 39, headMul: 2.3, rof: 0.1, magSize: 30, reloadTime: 2.4,
+    bulletSpeed: 715, adsZoom: 1.5, spread: 0.014, recoil: 0.013, range: 200, tier: 'mid',
+  },
+  // v25 «ЗЕНИТ»: БИНОКЛЬ «ЗЕНИТ-10» — оптика наблюдателя.
+  // НЕ стреляет: оружие-«предмет». ПКМ — 9-кратное приближение
+  // со «стеклянной» сеткой (как снайперская, но с дальномерной
+  // шкалой). Фирменный лут обсерватории «ЗЕНИТ» (гарантированно)
+  binoc: {
+    id: 'binoc', name: 'БИНОКЛЬ «ЗЕНИТ-10»', cls: 'binocular', ammo: null,
+    damage: 0, headMul: 1, rof: 0.5, magSize: 0, reloadTime: 0,
+    bulletSpeed: 0, adsZoom: 9, spread: 0, recoil: 0, range: 0, tier: 'mid', scoped: true,
+  },
 }
 
 export const AMMO_NAMES: Record<AmmoType, string> = {
   '9mm': 'Патроны 9мм', '45acp': 'Патроны .45', '556': 'Патроны 5.56',
-  '762': 'Патроны 7.62', '12g': 'Патроны 12к', '300mag': 'Патроны .300',
+  '545': 'Патроны 5.45', '762': 'Патроны 7.62', '12g': 'Патроны 12к', '300mag': 'Патроны .300',
   '939': 'Патроны 9х39 СП-5', 'rocket': 'Ракеты ПГ-7В',
 }
 
 export const AMMO_COLORS: Record<AmmoType, number> = {
-  '9mm': 0xd9c56a, '45acp': 0xb8a04a, '556': 0x7fb069, '762': 0xc98247, '12g': 0xa33d3d, '300mag': 0xd06060,
+  '9mm': 0xd9c56a, '45acp': 0xb8a04a, '556': 0x7fb069, '545': 0x74a684, '762': 0xc98247, '12g': 0xa33d3d, '300mag': 0xd06060,
   '939': 0x8a9ac0, 'rocket': 0xd85818,
 }
 
@@ -329,6 +348,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'ump', weight: 5 },
     { kind: 'weapon', id: 'akm', weight: 3 },
     { kind: 'weapon', id: 'm416', weight: 3 },
+    { kind: 'weapon', id: 'aks74u', weight: 4 }, // v25 «ЗЕНИТ»
     { kind: 'ammo', id: '9mm', weight: 22 },
     { kind: 'ammo', id: '45acp', weight: 8 },
     { kind: 'ammo', id: '12g', weight: 9 },
@@ -360,9 +380,12 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'sks', weight: 4 },
     { kind: 'weapon', id: 'kar98', weight: 2 },
     { kind: 'weapon', id: 'vss', weight: 3 },
+    { kind: 'weapon', id: 'aks74u', weight: 8 }, // v25 «ЗЕНИТ»
+    { kind: 'weapon', id: 'binoc', weight: 4 },  // v25 «ЗЕНИТ»
     { kind: 'ammo', id: '9mm', weight: 10 },
     { kind: 'ammo', id: '45acp', weight: 8 },
     { kind: 'ammo', id: '556', weight: 16 },
+    { kind: 'ammo', id: '545', weight: 14 }, // v25 «ЗЕНИТ»
     { kind: 'ammo', id: '762', weight: 16 },
     { kind: 'ammo', id: '12g', weight: 4 },
     { kind: 'heal', id: 'bandage', weight: 12 },
@@ -397,6 +420,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'val', weight: 7 }, // v24 «ГЛУБИНА»
     { kind: 'weapon', id: 'ump', weight: 6 },
     { kind: 'ammo', id: '556', weight: 22 },
+    { kind: 'ammo', id: '545', weight: 12 }, // v25 «ЗЕНИТ»
     { kind: 'ammo', id: '762', weight: 22 },
     { kind: 'ammo', id: '45acp', weight: 6 },
     { kind: 'ammo', id: '300mag', weight: 6 },
@@ -422,7 +446,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
 }
 
 export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
-  '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10], '939': [10, 20], 'rocket': [1, 2],
+  '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '545': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10], '939': [10, 20], 'rocket': [1, 2],
 }
 
 // Цвета предметов для миникарты лута
@@ -433,6 +457,8 @@ export const WEAPON_COLORS: Record<string, number> = {
   awm: 0x9aa88c, rpk: 0x6a5a5a, vss: 0x4a5a5a,
   svd: 0x6a6448, // v22 «ПОЛДЕНЬ»
   val: 0x3c4a44, // v24 «ГЛУБИНА»
+  aks74u: 0x5a4a3a, // v25 «ЗЕНИТ»
+  binoc: 0x3a4a5a, // v25 «ЗЕНИТ»
 }
 
 export const RARITY_COLORS: Record<LootTier, string> = {

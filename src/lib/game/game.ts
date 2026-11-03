@@ -102,6 +102,7 @@ export interface HUDState {
   redBombing: boolean     // v18: снаряды уже падают (красная виньетка)
   redRel: number | null   // v18: азимут на центр красной зоны (для компаса)
   freelook: boolean       // v22 «ПОЛДЕНЬ»: свободный обзор (прицел скрыт)
+  binoc: boolean          // v25 «ЗЕНИТ»: сетка бинокля вместо снайперской
 }
 
 // ------------------------------------------------------------
@@ -2295,7 +2296,9 @@ export class Game {
       hitDmg: this.hitMarkerT > 0 ? this.hitDmgVal : 0,
       hitKill: this.hitKillFlag && this.hitMarkerT > 0,
       damageDirs: [...this.damageDirs],
-      scoped: !!(eff.scope && this.player.ads && this.player.state === 'ground' && !this.player.driving),
+      scoped: !!(eff.scope && w.cls !== 'binocular' && this.player.ads && this.player.state === 'ground' && !this.player.driving),
+      // v25 «ЗЕНИТ»: сетка бинокля (два круга + дальномер) вместо снайперской
+      binoc: !!(w.cls === 'binocular' && this.player.ads && this.player.state === 'ground' && !this.player.driving && !this.player.freeLook),
       yaw: this.player.yaw,
       driving: this.player.driving,
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,

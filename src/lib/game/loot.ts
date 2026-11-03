@@ -66,7 +66,7 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
 export function lootLabel(item: LootItem): string {
   switch (item.kind) {
     case 'weapon': return WEAPONS[item.id]?.name ?? item.id
-    case 'ammo': return `${({ '9mm': '9мм', '45acp': '.45', '556': '5.56', '762': '7.62', '12g': '12к', '300mag': '.300', '939': '9х39' } as Record<string, string>)[item.id]} ×${item.amount}`
+    case 'ammo': return `${({ '9mm': '9мм', '45acp': '.45', '556': '5.56', '545': '5.45', '762': '7.62', '12g': '12к', '300mag': '.300', '939': '9х39' } as Record<string, string>)[item.id]} ×${item.amount}` // v25: + '545'
     case 'vest': return VESTS.find(v => v.id === item.id)?.name ?? item.id
     case 'helmet': return HELMETS.find(h => h.id === item.id)?.name ?? item.id
     case 'heal': return HEALS[item.id]?.name ?? item.id
@@ -133,6 +133,15 @@ export class LootManager {
 
   spawnAll(spots: LootSpot[]) {
     for (const s of spots) {
+      // v25 «ЗЕНИТ»: «фирменный» предмет локации — без рандома
+      // (бинокль «ЗЕНИТ-10» на галерее обсерватории)
+      if (s.forceId) {
+        const wdef = WEAPONS[s.forceId]
+        if (wdef) {
+          this.spawn({ kind: 'weapon', id: s.forceId, amount: 0, weaponDef: wdef, mag: wdef.magSize } as LootItem, s.x, s.y, s.z, s.tier)
+        }
+        continue
+      }
       // не каждый спот используется (кроме гарантированных — v24:
       // фирменные точки локаций, например баржа-земснаряд в карьере)
       if (!s.guaranteed && this.rand() < 0.22) continue
