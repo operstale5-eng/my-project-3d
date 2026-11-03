@@ -39,19 +39,29 @@ function check(name: string, ok: boolean, extra = '') {
   check('карьер: верхняя берма (13.5)', Math.abs(at(110) - Q.rimH) < 0.3, `h=${at(110).toFixed(2)}`)
   check('карьер: за кромкой рельеф возвращается (r+40)', Math.abs(at(Q.rimR + 40) - Q.rimH) > 1.5)
 
-  // серпантин: дорога лежит на террейне (полотно ровное ±1.4 м)
+  // серпантин: дорога лежит на террейне (полотно ровное ±1.4 м).
+  // v27: Р-8 пересекает серпантин (~φ0.81) — на перекрёстке коридор
+  // Р-8 режет полотно (интерсекшн, заезд на террасу пандусом ≤28%)
   {
     const PHI0 = 0, PHI1 = 2.8, R0 = 108, R1 = 68, H0 = 13.4, H1 = 3.4
+    const A8 = TOWNS_LAYOUT[8], B8 = TOWNS_LAYOUT[1]
+    const abx = B8.x - A8.x, abz = B8.z - A8.z
+    const abLen = Math.hypot(abx, abz)
+    const distToP8 = (x: number, z: number) => {
+      const tt = Math.max(0, Math.min(1, ((x - A8.x) * abx + (z - A8.z) * abz) / (abLen * abLen)))
+      return Math.hypot(x - (A8.x + abx * tt), z - (A8.z + abz * tt))
+    }
     let worst = 0
     for (let i = 0; i <= 40; i++) {
       const t = i / 40
       const phi = PHI0 + (PHI1 - PHI0) * t
       const r = R0 + (R1 - R0) * t
       const roadH = H0 + (H1 - H0) * t
-      const th = terrainHeight(Q.x + Math.cos(phi) * r, Q.z + Math.sin(phi) * r)
-      worst = Math.max(worst, Math.abs(th - roadH))
+      const x = Q.x + Math.cos(phi) * r, z = Q.z + Math.sin(phi) * r
+      if (distToP8(x, z) < 12) continue   // зона перекрёстка Р-8
+      worst = Math.max(worst, Math.abs(terrainHeight(x, z) - roadH))
     }
-    check('серпантин: полотно совпадает с террейном', worst < 0.12, `макс.δ=${worst.toFixed(3)}`)
+    check('серпантин: полотно совпадает с террейном (вне перекрёстка Р-8)', worst < 0.12, `макс.δ=${worst.toFixed(3)}`)
   }
 
   // проходимость: нет ступеней выше «шага» (0.65) на 0.25 м пробе

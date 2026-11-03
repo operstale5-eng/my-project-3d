@@ -181,8 +181,45 @@ export function terrainHeight(x: number, z: number): number {
       h = h * (1 - w) + S.shelfH * w
     }
   }
+  // v27 «СЕРПАНТИН»: ВЫЕМКИ/НАСЫПИ ТРАСС. Уклоны вдоль дорог доходили
+  // до 148% (Р-8) — плиты асфальта ложились «лесенкой» (тот же класс
+  // бага, что мост Р-15 до v22). Профиль каждой трассы пересчитан
+  // заранее (ROAD_PTS, grade-cap 28%: только СРЕЗКА вершин, впадины
+  // остаются — дорога идёт по дну), коридор 3.5 м + бленд 5 м
+  if (ROAD_PTS) {
+    const gcx = Math.floor(x / ROAD_CELL) + 20, gcz = Math.floor(z / ROAD_CELL) + 20
+    let bd2 = 72.25, bi = -1   // 8.5² — радиус коридора с блендом
+    for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+      const cell = ROAD_GRID.get((gcx + ox) * 41 + (gcz + oz))
+      if (!cell) continue
+      for (let k = 0; k < cell.length; k++) {
+        const pi = cell[k] * 3
+        const dx = x - ROAD_PTS[pi], dz = z - ROAD_PTS[pi + 1]
+        const d2 = dx * dx + dz * dz
+        if (d2 < bd2) { bd2 = d2; bi = pi }
+      }
+    }
+    if (bi >= 0) {
+      const dist = Math.sqrt(bd2)
+      const w = dist <= 3.5 ? 1 : 1 - ss01((dist - 3.5) / 5)
+      // v27: Р-8 ПЕРЕСЕКАЕТ серпантин карьера (~φ0.81, уступ ~3 м):
+      // дорога важнее — коридор режет ПЕРЕКРЁСТОК в полотне серпантина
+      // (с natural-интерсекшн: заезд Р-8 на террасу пандусом ≤28%).
+      // Уступ на самой Р-8 (было 82%) — тот же класс бага «лесенка»
+      if (w > 0) h = h * (1 - w) + ROAD_PTS[bi + 2] * w
+    }
+  }
   return h // отрицательные значения = глубина под водой
 }
+
+// ------------------------------------------------------------
+// v27 «СЕРПАНТИН»: предрасчёт сглаженных профилей трасс —
+// объявления (инициализация ниже, ПОСЛЕ TOWNS_LAYOUT/ROAD_LINKS:
+// расчёт вызывает terrainHeight, которой нужны константы локаций)
+// ------------------------------------------------------------
+const ROAD_CELL = 40
+let ROAD_PTS: Float32Array | null = null
+const ROAD_GRID = new Map<number, number[]>()
 
 export interface TownLayout {
   name: string; x: number; z: number; flat: number; baseH: number
@@ -231,8 +268,10 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   { name: 'ОБСЕРВАТОРИЯ «ЗЕНИТ»', x: -150, z: -420, flat: 85, baseH: 16.5, tier: 'mid', buildingCount: 0, radius: 46, kind: 'observatory' },
   // v26 «СОСНА»: санаторий на берегу бухты (юго-восток) — главный
   // корпус с колоннадой и крышей-террасой, дачи, пирс с лодкой.
-  // baseH 5.5 ≈ уровень въезда ЖЕЛЕЗНОГО моста (Р-4) — без «ямы»
-  { name: 'САНАТОРИЙ «СОСНОВЫЙ»', x: 145, z: 192, flat: 56, baseH: 5.5, tier: 'mid', buildingCount: 0, radius: 44, kind: 'sanatorium' },
+  // baseH 5.5 ≈ уровень въезда ЖЕЛЕЗНОГО моста (Р-4) — без «ямы».
+  // v27: центр (145,178) — Р-18 приходит С СЕВЕРА, зазор до
+  // корпуса/лестниц ≈ 6 м (при z=192 дорога шла СКВОЗЬ корпус!)
+  { name: 'САНАТОРИЙ «СОСНОВЫЙ»', x: 145, z: 178, flat: 56, baseH: 5.5, tier: 'mid', buildingCount: 0, radius: 44, kind: 'sanatorium' },
 ]
 
 // ------------------------------------------------------------
@@ -376,6 +415,72 @@ export const ROAD_LINKS: [number, number][] = [
 
 export function isWater(x: number, z: number): boolean {
   return terrainHeight(x, z) <= 0.15
+}
+
+// ------------------------------------------------------------
+// v27 «СЕРПАНТИН»: инициализация профилей трасс (выемки/насыпи).
+// Для каждой связи ROAD_LINKS: сэмплы рельефа вдоль оси каждые
+// 3.5 м, каппинг уклона 28% (итеративные проходы вперёд/назад —
+// только СРЕЗКА вершин, впадины остаются — дорога идёт по дну),
+// точки СУХИХ участков → ROAD_PTS + сетка 40 м. Вода не трогается:
+// мосты остаются мостами, берег не «заезжает» в море. terrainHeight
+// в это время ещё не видит ROAD_PTS (null) — рекурсии нет
+// ------------------------------------------------------------
+{
+  const STEP = 3.5
+  const MAXG = 0.28 * STEP
+  const pts: number[] = []
+  for (const [ai, bi] of ROAD_LINKS) {
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const len = Math.hypot(b.x - a.x, b.z - a.z)
+    const n = Math.max(2, Math.ceil(len / STEP))
+    const ux = (b.x - a.x) / n, uz = (b.z - a.z) / n
+    const raw: number[] = []
+    const dry: boolean[] = []
+    for (let i = 0; i <= n; i++) {
+      const h = terrainHeight(a.x + ux * i, a.z + uz * i)
+      raw.push(h)
+      dry.push(h > 0.5)
+    }
+    const capped = raw.slice()
+    for (let iter = 0; iter < 60; iter++) {
+      let changed = false
+      for (let i = 1; i <= n; i++) {
+        if (!dry[i] || !dry[i - 1]) continue
+        if (capped[i] - capped[i - 1] > MAXG) { capped[i] = capped[i - 1] + MAXG; changed = true }
+      }
+      for (let i = n - 1; i >= 0; i--) {
+        if (!dry[i] || !dry[i + 1]) continue
+        if (capped[i] - capped[i + 1] > MAXG) { capped[i] = capped[i + 1] + MAXG; changed = true }
+      }
+      if (!changed) break
+    }
+    // сухие точки → общий полилиния-массив. ШАГ 0.875 м с ЛИНЕЙНОЙ
+    // интерполяцией capped: ближайшая точка давала «лестницу» 0.98 м
+    // на 3.5 м оси (шаг-ап игрока 0.65 — спотыкался) — теперь ступень
+    // ≤ 0.25 м, профиль непрерывный. Точка излучается ТОЛЬКО над
+    // сухим рельефом (интерполяция raw): вода/берег не трогаем —
+    // мосты остаются мостами. Пол ≥ 0.55 — дорога не «ныряет» под воду
+    for (let i = 0; i < n; i++) {
+      for (let s = 0; s < 4; s++) {
+        const j = i + s / 4
+        const hr = raw[i] + (raw[i + 1] - raw[i]) * (s / 4)
+        if (hr <= 0.5) continue
+        const hc = Math.max(0.55, capped[i] + (capped[i + 1] - capped[i]) * (s / 4))
+        pts.push(a.x + ux * j, a.z + uz * j, hc)
+      }
+    }
+    if (raw[n] > 0.5) pts.push(a.x + ux * n, a.z + uz * n, Math.max(0.55, capped[n]))
+  }
+  ROAD_PTS = new Float32Array(pts)
+  for (let k = 0; k < ROAD_PTS.length; k += 3) {
+    const cx = Math.floor(ROAD_PTS[k] / ROAD_CELL) + 20
+    const cz = Math.floor(ROAD_PTS[k + 1] / ROAD_CELL) + 20
+    const key = cx * 41 + cz
+    let cell = ROAD_GRID.get(key)
+    if (!cell) { cell = []; ROAD_GRID.set(key, cell) }
+    cell.push(k / 3)
+  }
 }
 
 // направление на солнце (согласовано с DirectionalLight)

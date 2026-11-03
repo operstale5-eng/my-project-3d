@@ -170,7 +170,7 @@ function check(name: string, ok: boolean, extra = '') {
 {
   const S = SANATORIUM
   const L = TOWNS_LAYOUT[17]
-  check('TOWNS_LAYOUT[17]: САНАТОРИЙ «СОСНОВЫЙ» (145,192)', !!L && L.x === 145 && L.z === 192 && L.kind === 'sanatorium')
+  check('TOWNS_LAYOUT[17]: САНАТОРИЙ «СОСНОВЫЙ» (145,178)', !!L && L.x === 145 && L.z === 178 && L.kind === 'sanatorium')
   check('TOWNS_LAYOUT[17]: flat 56, baseH 5.5, radius 44, tier mid',
     !!L && L.flat === 56 && L.baseH === 5.5 && L.radius === 44 && L.tier === 'mid')
   check('ROAD_LINKS: Р-18 санаторий → Ферма «Заречье» [17,5]',
