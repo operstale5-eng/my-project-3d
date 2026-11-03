@@ -6,7 +6,10 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, CABLECAR, CABLE_LEN, cableRopeY } from './world'
+import { CableCarSystem } from './cablecar'
+import { dayStateAt, mkDayState } from './daycycle'
+import type { DayState } from './daycycle'
 import type { WorldData } from './world'
 import { LootManager, Airdrop } from './loot'
 import type { LootEntity } from './loot'
@@ -103,6 +106,9 @@ export interface HUDState {
   redRel: number | null   // v18: азимут на центр красной зоны (для компаса)
   freelook: boolean       // v22 «ПОЛДЕНЬ»: свободный обзор (прицел скрыт)
   binoc: boolean          // v25 «ЗЕНИТ»: сетка бинокля вместо снайперской
+  riding: boolean         // v28 «ВЫСОТА»: едем в кабинке канатки
+  cableAlt: number        // v28: высота кабины над рельефом (м)
+  cableLeft: number       // v28: до конца трассы (м)
 }
 
 // ------------------------------------------------------------
@@ -460,6 +466,8 @@ export class Game {
   bots: BotManager
   player: PlayerController
   vehicles: VehicleManager
+  // v28 «ВЫСОТА»: канатная дорога «ЗАРЯ» (динамика кабин)
+  cable: CableCarSystem
   // v16 «ЗАПРАВКА»: взрывные бочки
   barrels: BarrelManager
   plane: Plane | null = null
@@ -544,12 +552,17 @@ export class Game {
 
   // ---- ОПТИМИЗАЦИЯ: предсозданные объекты кадра (без new в цикле) ----
   private _sunOff = new THREE.Vector3(80, 140, 60)
-  private _dayTop = new THREE.Color(0x5f97cf)
-  private _duskTop = new THREE.Color(0x7a5878)
-  private _dayBot = new THREE.Color(0xd9e6ec)
-  private _duskBot = new THREE.Color(0xd89a6e)
   // v15 «ШТУРМ»: цвет молочной дымки (низ неба в туман)
   private _milkColor = new THREE.Color(0xc5ccd0)
+  // v29 «ЗАКАТ»: направление на солнце (едет по небу весь матч)
+  // и базовая интенсивность (после погодных множителей)
+  private _sunDir = new THREE.Vector3()
+  private _sunBase = 1
+  private _dayAmbI = 1
+  /** v29: состояние дня — считается ОДИН раз в начале кадра
+   * (предвыделено — без аллокаций), дальше им пользуются и
+   * ambient-строка, и блок неба */
+  private _dayState: DayState = mkDayState()
 
   constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
     this.settings = settings
@@ -644,6 +657,10 @@ export class Game {
       }
     }
     this.ambientBase = this.ambientLight.intensity
+    // v29 «ЗАКАТ»: база солнца (с уже учтённой погодой) + стартовое направление
+    this._sunBase = this.sunLight.intensity
+    this._sunDir.copy(SUN_DIR)
+    this._sunOff.copy(SUN_DIR).multiplyScalar(173)
 
     // ---------- система эффектов (трассеры, декали, взрывы, свет) ----------
     this.effects = new EffectsSystem(this.scene, settings.quality)
@@ -677,6 +694,10 @@ export class Game {
     // v24 «ГЛУБИНА»: карьерные самосвалы «БЕГЕМОТ» — на берме у
     // серпантина и на съезде с Р-7 (медленные, но живучие)
     for (const ts of TRUCK_SPOTS) this.vehicles.spawnAt('truck', ts.x, ts.z, ts.yaw, this.rand)
+
+    // v28 «ВЫСОТА»: кабины канатной дороги — циркулируют
+    // Санаторий ↔ Обсерватория непрерывно весь матч
+    this.cable = new CableCarSystem(this.scene, settings.quality !== 'low')
 
     // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
     this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
@@ -939,6 +960,7 @@ export class Game {
     if (this.player.driving) {
       const v = this.vehicles.current()
       if (v) this.vehicles.exitPlayer(v, this.player)
+      else this.cable.detachPlayer(this.player)   // v28: были в кабинке канатки
     }
     const place = win ? 1 : this.bots.aliveCount() + 1
     const total = this.bots.bots.length + 1
@@ -1772,6 +1794,19 @@ export class Game {
   interact(): string | null {
     if (this.player.state !== 'ground') return null
 
+    // v28 «ВЫСОТА»: канатная дорога — посадка/высадка ПЕРЕД
+    // машинами (пока едем в кабинке, vehicles.current() = null,
+    // обычная ветка «выход из машины» нас не найдёт)
+    if (this.player.driving) {
+      if (this.cable.riding) return this.cable.exit(this.player)
+    } else {
+      const cab = this.cable.cabinNear(this.player.pos)
+      if (cab) {
+        this.cable.board(cab, this.player)
+        return 'КАНАТКА «ЗАРЯ»: [F] — ВЫЙТИ У ПЛАТФОРМЫ'
+      }
+    }
+
     // выходим из машины
     if (this.player.driving) {
       const v = this.vehicles.current()
@@ -1824,7 +1859,11 @@ export class Game {
   // подпись ближайшего интерактивного объекта (дверь/машина/лут)
   private interactLabel(): string | null {
     if (this.player.state !== 'ground') return null
+    // v28 «ВЫСОТА»: в кабинке канатки — предлагаем выход
+    if (this.player.driving && this.cable.riding) return 'ВЫЙТИ ИЗ КАБИНКИ [F]'
     if (this.player.driving) return 'ВЫЙТИ ИЗ МАШИНЫ'
+    const cab = this.cable.cabinNear(this.player.pos)
+    if (cab) return 'СЕСТЬ В КАБИНКУ КАНАТКИ'
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
     const v = this.vehicles.nearest(this.player.pos, 3.4)
@@ -1861,6 +1900,8 @@ export class Game {
     const dt = Math.min(0.05, rawDt)
     if (dt <= 0) return true
     this.matchTime += dt
+    // v29 «ЗАКАТ»: состояние дня — в начале кадра (до всех consumers)
+    dayStateAt(Math.min(1, this.matchTime / 630), this._dayState)
 
     // ---- ФПС + адаптивное разрешение (стабильный фреймрейт) ----
     // скользящее окно ~60 кадров; единичные фризы (>0.5 c — загрузки,
@@ -1936,6 +1977,8 @@ export class Game {
     }
 
     this.vehicles.update(dt, this.player, this.bots.bots)
+    // v28 «ВЫСОТА»: кабины канатки — циркуляция + пассажир
+    this.cable.update(dt, this.player)
 
     // v13 «ЗАРЯ»: зрение восстанавливается постепенно
     if (this.playerFlashT > 0) {
@@ -2152,7 +2195,9 @@ export class Game {
 
     // ---- погода: дождь следует за камерой, молнии бьют вспышкой ----
     const wres = this.weather.update(dt, this.camera.position)
-    this.ambientLight.intensity = this.ambientBase * (1 + wres.flash * 2.4)
+    // v29: множитель ambient от времени суток (вычислен в начале кадра)
+    // умножается на вспышку молнии
+    this.ambientLight.intensity = this.ambientBase * this._dayState.ambI * (1 + wres.flash * 2.4)
     // звук дождя включается при приземлении
     if (this.weather.active && !this.rainStarted && this.player.state === 'ground') {
       this.rainStarted = true
@@ -2190,20 +2235,39 @@ export class Game {
     this.world.waterUniforms.uTime.value = this.matchTime
 
     // ---- небо-купол и солнце следуют за камерой ----
+    // v29 «ЗАКАТ»: солнце едет по небу весь матч (утро → день →
+    // золотой час → закат): направление света/теней, цвета, тон
+    // диска — состояние дня уже посчитано в начале кадра;
+    // погода (дождь/туман) множит как раньше
+    const day = this._dayState
+    this._sunDir.copy(day.sunDir)
+    this._sunOff.copy(day.sunDir).multiplyScalar(173)
+    this.sunLight.color.copy(day.sun)
+    this.sunLight.intensity = this._sunBase * day.sunI
+    this.ambientLight.color.copy(day.ambSky)
+    this.ambientLight.groundColor.copy(day.ambGround)
+    this._dayAmbI = day.ambI
     this.world.skyMesh.position.copy(this.camera.position)
-    this.world.sunGroup.position.copy(this.camera.position).addScaledVector(SUN_DIR, 1250)
+    this.world.sunGroup.position.copy(this.camera.position).addScaledVector(day.sunDir, 1250)
     this.world.sunGroup.lookAt(this.camera.position)
+    // тон солнечного диска (ядро + гало)
+    for (const ch of this.world.sunGroup.children) {
+      const m = (ch as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined
+      if (m && m.color) m.color.copy(day.disc)
+    }
 
-    // ---- атмосферное: к концу матча небо краснеет (закат); в дождь — пасмурно ----
-    const zoneK = Math.min(1, this.zone.phaseIndex / (ZONE_PHASES.length - 1))
+    // ---- атмосферное: палитра неба по времени суток; в дождь — пасмурно ----
     const rainK = this.weather.active ? 0.55 : 1
     // v15: в туман небо высветлено в молочно-серое (цвет тумана = низ неба)
     const fogK = this.weather.foggy ? 0.96 : 1
-    this.world.skyUniforms.topColor.value.copy(this._dayTop).lerp(this._duskTop, zoneK * 0.85).multiplyScalar(rainK * fogK)
-    this.world.skyUniforms.bottomColor.value.copy(this._dayBot).lerp(this._duskBot, zoneK * 0.85).multiplyScalar(rainK)
+    this.world.skyUniforms.topColor.value.copy(day.top).multiplyScalar(rainK * fogK)
+    this.world.skyUniforms.bottomColor.value.copy(day.bot).multiplyScalar(rainK)
     if (this.weather.foggy) this.world.skyUniforms.bottomColor.value.lerp(this._milkColor, 0.75)
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.world.skyUniforms.bottomColor.value)
     if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.world.skyUniforms.bottomColor.value)
+    // v29: вода у горизонта отражает текущее небо (днём синева,
+    // на закате — медь)
+    this.world.waterUniforms.uSkyTint.value.copy(day.waterTint)
 
     // ---- HUD ----
     this.hitMarkerT = Math.max(0, this.hitMarkerT - dt)
@@ -2335,6 +2399,20 @@ export class Game {
       redBombing: this.zone.bombing,
       redRel,
       freelook: this.player.freeLook,
+      // v28 «ВЫСОТА»: панель кабины канатки (вместо спидометра)
+      riding: !!this.cable?.riding,
+      cableAlt: (() => {
+        const cab = this.cable?.riding as unknown as { d: number } | null | undefined
+        if (!cab) return 0
+        const ux = (CABLECAR.bx - CABLECAR.ax) / CABLE_LEN
+        const uz = (CABLECAR.bz - CABLECAR.az) / CABLE_LEN
+        return Math.max(0, Math.round(cableRopeY(cab.d) - CABLECAR.cabDrop
+          - terrainHeight(CABLECAR.ax + ux * cab.d, CABLECAR.az + uz * cab.d)))
+      })(),
+      cableLeft: (() => {
+        const cab = this.cable?.riding as unknown as { d: number } | null | undefined
+        return cab ? Math.round(CABLE_LEN - cab.d) : 0
+      })(),
     }
   }
 
@@ -2348,6 +2426,7 @@ export class Game {
     // v14: отложенные звуки (победа/смерть/перезарядка) не играют в меню
     audio.stopMatchSounds()
     this.vehicles.dispose()
+    this.cable.dispose()
     this.barrels.dispose(this.scene)
     this.bots.dispose()
     this.effects.dispose()

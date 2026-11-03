@@ -500,8 +500,20 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         ))}
       </div>
 
+      {/* ------- v28: кабина канатки ------- */}
+      {hud.driving && hud.riding && (
+        <div className="absolute bottom-5 right-5 z-10 text-right">
+          <div className="text-xs text-amber-200/80 mb-0.5 tracking-widest">КАНАТКА «ЗАРЯ»</div>
+          <div className="text-4xl font-bold leading-none">
+            {hud.cableAlt}<span className="text-base text-white/50"> м</span>
+          </div>
+          <div className="text-[10px] text-white/60 mt-1">над рельефом · до станции {hud.cableLeft} м</div>
+          <div className="text-[10px] text-amber-200/70 mt-1.5">F — ВЫЙТИ У ПЛАТФОРМЫ</div>
+        </div>
+      )}
+
       {/* ------- Спидометр в машине ------- */}
-      {hud.driving && (
+      {hud.driving && !hud.riding && (
         <div className="absolute bottom-5 right-5 z-10 text-right">
           <div className="text-xs text-white/70 mb-0.5 tracking-widest">{hud.vehicleName}</div>
           <div className="text-4xl font-bold leading-none">

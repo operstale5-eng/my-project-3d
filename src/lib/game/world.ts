@@ -181,6 +181,24 @@ export function terrainHeight(x: number, z: number): number {
       h = h * (1 - w) + S.shelfH * w
     }
   }
+  // v28 «ВЫСОТА»: площадки станций канатной дороги. Диск padR
+  // + кольцо бленда 16 м: у нижней станции склон холма крутой
+  // (северо-восток —natural 12..16 м), узкое кольцо давало
+  // «пандус-стену»; 16 м сглаживает. Юго-восток уходит в бухту —
+  // там намеренный крутой променадный уступ. Дороги рядом НЕ
+  // проходят (≥50 м) — порядок до/после дорожных выемок не важен
+  {
+    const dA = Math.hypot(x - CABLECAR.ax, z - CABLECAR.az)
+    if (dA < CABLECAR.aPadR + 16) {
+      const w = dA <= CABLECAR.aPadR ? 1 : 1 - ss01((dA - CABLECAR.aPadR) / 16)
+      h = h * (1 - w) + CABLECAR.aPadH * w
+    }
+    const dB = Math.hypot(x - CABLECAR.bx, z - CABLECAR.bz)
+    if (dB < CABLECAR.bPadR + 16) {
+      const w = dB <= CABLECAR.bPadR ? 1 : 1 - ss01((dB - CABLECAR.bPadR) / 16)
+      h = h * (1 - w) + CABLECAR.bPadH * w
+    }
+  }
   // v27 «СЕРПАНТИН»: ВЫЕМКИ/НАСЫПИ ТРАСС. Уклоны вдоль дорог доходили
   // до 148% (Р-8) — плиты асфальта ложились «лесенкой» (тот же класс
   // бага, что мост Р-15 до v22). Профиль каждой трассы пересчитан
@@ -327,6 +345,103 @@ export const SANATORIUM = {
   // беседка (южная лужайка) и лодочный дом (у пирса)
   gazeboX: 160, gazeboZ: 218,
   boatX: 250, boatZ: 202,
+}
+
+// ------------------------------------------------------------
+// v28 «ВЫСОТА»: канатная дорога «ЗАРЯ» — геометрия трассы.
+// Нижняя станция — холм юго-западнее санатория (над бухтой),
+// верхняя — юго-восточный край плато обсерватории. 664 м,
+// 7 опор. Профиль рассчитан offline (скрипт design28f):
+// низ кабины ≥10.2 м над лесом, ≥1.1 м над рельефом у станций,
+// опоры ≥11 м от дорожных коридоров, кабина не задевает крыши
+// санатория/обсерватории/фермы. Константы живут здесь:
+// terrainHeight читает площадки станций, cablecar.ts (динамика
+// кабин) импортирует их отсюда — зависимость однонаправленная.
+// ------------------------------------------------------------
+export const CABLECAR = {
+  ax: 105, az: 245, aPadH: 9.2, aPadR: 20,    // нижняя станция
+  bx: -105, bz: -385, bPadH: 16.5, bPadR: 20, // верхняя станция
+  ropeH: 4.2,      // анкер каната над площадкой станции
+  ropeOff: 1.5,    // полуразнос канатов (перпендикуляр трассе)
+  cabDrop: 3.05,   // низ кабины ниже каната (подвес 1.15 + корпус 1.9)
+  deckH: 1.05,     // палуба посадочной платформы над площадкой
+  speed: 6.2,      // крейсерская скорость кабины, м/с
+  speedStation: 1.4,
+  stationZone: 16, // зона замедления от центра станции, м
+  boardR: 3.4,     // радиус посадки в кабину, м
+  cabinN: 6,       // всего кабин (по 3 на канат, встречные)
+}
+export const CABLE_LEN = Math.hypot(CABLECAR.bx - CABLECAR.ax, CABLECAR.bz - CABLECAR.az)
+
+// опоры: седло на topY (d — проекция на ось, считается по месту)
+export const CABLE_TOWERS: { x: number; z: number; topY: number; d: number }[] = [
+  { x: 90.8, z: 202.3, topY: 33.5, d: 0 },
+  { x: 59.1, z: 107.4, topY: 34.4, d: 0 },
+  { x: 34.5, z: 20.8, topY: 39.1, d: 0 },
+  { x: -0.9, z: -72.8, topY: 41.5, d: 0 },
+  { x: -32.6, z: -167.7, topY: 41.5, d: 0 },
+  { x: -51.5, z: -224.6, topY: 33.9, d: 0 },
+  { x: -83.2, z: -319.5, topY: 24.3, d: 0 },
+]
+const CABLE_UX = (CABLECAR.bx - CABLECAR.ax) / CABLE_LEN
+const CABLE_UZ = (CABLECAR.bz - CABLECAR.az) / CABLE_LEN
+const CABLE_PX = -CABLE_UZ, CABLE_PZ = CABLE_UX   // перпендикуляр
+for (const t of CABLE_TOWERS) t.d = (t.x - CABLECAR.ax) * CABLE_UX + (t.z - CABLECAR.az) * CABLE_UZ
+
+// опорные точки каната: станции + башни (по возрастанию d)
+const ROPE_SUPPORTS: { d: number; y: number }[] = [
+  { d: 0, y: CABLECAR.aPadH + CABLECAR.ropeH },
+  ...CABLE_TOWERS.map(t => ({ d: t.d, y: t.topY })),
+  { d: CABLE_LEN, y: CABLECAR.bPadH + CABLECAR.ropeH },
+]
+ROPE_SUPPORTS.sort((a, b) => a.d - b.d)
+
+/** провис каната в пролёте (1.4% длины, но ≤3.2 м) */
+function sagOf(span: number): number { return Math.min(3.2, span * 0.014) }
+
+/**
+ * разнос канатов: в пролёте ±1.5 м, у станций канаты сходятся
+ * к шкивам (±0.55 м) — как на настоящих дорогах; заодно
+ * «перескок» кабины на встречный канат у шкива почти незаметен
+ */
+function ropeOffAt(d: number): number {
+  const t = Math.min(d, CABLE_LEN - d)
+  if (t >= 12) return CABLECAR.ropeOff
+  const k = Math.max(0, (t - 1.5) / 10.5)
+  const s = k * k * (3 - 2 * k) // smoothstep
+  return 0.55 + (CABLECAR.ropeOff - 0.55) * s
+}
+
+/** высота каната над уровнем моря на дистанции d (пролёты-параболы) */
+export function cableRopeY(d: number): number {
+  if (d <= 0) return ROPE_SUPPORTS[0].y
+  const n = ROPE_SUPPORTS.length
+  if (d >= CABLE_LEN) return ROPE_SUPPORTS[n - 1].y
+  for (let i = 0; i < n - 1; i++) {
+    const a = ROPE_SUPPORTS[i], b = ROPE_SUPPORTS[i + 1]
+    if (d >= a.d && d <= b.d) {
+      const span = b.d - a.d
+      const t = (d - a.d) / span
+      return a.y + (b.y - a.y) * t - sagOf(span) * 4 * t * (1 - t)
+    }
+  }
+  return ROPE_SUPPORTS[0].y
+}
+
+/** точка на канате: d — вдоль трассы (допустимо чуть за станции —
+ * до шкивов), side −1/+1 — какой канат */
+export function cablePoint(d: number, side: number, out?: THREE.Vector3): THREE.Vector3 {
+  const o = out ?? new THREE.Vector3()
+  const off = ropeOffAt(d) * side
+  o.set(CABLECAR.ax + CABLE_UX * d, cableRopeY(d), CABLECAR.az + CABLE_UZ * d + CABLE_PZ * off)
+  return o
+}
+
+/** кабина: точка пола (для игрока/коллайдера) */
+export function cabinFloorAt(d: number, side: number, out?: THREE.Vector3): THREE.Vector3 {
+  const o = cablePoint(d, side, out)
+  o.y -= CABLECAR.cabDrop
+  return o
 }
 
 // спираль-серпантин: полилиния (x, z, h) шагом ~2 м
@@ -660,7 +775,7 @@ export interface WorldData {
   minimapImage: HTMLCanvasElement
   terrainMesh: THREE.Mesh
   waterMesh: THREE.Mesh
-  waterUniforms: { uTime: { value: number } }
+  waterUniforms: { uTime: { value: number }; uSkyTint: { value: THREE.Color } }
   skyMesh: THREE.Mesh
   sunGroup: THREE.Group
   skyUniforms: { topColor: { value: THREE.Color }; bottomColor: { value: THREE.Color } }
@@ -1067,9 +1182,15 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     transparent: true,
     opacity: 0.93,
   })
-  const waterUniforms = { uTime: { value: 0 } }
+  const waterUniforms = {
+    uTime: { value: 0 },
+    // v29 «ЗАКАТ»: тон отражения неба у горизонта (днём синева,
+    // на закате — медь) — обновляется из daycycle каждый кадр
+    uSkyTint: { value: new THREE.Color(0x6b8fb8) },
+  }
   waterMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = waterUniforms.uTime
+    shader.uniforms.uSkyTint = waterUniforms.uSkyTint
     shader.vertexShader = 'uniform float uTime;\nvarying vec3 vWavePos;\nvarying float vWaveH;\n' + shader.vertexShader
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         float wavA = sin(position.x * 0.085 + uTime * 1.15);
@@ -1083,7 +1204,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         transformed.y += vWaveH;
         vWavePos = (modelMatrix * vec4(transformed, 1.0)).xyz;`)
-    shader.fragmentShader = 'uniform float uTime;\nvarying vec3 vWavePos;\nvarying float vWaveH;\n' + shader.fragmentShader
+    shader.fragmentShader = 'uniform float uTime;\nuniform vec3 uSkyTint;\nvarying vec3 vWavePos;\nvarying float vWaveH;\n' + shader.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
         // средние волны — видимая «гребёнка» на поверхности
         float m1 = sin(vWavePos.x * 0.35 + uTime * 1.4);
@@ -1100,9 +1221,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
             cos(vWavePos.z * 1.2 + uTime * 1.9) * 0.14 + cos((vWavePos.x - vWavePos.z) * 0.9 + uTime * 1.2) * 0.10 + m2 * 0.20
           );
           normal = normalize(normal + rip);
-          // френель: у горизонта вода отражает небо
+          // френель: у горизонта вода отражает небо (v29: тон — uSkyTint)
           float fres = pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 3.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.56, 0.72), fres * 0.55);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uSkyTint, fres * 0.55);
         }`)
   }
   const waterMesh = new THREE.Mesh(waterGeo, waterMat)
@@ -5748,6 +5869,266 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
+  // ============================================================
+  // v28 «ВЫСОТА»: КАНАТНАЯ ДОРОГА «ЗАРЯ» — Санаторий ↔ Обсерватория.
+  // Две станции (палуба на сваях + шкив-колесо), 7 решётчатых
+  // опор, две петли канатов с провисом. Кабины (динамика) — в
+  // cablecar.ts; здесь вся статика, коллайдеры и лут.
+  // Станции ОСЕВОЙ ОРИЕНТАЦИИ (трасса всего 18° от оси Z —
+  // канаты проходят по диагонали сквозь палубу, зато коллайдеры
+  // точные AABB без «жирных» повёрнутых коробок)
+  // ============================================================
+  {
+    const CC = CABLECAR
+    const yawRoute = Math.atan2(CABLE_UX, CABLE_UZ)   // курс вдоль трассы A→B
+    const steel = lam(0x5a6066)
+    const steelDark = lam(0x3b4046)
+    const concrete = lam(0x8f8a80)
+    const woodM3 = lam(0x7a5c38)
+    const redM = lam(0xa83830)
+
+    // ---------- ОПОРЫ: решётчатая мачта + траверса + седла ----------
+    for (const t of CABLE_TOWERS) {
+      const gy = terrainHeight(t.x, t.z)
+      const h = t.topY - gy
+      const g = new THREE.Group()
+      g.position.set(t.x, gy, t.z)
+      g.rotation.y = yawRoute
+      // мачта: 4-гранный конус (низ 0.78 → верх 0.4 полуширины)
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.78, h, 4), steel)
+      mast.rotation.y = Math.PI / 4
+      mast.position.y = h / 2
+      mast.castShadow = hi
+      g.add(mast)
+      // две распорки-«лестницы» (визуал решётки)
+      for (const dy of [h * 0.33, h * 0.66]) {
+        const tie = new THREE.Mesh(boxGeo, steelDark)
+        tie.scale.set(1.5, 0.1, 0.1)
+        tie.position.y = dy
+        g.add(tie)
+      }
+      // траверса наверху (поперёк трассы — локальный X группы)
+      const arm = new THREE.Mesh(boxGeo, steel)
+      arm.scale.set(4.6, 0.22, 0.26)
+      arm.position.y = h - 0.35
+      arm.castShadow = hi
+      g.add(arm)
+      // седла под оба каната (±ropeOff)
+      for (const s of [-1, 1]) {
+        const saddle = new THREE.Mesh(boxGeo, steelDark)
+        saddle.scale.set(0.5, 0.34, 0.5)
+        saddle.position.set(s * CC.ropeOff, h - 0.12, 0)
+        g.add(saddle)
+      }
+      // оттяжка-подкос к траверсе (визуал)
+      for (const s of [-1, 1]) {
+        const brace = new THREE.Mesh(boxGeo, steel)
+        brace.scale.set(0.1, 1.6, 0.1)
+        brace.position.set(s * 1.4, h - 1.15, 0)
+        brace.rotation.z = s * 0.5
+        g.add(brace)
+      }
+      staticRoot.add(g)
+      colliders.push({ kind: 'cylinder', cx: t.x, cz: t.z, y0: gy - 0.5, y1: t.topY - 0.3, r: 0.85 })
+    }
+
+    // ---------- КАНАТЫ: трубки по пролётам с провисом ----------
+    // (r 0.13: тоньше не читается с 100+ м — кабины «висели в
+    // воздухе» без видимого каната; тянем трубки чуть ЗА станции —
+    // до шкивов на d=-1.6 / LEN+1.6)
+    {
+      const ropeM = lam(0x2e3236)
+      const pts: THREE.Vector3[] = []
+      const WHEEL_OFF = 1.6
+      const sups = [-WHEEL_OFF, 0, ...CABLE_TOWERS.map(t => t.d), CABLE_LEN, CABLE_LEN + WHEEL_OFF]
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < sups.length - 1; i++) {
+          const span = sups[i + 1] - sups[i]
+          const NSEG = Math.max(4, Math.round(span / 9))
+          pts.length = 0
+          for (let k = 0; k <= NSEG; k++) {
+            pts.push(cablePoint(sups[i] + span * k / NSEG, side))
+          }
+          const curve = new THREE.CatmullRomCurve3(pts)
+          const tube = new THREE.Mesh(
+            new THREE.TubeGeometry(curve, NSEG * 2, 0.15, 5), ropeM)
+          staticRoot.add(tube)
+        }
+      }
+    }
+
+    // ---------- СТАНЦИИ ----------
+    // шкивы ЗА точкой оборота кабин (d=∓1.6): кабины разворачиваются
+    // на d=0/LEN и не задевают колесо — раньше колесо стояло прямо
+    // на траектории кабин и протыкалось подвесом
+    const stations: { x: number; z: number; padH: number; wheelD: number; faceYaw: number; name: string; dest: string }[] = [
+      { x: CC.ax + CABLE_UX * 4.5, z: CC.az + CABLE_UZ * 4.5, padH: CC.aPadH, wheelD: -1.6, faceYaw: 0.35, name: 'КАНАТКА «ЗАРЯ»', dest: 'ОБСЕРВАТОРИЯ' },
+      { x: CC.bx - CABLE_UX * 4.5, z: CC.bz - CABLE_UZ * 4.5, padH: CC.bPadH, wheelD: CABLE_LEN + 1.6, faceYaw: -2.2, name: 'КАНАТКА «ЗАРЯ»', dest: 'САНАТОРИЙ' },
+    ]
+    for (const st of stations) {
+      const gy = st.padH
+      const deckY = gy + CC.deckH
+      // палуба: 9 (вдоль Z) × 6.4 (X), поверх — доски
+      const deck = new THREE.Mesh(boxGeo, concrete)
+      deck.scale.set(6.4, 0.5, 9)
+      deck.position.set(st.x, gy + 0.8, st.z)
+      deck.castShadow = hi; deck.receiveShadow = hi
+      staticRoot.add(deck)
+      colliders.push({ kind: 'box', cx: st.x, cz: st.z, y0: gy + 0.55, y1: deckY, hx: 3.2, hz: 4.5 })
+      // деревянный настил (визуал, чуть выше бетона)
+      const floor = new THREE.Mesh(boxGeo, woodM3)
+      floor.scale.set(6.1, 0.06, 8.7)
+      floor.position.set(st.x, deckY + 0.03, st.z)
+      floor.receiveShadow = hi
+      staticRoot.add(floor)
+      // сваи-опоры (8 шт: углы, середины бортов и торцов)
+      for (const sz of [-3.6, 0, 3.6]) for (const sx of [-3.0, 3.0]) {
+        const px = st.x + sx, pz = st.z + sz
+        const py = terrainHeight(px, pz)
+        const pile = new THREE.Mesh(boxGeo, concrete)
+        pile.scale.set(0.34, deckY - py + 0.6, 0.34)
+        pile.position.set(px, (py + deckY + 0.6) / 2, pz)
+        pile.castShadow = hi
+        staticRoot.add(pile)
+        colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: py - 0.5, y1: deckY, r: 0.24 })
+      }
+      for (const sz of [-4.2, 4.2]) {
+        const px = st.x, pz = st.z + sz
+        const py = terrainHeight(px, pz)
+        const pile = new THREE.Mesh(boxGeo, concrete)
+        pile.scale.set(0.34, deckY - py + 0.6, 0.34)
+        pile.position.set(px, (py + deckY + 0.6) / 2, pz)
+        pile.castShadow = hi
+        staticRoot.add(pile)
+        colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: py - 0.5, y1: deckY, r: 0.24 })
+      }
+      // лестницы с обеих сторон (7 ступеней × 0.15)
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 7; i++) {
+          const topY = deckY - 0.15 * i
+          const sx = st.x + side * (3.2 + 0.18 + i * 0.34)
+          const step = new THREE.Mesh(boxGeo, concrete)
+          step.scale.set(0.36, topY - gy + 0.3, 2.6)
+          step.position.set(sx, gy + (topY - gy + 0.3) / 2 - 0.15, st.z)
+          step.castShadow = hi; step.receiveShadow = hi
+          staticRoot.add(step)
+          colliders.push({ kind: 'box', cx: sx, cz: st.z, y0: gy - 0.3, y1: topY, hx: 0.19, hz: 1.3 })
+        }
+        // перила лестницы (визуал)
+        for (const rz of [-1.25, 1.25]) {
+          const rail = new THREE.Mesh(boxGeo, steelDark)
+          rail.scale.set(2.5, 0.07, 0.07)
+          rail.position.set(st.x + side * 4.5, deckY + 0.75, st.z + rz)
+          rail.rotation.z = side * 0.39
+          staticRoot.add(rail)
+        }
+      }
+      // перила палубы (торцы + внешние края, визуал)
+      for (const dz of [-4.35, 4.35]) {
+        const rail = new THREE.Mesh(boxGeo, steelDark)
+        rail.scale.set(6.3, 0.08, 0.08)
+        rail.position.set(st.x, deckY + 0.85, st.z + dz)
+        staticRoot.add(rail)
+      }
+      // столбики перил
+      for (const dz of [-4.3, -2.2, 0, 2.2, 4.3]) for (const dx of [-3.05, 3.05]) {
+        const post = new THREE.Mesh(boxGeo, steelDark)
+        post.scale.set(0.08, 0.9, 0.08)
+        post.position.set(st.x + dx, deckY + 0.45, st.z + dz)
+        staticRoot.add(post)
+      }
+      // скамья на палубе (визуал + лут-точка рядом)
+      const bench = new THREE.Mesh(boxGeo, woodM3)
+      bench.scale.set(1.8, 0.1, 0.5)
+      bench.position.set(st.x - 2.2, deckY + 0.45, st.z + 2.8)
+      bench.castShadow = hi
+      staticRoot.add(bench)
+      for (const dx of [-0.7, 0.7]) {
+        const leg = new THREE.Mesh(boxGeo, steelDark)
+        leg.scale.set(0.1, 0.42, 0.42)
+        leg.position.set(st.x - 2.2 + dx, deckY + 0.21, st.z + 2.8)
+        staticRoot.add(leg)
+      }
+      // ШКИВ-колесо на раме (за точкой оборота кабин): диск + вал +
+      // 2 стойки до земли; центр ниже каната на радиус — обод
+      // «держит» канат
+      {
+        const wp = cablePoint(st.wheelD, 0)
+        const R = 1.05
+        const frame = new THREE.Group()
+        frame.position.set(wp.x, wp.y - R, wp.z)
+        frame.rotation.y = yawRoute
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 0.22, 18), redM)
+        wheel.rotation.z = Math.PI / 2
+        wheel.position.y = 0
+        wheel.castShadow = hi
+        frame.add(wheel)
+        // спицы-кресты (визуал вращения колеса)
+        for (const ra of [0, Math.PI / 4]) {
+          const spoke = new THREE.Mesh(boxGeo, steelDark)
+          spoke.scale.set(0.1, 2.0, 0.12)
+          spoke.rotation.x = ra
+          spoke.position.y = 0
+          frame.add(spoke)
+        }
+        const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.4, 8), steel)
+        axle.rotation.z = Math.PI / 2
+        frame.add(axle)
+        // стойки — от колеса до площадки
+        const legLen = wp.y - R - gy + 0.5
+        for (const s of [-1, 1]) {
+          const leg2 = new THREE.Mesh(boxGeo, steel)
+          leg2.scale.set(0.18, legLen, 0.18)
+          leg2.position.set(0, -legLen / 2 + 0.2, s * 1.4)
+          leg2.castShadow = hi
+          frame.add(leg2)
+        }
+        staticRoot.add(frame)
+      }
+      // щит станции: 2 столба + табличка (атлас знаков)
+      {
+        const sx = st.x + 4.9, sz = st.z - 3.4
+        const sy = terrainHeight(sx, sz)
+        const g = new THREE.Group()
+        g.position.set(sx, sy + 0.1, sz)
+        g.rotation.y = st.faceYaw
+        for (const px of [-1.15, 1.15]) {
+          const pole = new THREE.Mesh(signPoleGeo, signPoleMat)
+          pole.position.set(px, 1.3, 0)
+          pole.castShadow = hi
+          g.add(pole)
+        }
+        const panel = textPanel(2.9, 1.5, (gc, w, h) => {
+          gc.fillStyle = '#15508a'
+          gc.fillRect(0, 0, w, h)
+          gc.strokeStyle = '#ffe066'
+          gc.lineWidth = 6
+          gc.strokeRect(8, 8, w - 16, h - 16)
+          gc.fillStyle = '#ffffff'
+          gc.font = 'bold 22px Arial'
+          gc.textAlign = 'center'
+          gc.fillText(st.name, w / 2, 34)
+          gc.font = 'bold 19px Arial'
+          gc.fillStyle = '#ffe066'
+          gc.fillText('↑ ' + st.dest, w / 2, 66)
+          gc.fillStyle = '#dfe8df'
+          gc.font = 'bold 17px Arial'
+          gc.fillText('664 м · 6 кабин', w / 2, 92)
+          gc.font = '13px Arial'
+          gc.fillText('ПОСАДКА — [F] У ПЛАТФОРМЫ', w / 2, h - 22)
+        })
+        panel.position.set(0, 2.1, 0.05)
+        g.add(panel)
+        staticRoot.add(g)
+        colliders.push({ kind: 'cylinder', cx: sx, cz: sz, y0: sy, y1: sy + 2.7, r: 0.13 })
+      }
+      // лут: на палубе (у скамьи и у шкива) + у лестницы
+      lootSpots.push({ x: st.x - 2.2, z: st.z + 2.0, y: deckY + 0.28, tier: 'mid', inside: false })
+      lootSpots.push({ x: st.x + 1.6, z: st.z - 1.8, y: deckY + 0.28, tier: 'mid', inside: false })
+      lootSpots.push({ x: st.x + 4.4, z: st.z + 2.9, y: gy + 0.25, tier: 'common', inside: false })
+    }
+  }
+
   // ---------- Ферма: забор, поле, стога ----------
   const fieldMat = lam(0xc2a44e)
   const farm = towns[5]
@@ -5916,6 +6297,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // полка, пляж и пирс ухожены (за кругом города, но курортная
     // зона): без этого ёлки росли прямо на полке и у настила
     if (x > 176 && x < 226 && z > 176 && z < 214) return true
+    // v28 «ВЫСОТА»: коридор канатной дороги и площадки станций
+    if (onCableRoute(x, z, 9 + pad * 0.5)) return true
     for (const [ai, bi] of ROAD_LINKS) {
       const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
       const abx = b.x - a.x, abz = b.z - a.z
@@ -5924,6 +6307,19 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
     // v17: ВПП и рулёжка аэродрома — чисто от деревьев
     if (onRunwayPad(x, z)) return true
+    return false
+  }
+
+  /** v28 «ВЫСОТА»: точка в коридоре трассы канатки / на площадках станций */
+  function onCableRoute(x: number, z: number, margin: number): boolean {
+    const rx = x - CABLECAR.ax, rz = z - CABLECAR.az
+    const s = rx * CABLE_UX + rz * CABLE_UZ
+    if (s > -10 && s < CABLE_LEN + 10) {
+      const p = Math.abs(-rx * CABLE_UZ + rz * CABLE_UX)
+      if (p < margin) return true
+    }
+    if (Math.hypot(rx, rz) < CABLECAR.aPadR + 14) return true
+    if (Math.hypot(x - CABLECAR.bx, z - CABLECAR.bz) < CABLECAR.bPadR + 14) return true
     return false
   }
 
@@ -5980,6 +6376,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     if (onRunwayPad(x, z)) continue   // v17: кусты не растут на ВПП
     // v24: в котловане кустов нет
     if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 12) continue
+    // v28 «ВЫСОТА»: кусты не на площадках/коридоре канатки
+    // (прорастали сквозь палубы станций и задевали кабины)
+    if (onCableRoute(x, z, 6)) continue
     const s = 0.7 + Math.random() * 0.9
     m4.makeScale(s, s * 0.65, s).setPosition(x, h + 0.55 * s, z)
     bushes.setMatrixAt(placedBush, m4)
@@ -6207,6 +6606,45 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.lineTo(toPx(-347), toPx(-75))
     g.stroke()
     g.setLineDash([])
+  }
+
+  // v28 «ВЫСОТА»: канатная дорога «ЗАРЯ» — тонкая линия «бисером»
+  // (чередующиеся штрихи двух цветов — читается как канат) +
+  // ромбики станций
+  {
+    const ax = toPx(CABLECAR.ax), az = toPx(CABLECAR.az)
+    const bx = toPx(CABLECAR.bx), bz = toPx(CABLECAR.bz)
+    g.lineWidth = Math.max(1.6, size / 300)
+    const dash = Math.max(3, size / 110), gap = Math.max(2, size / 150)
+    for (const [col, off] of [['rgba(230,225,215,0.85)', 0], ['rgba(120,110,95,0.8)', dash]] as [string, number][]) {
+      g.strokeStyle = col
+      g.setLineDash([dash, gap * 2])
+      g.lineDashOffset = off
+      g.beginPath()
+      g.moveTo(ax, az)
+      g.lineTo(bx, bz)
+      g.stroke()
+    }
+    g.setLineDash([])
+    g.lineDashOffset = 0
+    for (const [sx, sz] of [[CABLECAR.ax, CABLECAR.az], [CABLECAR.bx, CABLECAR.bz]] as [number, number][]) {
+      const px = toPx(sx), py = toPx(sz)
+      g.save()
+      g.translate(px, py)
+      g.rotate(Math.PI / 4)
+      g.fillStyle = '#c03028'
+      g.fillRect(-2.8, -2.8, 5.6, 5.6)
+      g.strokeStyle = 'rgba(255,255,255,0.9)'
+      g.lineWidth = 1
+      g.strokeRect(-2.8, -2.8, 5.6, 5.6)
+      g.restore()
+    }
+    // подпись у середины трассы
+    const mx = toPx((CABLECAR.ax + CABLECAR.bx) / 2), mz = toPx((CABLECAR.az + CABLECAR.bz) / 2)
+    g.font = `bold ${Math.max(8, size / 64)}px Arial`
+    g.fillStyle = 'rgba(255,238,180,0.95)'
+    g.textAlign = 'center'
+    g.fillText('КАНАТКА «ЗАРЯ»', mx, mz - 6)
   }
 
   // здания

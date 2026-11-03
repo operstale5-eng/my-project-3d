@@ -1,0 +1,237 @@
+// ============================================================
+// v28 «ВЫСОТА»: канатная дорога «ЗАРЯ» — Санаторий «Сосновый»
+// ↔ Обсерватория «Зенит». 664 м, 7 опор, 6 кабин, две встречные
+// петли канатов. Кабины циркулируют непрерывно; у станций
+// замедляются (1.4 м/с — «отстёгивающиеся»), в пути 6.2 м/с.
+// Посадка/высадка — как в транспорт: E у кабины на платформе.
+// Геометрия трассы (CABLECAR/CABLE_TOWERS/канатные функции) —
+// в world.ts (terrainHeight читает площадки станций; здесь —
+// только динамика кабин, импорт однонаправленный, без циклов).
+// Игрок в кабине держит player.driving=true (общий гейтинг
+// «руки заняты»: без стрельбы/гранат/прицела), позицию
+// синхронизирует система (аналог seatWorld у машин).
+// ============================================================
+
+import * as THREE from 'three'
+import { dynamicColliders, type Collider } from './physics'
+import type { PlayerController } from './player'
+import { CABLECAR, CABLE_LEN, cableRopeY, cabinFloorAt, terrainHeight } from './world'
+
+// направление трассы + перпендикуляр (для спрыгивания/высадки)
+const UX = (CABLECAR.bx - CABLECAR.ax) / CABLE_LEN
+const UZ = (CABLECAR.bz - CABLECAR.az) / CABLE_LEN
+const PX = -UZ, PZ = UX
+
+/** скорость кабины на дистанции d (у станций — ползём) */
+function speedAt(d: number): number {
+  const near = Math.min(Math.abs(d), Math.abs(CABLE_LEN - d))
+  if (near >= CABLECAR.stationZone) return CABLECAR.speed
+  const k = Math.max(0.12, near / CABLECAR.stationZone)
+  return CABLECAR.speedStation + (CABLECAR.speed - CABLECAR.speedStation) * k * k
+}
+
+/** курс кабины (yaw): вдоль трассы при side=+1, против при −1 */
+function cabinYaw(side: number): number {
+  // forward=(sin yaw, cos yaw); хотим forward = ±(UX,UZ)
+  return side > 0 ? Math.atan2(UX, UZ) : Math.atan2(-UX, -UZ)
+}
+
+// ------------------------------------------------------------
+// Кабина (визуал): корпус с оконным поясом, подвес к канату.
+// Окно на уровне глаз (0.78..1.80) — из кабины видно вид; стекло
+// FrontSide: снаружи тонированное, изнутри прозрачное (кулевация
+// задних граней изнутри бокса)
+// ------------------------------------------------------------
+function buildCabin(idx: number, hi: boolean): THREE.Group {
+  const g = new THREE.Group()
+  const red = new THREE.MeshLambertMaterial({ color: idx % 2 === 0 ? 0xb03a30 : 0xd8cfba })
+  const dark = new THREE.MeshLambertMaterial({ color: 0x2a2d31 })
+  const steel = new THREE.MeshLambertMaterial({ color: 0x8b8f94 })
+  const glass = new THREE.MeshLambertMaterial({
+    color: 0x9fc3d0, transparent: true, opacity: 0.42,
+  })
+  // корпус: W×(поперёк)×D×(вдоль), высота H
+  const W = 1.9, D = 1.6, H = 1.9
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, 0.78, D), red)
+  body.position.y = 0.39
+  g.add(body)
+  // оконный пояс на уровне глаз (0.78..1.80)
+  const win = new THREE.Mesh(new THREE.BoxGeometry(W - 0.05, 1.02, D - 0.05), glass)
+  win.position.y = 0.78 + 0.51
+  g.add(win)
+  // крыша
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(W + 0.12, 0.16, D + 0.12), dark)
+  roof.position.y = H + 0.08
+  g.add(roof)
+  // стойки-рама окон (4 угловые)
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.06, 0.09), dark)
+    post.position.set(sx * (W / 2 - 0.05), 0.78 + 0.53, sz * (D / 2 - 0.05))
+    g.add(post)
+  }
+  // подвес: лапа к канату (от крыши вверх ~1.15)
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(0.17, 1.05, 0.2), steel)
+  arm.position.y = H + 0.16 + 0.5
+  g.add(arm)
+  const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.14, 0.3), dark)
+  clamp.position.y = H + 0.16 + 1.02
+  g.add(clamp)
+  if (hi) { g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.castShadow = true }) }
+  return g
+}
+
+// ------------------------------------------------------------
+// Система кабин
+// ------------------------------------------------------------
+interface Cabin {
+  mesh: THREE.Group
+  d: number          // позиция вдоль трассы
+  side: number       // +1: канат A→B, −1: B→A
+  dir: number        // знак движения по d (= side)
+  collider: Collider // динамический коллайдер кабины
+  playerIn: boolean
+}
+
+export class CableCarSystem {
+  cabins: Cabin[] = []
+  private scene: THREE.Scene
+
+  constructor(scene: THREE.Scene, hi: boolean) {
+    this.scene = scene
+    const N = CABLECAR.cabinN
+    const perRope = N / 2
+    for (let i = 0; i < N; i++) {
+      const side = i < perRope ? 1 : -1
+      const k = i % perRope
+      const d = CABLE_LEN * (k + 0.5) / perRope
+      const mesh = buildCabin(i, hi)
+      mesh.rotation.y = cabinYaw(side)
+      scene.add(mesh)
+      const collider: Collider = { kind: 'box', cx: 0, cz: 0, y0: 0, y1: 0, hx: 1.2, hz: 1.1 }
+      dynamicColliders.push(collider)
+      this.cabins.push({ mesh, d, side, dir: side, collider, playerIn: false })
+      this.placeCabin(this.cabins[i])
+    }
+  }
+
+  /** применить позицию кабины (меш + коллайдер) */
+  private placeCabin(c: Cabin) {
+    const p = cabinFloorAt(c.d, c.side)
+    c.mesh.position.copy(p)
+    c.mesh.rotation.y = cabinYaw(c.side)
+    c.collider.cx = p.x
+    c.collider.cz = p.z
+    c.collider.y0 = p.y - 0.25   // чуть ниже пола — «порог»
+    c.collider.y1 = p.y + 2.05
+  }
+
+  update(dt: number, player: PlayerController) {
+    for (const c of this.cabins) {
+      // движение: на канате side=+1 едем A→B (d растёт), side=−1 — обратно
+      const v = speedAt(c.d) * c.dir
+      c.d += v * dt
+      // кругооборот: доехали до конца — перетекаем на встречный канат
+      if (c.d >= CABLE_LEN) { c.d = CABLE_LEN; c.side = -1; c.dir = -1 }
+      if (c.d <= 0) { c.d = 0; c.side = 1; c.dir = 1 }
+      this.placeCabin(c)
+      // пассажир едет вместе с кабиной
+      if (c.playerIn) {
+        const p = cabinFloorAt(c.d, c.side)
+        player.pos.set(p.x, p.y + 0.06, p.z)
+      }
+    }
+  }
+
+  /** ближайшая кабина в радиусе посадки (горизонталь+вертикаль) */
+  cabinNear(pos: THREE.Vector3): Cabin | null {
+    let best: Cabin | null = null
+    let bd = CABLECAR.boardR * CABLECAR.boardR
+    for (const c of this.cabins) {
+      const dx = c.mesh.position.x - pos.x
+      const dz = c.mesh.position.z - pos.z
+      const dy = Math.abs(c.mesh.position.y + 0.9 - pos.y)
+      const d2 = dx * dx + dz * dz
+      if (d2 < bd && dy < 3.2) { bd = d2; best = c }
+    }
+    return best
+  }
+
+  get riding(): Cabin | null {
+    return this.cabins.find(c => c.playerIn) ?? null
+  }
+
+  /** посадка игрока в кабину */
+  board(c: Cabin, player: PlayerController): boolean {
+    if (c.playerIn) return false
+    c.playerIn = true
+    player.driving = true
+    player.crouched = false
+    player.cancelActions()
+    return true
+  }
+
+  /**
+   * высадка: у платформы (в зоне станции) — на палубу;
+   * в пути — «спрыгнуть» (freefall с высоты каната).
+   * Возвращает подпись для тоста.
+   */
+  exit(player: PlayerController): string {
+    const c = this.riding
+    if (!c) return ''
+    c.playerIn = false
+    player.driving = false
+    const nearA = c.d < CABLECAR.stationZone + 2
+    const nearB = CABLE_LEN - c.d < CABLECAR.stationZone + 2
+    if (nearA || nearB) {
+      // на палубу ближайшей станции: точка на ОСИ трассы (между канатами).
+      // Ось параметризована ОТ СТАНЦИИ A: axis(d) = a + u·d — для B
+      // точка автоматически оказывается у станции (d≈L → ≈b)
+      const ex = CABLECAR.ax + UX * c.d
+      const ez = CABLECAR.az + UZ * c.d
+      const padH = nearA ? CABLECAR.aPadH : CABLECAR.bPadH
+      player.pos.set(ex, padH + CABLECAR.deckH + 0.06, ez)
+      player.setState('ground')
+      player.grounded = true
+      player.vel.set(0, 0, 0)
+      return nearA ? 'ВЫШЛИ: НИЖНЯЯ СТАНЦИЯ' : 'ВЫШЛИ: ВЕРХНЯЯ СТАНЦИЯ'
+    }
+    // спрыгнули в пути — с высоты каната (freefall)
+    const p = cabinFloorAt(c.d, c.side)
+    player.pos.set(p.x + PX * 1.4, p.y, p.z + PZ * 1.4)
+    player.setState('freefall')
+    player.vel.set(0, 0, 0)
+    return 'ПРЫЖОК ИЗ КАБИНЫ!'
+  }
+
+  /** смерть/конец матча: аккуратно освободить кабину */
+  detachPlayer(player: PlayerController) {
+    const c = this.riding
+    if (!c) return
+    c.playerIn = false
+    player.driving = false
+  }
+
+  dispose() {
+    for (const c of this.cabins) {
+      const i = dynamicColliders.indexOf(c.collider)
+      if (i >= 0) dynamicColliders.splice(i, 1)
+      this.scene.remove(c.mesh)
+      c.mesh.traverse(o => {
+        const m = o as THREE.Mesh
+        if (m.isMesh) {
+          m.geometry.dispose()
+          const mats = Array.isArray(m.material) ? m.material : [m.material]
+          for (const mm of mats) mm.dispose()
+        }
+      })
+    }
+    this.cabins.length = 0
+  }
+
+  /** отладка/тесты: клиренс низа кабины над рельефом */
+  static clearanceAt(d: number): number {
+    const ux = (CABLECAR.bx - CABLECAR.ax) / CABLE_LEN
+    const uz = (CABLECAR.bz - CABLECAR.az) / CABLE_LEN
+    return cableRopeY(d) - CABLECAR.cabDrop - terrainHeight(CABLECAR.ax + ux * d, CABLECAR.az + uz * d)
+  }
+}
