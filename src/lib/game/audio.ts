@@ -104,6 +104,10 @@ export class GameAudio {
       case 'lmg': dur = 0.19; vol = 0.56; lowFreq = 2100; highFreq = 200; body = 82; break
       case 'dmr': dur = 0.22; vol = 0.58; lowFreq = 2000; highFreq = 160; body = 75; break
       case 'sniper': dur = 0.38; vol = 0.75; lowFreq = 1300; highFreq = 70; body = 48; break
+      // v31 «ЗАСОВ»: арбалет — не выстрел, а «тук» тетивы:
+      // короткий сухой щелчок без низкого тела и без крэка
+      // (пороха нет — только релиз). Бесшумно для дальних ботов
+      case 'crossbow': dur = 0.09; vol = 0.3; lowFreq = 2600; highFreq = 900; body = 0; break
       default: break
     }
 

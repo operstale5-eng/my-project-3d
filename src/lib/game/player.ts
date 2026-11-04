@@ -103,7 +103,7 @@ export class PlayerController {
     ],
     activeSlot: 3,
     // v25: + '545' — патроны АКС-74У «КСЮХА»
-    ammo: { '9mm': 0, '45acp': 0, '556': 0, '545': 0, '762': 0, '12g': 0, '300mag': 0, '939': 0, 'rocket': 0 },
+    ammo: { '9mm': 0, '45acp': 0, '556': 0, '545': 0, '762': 0, '12g': 0, '300mag': 0, '939': 0, 'rocket': 0, 'bolt': 0 },
     heals: { bandage: 0, firstaid: 0, medkit: 0, energy: 0, painkiller: 0 },
     grenades: 0,
     smokes: 0,
@@ -245,7 +245,7 @@ export class PlayerController {
       silenced: !!w.silenced,
       scope: !!w.scoped,
       stanceMul: this.prone ? 0.5 : this.crouched ? 0.75 : 1,
-      hearRadius: w.cls === 'launcher' ? 320 : w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : 90,
+      hearRadius: w.cls === 'launcher' ? 320 : w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : w.cls === 'crossbow' ? 24 : 90,
     }
     for (const id of atts) {
       if (id === 'extmag') eff.mag = Math.round(w.magSize * 1.5)
@@ -873,7 +873,7 @@ export class PlayerController {
     }
     // масштаб по классу (длинные — компактнее в руках);
     // бинокль наоборот крупнее — он маленький, а в руках должен читаться
-    const scale = w.cls === 'binocular' ? 1.7 : w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : w.cls === 'launcher' ? 0.72 : 0.88
+    const scale = w.cls === 'binocular' ? 1.7 : w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : w.cls === 'launcher' ? 0.72 : w.cls === 'crossbow' ? 0.95 : 0.88
     this.vmGun.scale.setScalar(scale)
     // положение: у лица / от бедра (без аллокаций в кадре)
     this.viewModel.position.lerp(ads ? VM_POS_ADS : VM_POS_HIP, Math.min(1, dt * 10))

@@ -142,7 +142,14 @@ export class LootManager {
           this.spawn({ kind: 'weapon', id: s.forceId, amount: 0, weaponDef: wdef, mag: wdef.magSize } as LootItem, s.x, s.y, s.z, s.tier)
         } else {
           const hdef = HEALS[s.forceId]
-          if (hdef) this.spawn({ kind: 'heal', id: s.forceId, amount: 1 } as LootItem, s.x, s.y, s.z, s.tier)
+          if (hdef) {
+            this.spawn({ kind: 'heal', id: s.forceId, amount: 1 } as LootItem, s.x, s.y, s.z, s.tier)
+          } else {
+            // v31 «ЗАСОВ»: фирменные ПАТРОНЫ (болты арбалета в арсенале
+            // тюрьмы — пачка максимального размера, без рандома)
+            const adef = AMMO_PACKS[s.forceId as AmmoType]
+            if (adef) this.spawn({ kind: 'ammo', id: s.forceId, amount: adef[1] } as LootItem, s.x, s.y, s.z, s.tier)
+          }
         }
         continue
       }

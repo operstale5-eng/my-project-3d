@@ -454,6 +454,8 @@ interface FireZone { pos: THREE.Vector3; r: number; t: number; dur: number; crac
 // v23 «ГОРН»: реактивная граната ПГ-7В — прямой полёт 42 м/с,
 // лёгкое падение, дымный след, детонация при любой встрече
 interface RocketEntity { mesh: THREE.Group; vel: THREE.Vector3; life: number; fromPlayer: boolean; smokeT: number }
+// v31 «ЗАСОВ»: болт арбалета — снаряд с гравитацией, залипает в препятствиях
+interface BoltEntity { mesh: THREE.Group; vel: THREE.Vector3; life: number }
 
 export class Game {
   renderer: THREE.WebGLRenderer
@@ -501,6 +503,8 @@ export class Game {
   private grenades: GrenadeEntity[] = []
   // v23 «ГОРН»: летящие ракеты РПГ-7
   private rockets: RocketEntity[] = []
+  // v31 «ЗАСОВ»: летящие болты арбалета «ЕГЕРЬ»
+  private bolts: BoltEntity[] = []
   private sunLight!: THREE.DirectionalLight
   private ambientLight!: THREE.HemisphereLight
   private zoneTickTimer = 0
@@ -857,6 +861,14 @@ export class Game {
       if (w.cls === 'launcher') {
         this.fireRocket(origin, dir, eff.hearRadius)
         // радиус слуха уже учтён: запуск РПГ слышно за 320 м
+        this.bots.alertFromShot(origin, eff.hearRadius)
+        return
+      }
+      // v31 «ЗАСОВ»: арбалет — не хитскан: летящий болт с гравитацией,
+      // залипает в стенах и ПОДБИРАЕТСЯ обратно. Слышно за 24 м —
+      // тетива тише пороха (эффективный «стелс» до подхода вплотную)
+      if (w.cls === 'crossbow') {
+        this.fireBolt(origin, dir)
         this.bots.alertFromShot(origin, eff.hearRadius)
         return
       }
@@ -1364,6 +1376,158 @@ export class Game {
       for (const mm of mats) mm?.dispose()
     })
     this.rockets.splice(idx, 1)
+  }
+
+  // ------------------------------------------------------------
+  // v31 «ЗАСОВ»: АРБАЛЕТ «ЕГЕРЬ» — болт-снаряд (не хитскан!).
+  // Дуга 62 м/с + честная гравитация 9.8 — на 60 м болт опускается
+  // ~4.5 м (стрелять с превышением). УНИКАЛЬНАЯ механика: болт
+  // ЗАЛИПАЕТ в стене/рельефе и становится ПОДБИРАЕМЫМ лутом
+  // (+1 болт) — боезапас не тратится впустую. В воду — тонет.
+  // Попадание: 72 тела / 158 в голову (×2.2) со спадом по дальности
+  // ------------------------------------------------------------
+  private fireBolt(origin: THREE.Vector3, dir: THREE.Vector3) {
+    const g = new THREE.Group()
+    // древко (берёза) + стальной наконечник + оперение
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.5, 6), new THREE.MeshLambertMaterial({ color: 0xc8a860 }))
+    shaft.rotation.x = Math.PI / 2
+    shaft.position.z = 0.06
+    g.add(shaft)
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.09, 6), new THREE.MeshLambertMaterial({ color: 0x43464a }))
+    tip.rotation.x = -Math.PI / 2
+    tip.position.z = -0.24
+    g.add(tip)
+    for (const fy of [-0.011, 0.011]) {
+      const fle = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.018, 0.07), new THREE.MeshLambertMaterial({ color: 0xd8d0b8 }))
+      fle.position.set(0, fy, 0.27)
+      g.add(fle)
+    }
+    // ориентация по курсу (наконечник в -Z)
+    g.position.copy(origin).addScaledVector(dir, 0.75)
+    g.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0, 'YXZ')
+    g.rotation.x = Math.asin(Math.max(-1, Math.min(1, dir.y)))
+    this.scene.add(g)
+    this.bolts.push({ mesh: g, vel: dir.clone().multiplyScalar(62), life: 8 })
+  }
+
+  /** Полёт болта: интеграция с гравитацией + стены/рельеф/боты/
+   * машины/вода. Залип → подборный лут «болт»; в воду — утоплен */
+  private updateBolts(dt: number) {
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      const bo = this.bolts[i]
+      bo.life -= dt
+      const prev = bo.mesh.position.clone()
+      bo.vel.y -= 9.8 * dt
+      const next = prev.clone().addScaledVector(bo.vel, dt)
+      const seg = next.clone().sub(prev)
+      const segLen = seg.length()
+      const dirN = segLen > 1e-6 ? seg.divideScalar(segLen) : seg.set(0, 0, -1)
+
+      // ---- стены/двери/стволы: болт ЗАЛИПАЕТ → лут ----
+      const wallHit = raycastColliders(prev, dirN, segLen)
+      if (wallHit) {
+        this.stickBolt(wallHit.point.clone().addScaledVector(wallHit.normal, 0.12))
+        this.effects.impact(wallHit.point, wallHit.normal, 'wall')
+        this.removeBolt(i)
+        continue
+      }
+      // ---- боты: сферы тела/головы по сегменту (как хитскан) ----
+      let hitBot: Bot | null = null
+      let head = false
+      let hitAt = segLen
+      for (const b of this.bots.bots) {
+        if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+        const bodyC = new THREE.Vector3(b.pos.x, b.pos.y + 1.1, b.pos.z)
+        const headC = new THREE.Vector3(b.pos.x, b.pos.y + 1.78, b.pos.z)
+        const bodyT = raySphere(prev, dirN, bodyC, 0.55)
+        const headT = raySphere(prev, dirN, headC, 0.22)
+        let t = -1, isHead = false
+        if (headT >= 0 && (bodyT < 0 || headT < bodyT)) { t = headT; isHead = true }
+        else if (bodyT >= 0) { t = bodyT }
+        if (t >= 0 && t < hitAt) { hitAt = t; hitBot = b; head = isHead }
+      }
+      if (hitBot) {
+        const hitP = prev.clone().addScaledVector(dirN, hitAt)
+        this.player.stats.shotsHit++
+        if (head) this.player.stats.headshots++
+        const dmgFalloff = Math.max(0.45, 1 - hitAt / (120 * 1.6))
+        const w = WEAPONS.crossbow
+        const dmg = w.damage * (head ? w.headMul : 1) * dmgFalloff
+        const res = this.bots.damageBot(hitBot, dmg, head, this.pn(), w.name)
+        this.player.stats.damage += res.actual
+        if (res.killed) this.notePlayerKill(hitBot.name, head)
+        audio.hitmarker()
+        this.hitMarkerT = 0.3
+        this.hitDmgVal = Math.round(res.actual)
+        this.hitKillFlag = res.killed
+        this.hitSeqVal++
+        this.spawnParticles(hitP, 0xa02020, 5, 0.7)
+        this.removeBolt(i)
+        continue
+      }
+      // ---- транспорт: щепки и вмятина, болт отскакивает в траву ----
+      let hitVeh = false
+      for (const v of this.vehicles.vehicles) {
+        const t = raycastVehicle(v, prev, dirN)
+        if (t !== null && t < segLen) {
+          const hitP = prev.clone().addScaledVector(dirN, t)
+          this.vehicles.damage(v, 22, true)
+          this.effects.impact(hitP, dirN.clone().negate(), 'metal')
+          audio.metalHit()
+          this.removeBolt(i)
+          hitVeh = true
+          break
+        }
+      }
+      if (hitVeh) continue
+      // ---- рельеф: залипает в землю → лут ----
+      const nextGroundY = terrainHeight(next.x, next.z)
+      if (next.y <= nextGroundY + 0.08) {
+        const prevAbove = prev.y - terrainHeight(prev.x, prev.z)
+        const nextAbove = next.y - nextGroundY
+        const t = prevAbove / Math.max(1e-6, prevAbove - nextAbove)
+        const hitP = prev.clone().lerp(next, Math.max(0, Math.min(1, t)))
+        this.stickBolt(hitP.add(new THREE.Vector3(0, 0.06, 0)))
+        this.effects.impact(hitP, UP_NORMAL, 'ground')
+        this.removeBolt(i)
+        continue
+      }
+      // ---- вода: болт тонет (утерян) ----
+      if (next.y < 0.05 && terrainHeight(next.x, next.z) < 0.2) {
+        this.spawnParticles(new THREE.Vector3(next.x, 0.25, next.z), 0xd6e8f2, 6, 3)
+        this.removeBolt(i)
+        continue
+      }
+      // время вышло далеко в поле — болт падает там же (подборен как лут)
+      if (bo.life <= 0) {
+        this.stickBolt(next.clone())
+        this.removeBolt(i)
+        continue
+      }
+      bo.mesh.position.copy(next)
+      // наконечник по вектору скорости (дуга видна в полёте)
+      const vl = bo.vel.length()
+      bo.mesh.rotation.set(0, Math.atan2(-bo.vel.x, -bo.vel.z), 0, 'YXZ')
+      bo.mesh.rotation.x = Math.asin(Math.max(-1, Math.min(1, bo.vel.y / Math.max(1e-6, vl))))
+    }
+  }
+
+  /** Залипший болт → ПОДБИРАЕМЫЙ лут (+1 болт при взятии) */
+  private stickBolt(at: THREE.Vector3) {
+    this.loot.spawn({ kind: 'ammo', id: 'bolt', amount: 1 }, at.x, Math.max(at.y, 0.35), at.z, 'common')
+  }
+
+  private removeBolt(idx: number) {
+    const bo = this.bolts[idx]
+    this.scene.remove(bo.mesh)
+    bo.mesh.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!(m as unknown as { isMesh?: boolean }).isMesh) return
+      m.geometry?.dispose()
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      for (const mm of mats) mm?.dispose()
+    })
+    this.bolts.splice(idx, 1)
   }
 
   private spawnParticles(at: THREE.Vector3, color: number, count: number, speed: number) {
@@ -2127,6 +2291,7 @@ export class Game {
     // ---- гранаты / бомбы / огненные зоны / бочки ----
     this.updateGrenades(dt)
     this.updateRockets(dt)
+    this.updateBolts(dt)
     this.updateRedZoneBombs(dt)
     this.updateFireZones(dt)
     this.barrels.update(dt)

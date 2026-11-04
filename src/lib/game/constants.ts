@@ -3,8 +3,8 @@
 // Оригинальная игра в жанре battle royale (офлайн, с ботами)
 // ============================================================
 
-export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket'
-export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular'
+export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket' | 'bolt'
+export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular' | 'crossbow'
 export type FireMode = 'single' | 'auto' | 'bolt'
 export type LootTier = 'common' | 'mid' | 'military'
 export type ThrowableKind = 'grenade' | 'smoke' | 'molotov' | 'flash'
@@ -172,6 +172,18 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 13, headMul: 1.5, rof: 0.32, magSize: 8, reloadTime: 3.8,
     bulletSpeed: 340, pellets: 9, adsZoom: 1.3, spread: 0.048, recoil: 0.036, range: 48, tier: 'military',
   },
+  // v31 «ЗАСОВ»: АРБАЛЕТ «ЕГЕРЬ» — тихое охотничье оружие тюрьмы.
+  // Один болт в направляющей, перезарядка 2.4 с, урон 72 (хедшот
+  // ×2.2 = 158 — валит без шлема). Скорость 62 м/с + гравитация:
+  // на 60 м болт опускается на ~4.5 м — стрелять с опережением
+  // по высоте. Бесшумный (слышно за 24 м), болты ЗАЛИПАЮТ в
+  // стенах/рельефе и ПОДБИРАЮТСЯ обратно — уникальная экономия
+  // боезапаса. Тир military (арсенал тюрьмы, редко в военных)
+  crossbow: {
+    id: 'crossbow', name: 'АРБАЛЕТ «ЕГЕРЬ»', cls: 'crossbow', ammo: 'bolt',
+    damage: 72, headMul: 2.2, rof: 1.15, magSize: 1, reloadTime: 2.4,
+    bulletSpeed: 62, adsZoom: 1.8, spread: 0.006, recoil: 0.018, range: 120, tier: 'military',
+  },
   // v25 «ЗЕНИТ»: БИНОКЛЬ «ЗЕНИТ-10» — оптика наблюдателя.
   // НЕ стреляет: оружие-«предмет». ПКМ — 9-кратное приближение
   // со «стеклянной» сеткой (как снайперская, но с дальномерной
@@ -187,11 +199,13 @@ export const AMMO_NAMES: Record<AmmoType, string> = {
   '9mm': 'Патроны 9мм', '45acp': 'Патроны .45', '556': 'Патроны 5.56',
   '545': 'Патроны 5.45', '762': 'Патроны 7.62', '12g': 'Патроны 12к', '300mag': 'Патроны .300',
   '939': 'Патроны 9х39 СП-5', 'rocket': 'Ракеты ПГ-7В',
+  'bolt': 'Болты для арбалета', // v31 «ЗАСОВ»
 }
 
 export const AMMO_COLORS: Record<AmmoType, number> = {
   '9mm': 0xd9c56a, '45acp': 0xb8a04a, '556': 0x7fb069, '545': 0x74a684, '762': 0xc98247, '12g': 0xa33d3d, '300mag': 0xd06060,
   '939': 0x8a9ac0, 'rocket': 0xd85818,
+  'bolt': 0x9a7a4a, // v31 «ЗАСОВ»: болт — древко + сталь
 }
 
 // ------------------------------------------------------------
@@ -441,6 +455,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'val', weight: 7 }, // v24 «ГЛУБИНА»
     { kind: 'weapon', id: 'ump', weight: 6 },
     { kind: 'weapon', id: 'saiga12', weight: 5 }, // v30 «ВЕТЕР»: полуавто-дробовик
+    { kind: 'weapon', id: 'crossbow', weight: 3 }, // v31 «ЗАСОВ»: арбалет — редкость военного тира
     { kind: 'ammo', id: '556', weight: 22 },
     { kind: 'ammo', id: '545', weight: 12 }, // v25 «ЗЕНИТ»
     { kind: 'ammo', id: '762', weight: 22 },
@@ -448,6 +463,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'ammo', id: '300mag', weight: 6 },
     { kind: 'ammo', id: '939', weight: 10 },
     { kind: 'ammo', id: '12g', weight: 10 }, // v30 «ВЕТЕР»: картечь в военном тиру
+    { kind: 'ammo', id: 'bolt', weight: 6 }, // v31 «ЗАСОВ»: болты (подбираются из стен)
     { kind: 'heal', id: 'firstaid', weight: 14 },
     { kind: 'heal', id: 'medkit', weight: 6 },
     { kind: 'heal', id: 'painkiller', weight: 10 },
@@ -470,6 +486,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
 
 export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
   '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '545': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10], '939': [10, 20], 'rocket': [1, 2],
+  'bolt': [3, 8], // v31 «ЗАСОВ»
 }
 
 // Цвета предметов для миникарты лута
@@ -482,6 +499,7 @@ export const WEAPON_COLORS: Record<string, number> = {
   val: 0x3c4a44, // v24 «ГЛУБИНА»
   aks74u: 0x5a4a3a, // v25 «ЗЕНИТ»
   binoc: 0x3a4a5a, // v25 «ЗЕНИТ»
+  crossbow: 0x5a4a3a, // v31 «ЗАСОВ»
 }
 
 export const RARITY_COLORS: Record<LootTier, string> = {
