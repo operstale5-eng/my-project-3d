@@ -259,8 +259,10 @@ detectBridges()
   const mil = LOOT_TABLES.military
   check('лут: «ВИХРЬ» в военном тире (w5)', mil.some(e => e.kind === 'weapon' && e.id === 'saiga12' && e.weight === 5))
   check('лут: 12g в военном тире (w10)', mil.some(e => e.kind === 'ammo' && e.id === '12g' && e.weight === 10))
-  // боты
-  const botsSrc = await Bun.file(import.meta.dir + '/../src/lib/game/bots.ts').text()
+  // боты (читаем исходник через node:fs — без Bun-глобалов)
+  const { readFileSync } = await import('node:fs')
+  const { join, dirname } = await import('node:path')
+  const botsSrc = readFileSync(join(dirname(import.meta.url.replace('file://', '')), '..', 'src', 'lib', 'game', 'bots.ts'), 'utf8')
   check('боты: «ВИХРЬ» в пуле оружия', botsSrc.includes("'saiga12'"))
   // 3D-модель
   const model = buildWeaponModel('saiga12')
