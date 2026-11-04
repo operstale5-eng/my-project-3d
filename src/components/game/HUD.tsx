@@ -307,6 +307,10 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         {hud.flashOn && (
           <span className="text-amber-200 font-bold"> · ФОНАРИК ВКЛ</span>
         )}
+        {/* v34 «ПОДКОП»: подземный ход — темно даже днём */}
+        {hud.tunnelIn && (
+          <span className="text-amber-300/90 font-bold"> · ПОДЗЕМНЫЙ ХОД{!hud.flashOn ? ' · ТЕМНО — L: ФОНАРИК' : ''}</span>
+        )}
       </div>
 
       {/* ------- v9 «НАВИГАТОР»: где я нахожусь ------- */}

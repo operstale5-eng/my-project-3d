@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
 import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
-import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders } from './world'
+import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid } from './world'
 import type { Collider } from './world'
 import { raycastVehicle } from './vehicles'
 import type { Vehicle, VehicleManager } from './vehicles'
@@ -82,10 +82,14 @@ export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, _colliders: Coll
   const wall = raycastColliders(a, dir, len)
   if (wall && wall.dist < len - 0.6) return false
   // рельеф: холмы перекрывают линию взгляда
+  // v34 «ПОДКОП»: луч внутри пустоты подземного хода не считает
+  // рельеф над головой преградой — вдоль тоннеля видно (стены
+  // по-прежнему ловит raycastColliders выше)
   const steps = Math.min(20, Math.ceil(len / 14))
   for (let i = 1; i < steps; i++) {
     const t = (i / steps) * len
-    if (a.y + dir.y * t < terrainHeight(a.x + dir.x * t, a.z + dir.z * t) + 0.12) return false
+    const px = a.x + dir.x * t, py = a.y + dir.y * t, pz = a.z + dir.z * t
+    if (py < terrainHeight(px, pz) + 0.12 && !inTunnelVoid(px, py, pz)) return false
   }
   return true
 }

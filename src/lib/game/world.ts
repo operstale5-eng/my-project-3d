@@ -443,6 +443,58 @@ export const PRISON = {
 }
 
 // ------------------------------------------------------------
+// v34 «ПОДКОП»: тайный ход ИТК-9. Разведка рельефа (v34_probe)
+// показала: юг мыса — обрыв к воде уже в 78 м от плаца, восток —
+// полка ~4.2 м с риском ошибки рельеф-меша на склоне. ВЫБРАН
+// коридор строго на юг: от двора за корпусом камер (вход-шахта)
+// под южной стеной периметра до колодца-выхода в поле — ВЕСЬ
+// маршрут лежит в плоской зоне флаттена тюрьмы (рельеф ровно 9.0),
+// потолок хода 5.3 держит ≥3.4 м «породы»: ошибки меша (~2 м на
+// склонах) здесь физически невозможны. Выход — в 42 м за стеной,
+// у самой кромки обрыва, под маскировочной сетью в кустах.
+// Ось X = -64 (= локальный x -4 во дворе, за «мертвой зоной»
+// вышек у южной стены корпуса камер).
+// ------------------------------------------------------------
+export const TUNNEL = {
+  x: -64,               // ось хода (глобальный X)
+  inZ: 641.5,           // центр входной шахты (двор, локальный z 21.5)
+  outZ: 688,            // центр выходного колодца (локальный z 68 — 42 м за стеной)
+  floorY: 3.0,          // отметка пола хода («дно»)
+  clearW: 1.9,          // ширина хода в чистоте
+  ceilClear: 2.3,       // высота хода в чистоте (потолок на 5.3)
+  shaftHalfZ: 2.2,      // полуширина шахты по Z (4.4 м)
+  tubeZ0: 643.7,        // устье хода от входной шахты
+  tubeZ1: 685.8,        // устье хода к выходному колодцу
+  rungs: 11, rise: 0.55, run: 0.3864, // трап 55°: 11×0.3864 = 4.25 — ПОЛНОЕ
+                          // перекрытие проёма в проекции сверху
+                          // (мембрана рельефа не просвечивает)
+  ceilY: 5.5,           // верх потолочного меша (недоступен снаружи: рельеф 9)
+  hatchCeil: 9.35,      // «пустота» шахт до крышки-настила
+}
+
+/** v34 «ПОДКОП»: (x,z) внутри подземного хода/шахт? → пол/потолок.
+ *  Прямоугольники строго по осям — физика без ветвлений. */
+export function tunnelAt(x: number, z: number): { floorY: number; ceilY: number } | null {
+  const hx = TUNNEL.clearW / 2
+  if (Math.abs(x - TUNNEL.x) > hx) return null
+  const z0 = TUNNEL.inZ - TUNNEL.shaftHalfZ, z1 = TUNNEL.inZ + TUNNEL.shaftHalfZ
+  const z2 = TUNNEL.outZ - TUNNEL.shaftHalfZ, z3 = TUNNEL.outZ + TUNNEL.shaftHalfZ
+  if (z >= z0 && z <= z1) return { floorY: TUNNEL.floorY, ceilY: TUNNEL.hatchCeil }
+  if (z >= TUNNEL.tubeZ0 && z <= TUNNEL.tubeZ1) return { floorY: TUNNEL.floorY, ceilY: TUNNEL.ceilY }
+  if (z >= z2 && z <= z3) return { floorY: TUNNEL.floorY, ceilY: TUNNEL.hatchCeil }
+  return null
+}
+
+/** v34 «ПОДКОП»: точка в «пустоте» хода (для пуль/болтов/ракет и
+ *  LOS ботов): рельеф над ходом НЕ считается землёй для лучей,
+ *  летящих внутри пустоты — иначе выстрел в тоннеле умирал бы на
+ *  первом же шаге («под рельефом»). */
+export function inTunnelVoid(x: number, y: number, z: number): boolean {
+  const t = tunnelAt(x, z)
+  return !!t && y > t.floorY - 0.6 && y < t.ceilY + 0.5
+}
+
+// ------------------------------------------------------------
 // v32 «БЛАГОВЕСТ»: ЦЕРКОВЬ «НИКОЛЬСКАЯ» — 21-я локация на холме
 // над восточной бухтой (юго-восточнее Лугового). Ось храма — X:
 // вход с ЗАПАДА через проходную колокольню, алтарь на ВОСТОКЕ
@@ -7841,6 +7893,356 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
             staticRoot.add(leg)
           }
           lootSpots.push({ x: bx3, z: bz3 + 0.6, y: gy + 0.3, tier: 'common', inside: false })
+        }
+      }
+    }
+  }
+
+  // ============================================================
+  // v34 «ПОДКОП»: тайный ход ИТК-9 — вход-шахта во дворе за
+  // корпусом камер (трап-«полупалубка» 61° как приставные вышек:
+  // верхняя ступень вровень с землёй, в проекции сверху ступени
+  // ЗАКРЫВАЮТ всё отверстие — мембрана рельефа не просвечивает),
+  // ход 42 м строго на юг под стеной периметра (крепь-рамы,
+  // земляной пол, тачка, карбидовые лампы, схрон), выход-колодец
+  // в поле у обрыва под маскировочной сетью в кустах. Весь
+  // маршрут — в плоской зоне флаттена тюрьмы (рельеф ровно 9.0):
+  // потолок хода 5.3 держит ≥3.4 м «породы». Физика: пол хода —
+  // оверрайд groundHeight (bridges.ts), пули/болты/ракеты/LOS
+  // ботов — исключение «пустоты» inTunnelVoid (game.ts/bots.ts).
+  // ============================================================
+  {
+    const pr34 = towns.find(t => t.kind === 'prison')
+    if (pr34) {
+      const T = TUNNEL
+      const TX = T.x, F = T.floorY                       // -64 / 3.0
+      const hx = T.clearW / 2                             // 0.95
+      const wallT = 0.2
+      const gy = PRISON.baseH                             // 9.0
+      // материалы: земля, тёмная обшивка, крепь, затоптанный трап
+      const dirtFloorMat = lam(0x4a3e2e)
+      const dirtCeilMat = lam(0x33291f)
+      const lagMat = lam(0x453426)                        // штрипсы обшивки
+      const beamMat = lam(0x5c4530)                       // крепь-рамы
+      const rungMat = lam(0x6b5238)                       // трап-полупалубка
+      const lidMat = lam(0x4f4a3a)
+      const lampMat = new THREE.MeshBasicMaterial({ color: 0xffc878 })
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: 0xffc078, transparent: true, opacity: 0.1,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      })
+      const netMat = new THREE.MeshBasicMaterial({
+        color: 0x39462e, transparent: true, opacity: 0.35, side: THREE.FrontSide,
+      })
+      void netMat
+      const bushMat = lam(0x2f4426)
+      const rockMat = lam(0x6e6a5f)
+      // «провал» люка: непрозрачная почти-чёрная плоскость НА 3 см
+      // ВЫШЕ мембраны рельефа (в плоской зоне флаттена мембрана ровно
+      // 9.0 — глазку не за что зацепиться): снаружи шахта читается
+      // как чёрный лаз в землю; игрок заходит в неё и «проваливается»
+      // (физика — ступени под плоскостью); изнутри плоскость culled
+      // (FrontSide, вверх) — с трапа видно небо. Классический трюк
+      // «чёрной дыры» для люков в heightfield-мирах
+      const pitMat = new THREE.MeshBasicMaterial({ color: 0x0a0806 })
+
+      // ---------- шахта-колодец (вход/выход) ----------
+      // mouthSide: +1 — устье хода в ЮЖНОЙ стенке (вход, ход на юг),
+      //            -1 — устье в СЕВЕРНОЙ стенке (выход, подъём на юг)
+      const buildShaft = (cz: number, mouthSide: 1 | -1) => {
+        const zN = cz - T.shaftHalfZ, zS = cz + T.shaftHalfZ   // 639.3..643.7
+        // боковые стенки (запад/восток) — непрерывны со стенами хода
+        for (const sx of [-(hx + wallT / 2), hx + wallT / 2]) {
+          const wall = new THREE.Mesh(boxGeo, lagMat)
+          wall.scale.set(wallT, gy + 0.15 - (F - 0.05), T.shaftHalfZ * 2)
+          wall.position.set(TX + sx, (F - 0.05 + gy + 0.15) / 2, cz)
+          staticRoot.add(wall)
+          colliders.push({ kind: 'box', cx: TX + sx, cz: cz, y0: F - 0.05, y1: gy + 0.15, hx: wallT / 2, hz: T.shaftHalfZ })
+        }
+        // сплошная торцевая стенка (вход — север, выход — юг)
+        {
+          const solidZ = mouthSide === 1 ? zN - wallT / 2 : zS + wallT / 2
+          const wall = new THREE.Mesh(boxGeo, lagMat)
+          wall.scale.set(T.clearW + wallT * 2, gy + 0.15 - (F - 0.05), wallT)
+          wall.position.set(TX, (F - 0.05 + gy + 0.15) / 2, solidZ)
+          staticRoot.add(wall)
+          colliders.push({ kind: 'box', cx: TX, cz: solidZ, y0: F - 0.05, y1: gy + 0.15, hx: hx + wallT, hz: wallT / 2 })
+        }
+        // торцевая стенка С устьем хода (1.9×2.3): перемычка над устьем
+        {
+          const mouthZ = mouthSide === 1 ? zS + wallT / 2 : zN - wallT / 2
+          const lint = new THREE.Mesh(boxGeo, beamMat)
+          lint.scale.set(T.clearW + wallT * 2, gy + 0.15 - (F + T.ceilClear), wallT)
+          lint.position.set(TX, (F + T.ceilClear + gy + 0.15) / 2, mouthZ)
+          staticRoot.add(lint)
+          colliders.push({ kind: 'box', cx: TX, cz: mouthZ, y0: F + T.ceilClear, y1: gy + 0.15, hx: hx + wallT, hz: wallT / 2 })
+        }
+        // пол шахты (визуальный, физика пола — из groundHeight)
+        {
+          const fl = new THREE.Mesh(boxGeo, dirtFloorMat)
+          fl.scale.set(T.clearW + wallT * 2, 0.12, T.shaftHalfZ * 2)
+          fl.position.set(TX, F - 0.06, cz)
+          fl.receiveShadow = hi
+          staticRoot.add(fl)
+        }
+        // «чёрный лаз»: перекрывает мембрану рельефа сверху — по
+        // габариту ВНУТРЕННЕГО проёма (кромки заправлены под полосы
+        // настила: полосы стоят на видимой земле, лаз — без швов)
+        {
+          const pit = new THREE.Mesh(
+            new THREE.PlaneGeometry(T.clearW, T.shaftHalfZ * 2 - 0.2),
+            pitMat,
+          )
+          pit.rotation.x = -Math.PI / 2
+          pit.position.set(TX, gy + 0.03, cz)
+          staticRoot.add(pit)
+        }
+        // трап-полупалубка: 11 ступеней 0.55×0.386 (55°), верх — вровень
+        // с землёй. Оба трапа идут от СЕВЕРНОЙ грани (внутр. стенка
+        // шахты): 11×0.3864 = 4.25 — ступени в проекции сверху закрывают
+        // ВЕСЬ проём настила — мембрана рельефа не просвечивает (VLM-фикс:
+        // при шаге 0.30 у южной кромки оставалась полоса «травы в люке»).
+        // ВХОД: спуск на юг (верх у северной кромки); ВЫХОД: зеркало по
+        // Y — нижняя ступень у устья (3.5), верх у южного настила (9.0) —
+        // сквозное движение «на юг» без разворотов
+        for (let i = 0; i < T.rungs; i++) {
+          const ry = mouthSide === 1 ? gy - i * T.rise : F + 0.5 + i * T.rise
+          const rz = cz - T.shaftHalfZ + (i + 0.5) * T.run
+          const rung = new THREE.Mesh(boxGeo, rungMat)
+          rung.scale.set(T.clearW, 0.11, T.run)
+          rung.position.set(TX, ry - 0.055, rz)
+          rung.castShadow = hi
+          staticRoot.add(rung)
+          colliders.push({ kind: 'box', cx: TX, cz: rz, y0: ry - T.rise, y1: ry, hx: hx, hz: T.run / 2 })
+        }
+        // тетивы: 2 балки под трапом (у выхода — подъём на юг)
+        {
+          const len = Math.hypot(T.rungs * T.run, T.rungs * T.rise) + 0.4
+          const midZ = cz - T.shaftHalfZ + (T.rungs * T.run) / 2
+          const midY = mouthSide === 1 ? (gy + gy - T.rungs * T.rise) / 2 : (F + 0.5 + gy) / 2
+          for (const sx of [-hx + 0.07, hx - 0.07]) {
+            const str = new THREE.Mesh(boxGeo, beamMat)
+            str.scale.set(0.1, len, 0.09)
+            str.position.set(TX + sx, midY, midZ)
+            str.rotation.x = mouthSide === 1 ? -Math.atan2(T.rise, T.run) : Math.atan2(T.rise, T.run)
+            staticRoot.add(str)
+          }
+        }
+        // настил-колодец вокруг отверстия (top 9.15) — «пожарный
+        // погреб»: 4 полосы. Полосы ШИРОКИ (0.55/0.6): заходят за
+        // кромки чистой зоны — щелей-провалов между трапом и
+        // настилом нет ни у входа, ни у выхода
+        for (const [sx, sz, w, d] of [
+          [-(hx + 0.275), 0, 0.55, T.shaftHalfZ * 2 + 0.5],
+          [hx + 0.275, 0, 0.55, T.shaftHalfZ * 2 + 0.5],
+          [0, -(T.shaftHalfZ + 0.15), T.clearW + wallT + 1.0, 0.6],
+          [0, T.shaftHalfZ + 0.15, T.clearW + wallT + 1.0, 0.6],
+        ] as [number, number, number, number][]) {
+          const deck = new THREE.Mesh(boxGeo, rungMat)
+          deck.scale.set(w, 0.15, d)
+          deck.position.set(TX + sx, gy + 0.075, cz + sz)
+          deck.castShadow = hi; deck.receiveShadow = hi
+          staticRoot.add(deck)
+          colliders.push({ kind: 'box', cx: TX + sx, cz: cz + sz, y0: gy, y1: gy + 0.15, hx: w / 2, hz: d / 2 })
+        }
+      }
+
+      // ---------- ВХОДНАЯ ШАХТА (двор, за корпусом камер) ----------
+      buildShaft(T.inZ, 1)
+      {
+        // крышка-щит: СДВИНУТА и лежит ПЛАТНО на земле севернее
+        // настила («ход уже раскопан — щит откинут в сторону»);
+        // сверху — пара досок-подпорок. Всё без наклона — ничего
+        // не врезается в рельеф (VLM-фикс)
+        const lid = new THREE.Mesh(boxGeo, lidMat)
+        lid.scale.set(T.clearW, 0.1, T.shaftHalfZ * 2 - 0.3)
+        lid.position.set(TX, gy + 0.06, T.inZ - T.shaftHalfZ - 1.15)
+        lid.rotation.x = -0.04
+        lid.castShadow = hi
+        staticRoot.add(lid)
+        for (const [dx, dz] of [[-0.55, -2.6], [0.6, -2.2]] as [number, number][]) {
+          const plank = new THREE.Mesh(boxGeo, beamMat)
+          plank.scale.set(0.16, 0.07, 1.9)
+          plank.position.set(TX + dx, gy + 0.05, T.inZ + dz)
+          plank.rotation.y = 0.3 * (dx < 0 ? 1 : -1)
+          staticRoot.add(plank)
+        }
+      }
+
+      // ---------- ХОД: 12 секций по ~3.5 м (крепь через секцию) ----------
+      {
+        const z0 = T.tubeZ0, z1 = T.tubeZ1
+        const nSeg = 12
+        const segLen = (z1 - z0) / nSeg
+        for (let s = 0; s < nSeg; s++) {
+          const sz = z0 + (s + 0.5) * segLen
+          // пол (визуальный верх = отметке пола физики 3.0)
+          {
+            const fl = new THREE.Mesh(boxGeo, dirtFloorMat)
+            fl.scale.set(T.clearW + wallT * 2, 0.12, segLen)
+            fl.position.set(TX, F - 0.06, sz)
+            fl.receiveShadow = hi
+            staticRoot.add(fl)
+          }
+          // потолок (коллайдер: пули/прыжки не проходят)
+          {
+            const ce = new THREE.Mesh(boxGeo, dirtCeilMat)
+            ce.scale.set(T.clearW + wallT * 2, 0.2, segLen)
+            ce.position.set(TX, F + T.ceilClear + 0.1, sz)
+            staticRoot.add(ce)
+            colliders.push({ kind: 'box', cx: TX, cz: sz, y0: F + T.ceilClear, y1: F + T.ceilClear + 0.2, hx: hx + wallT, hz: segLen / 2 })
+          }
+          // обшивка стен (запад/восток)
+          for (const sx of [-(hx + wallT / 2), hx + wallT / 2]) {
+            const wall = new THREE.Mesh(boxGeo, lagMat)
+            wall.scale.set(wallT, T.ceilClear + 0.1, segLen)
+            wall.position.set(TX + sx, F + (T.ceilClear + 0.1) / 2 - 0.05, sz)
+            staticRoot.add(wall)
+            colliders.push({ kind: 'box', cx: TX + sx, cz: sz, y0: F - 0.05, y1: F + T.ceilClear + 0.05, hx: wallT / 2, hz: segLen / 2 })
+          }
+          // крепь-рама через секцию: 2 стойки + верхняк (припасает
+          // проход до ~1.56 м — как настоящая лесная крепь)
+          if (s % 2 === 1) {
+            for (const sx of [-hx + 0.08, hx - 0.08]) {
+              const post = new THREE.Mesh(boxGeo, beamMat)
+              post.scale.set(0.15, T.ceilClear - 0.05, 0.15)
+              post.position.set(TX + sx, F + (T.ceilClear - 0.05) / 2, sz)
+              post.castShadow = hi
+              staticRoot.add(post)
+              colliders.push({ kind: 'box', cx: TX + sx, cz: sz, y0: F, y1: F + T.ceilClear - 0.05, hx: 0.075, hz: 0.075 })
+            }
+            const cap = new THREE.Mesh(boxGeo, beamMat)
+            cap.scale.set(T.clearW, 0.16, 0.16)
+            cap.position.set(TX, F + T.ceilClear - 0.08, sz)
+            cap.castShadow = hi
+            staticRoot.add(cap)
+          }
+        }
+        // -------- реквизит хода --------
+        {
+          // тачка землекопов (к югу от входа, у стены)
+          const wz = 652
+          const tray = new THREE.Mesh(boxGeo, beamMat)
+          tray.scale.set(0.62, 0.26, 0.95)
+          tray.position.set(TX + 0.35, F + 0.2, wz)
+          tray.rotation.x = 0.06
+          tray.castShadow = hi
+          staticRoot.add(tray)
+          colliders.push({ kind: 'box', cx: TX + 0.35, cz: wz, y0: F, y1: F + 0.34, hx: 0.31, hz: 0.5 })
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.06, 10), lidMat)
+          wheel.rotation.z = Math.PI / 2
+          wheel.position.set(TX + 0.35, F + 0.16, wz - 0.6)
+          staticRoot.add(wheel)
+          // ножки-упоры тачки (днище не «парит» — VLM-фикс)
+          for (const [lx, lz] of [[-0.22, 0.42], [0.22, 0.42], [-0.22, -0.35], [0.22, -0.35]] as [number, number][]) {
+            const leg = new THREE.Mesh(boxGeo, beamMat)
+            leg.scale.set(0.05, 0.14, 0.05)
+            leg.position.set(TX + 0.35 + lx, F + 0.07, wz + lz)
+            staticRoot.add(leg)
+          }
+          const handle = new THREE.Mesh(boxGeo, beamMat)
+          handle.scale.set(0.05, 0.05, 0.8)
+          handle.position.set(TX + 0.35, F + 0.42, wz + 0.85)
+          handle.rotation.x = 0.45
+          staticRoot.add(handle)
+          // горка отборной земли из тачки
+          const pile = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 6), dirtCeilMat)
+          pile.scale.set(1.4, 0.5, 1.0)
+          pile.position.set(TX + 0.2, F + 0.1, wz + 1.5)
+          staticRoot.add(pile)
+          // стопка досок у стены (середина хода)
+          for (let b = 0; b < 4; b++) {
+            const board = new THREE.Mesh(boxGeo, beamMat)
+            board.scale.set(0.24, 0.06, 2.2)
+            board.position.set(TX - 0.62, F + 0.1 + b * 0.07, 664 + b * 0.16)
+            board.rotation.y = 0.12 * (b % 2 ? 1 : -1)
+            board.castShadow = hi
+            staticRoot.add(board)
+          }
+          colliders.push({ kind: 'box', cx: TX - 0.62, cz: 664.2, y0: F, y1: F + 0.4, hx: 0.14, hz: 1.2 })
+          // ведро у крепи
+          const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.3, 8), lidMat)
+          bucket.position.set(TX + 0.68, F + 0.15, 671)
+          staticRoot.add(bucket)
+        }
+        // карбидовые лампы: у входа и у схрона (тёплые, тусклые)
+        for (const [lz, side] of [[645.2, -1], [684.2, -1]] as [number, number][]) {
+          const lamp = new THREE.Mesh(boxGeo, lampMat)
+          lamp.scale.set(0.13, 0.2, 0.13)
+          lamp.position.set(TX + side * (hx - 0.02), F + 1.5, lz)
+          staticRoot.add(lamp)
+          // кронштейн к обшивке (лампа не «висит» — VLM-фикс)
+          const arm = new THREE.Mesh(boxGeo, beamMat)
+          arm.scale.set(0.16, 0.05, 0.05)
+          arm.position.set(TX + side * (hx - 0.12), F + 1.52, lz)
+          staticRoot.add(arm)
+          const hook = new THREE.Mesh(boxGeo, beamMat)
+          hook.scale.set(0.05, 0.16, 0.05)
+          hook.position.set(TX + side * (hx + 0.06), F + 1.44, lz)
+          staticRoot.add(hook)
+          const glow = new THREE.Mesh(new THREE.CircleGeometry(1.7, 14), glowMat)
+          glow.rotation.x = -Math.PI / 2
+          glow.position.set(TX, F + 0.02, lz)
+          staticRoot.add(glow)
+        }
+      }
+
+      // ---------- ВЫХОДНОЙ КОЛОДЕЦ + МАСКИРОВКА ----------
+      buildShaft(T.outZ, -1)
+      {
+        const cz = T.outZ
+        // схрон беглых: ящик под лестницей (арбалет + болты + медпак)
+        const crate = new THREE.Mesh(boxGeo, beamMat)
+        crate.scale.set(0.95, 0.55, 0.65)
+        crate.position.set(TX - 0.5, F + 0.28, cz + 0.9)
+        crate.castShadow = hi
+        staticRoot.add(crate)
+        colliders.push({ kind: 'box', cx: TX - 0.5, cz: cz + 0.9, y0: F, y1: F + 0.56, hx: 0.475, hz: 0.325 })
+        const crate2 = new THREE.Mesh(boxGeo, beamMat)
+        crate2.scale.set(0.55, 0.4, 0.5)
+        crate2.position.set(TX - 0.5, F + 0.75, cz + 0.85)
+        crate2.rotation.y = 0.3
+        staticRoot.add(crate2)
+        lootSpots.push({ x: TX - 0.5, z: cz + 0.9, y: F + 0.62, tier: 'military', inside: true, guaranteed: true, forceId: 'crossbow' })
+        lootSpots.push({ x: TX + 0.55, z: cz + 0.6, y: F + 0.35, tier: 'military', inside: true, guaranteed: true, forceId: 'bolt' })
+        lootSpots.push({ x: TX - 0.5, z: cz + 1.6, y: F + 0.62, tier: 'military', inside: true, guaranteed: true, forceId: 'medkit' })
+        lootSpots.push({ x: TX + 0.55, z: cz + 1.6, y: F + 0.35, tier: 'military', inside: true, guaranteed: true })
+        // лут в нише середины хода (припасы землекопов)
+        lootSpots.push({ x: TX - 0.55, z: 664.2, y: F + 0.42, tier: 'mid', inside: true, guaranteed: true })
+        // выход прикрыт: ЩИТ сдвинут и лежит на земле к югу от
+        // колодца + кусты/камни (полупрозрачная масксеть убрана
+        // после VLM-дефектовки: полупрозрачное полотно + кусты
+        // давали нечитаемые пересечения на любом ракурсе)
+        {
+          const lid = new THREE.Mesh(boxGeo, lidMat)
+          lid.scale.set(T.clearW, 0.1, T.shaftHalfZ * 2 - 0.3)
+          lid.position.set(TX, gy + 0.06, cz + T.shaftHalfZ + 1.15)
+          lid.rotation.x = -0.04
+          lid.castShadow = hi
+          staticRoot.add(lid)
+        }
+        // кусты и камни вокруг выхода — НЕ ЗАДЕВАЮТ настил
+        // (|смещение| ≥ 2.9: габарит куста не достаёт до полос
+        // и с ракурса камеры не «налезает» на настил)
+        for (const [dx, dz, r] of [
+          [-2.9, -2.1, 0.75], [3.0, -1.8, 0.9], [-3.6, 3.4, 0.7], [3.4, 3.0, 0.7], [0.1, 4.0, 0.8],
+        ] as [number, number, number][]) {
+          const bush = new THREE.Group()
+          for (let k = 0; k < 3; k++) {
+            const blob = new THREE.Mesh(new THREE.SphereGeometry(r * (0.55 + k * 0.18), 7, 5), bushMat)
+            blob.position.set((k - 1) * r * 0.5, (r * 0.42 + k * 0.16) * 0.82, (k % 2 ? 0.3 : -0.3) * r)
+            blob.castShadow = hi
+            bush.add(blob)
+          }
+          bush.position.set(TX + dx, gy + 0.12, cz + dz)
+          staticRoot.add(bush)
+        }
+        for (const [dx, dz, s] of [[-3.6, 0.6, 0.5], [3.5, -0.5, 0.38]] as [number, number, number][]) {
+          const rock = new THREE.Mesh(new THREE.SphereGeometry(s, 6, 4), rockMat)
+          rock.scale.y = 0.55
+          rock.position.set(TX + dx, gy + 0.05, cz + dz)
+          rock.castShadow = hi
+          staticRoot.add(rock)
         }
       }
     }

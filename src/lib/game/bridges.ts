@@ -8,7 +8,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT } from './world'
+import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT, tunnelAt } from './world'
 import type { Collider } from './physics'
 import type { Town } from './world'
 import { makeConcreteTexture, applyWorldTexture } from './textures'
@@ -288,8 +288,14 @@ export function bridgeDeckY(b: BridgeInfo, x: number, z: number): number {
  *  и раньше пловец/катер ПОД пролётом получал высоту ПАЛУБЫ —
  *  игрока моментально «выбрасывало» с воды на дорогу моста.
  *  Теперь палуба считается полом только если ноги не ниже неё
- *  на 0.9 м (плывём/едем под мостом — обычный рельеф/дно). */
+ *  на 0.9 м (плывём/едем под мостом — обычный рельеф/дно).
+ *  v34 «ПОДКОП»: подземный ход ИТК-9 — пол хода НИЖЕ рельефа;
+ *  сущности НАД ходом (ноги выше потолка) не задеваются
+ *  (двор/поле остаются рельефом 9.0), запросы без feetY
+ *  (посадка лута, зона) — обычный рельеф. */
 export function groundHeight(x: number, z: number, feetY?: number): number {
+  const t = tunnelAt(x, z)
+  if (t && feetY !== undefined && feetY < t.ceilY) return t.floorY
   const b = bridgeAt(x, z)
   const th = terrainHeight(x, z)
   if (!b) return th

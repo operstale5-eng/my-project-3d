@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL, inTunnelVoid } from './world'
 import { CableCarSystem } from './cablecar'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul } from './daycycle'
 import type { DayState } from './daycycle'
@@ -111,6 +111,9 @@ export interface HUDState {
   flashOn: boolean
   /** v33: 0 днём → 1 полная ночь (HUD: «стемнело») */
   nightK: number
+  /** v34 «ПОДКОП»: игрок в подземном ходе ИТК-9 — темно и днём,
+   * HUD подсказывает включить фонарик (L) */
+  tunnelIn: boolean
   riding: boolean         // v28 «ВЫСОТА»: едем в кабинке канатки
   cableAlt: number        // v28: высота кабины над рельефом (м)
   cableLeft: number       // v28: до конца трассы (м)
@@ -1341,9 +1344,11 @@ export class Game {
       // рельеф/вода: ПРЯМАЯ проверка точки назначения (рейкаст-хелпер
       // шагает по 2.5 м — сегмент кадра ракеты (~0.7 м) короче шага,
       // луч бы «не заметил» холм; для физического снаряда точка и есть
-      // истина). Точка удара — интерполяцией по сегменту
+      // истина). Точка удара — интерполяцией по сегменту.
+      // v34 «ПОДКОП»: в пустоте подземного хода рельеф над головой
+      // НЕ считается попаданием — ракета летит до стенок-коллайдеров
       const nextGroundY = terrainHeight(next.x, next.z)
-      if (next.y <= nextGroundY + 0.1) {
+      if (next.y <= nextGroundY + 0.1 && !inTunnelVoid(next.x, next.y, next.z)) {
         const prevAbove = prev.y - terrainHeight(prev.x, prev.z)
         const nextAbove = next.y - nextGroundY
         const t = prevAbove / Math.max(1e-6, prevAbove - nextAbove)
@@ -1508,8 +1513,10 @@ export class Game {
       }
       if (hitVeh) continue
       // ---- рельеф: залипает в землю → лут ----
+      // v34 «ПОДКОП»: в пустоте хода «земля» над головой не ловит
+      // болт — он летит до обшивки/крепи (raycastColliders выше)
       const nextGroundY = terrainHeight(next.x, next.z)
-      if (next.y <= nextGroundY + 0.08) {
+      if (next.y <= nextGroundY + 0.08 && !inTunnelVoid(next.x, next.y, next.z)) {
         const prevAbove = prev.y - terrainHeight(prev.x, prev.z)
         const nextAbove = next.y - nextGroundY
         const t = prevAbove / Math.max(1e-6, prevAbove - nextAbove)
@@ -2757,6 +2764,9 @@ export class Game {
       // v33 «НОЧНАЯ СМЕНА»: фонарик и глубина ночи (для HUD)
       flashOn: this.flashlight,
       nightK: this._dayState.nightK,
+      // v34 «ПОДКОП»: игрок в подземном ходе (HUD-индикатор +
+      // подсказка включить фонарик — в тоннеле темно и днём)
+      tunnelIn: inTunnelVoid(this.player.pos.x, this.player.pos.y, this.player.pos.z),
       // v28 «ВЫСОТА»: панель кабины канатки (вместо спидометра)
       riding: !!this.cable?.riding,
       cableAlt: (() => {
@@ -2851,7 +2861,10 @@ function raycastTerrain(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: numb
   for (let d = step; d <= maxDist; d += step) {
     const p = origin.clone().addScaledVector(dir, d)
     const dy = p.y - terrainHeight(p.x, p.z)
-    if (dy <= 0) {
+    // v34 «ПОДКОП»: луч в пустоте подземного хода НЕ «втыкается»
+    // в рельеф над головой — прицел/LOS вдоль тоннеля работают,
+    // стены останавливает raycastColliders
+    if (dy <= 0 && !inTunnelVoid(p.x, p.y, p.z)) {
       // интерполяция (v14: защита от деления на ноль — глаз ниже
       // рельефа больше не даёт NaN-точку попадания)
       const k = prevY - dy > 1e-6 ? prevY / (prevY - dy) : 0.5
