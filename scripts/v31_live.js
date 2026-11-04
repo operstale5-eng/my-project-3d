@@ -222,8 +222,13 @@ async function main() {
         shots: g.player.stats.shotsFired,
       }
     })
-    check('выстрел: арбалет стреляет (болт выпущен)', shot.fired && shot.magAfter === shot.magBefore - 1 && shot.boltsAfter === shot.boltsBefore + 1,
-      `mag ${shot.magBefore}→${shot.magAfter}, болтов в полёте ${shot.boltsBefore}→${shot.boltsAfter}`)
+    // с 5 м до стены болт (62 м/с) долетает за ~0.08 с — за 1.6 с
+    // он уже не «в полёте», а залип в стене лутом: запуск доказан
+    // либо болтом в полёте, либо болтом-лутом у стены (+1).
+    const launched = shot.boltsAfter === shot.boltsBefore + 1 ||
+      shot.lootBoltsAfter === shot.lootBoltsBefore + 1
+    check('выстрел: арбалет стреляет (болт выпущен)', shot.fired && shot.magAfter === shot.magBefore - 1 && launched,
+      `mag ${shot.magBefore}→${shot.magAfter}, в полёте ${shot.boltsBefore}→${shot.boltsAfter}, залипло лутом ${shot.lootBoltsBefore}→${shot.lootBoltsAfter}`)
     await sleep(6000)
     const stuck = await page.evaluate(() => {
       const g = window.__gameRef.current
