@@ -2232,6 +2232,9 @@ export class Game {
     }
     // v21 «РУМБ»: лучи маяка медленно вращаются (полный оборот ~11 с)
     for (const bc of this.world.beacons) bc.rotation.y += dt * 0.55
+    // v30 «ВЕТЕР»: роторы ВЭУ крутятся (у каждой свой темп/фаза;
+    // тени от лопастей поворачиваются вместе с солнцем v29)
+    for (const tb of this.world.turbines) tb.rotation.z += (tb.userData as { spin: number }).spin * dt
     this.world.waterUniforms.uTime.value = this.matchTime
 
     // ---- небо-купол и солнце следуют за камерой ----

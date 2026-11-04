@@ -161,6 +161,17 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 42, headMul: 2.0, rof: 0.62, magSize: 0, reloadTime: 0,
     bulletSpeed: 0, adsZoom: 1, spread: 0, recoil: 0, range: 3.0, tier: 'common',
   },
+  // v30 «ВЕТЕР»: САЙГА-12К «ВИХРЬ» — полуавтоматический дробовик.
+  // Единственный самозарядный дробовик острова: 8 патронов в
+  // коробчатом магазине, темп 0.32 с — шквал картечи на ближней
+  // дистанции без «переколдовки» помпы. Урон за pellet ниже
+  // двустволки (13×9 против 14×9), но темп решает. Тир military.
+  // Фирменный лут мастерской ветропарка (верстак, гарантированно)
+  saiga12: {
+    id: 'saiga12', name: 'САЙГА-12К «ВИХРЬ»', cls: 'shotgun', ammo: '12g',
+    damage: 13, headMul: 1.5, rof: 0.32, magSize: 8, reloadTime: 3.8,
+    bulletSpeed: 340, pellets: 9, adsZoom: 1.3, spread: 0.048, recoil: 0.036, range: 48, tier: 'military',
+  },
   // v25 «ЗЕНИТ»: БИНОКЛЬ «ЗЕНИТ-10» — оптика наблюдателя.
   // НЕ стреляет: оружие-«предмет». ПКМ — 9-кратное приближение
   // со «стеклянной» сеткой (как снайперская, но с дальномерной
@@ -429,12 +440,14 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'vss', weight: 6 },
     { kind: 'weapon', id: 'val', weight: 7 }, // v24 «ГЛУБИНА»
     { kind: 'weapon', id: 'ump', weight: 6 },
+    { kind: 'weapon', id: 'saiga12', weight: 5 }, // v30 «ВЕТЕР»: полуавто-дробовик
     { kind: 'ammo', id: '556', weight: 22 },
     { kind: 'ammo', id: '545', weight: 12 }, // v25 «ЗЕНИТ»
     { kind: 'ammo', id: '762', weight: 22 },
     { kind: 'ammo', id: '45acp', weight: 6 },
     { kind: 'ammo', id: '300mag', weight: 6 },
     { kind: 'ammo', id: '939', weight: 10 },
+    { kind: 'ammo', id: '12g', weight: 10 }, // v30 «ВЕТЕР»: картечь в военном тиру
     { kind: 'heal', id: 'firstaid', weight: 14 },
     { kind: 'heal', id: 'medkit', weight: 6 },
     { kind: 'heal', id: 'painkiller', weight: 10 },

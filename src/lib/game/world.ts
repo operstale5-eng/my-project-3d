@@ -95,7 +95,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm'
 
 export interface Town {
   name: string
@@ -290,6 +290,11 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // v27: центр (145,178) — Р-18 приходит С СЕВЕРА, зазор до
   // корпуса/лестниц ≈ 6 м (при z=192 дорога шла СКВОЗЬ корпус!)
   { name: 'САНАТОРИЙ «СОСНОВЫЙ»', x: 145, z: 178, flat: 56, baseH: 5.5, tier: 'mid', buildingCount: 0, radius: 44, kind: 'sanatorium' },
+  // v30 «ВЕТЕР»: ветропарк на северном полуострове — 5 турбин
+  // вдоль гребня (12→13 м плато), ЛЭП к обсерватории, мастерская,
+  // подстанция. Флагманская турбина — винтовая лестница на СКЛАДНУЮ
+  // площадку 26.4 м (высшая точка острова для снайпера)
+  { name: 'ВЕТРОПАРК «СЕВЕРНЫЙ»', x: 40, z: -555, flat: 105, baseH: 13, tier: 'mid', buildingCount: 0, radius: 100, kind: 'windfarm' },
 ]
 
 // ------------------------------------------------------------
@@ -345,6 +350,46 @@ export const SANATORIUM = {
   // беседка (южная лужайка) и лодочный дом (у пирса)
   gazeboX: 160, gazeboZ: 218,
   boatX: 250, boatZ: 202,
+}
+
+// ------------------------------------------------------------
+// v30 «ВЕТЕР»: геометрия ветропарка «СЕВЕРНЫЙ» — 5 турбин
+// вдоль гребня северного полуострова. Все турбины внутри
+// полностью плоской зоны плато 13 м (flat 105 → зона 91 м).
+// Флагман — Т3 (винтовая лестница + сервисная площадка 26.4 м,
+// высшая обзорная точка острова). Мастерская и подстанция —
+// южнее ряда, в «кармане» между Т2/Т3. ЛЭП уходит на юго-запад
+// к обсерватории «ЗЕНИТ» (весь путь по сухому гребню)
+// ------------------------------------------------------------
+export const WINDFARM = {
+  x: 40, z: -555, baseH: 13,
+  towerH: 30,        // высота башни от фундамента
+  towerR0: 1.35, towerR1: 0.95, // конус башни (низ/верх)
+  bladeLen: 12.5,    // лопасть от ступицы
+  hubH: 2.1,         // вынос ступицы от оси (в сторону моря)
+  rotorOff: 4.9,     // v30 БАГФИКС: плоскость ротора за краем площадки (4.0)
+  // турбины (запад → восток). Т3 — флагман (лестница+площадка)
+  turbines: [
+    { x: -45, z: -575, yaw: 0, spin: 0.46, flagship: false },
+    { x: -3, z: -562, yaw: 0, spin: 0.52, flagship: false },
+    { x: 42, z: -550, yaw: 0, spin: 0.40, flagship: true },
+    { x: 87, z: -538, yaw: 0, spin: 0.49, flagship: false },
+    { x: 125, z: -527, yaw: 0, spin: 0.44, flagship: false },
+  ] as { x: number; z: number; yaw: number; spin: number; flagship: boolean }[],
+  // флагман: винтовая лестница вокруг башни + площадка
+  // (ступени — КОНСОЛЬНЫЕ: шириной 2.7 от r=1.3 (ствол) до r=4.0,
+  // + кронштейны каждые 7 ступеней — без «висящих в воздухе»
+  // колец; v30 дефектовка VLM)
+  stairSteps: 44,    // 44 × 0.6 = 26.4 м
+  stairRise: 0.6,
+  stairR: 2.65,      // центр кольца лестницы = площадки
+  stairA0: Math.PI / 2 + 0.35, // старт — юго-восток (подход от мастерской)
+  stairDA: Math.PI * 2 * 1.5 / 44, // 1.5 оборота винта
+  platR: 2.65,       // сервисная площадка-кольцо
+  // мастерская (роль-ворота на север, к турбинам)
+  shedX: 5, shedZ: -528, shedW: 10, shedD: 7, shedH: 3.4, shedYaw: 0,
+  // повышающая подстанция (юго-запад, у отвода ЛЭП)
+  subX: -30, subZ: -532,
 }
 
 // ------------------------------------------------------------
@@ -526,6 +571,7 @@ export const ROAD_LINKS: [number, number][] = [
   [14, 4], // v22: Р-16 Разъезд «Полдень» — Центральный (мост над бухтой)
   [16, 10], // v25: Р-17 Обсерватория «ЗЕНИТ» — Руины «Старый Форт»
   [17, 5], // v26: Р-18 Санаторий «СОСНОВЫЙ» — Ферма «Заречье» (спуск с холма к бухте)
+  [18, 10], // v30: Р-19 Ветропарк «СЕВЕРНЫЙ» — Руины «Старый Форт» (вдоль северного берега)
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -637,6 +683,8 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     case 'observatory': return r < 0.5 ? 'house' : r < 0.8 ? 'shed' : 'warehouse'
     // v26: санаторий — дачи и кладовая (ставятся вручную)
     case 'sanatorium': return r < 0.7 ? 'house' : 'shed'
+    // v30: ветропарк — мастерская/склад (ставятся вручную в buildWorld)
+    case 'windfarm': return r < 0.6 ? 'shed' : 'warehouse'
     case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
@@ -785,6 +833,8 @@ export interface WorldData {
   birds: THREE.Group[]
   /** v21 «РУМБ»: вращающиеся лучи маяка (анимация в game.ts) */
   beacons: THREE.Group[]
+  /** v30 «ВЕТЕР»: вращающиеся роторы турбин (userData.spin, рад/с) */
+  turbines: THREE.Group[]
   /** Слитая статика мира (для очистки) */
   staticMeshes: THREE.Mesh[]
 }
@@ -1486,9 +1536,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6)
   // короткие имена для табличек (влезают в щит)
   const SHORT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТРАЛЬНЫЙ',
-    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»', 'ПОЛДЕНЬ', 'ГЛУБИНА', 'ЗЕНИТ', 'СОСНОВЫЙ']
+    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»', 'ПОЛДЕНЬ', 'ГЛУБИНА', 'ЗЕНИТ', 'СОСНОВЫЙ', 'ВЕТРОПАРК']
   // номера трасс (по индексу ROAD_LINKS)
-  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18']
+  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18', 'Р-19']
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -1610,6 +1660,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           : kind === 'ruins' ? 'ОБЪЕКТ КУЛЬТУРНОГО НАСЛЕДИЯ'
           : kind === 'port' ? 'МОРСКОЙ ПОРТ' : kind === 'airstrip' ? 'ВОЕННЫЙ АЭРОДРОМ'
           : kind === 'quarry' ? 'НЕРАБОЧАЯ ВЫРАБОТКА'
+          : kind === 'windfarm' ? 'ВЕТРОЭНЕРГЕТИЧЕСКИЙ ПАРК'  // v30
           : 'НАСЕЛЁННЫЙ ПУНКТ',
         w / 2, 24,
       )
@@ -6272,8 +6323,415 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       scene.add(new THREE.LineSegments(geo2, powerWireMat))
     }
   }
+  // ============================================================
+  // v30 «ВЕТЕР»: ВЕТРОПАРК «СЕВЕРНЫЙ» — 5 турбин вдоль гребня
+  // северного полуострова. Флагманская Т3 — винтовая лестница
+  // (1.5 оборота) на сервисную площадку 26.4 м — высшая точка
+  // обзора на острове. Мастерская с роль-воротами (фирменный
+  // САЙГА-12К «ВИХРЬ» на верстаке), подстанция с забором и
+  // знаком «НЕ ВЛЕЗАЙ — УБЬЁТ». ЛЭП уходит к обсерватории.
+  // ============================================================
+  const turbines: THREE.Group[] = []
+  {
+    const wf = towns.find(t => t.kind === 'windfarm')
+    if (wf) {
+      const gy = WINDFARM.baseH
+      const whiteMat = lam(0xd9dcde)
+      const whiteMat2 = lam(0xc4c8cc)
+      const concreteMat = lam(0x8f8b82)
+      const darkMat = lam(0x2e3134)
+      const steelGreen = lam(0x3f4f42)
+      const rustMat2 = lam(0x7a5340)
+
+      // ---- геометрия лопасти: конусная (пиццерия лопасть ВЭУ) ----
+      // коробка с сужением к комлю→концу: вершины X умножаются
+      // на фактор (wRoot→wTip) вдоль длины
+      function taperedBladeGeo(len: number, wRoot: number, wTip: number, thick: number): THREE.BufferGeometry {
+        const geo = new THREE.BoxGeometry(wRoot, len, thick, 1, 10, 1)
+        const pos = geo.attributes.position as THREE.BufferAttribute
+        for (let i = 0; i < pos.count; i++) {
+          const t = (pos.getY(i) + len / 2) / len
+          pos.setX(i, pos.getX(i) * (wRoot + (wTip - wRoot) * t) / wRoot)
+        }
+        geo.computeVertexNormals()
+        return geo
+      }
+      // ротор = ступица-конус + 3 лопасти, слитые в ОДИН меш
+      // (1 draw call на турбину; вращение — rotation.z)
+      const rotorGeoParts: THREE.BufferGeometry[] = []
+      {
+        const hub = new THREE.CylinderGeometry(0.3, 0.72, 1.35, 10)
+        hub.rotateX(Math.PI / 2)   // ось вдоль Z (на север)
+        hub.translate(0, 0, -0.55)
+        rotorGeoParts.push(hub)
+        for (let b = 0; b < 3; b++) {
+          const bg = taperedBladeGeo(WINDFARM.bladeLen, 0.62, 0.14, 0.15)
+          bg.translate(0, 1.15 + WINDFARM.bladeLen / 2, 0)
+          bg.rotateY(0.16)         // угол установки (шум ветра «вжух»)
+          bg.rotateZ(b * Math.PI * 2 / 3)
+          rotorGeoParts.push(bg)
+        }
+      }
+      const rotorGeo = mergeGeometries(rotorGeoParts, false)!
+      const rotorMat = whiteMat2
+
+      // ---- 5 турбин ----
+      for (const tw of WINDFARM.turbines) {
+        const tx = tw.x, tz = tw.z
+        // фундамент-диск (проходимый, 0.35) + цоколь
+        const found = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.5, 0.35, 14), concreteMat)
+        found.position.set(tx, gy + 0.17, tz)
+        found.castShadow = hi; found.receiveShadow = hi
+        staticRoot.add(found)
+        colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + 0.35, r: 2.3 })
+        // башня: конус 30 м, белая, пояса-фланцы
+        const tower = new THREE.Mesh(new THREE.CylinderGeometry(WINDFARM.towerR1, WINDFARM.towerR0, WINDFARM.towerH, 14), whiteMat)
+        tower.position.set(tx, gy + WINDFARM.towerH / 2, tz)
+        tower.castShadow = hi; tower.receiveShadow = hi
+        staticRoot.add(tower)
+        colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + WINDFARM.towerH + 2.2, r: 1.5 })
+        for (const fy of [10, 20]) {
+          const flange = new THREE.Mesh(new THREE.CylinderGeometry(1.08 - fy * 0.012, 1.08 - fy * 0.012, 0.28, 12), whiteMat2)
+          flange.position.set(tx, gy + fy, tz)
+          staticRoot.add(flange)
+        }
+        // лаз-дверца (юг, визуал)
+        const hatch = new THREE.Mesh(boxGeo, darkMat)
+        hatch.scale.set(0.9, 1.5, 0.1)
+        hatch.position.set(tx, gy + 0.9, tz + 1.38)
+        staticRoot.add(hatch)
+        // гондола (нос на север, к морю). v30 БАГФИКС: плоскость
+        // ротора (z=tz−4.9) вынесена ЗА внешний край сервисной
+        // площадки флагмана (r=4.0) — иначе лопасть на высоте
+        // 39..41 м проходила СКВОЗЬ северный сегмент кольца.
+        // Удлинённая гондола + вал-удлинитель — читается как
+        // «сервисная» компоновка ВЭУ
+        const nacY = gy + WINDFARM.towerH + 0.95
+        const nac = new THREE.Mesh(boxGeo, whiteMat2)
+        nac.scale.set(1.9, 1.9, 4.2)
+        nac.position.set(tx, nacY, tz - 0.9)
+        nac.castShadow = hi
+        staticRoot.add(nac)
+        // вал-удлинитель к ротору (от носа гондолы до ступицы)
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 2.0, 10), whiteMat2)
+        shaft.rotation.x = Math.PI / 2
+        shaft.position.set(tx, nacY, tz - 3.95)
+        staticRoot.add(shaft)
+        // хвост-холодильник + вентиляция сверху
+        const tail = new THREE.Mesh(boxGeo, steelGreen)
+        tail.scale.set(1.6, 1.4, 0.5)
+        tail.position.set(tx, nacY, tz + 1.35)
+        staticRoot.add(tail)
+        // авиационный огонь (красный, светится всегда — заметен
+        // на закате v29)
+        const avi = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a }))
+        avi.position.set(tx, nacY + 1.05, tz - 0.9)
+        staticRoot.add(avi)
+
+        // РОТОР: отдельная группа прямо в scene (не склеивается
+        // со статикой — крутится). userData.spin — рад/с.
+        // z = tz−4.9: за краем площадки (4.0) и лестницы (2.9)
+        const rotor = new THREE.Group()
+        rotor.position.set(tx, nacY, tz - 4.9)
+        const rotorMesh = new THREE.Mesh(rotorGeo, rotorMat)
+        rotorMesh.castShadow = hi
+        rotor.add(rotorMesh)
+        rotor.rotation.z = (tx * 0.37 + tz * 0.11) % (Math.PI * 2) // разные фазы
+        ;(rotor.userData as { spin: number }).spin = tw.spin
+        scene.add(rotor)
+        turbines.push(rotor)
+      }
+
+      // ---- ФЛАГМАН Т3: винтовая лестница + сервисная площадка ----
+      // v30 дефектовка VLM: ступени КОНСОЛЬНЫЕ (шириной 2.4 — от
+      // ствола наружу), кольцо площадки примыкает к башне; внизу —
+      // посадочная площадка-диск. Ничего не «висит в воздухе»
+      {
+        const ft = WINDFARM.turbines[2]
+        const cx = ft.x, cz = ft.z
+        const stairMat = concreteMat
+        const N = WINDFARM.stairSteps, rise = WINDFARM.stairRise
+        const R = WINDFARM.stairR
+        // посадочный диск у старта (подход от мастерской)
+        {
+          const lx = cx + Math.cos(WINDFARM.stairA0) * (R + 1.2)
+          const lz = cz + Math.sin(WINDFARM.stairA0) * (R + 1.2)
+          const land = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.85, 0.16, 12), stairMat)
+          land.position.set(lx, gy + 0.08, lz)
+          land.castShadow = hi; land.receiveShadow = hi
+          staticRoot.add(land)
+          colliders.push({ kind: 'cylinder', cx: lx, cz: lz, y0: gy, y1: gy + 0.16, r: 1.7 })
+        }
+        for (let i = 0; i < N; i++) {
+          const a = WINDFARM.stairA0 + i * WINDFARM.stairDA
+          const sx = cx + Math.cos(a) * R
+          const sz = cz + Math.sin(a) * R
+          const y1 = gy + rise * (i + 1)
+          const step = new THREE.Mesh(boxGeo, stairMat)
+          // длина — по касательной (Z локально), поворот -a (как
+          // сегменты галереи обсерватории v25); ШИРИНА 2.7 — от
+          // ствола (r≈1.05..1.35) до r=4.0: консольная ступень
+          step.scale.set(2.7, rise, 1.5)
+          step.position.set(sx, y1 - rise / 2, sz)
+          step.rotation.y = -a
+          step.castShadow = hi; step.receiveShadow = hi
+          staticRoot.add(step)
+          const hx = Math.abs(Math.sin(a)) * 0.75 + Math.abs(Math.cos(a)) * 1.35
+          const hz = Math.abs(Math.cos(a)) * 0.75 + Math.abs(Math.sin(a)) * 1.35
+          colliders.push({ kind: 'box', cx: sx, cz: sz, y0: y1 - rise, y1, hx, hz })
+          // кронштейн-ребро каждые 7 ступеней: ствол↔ступень
+          // (закрывает зазор конуса башни — «привязывает» винт)
+          if (i % 7 === 0) {
+            const bx = cx + Math.cos(a) * 1.75
+            const bz = cz + Math.sin(a) * 1.75
+            const br = new THREE.Mesh(boxGeo, darkMat)
+            br.scale.set(1.3, 0.55, 0.14)
+            br.position.set(bx, y1 - rise - 0.27, bz)
+            br.rotation.y = -a
+            staticRoot.add(br)
+          }
+        }
+        // сервисная площадка-кольцо на 26.4 м (12 сегментов,
+        // перила с ПРОЁМОМ в секторе прихода лестницы);
+        // ширина 2.7 — примыкает к стволу, как и ступени
+        const platY = gy + rise * N
+        const arrival = WINDFARM.stairA0 + (N - 1) * WINDFARM.stairDA
+        const SEGN = 12
+        for (let i = 0; i < SEGN; i++) {
+          const a = (i + 0.5) / SEGN * Math.PI * 2
+          // пропуск перил у прихода лестницы (±26°)
+          let da = Math.abs(a - (arrival % (Math.PI * 2)))
+          if (da > Math.PI) da = Math.PI * 2 - da
+          const railHere = da > 0.45
+          const cxp = cx + Math.cos(a) * WINDFARM.platR
+          const czp = cz + Math.sin(a) * WINDFARM.platR
+          const segLen = 2 * Math.PI * WINDFARM.platR / SEGN - 0.15
+          const seg = new THREE.Mesh(boxGeo, stairMat)
+          seg.scale.set(2.7, 0.2, segLen)
+          seg.position.set(cxp, platY - 0.1, czp)
+          seg.rotation.y = -a
+          seg.castShadow = hi; seg.receiveShadow = hi
+          staticRoot.add(seg)
+          const hx = Math.abs(Math.sin(a)) * (segLen / 2) + Math.abs(Math.cos(a)) * 1.35
+          const hz = Math.abs(Math.cos(a)) * (segLen / 2) + Math.abs(Math.sin(a)) * 1.35
+          colliders.push({ kind: 'box', cx: cxp, cz: czp, y0: platY - 0.2, y1: platY, hx, hz })
+          if (railHere) {
+            const post = new THREE.Mesh(boxGeo, darkMat)
+            post.scale.set(0.08, 1.05, 0.08)
+            post.position.set(cx + Math.cos(a) * (WINDFARM.platR + 1.0), platY + 0.52, cz + Math.sin(a) * (WINDFARM.platR + 1.0))
+            staticRoot.add(post)
+            const rail = new THREE.Mesh(boxGeo, darkMat)
+            rail.scale.set(0.07, 0.07, segLen)
+            rail.position.set(cx + Math.cos(a) * (WINDFARM.platR + 1.0), platY + 1.0, cz + Math.sin(a) * (WINDFARM.platR + 1.0))
+            rail.rotation.y = -a
+            staticRoot.add(rail)
+          }
+        }
+        // лут наверху (военный тир — высшая точка острова)
+        lootSpots.push({ x: cx + 2.2, z: cz - 1.6, y: platY + 0.25, tier: 'military', inside: false })
+        lootSpots.push({ x: cx - 2.3, z: cz + 1.8, y: platY + 0.25, tier: 'mid', inside: false })
+      }
+
+      // ---- МАСТЕРСКАЯ (роль-ворота на север, к турбинам) ----
+      {
+        const sx = WINDFARM.shedX, sz = WINDFARM.shedZ
+        const W = WINDFARM.shedW, D = WINDFARM.shedD, H = WINDFARM.shedH
+        const wallMat = lam(0xb9b4a8)
+        const roofMat2 = lam(0x6a6e72)
+        // плита
+        const slab = new THREE.Mesh(boxGeo, concreteMat)
+        slab.scale.set(W + 0.6, 0.14, D + 0.6)
+        slab.position.set(sx, gy + 0.07, sz)
+        slab.receiveShadow = hi
+        staticRoot.add(slab)
+        colliders.push({ kind: 'box', cx: sx, cz: sz, y0: gy, y1: gy + 0.14, hx: (W + 0.6) / 2, hz: (D + 0.6) / 2 })
+        // северная стена: 2 сегмента + перемычка (ворота 4.4×2.6)
+        const T = 0.3
+        const nz = sz - D / 2
+        for (const [cxw, wSeg] of [[sx - W / 2 + 1.55, 3.1], [sx + W / 2 - 1.55, 3.1]] as [number, number][]) {
+          const seg = new THREE.Mesh(boxGeo, wallMat)
+          seg.scale.set(wSeg, H, T)
+          seg.position.set(cxw, gy + H / 2, nz)
+          seg.castShadow = hi; seg.receiveShadow = hi
+          staticRoot.add(seg)
+          colliders.push({ kind: 'box', cx: cxw, cz: nz, y0: gy, y1: gy + H, hx: wSeg / 2, hz: T / 2 })
+        }
+        const header = new THREE.Mesh(boxGeo, wallMat)
+        header.scale.set(4.4, H - 2.6, T)
+        header.position.set(sx, gy + 2.6 + (H - 2.6) / 2, nz)
+        header.castShadow = hi
+        staticRoot.add(header)
+        colliders.push({ kind: 'box', cx: sx, cz: nz, y0: gy + 2.6, y1: gy + H, hx: 2.2, hz: T / 2 })
+        // свёрнутые роль-ворота (цилиндр над проёмом)
+        const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 4.5, 10), lam(0x8a9096))
+        roll.rotation.z = Math.PI / 2
+        roll.position.set(sx, gy + 2.75, nz)
+        staticRoot.add(roll)
+        // южная стена + 2 окна (визуал)
+        const south = new THREE.Mesh(boxGeo, wallMat)
+        south.scale.set(W, H, T)
+        south.position.set(sx, gy + H / 2, sz + D / 2)
+        south.castShadow = hi; south.receiveShadow = hi
+        staticRoot.add(south)
+        colliders.push({ kind: 'box', cx: sx, cz: sz + D / 2, y0: gy, y1: gy + H, hx: W / 2, hz: T / 2 })
+        for (const wx of [sx - 2.4, sx + 2.4]) {
+          const win = new THREE.Mesh(boxGeo, lam(0x1e2a32, { basic: false }))
+          win.scale.set(1.5, 1.0, 0.08)
+          win.position.set(wx, gy + 1.9, sz + D / 2 - 0.18)
+          staticRoot.add(win)
+        }
+        // боковые стены (восток — с дверью-визуалом)
+        for (const [side, dz] of [[0, -1], [1, 1]] as [number, number][]) {
+          void side
+          const ex = side === 0 ? sx - W / 2 : sx + W / 2
+          const seg = new THREE.Mesh(boxGeo, wallMat)
+          seg.scale.set(T, H, D)
+          seg.position.set(ex, gy + H / 2, sz)
+          seg.castShadow = hi; seg.receiveShadow = hi
+          staticRoot.add(seg)
+          colliders.push({ kind: 'box', cx: ex, cz: sz, y0: gy, y1: gy + H, hx: T / 2, hz: D / 2 })
+        }
+        const doorV = new THREE.Mesh(boxGeo, darkMat)
+        doorV.scale.set(0.1, 1.9, 1.0)
+        doorV.position.set(sx + W / 2 - 0.18, gy + 0.95, sz - 1.5)
+        staticRoot.add(doorV)
+        // крыша-плита с парапетом
+        const roof = new THREE.Mesh(boxGeo, roofMat2)
+        roof.scale.set(W + 0.7, 0.26, D + 0.7)
+        roof.position.set(sx, gy + H + 0.13, sz)
+        roof.castShadow = hi; roof.receiveShadow = hi
+        staticRoot.add(roof)
+        colliders.push({ kind: 'box', cx: sx, cz: sz, y0: gy + H, y1: gy + H + 0.26, hx: (W + 0.7) / 2, hz: (D + 0.7) / 2 })
+        // верстак вдоль южной стены + тиски + стеллаж
+        const benchMat = lam(0x7a5c38)
+        const bench = new THREE.Mesh(boxGeo, benchMat)
+        bench.scale.set(3.4, 0.9, 1.0)
+        bench.position.set(sx - 2.2, gy + 0.14 + 0.45, sz + 2.2)
+        bench.castShadow = hi
+        staticRoot.add(bench)
+        colliders.push({ kind: 'box', cx: sx - 2.2, cz: sz + 2.2, y0: gy + 0.14, y1: gy + 1.04, hx: 1.7, hz: 0.5 })
+        const vice = new THREE.Mesh(boxGeo, darkMat)
+        vice.scale.set(0.34, 0.26, 0.3)
+        vice.position.set(sx - 3.3, gy + 1.2, sz + 2.2)
+        staticRoot.add(vice)
+        const shelf = new THREE.Mesh(boxGeo, benchMat)
+        shelf.scale.set(2.6, 0.08, 0.55)
+        shelf.position.set(sx + 3.2, gy + 2.1, sz + 3.1)
+        staticRoot.add(shelf)
+        for (const px of [sx + 2.2, sx + 3.2, sx + 4.2]) {
+          const leg = new THREE.Mesh(boxGeo, darkMat)
+          leg.scale.set(0.07, 2.0, 0.07)
+          leg.position.set(px, gy + 1.14, sz + 3.3)
+          staticRoot.add(leg)
+        }
+        // барабан с кабелем у ворот (визуал)
+        const spool = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.5, 10), rustMat2)
+        spool.rotation.z = Math.PI / 2
+        spool.position.set(sx + 3.6, gy + 0.55, sz - 2.2)
+        spool.castShadow = hi
+        staticRoot.add(spool)
+        colliders.push({ kind: 'box', cx: sx + 3.6, cz: sz - 2.2, y0: gy, y1: gy + 1.1, hx: 0.3, hz: 0.55 })
+        // лут: фирменная САЙГА-12К «ВИХРЬ» на верстаке (v30) +
+        // 2 точки внутри + 1 снаружи у барабана
+        lootSpots.push({ x: sx - 2.0, z: sz + 2.2, y: gy + 1.24, tier: 'mid', inside: true, guaranteed: true, forceId: 'saiga12' })
+        lootSpots.push({ x: sx + 1.2, z: sz - 1.6, y: gy + 0.4, tier: 'mid', inside: true })
+        lootSpots.push({ x: sx - 3.4, z: sz - 1.8, y: gy + 0.4, tier: 'common', inside: true })
+        lootSpots.push({ x: sx + 3.4, z: sz - 3.6, y: gy + 0.3, tier: 'mid', inside: false })
+        // бочки у западной стены (цепная детонация — укрытие-ловушка)
+        barrelSpots.push({ x: sx - 6.2, z: sz - 2.0 })
+        barrelSpots.push({ x: sx - 6.2, z: sz + 0.6 })
+        barrelSpots.push({ x: sx - 6.6, z: sz + 3.0 })
+      }
+
+      // ---- ПОВЫШАЮЩАЯ ПОДСТАНЦИЯ (забор + знак «НЕ ВЛЕЗАЙ») ----
+      {
+        const px = WINDFARM.subX, pz = WINDFARM.subZ
+        const pad = new THREE.Mesh(boxGeo, concreteMat)
+        pad.scale.set(9.5, 0.3, 7.5)
+        pad.position.set(px, gy + 0.15, pz)
+        pad.receiveShadow = hi
+        staticRoot.add(pad)
+        colliders.push({ kind: 'box', cx: px, cz: pz, y0: gy, y1: gy + 0.3, hx: 4.75, hz: 3.75 })
+        // 2 трансформатора с радиаторами
+        for (const [ox, oz] of [[-1.9, -1.2], [1.9, 1.2]] as [number, number][]) {
+          const body = new THREE.Mesh(boxGeo, steelGreen)
+          body.scale.set(2.0, 2.2, 1.6)
+          body.position.set(px + ox, gy + 1.4, pz + oz)
+          body.castShadow = hi; body.receiveShadow = hi
+          staticRoot.add(body)
+          colliders.push({ kind: 'box', cx: px + ox, cz: pz + oz, y0: gy, y1: gy + 2.6, hx: 1.0, hz: 0.8 })
+          // радиаторные рёбра (запад/восток)
+          for (const fx of [-1.06, 1.06]) {
+            for (let r = 0; r < 4; r++) {
+              const fin = new THREE.Mesh(boxGeo, steelGreen)
+              fin.scale.set(0.1, 1.7, 0.28)
+              fin.position.set(px + ox + fx, gy + 1.35, pz + oz - 0.54 + r * 0.36)
+              staticRoot.add(fin)
+            }
+          }
+          // изоляторы сверху (3 банкетки)
+          for (let k = -1; k <= 1; k++) {
+            const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 0.55, 8), lam(0x7a5348))
+            ins.position.set(px + ox + k * 0.55, gy + 2.95, pz + oz)
+            staticRoot.add(ins)
+          }
+        }
+        // забор: север/юг/запад сплошные, восток — с калиткой 3 м
+        const fenceMat = lam(0x6a6e72)
+        for (const [fx, fz, fw, fd] of [
+          [0, -3.6, 9.0, 0.08], [0, 3.6, 9.0, 0.08], [-4.4, 0, 0.08, 7.2],
+          [4.4, -2.55, 0.08, 2.1], [4.4, 2.55, 0.08, 2.1],
+        ] as [number, number, number, number][]) {
+          const fence = new THREE.Mesh(boxGeo, fenceMat)
+          fence.scale.set(fw, 1.9, fd)
+          fence.position.set(px + fx, gy + 0.95, pz + fz)
+          fence.castShadow = hi
+          staticRoot.add(fence)
+          colliders.push({ kind: 'box', cx: px + fx, cz: pz + fz, y0: gy, y1: gy + 1.9, hx: Math.max(fw / 2, 0.05), hz: Math.max(fd / 2, 0.05) })
+        }
+        // знак «НЕ ВЛЕЗАЙ — УБЬЁТ!» на заборе (восток, у калитки;
+        // повёрнут ЛИЦОМ к подходу с востока)
+        {
+          const g2 = new THREE.Group()
+          g2.position.set(px + 4.4, gy + 1.9, pz + 1.2)
+          g2.rotation.y = Math.PI / 2   // лицевая сторона (+Z) → +X (восток)
+          const panel = textPanel(1.3, 1.3, (gc, w, h) => {
+            gc.fillStyle = '#e8c020'
+            gc.fillRect(0, 0, w, h)
+            gc.strokeStyle = '#111'
+            gc.lineWidth = 5
+            gc.strokeRect(4, 4, w - 8, h - 8)
+            gc.fillStyle = '#111'
+            gc.font = 'bold 13px Arial'
+            gc.textAlign = 'center'
+            gc.fillText('НЕ', w / 2, 24)
+            gc.fillText('ВЛЕЗАЙ', w / 2, 40)
+            // молния — рисуем сами (эмодзи в атласе ненадёжны)
+            gc.beginPath()
+            gc.moveTo(w / 2 + 7, 52)
+            gc.lineTo(w / 2 - 9, 72)
+            gc.lineTo(w / 2 - 1, 72)
+            gc.lineTo(w / 2 - 7, 92)
+            gc.lineTo(w / 2 + 9, 68)
+            gc.lineTo(w / 2 + 1, 68)
+            gc.closePath()
+            gc.fill()
+            gc.font = 'bold 13px Arial'
+            gc.fillText('УБЬЁТ!', w / 2, 110)
+          })
+          g2.add(panel)
+          staticRoot.add(g2)
+        }
+        // лут за трансформатором
+        lootSpots.push({ x: px + 0.6, z: pz - 2.6, y: gy + 0.55, tier: 'mid', inside: false })
+        lootSpots.push({ x: px - 3.4, z: pz + 2.8, y: gy + 0.55, tier: 'common', inside: false })
+      }
+    }
+  }
+
   powerLineAlong(1, 4)  // Приморск — Центральный
   powerLineAlong(3, 4)  // Железногорск — Центральный
+  powerLineAlong(18, 16) // v30 «ВЕТЕР»: Ветропарк — Обсерватория (гребень, весь путь по сухому)
 
   // ---------- Деревья (инстансинг: ели + лиственные) ----------
   const coniferCount = ultra ? 1050 : hi ? 850 : 480
@@ -6379,6 +6837,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v28 «ВЫСОТА»: кусты не на площадках/коридоре канатки
     // (прорастали сквозь палубы станций и задевали кабины)
     if (onCableRoute(x, z, 6)) continue
+    // v30 «ВЕТЕР»: плато ветропарка выкошено (обслуживание ВЭУ —
+    // кустарник под лопастями не растёт)
+    if (Math.hypot(x - WINDFARM.x, z - WINDFARM.z) < 95) continue
     const s = 0.7 + Math.random() * 0.9
     m4.makeScale(s, s * 0.65, s).setPosition(x, h + 0.55 * s, z)
     bushes.setMatrixAt(placedBush, m4)
@@ -6408,6 +6869,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       if (onRunwayPad(x, z)) continue   // v17: трава не растёт на ВПП
       // v24: в котловане травы нет
       if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 12) continue
+      // v30 «ВЕТЕР»: трава не сквозь плиту мастерской/подстанции
+      if (x > WINDFARM.shedX - 6.5 && x < WINDFARM.shedX + 6.5 && z > WINDFARM.shedZ - 4.5 && z < WINDFARM.shedZ + 4.5) continue
+      if (Math.hypot(x - WINDFARM.subX, z - WINDFARM.subZ) < 6.5) continue
       const s = 0.7 + Math.random() * 0.8
       m4.makeScale(s, s, s).setPosition(x, h + 0.25 * s, z)
       grass.setMatrixAt(placedGrass, m4)
@@ -6483,7 +6947,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
 
-  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, staticMeshes }
+  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, staticMeshes }
 }
 
 // ------------------------------------------------------------
@@ -6645,6 +7109,32 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillStyle = 'rgba(255,238,180,0.95)'
     g.textAlign = 'center'
     g.fillText('КАНАТКА «ЗАРЯ»', mx, mz - 6)
+  }
+
+  // v30 «ВЕТЕР»: ветропарк — «вертушки» (3 лопасти из точки) на
+  // каждой турбине + подпись. Читается как гребень с мельницами
+  {
+    g.strokeStyle = 'rgba(245,245,240,0.95)'
+    g.lineWidth = Math.max(1.6, size / 320)
+    g.lineCap = 'round'
+    for (const t of WINDFARM.turbines) {
+      const tx = toPx(t.x), ty = toPx(t.z)
+      for (let b = 0; b < 3; b++) {
+        const a = b * Math.PI * 2 / 3 + 0.5
+        g.beginPath()
+        g.moveTo(tx, ty)
+        g.lineTo(tx + Math.cos(a) * 6.5, ty + Math.sin(a) * 6.5)
+        g.stroke()
+      }
+      g.fillStyle = 'rgba(245,245,240,0.95)'
+      g.beginPath(); g.arc(tx, ty, 1.7, 0, Math.PI * 2); g.fill()
+    }
+    g.lineCap = 'butt'
+    const lx = toPx(WINDFARM.x), lz = toPx(WINDFARM.z + 16)
+    g.font = `bold ${Math.max(8, size / 64)}px Arial`
+    g.fillStyle = 'rgba(255,238,180,0.95)'
+    g.textAlign = 'center'
+    g.fillText('ВЕТРОПАРК', lx, lz + 4)
   }
 
   // здания

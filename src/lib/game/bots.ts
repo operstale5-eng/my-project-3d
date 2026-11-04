@@ -396,12 +396,13 @@ export class BotManager {
       // v13: + С-1897 «ПОЛЕВОЙ» и «ВОРОН» .45
       // v16: + ПП-19 «БИЗОН» в среднюю группу
       // v22: + СВД-63 «ТАЙГА» в снайперскую группу (с КАР-98/СКС)
-      const weaponPool = ['p92', 's686', 'uzi', 'voron', 'ump', 'akm', 'm416', 's1897', 'bizon', 'sks', 'kar98', 'svd', 'rpk', 'vss']
+      // v30: + САЙГА-12К «ВИХРЬ» в топ-группу (с РПК/ВСС)
+      const weaponPool = ['p92', 's686', 'uzi', 'voron', 'ump', 'akm', 'm416', 's1897', 'bizon', 'sks', 'kar98', 'svd', 'rpk', 'vss', 'saiga12']
       const wq = rand()
       const weaponId = wq < 0.25 ? weaponPool[Math.floor(rand() * 4)] :
         wq < 0.72 ? weaponPool[4 + Math.floor(rand() * 5)] :
           wq < 0.9 ? weaponPool[9 + Math.floor(rand() * 3)] :
-            weaponPool[12 + Math.floor(rand() * 2)]
+            weaponPool[12 + Math.floor(rand() * 3)]
       const bot: Bot = {
         id: i,
         name,
