@@ -366,6 +366,11 @@ export class BotManager {
    *  задают game.ts по погоде; влияет только на НАХОЖЕНИЕ цели */
   detectMul = 1
 
+  /** v33 «НОЧНАЯ СМЕНА»: включённый ФОНАРИК игрока — демаскирует
+   *  (×1.55 к дальности обнаружения ИГРОКА, только в темноте;
+   *  на ботов-соперников не влияет — те без фонарей) */
+  playerVisMul = 1
+
   /** v19 «ПЕРЕКАТ»: менеджер транспорта (прокидывает game.ts; сам
    * список машин для укрытий — в vehicles выше) */
   vehicleMgr: VehicleManager | null = null
@@ -963,9 +968,10 @@ export class BotManager {
       // лишь со 153 м, обычный бот — с 72 м
       const wSelf = WEAPONS[bot.weaponId]
       const detectR = (wSelf?.cls === 'sniper' ? 340 : wSelf?.cls === 'dmr' ? 240 : 160) * this.detectMul
-      // игрок (лёжа/сидя замечают дальше не так быстро)
+      // игрок (лёжа/сидя замечают дальше не так быстро;
+      // v33: включённый фонарик в темноте — ДАЛЬШЕ заметен)
       if (this.playerAlive) {
-        const stanceMul = this.playerStance === 'prone' ? 0.55 : this.playerStance === 'crouch' ? 0.8 : 1
+        const stanceMul = (this.playerStance === 'prone' ? 0.55 : this.playerStance === 'crouch' ? 0.8 : 1) * this.playerVisMul
         const d = eyeBot.distanceTo(this.playerPos)
         if (d < detectR * stanceMul) {
           const eyePlayer = new THREE.Vector3(this.playerPos.x, this.playerPos.y + this.playerEyeH(), this.playerPos.z)

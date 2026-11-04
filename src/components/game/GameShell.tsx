@@ -233,6 +233,16 @@ export default function GameShell() {
         }
       }
       if (e.code === 'KeyZ') g.player.toggleProne()
+      // v33 «НОЧНАЯ СМЕНА»: фонарик — конус света от камеры;
+      // ночью ДЕМАСКИРУЕТ (боты замечают с ×1.55 дистанции)
+      if (e.code === 'KeyL') {
+        const label = g.toggleFlashlight()
+        if (label) {
+          setPickupToast(label)
+          if (toastTimer.current) clearTimeout(toastTimer.current)
+          toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
+        }
+      }
       if (e.code === 'KeyR') g.player.tryReload()
       if (e.code === 'Digit1') g.player.switchSlot(0)
       if (e.code === 'Digit2') g.player.switchSlot(1)
@@ -386,7 +396,7 @@ export default function GameShell() {
             <div className="absolute inset-0 z-[38] flex items-center justify-center pointer-events-none">
               <div className="bg-black/70 border border-white/25 rounded-lg px-8 py-4 text-center font-mono text-white">
                 <div className="text-lg font-bold tracking-widest">КЛИКНИТЕ, ЧТОБЫ ЗАХВАТИТЬ МЫШЬ</div>
-                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · ПКМ — прицел · F — прыжок/подбор · Q/E — заглядывание · ALT — осмотреться · C/Z — стойка · G/H/J/K — гранаты · ESC — пауза</div>
+                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · ПКМ — прицел · F — прыжок/подбор · Q/E — заглядывание · ALT — осмотреться · C/Z — стойка · L — фонарик · G/H/J/K — гранаты · ESC — пауза</div>
               </div>
             </div>
           )}

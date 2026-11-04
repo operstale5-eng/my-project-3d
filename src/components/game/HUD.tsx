@@ -301,6 +301,12 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         {hud.fog && (
           <span className="text-neutral-300/80"> · ТУМАН</span>
         )}
+        {hud.nightK > 0.55 && (
+          <span className="text-indigo-300/80"> · НОЧЬ</span>
+        )}
+        {hud.flashOn && (
+          <span className="text-amber-200 font-bold"> · ФОНАРИК ВКЛ</span>
+        )}
       </div>
 
       {/* ------- v9 «НАВИГАТОР»: где я нахожусь ------- */}

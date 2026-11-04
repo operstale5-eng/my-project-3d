@@ -672,6 +672,13 @@ export class GameAudio {
     this.later(45, () => this.tone(329, 1.4, 0.16, 'sine'))
   }
 
+  // v33 «НОЧНАЯ СМЕНА»: тумблер фонарика — сухой щелчок
+  // (включение чуть выше тоном, выключение — ниже и глуше)
+  clickFlashlight(on: boolean) {
+    this.tone(on ? 2300 : 1600, 0.03, 0.12, 'square')
+    this.later(70, () => this.tone(on ? 1150 : 850, 0.025, 0.06, 'square'))
+  }
+
   metalHit() {
     if (!this.ctx || !this.master) return
     const ctx = this.ctx

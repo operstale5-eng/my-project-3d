@@ -8,7 +8,7 @@ import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
 import type { WeaponDef } from './constants'
 import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL } from './world'
 import { CableCarSystem } from './cablecar'
-import { dayStateAt, mkDayState } from './daycycle'
+import { dayStateAt, mkDayState, nightVisionMul, flashVisMul } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData } from './world'
 import { LootManager, Airdrop } from './loot'
@@ -106,6 +106,11 @@ export interface HUDState {
   redRel: number | null   // v18: азимут на центр красной зоны (для компаса)
   freelook: boolean       // v22 «ПОЛДЕНЬ»: свободный обзор (прицел скрыт)
   binoc: boolean          // v25 «ЗЕНИТ»: сетка бинокля вместо снайперской
+  /** v33 «НОЧНАЯ СМЕНА»: фонарик включён (индикатор + подсветка
+   * прицела в темноте) */
+  flashOn: boolean
+  /** v33: 0 днём → 1 полная ночь (HUD: «стемнело») */
+  nightK: number
   riding: boolean         // v28 «ВЫСОТА»: едем в кабинке канатки
   cableAlt: number        // v28: высота кабины над рельефом (м)
   cableLeft: number       // v28: до конца трассы (м)
@@ -573,6 +578,22 @@ export class Game {
   private bellSwingT = 0
   bellRung = 0
   private _bellTmp = new THREE.Vector3()
+
+  // ---- v33 «НОЧНАЯ СМЕНА»: фонарик игрока ----
+  /** фонарик включён (тумблер L; свет — конус SpotLight от
+   * камеры). Ночью ДЕМАСКИРУЕТ: боты замечают игрока с ×1.55
+   * дистанции — свет в глаза виден дальше, чем силуэт */
+  flashlight = false
+  /** свет создан лениво (первое включение — в кадре не аллоцируем) */
+  private flashSpot: THREE.SpotLight | null = null
+  private flashTarget: THREE.Object3D | null = null
+  private _flashDir = new THREE.Vector3()
+  /** счётчик переключений (для live-тестов) */
+  flashlightToggled = 0
+  /** палитра светильников уличных фонарей: день (как было) → ночь
+   * (тёплый «натриевый» свет — emissive материала) */
+  private _lampDay = new THREE.Color().setHex(0x6a6450)
+  private _lampNight = new THREE.Color().setHex(0xffb45c)
 
   constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
     this.settings = settings
@@ -1961,6 +1982,31 @@ export class Game {
   // ------------------------------------------------------------
   // Взаимодействие с лутом, дверями, транспортом
   // ------------------------------------------------------------
+
+  /** v33 «НОЧНАЯ СМЕНА»: ФОНАРИК — тумблер L. Конус света от
+   * камеры (60 м — дальше темнота). Ночью включённый фонарь
+   * ДЕМАСКИРУЕТ: боты замечают игрока с ×1.55 дистанции —
+   * виден свет, а не силуэт */
+  toggleFlashlight(): string {
+    if (this.player.state === 'dead' || this.player.state === 'freefall' || this.player.state === 'parachute') return ''
+    this.flashlight = !this.flashlight
+    this.flashlightToggled++
+    if (this.flashlight && !this.flashSpot) {
+      // тёплый конус; v33 ФИКС (VLM-дефектовка ×2): в физическом
+      // режиме света intensity — в канделах; 3.4 не освещало
+      // НИЧЕГО дальше 3 м, 480 — работало, но на 25 м читалось
+      // слабо (+8%). 1000 кд: 6 м — яркое пятно (тонмаппинг
+      // заберёт пересвет), 25 м — заметная подсветка (~3×)
+      this.flashSpot = new THREE.SpotLight(0xfff1cf, 0, 62, 0.46, 0.52, 2)
+      this.flashTarget = new THREE.Object3D()
+      this.scene.add(this.flashSpot, this.flashTarget)
+      this.flashSpot.target = this.flashTarget
+      this.flashSpot.castShadow = false
+    }
+    audio.clickFlashlight(this.flashlight)
+    return this.flashlight ? 'ФОНАРИК: ВКЛ' : 'ФОНАРИК: ВЫКЛ'
+  }
+
   interact(): string | null {
     if (this.player.state !== 'ground') return null
 
@@ -2466,15 +2512,18 @@ export class Game {
     }
     // v32 «БЛАГОВЕСТ»: ПРОЖЕКТОРЫ ТЮРЬМЫ — в сумерках (sunI < 0.72)
     // включаются с плавным розжигом (0.08-полоса) и КАЧАЮТ лучи по
-    // двору (каждый со своим темпом/фазой — как роторы v30)
+    // двору (каждый со своим темпом/фазой — как роторы v30).
+    // v33 «НОЧНАЯ СМЕНА»: в полную ночь лучи ЯРЧЕ (0.15 → 0.25) —
+    // эндшпиль при фактическом мраке читается по пятнам на плацу
     {
       const dusk = Math.max(0, Math.min(1, (0.72 - this._dayState.sunI) / 0.08))
+      const nk = this._dayState.nightK
       for (const sl of this.world.searchlights) {
         sl.group.visible = dusk > 0.02
         if (!sl.group.visible) continue
         sl.group.rotation.y = sl.baseAng + Math.sin(this.matchTime * sl.speed + sl.phase) * 0.85
-        sl.beamMat.opacity = 0.15 * dusk
-        sl.spotMat.opacity = 0.22 * dusk
+        sl.beamMat.opacity = (0.15 + 0.10 * nk) * dusk
+        sl.spotMat.opacity = (0.22 + 0.10 * nk) * dusk
       }
     }
     this.world.waterUniforms.uTime.value = this.matchTime
@@ -2493,12 +2542,73 @@ export class Game {
     this.ambientLight.groundColor.copy(day.ambGround)
     this._dayAmbI = day.ambI
     this.world.skyMesh.position.copy(this.camera.position)
-    this.world.sunGroup.position.copy(this.camera.position).addScaledVector(day.sunDir, 1250)
+    // v33: диск — по «сырому» солнцу (без лунной передачи света)
+    this.world.sunGroup.position.copy(this.camera.position).addScaledVector(day.sunRawDir, 1250)
     this.world.sunGroup.lookAt(this.camera.position)
-    // тон солнечного диска (ядро + гало)
+    // тон солнечного диска (ядро + гало); v33: ночью солнце под
+    // горизонтом (свет — уже луна) — диск скрывается за морем
+    this.world.sunGroup.visible = day.sunElev > -0.05
     for (const ch of this.world.sunGroup.children) {
       const m = (ch as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined
       if (m && m.color) m.color.copy(day.disc)
+    }
+
+    // ---- v33 «НОЧНАЯ СМЕНА»: звёзды, луна, фонари, зрение ботов ----
+    {
+      const nk = day.nightK
+      const w = this.world
+      // звёзды: купол следует за камерой (как небо), яркость = ночь
+      w.stars.visible = nk > 0.02
+      if (w.stars.visible) {
+        w.stars.position.copy(this.camera.position)
+        w.starsMat.opacity = 0.92 * nk
+      }
+      // Млечный Путь — плотная полоса, чуть крупнее
+      w.milky.visible = nk > 0.02
+      if (w.milky.visible) {
+        w.milky.position.copy(this.camera.position)
+        w.milkyMat.opacity = 0.8 * nk
+      }
+      // луна: вечерняя — поднимается на ЗАПАДЕ, следует за камерой
+      w.moonGroup.visible = nk > 0.02
+      if (w.moonGroup.visible) {
+        w.moonGroup.position.copy(this.camera.position).addScaledVector(day.moonDir, 1250)
+        w.moonGroup.lookAt(this.camera.position)
+        for (const mm of w.moonMats) {
+          mm.opacity = (mm.userData.baseOpacity as number) * nk
+        }
+      }
+      // уличные фонари: стекло разгорается тёплым «натриевым»
+      // (днём — как было, палитра от базового emissive) + пятно
+      // света на земле под каждой головкой (аддитив, 1 draw call)
+      for (const lm of w.lampGlowMats) {
+        lm.emissive.copy(this._lampDay).lerp(this._lampNight, nk)
+      }
+      w.lampPoolMat.opacity = 0.24 * nk
+      // маяк «РУМБ»: лучи ярче в темноте
+      for (const bm of w.beaconMats) bm.opacity = 0.16 + 0.18 * nk
+      // v33: боты в темноте видят хуже (×0.45 в полной ночи,
+      // как в тумане); СМЕНЫ погоды теперь учитываются каждый
+      // кадр (раньше detectMul ставился один раз на старте)
+      this.bots.detectMul = (this.weather.foggy ? 0.45 : 1) * nightVisionMul(nk)
+      // включённый фонарик демаскирует игрока (×1.55)
+      this.bots.playerVisMul = flashVisMul(nk, this.flashlight)
+    }
+
+    // v33 «НОЧНАЯ СМЕНА»: ФОНАРИК — конус света от камеры
+    // (свет и цель предсозданы; за рулём/в канатке — гасим).
+    // 1000 кд — физический спад (decay 2): горячее пятно вблизи
+    if (this.flashSpot && this.flashTarget) {
+      const on = this.flashlight
+        && this.player.state !== 'dead'
+        && !this.player.driving
+        && !(this.cable?.riding ?? false)
+      this.flashSpot.intensity = on ? 1000 : 0
+      if (on) {
+        this.camera.getWorldDirection(this._flashDir)
+        this.flashSpot.position.copy(this.camera.position).addScaledVector(this._flashDir, 0.35)
+        this.flashTarget.position.copy(this.camera.position).addScaledVector(this._flashDir, 40)
+      }
     }
 
     // ---- атмосферное: палитра неба по времени суток; в дождь — пасмурно ----
@@ -2644,6 +2754,9 @@ export class Game {
       redBombing: this.zone.bombing,
       redRel,
       freelook: this.player.freeLook,
+      // v33 «НОЧНАЯ СМЕНА»: фонарик и глубина ночи (для HUD)
+      flashOn: this.flashlight,
+      nightK: this._dayState.nightK,
       // v28 «ВЫСОТА»: панель кабины канатки (вместо спидометра)
       riding: !!this.cable?.riding,
       cableAlt: (() => {

@@ -941,6 +941,28 @@ export interface WorldData {
   /** v32 «БЛАГОВЕСТ»: прожекторы тюремных вышек — включаются
    * в сумерках, лучи качаются по двору (анимация в game.ts) */
   searchlights: SearchLight[]
+  /** v33 «НОЧНАЯ СМЕНА»: звёзды на купола — проявляются с ночи
+   * (opacity = nightK, позиция следует за камерой) */
+  stars: THREE.Points
+  starsMat: THREE.PointsMaterial
+  /** v33: полоса Млечного Пути — ОТДЕЛЬНЫЙ Points (крупнее/плотнее) */
+  milky: THREE.Points
+  milkyMat: THREE.PointsMaterial
+  /** v33: луна — бледный диск с гало и «морями»; материалы с
+   * userData.baseOpacity — полная яркость в ночь */
+  moonGroup: THREE.Group
+  moonMats: THREE.MeshBasicMaterial[]
+  /** v33: светильники уличных фонарей — emissive разгорается
+   * тёплым «натриевым» светом ночью (палитра в game.ts) */
+  lampGlowMats: THREE.MeshLambertMaterial[]
+  /** v33: аддитивные лучи маяка — ярче в темноте */
+  beaconMats: THREE.MeshBasicMaterial[]
+  /** v33 «НОЧНАЯ СМЕНА»: координаты уличных фонарей (головка на
+   * +5.2 м — подсветка разгорается ночью; для тестов/снимков) */
+  lampSpots: { x: number; z: number; y: number }[]
+  /** v33: аддитивные пятна «натриевого» света под фонарями
+   * (разгораются вместе с головками; один материал на все) */
+  lampPoolMat: THREE.MeshBasicMaterial
   /** Слитая статика мира (для очистки) */
   staticMeshes: THREE.Mesh[]
 }
@@ -1446,6 +1468,126 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
   scene.add(sunGroup)
 
+  // ---------- v33 «НОЧНАЯ СМЕНА»: ЛУНА + ЗВЁЗДЫ ----------
+  // Луна: бледный диск с «морями» и гало (как у солнца, но
+  // прохладнее и меньше); материалы прозрачны днём — opacity
+  // = baseOpacity × nightK выставляется в game.ts каждый кадр
+  const moonGroup = new THREE.Group()
+  const moonMats: THREE.MeshBasicMaterial[] = []
+  {
+    const mkMoonMat = (color: number, base: number) => {
+      const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, fog: false, depthWrite: false })
+      m.userData.baseOpacity = base
+      moonMats.push(m)
+      return m
+    }
+    // v33 ФИКС (probe): «моря» рисовались ПОД ядром (порядок
+    // прозрачных при равной дистанции = порядок в группе) —
+    // явный renderOrder: гало → ядро → МОРЯ сверху
+    const core = new THREE.Mesh(new THREE.CircleGeometry(46, 28), mkMoonMat(0xeef4fa, 0.98))
+    core.renderOrder = 3
+    // «моря» на диске — 3 больших тёмных пятна (один материал);
+    // v33 ФИКС: тонмаппинг ACES сжимает контраст — цвет морей
+    // нужен ЗАМЕТНО темнее ядра в ЛИНЕЙНОМ пространстве, иначе
+    // после ACES пятна читаются как «лёгкая тень» (19%)
+    const seaMat = mkMoonMat(0x59687c, 0.82)
+    for (const [mx, my, mr] of [[-12, 10, 13], [10, -4, 9.5], [2, -13, 8]] as const) {
+      const sea = new THREE.Mesh(new THREE.CircleGeometry(mr, 16), seaMat)
+      sea.position.set(mx, my, 0.05)
+      sea.renderOrder = 4
+      moonGroup.add(sea)
+    }
+    // мягкое гало: 2 концентрических круга (как у солнца)
+    const halo1 = new THREE.Mesh(new THREE.CircleGeometry(92, 28), mkMoonMat(0xc8d8ec, 0.24))
+    const halo2 = new THREE.Mesh(new THREE.CircleGeometry(165, 28), mkMoonMat(0xbccfec, 0.09))
+    halo1.position.z = -0.1
+    halo2.position.z = -0.2
+    halo1.renderOrder = 2
+    halo2.renderOrder = 1
+    moonGroup.add(halo2, halo1, core)
+    moonGroup.visible = false
+  }
+  scene.add(moonGroup)
+
+  // Звёзды: 900 «обычных» (2.4 px) + 620 в полосе Млечного Пути
+  // (3.4 px, ОТДЕЛЬНЫЙ Points — плотнее и крупнее, полоса читается).
+  // Оба аддитивные, проявляются с ночи (opacity = nightK в game.ts);
+  // купол следует за камерой
+  const starsMat = new THREE.PointsMaterial({
+    color: 0xffffff, size: 2.4, sizeAttenuation: false,
+    transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending, fog: false,
+    vertexColors: true,
+  })
+  const milkyMat = new THREE.PointsMaterial({
+    color: 0xdfe8f6, size: 3.4, sizeAttenuation: false,
+    transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending, fog: false,
+    vertexColors: true,
+  })
+  const stars = (() => {
+    const N = 900, R = 1400
+    const pos = new Float32Array(N * 3)
+    const col = new Float32Array(N * 3)
+    const dir = new THREE.Vector3()
+    let placed = 0
+    while (placed < N) {
+      do {
+        dir.set(Math.random() * 2 - 1, Math.random(), Math.random() * 2 - 1)
+      } while (dir.lengthSq() > 1 || dir.y < 0.05)
+      dir.normalize()
+      if (dir.y < 0.04) continue   // ниже линии горизонта не рисуем
+      // яркость от тусклых до ярких, немного цветных (голуб/тепло)
+      const bright = 0.3 + Math.random() * 0.7
+      const warm = Math.random()
+      pos[placed * 3] = dir.x * R; pos[placed * 3 + 1] = dir.y * R; pos[placed * 3 + 2] = dir.z * R
+      col[placed * 3] = bright * (warm > 0.85 ? 1.0 : 0.86 + Math.random() * 0.14)
+      col[placed * 3 + 1] = bright * 0.92
+      col[placed * 3 + 2] = bright * (warm < 0.12 ? 1.0 : 0.82 + Math.random() * 0.18)
+      placed++
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    const pts = new THREE.Points(geo, starsMat)
+    pts.frustumCulled = false
+    pts.renderOrder = -99
+    pts.visible = false
+    return pts
+  })()
+  scene.add(stars)
+  // Млечный Путь — отдельный Points: крупнее и плотнее (полоса
+  // читается как слабое свечение, а не «просто звёзды»)
+  const milky = (() => {
+    const MILKY = 620, R = 1400
+    const pos = new Float32Array(MILKY * 3)
+    const col = new Float32Array(MILKY * 3)
+    const dir = new THREE.Vector3()
+    const bandN = new THREE.Vector3(0.55, 0.35, 0.75).normalize()
+    const bandU = new THREE.Vector3(1, 0, 0).cross(bandN).normalize()
+    const bandV = new THREE.Vector3().crossVectors(bandN, bandU)
+    let placed = 0
+    while (placed < MILKY) {
+      const t = Math.random() * Math.PI * 2
+      const off = (Math.random() + Math.random() + Math.random() - 1.5) * 0.13
+      dir.copy(bandU).multiplyScalar(Math.cos(t)).addScaledVector(bandV, Math.sin(t)).addScaledVector(bandN, off).normalize()
+      if (dir.y < 0.04) continue
+      const bright = 0.2 + Math.random() * 0.28
+      pos[placed * 3] = dir.x * R; pos[placed * 3 + 1] = dir.y * R; pos[placed * 3 + 2] = dir.z * R
+      col[placed * 3] = bright; col[placed * 3 + 1] = bright * 0.95; col[placed * 3 + 2] = bright
+      placed++
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    const pts = new THREE.Points(geo, milkyMat)
+    pts.frustumCulled = false
+    pts.renderOrder = -98
+    pts.visible = false
+    return pts
+  })()
+  scene.add(milky)
+
   // ---------- Облака (объёмные «ватные» кластеры, медленно дрейфуют).
   // ОПТИМИЗАЦИЯ: пуфы каждого облака склеены в 1 меш (56 → 14 мешей) ----------
   const clouds = new THREE.Group()
@@ -1653,9 +1795,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const signPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.6, 6)
   // короткие имена для табличек (влезают в щит)
   const SHORT_NAMES = ['КАМЕНКА', 'ПРИМОРСК', 'ДУБКИ', 'ЖЕЛЕЗНОГОРСК', 'ЦЕНТРАЛЬНЫЙ',
-    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»', 'ПОЛДЕНЬ', 'ГЛУБИНА', 'ЗЕНИТ', 'СОСНОВЫЙ', 'ВЕТРОПАРК']
+    'ЗАРЕЧЬЕ', 'БАЗА «ЩИТ»', 'ЛУГОВОЕ', 'ЛЕСНАЯ', 'ПОРТ «ЗАТОН»', 'СТАРЫЙ ФОРТ', 'ГОРИЗОНТ', 'БЕРЁЗА', 'МАЯК «РУМБ»', 'ПОЛДЕНЬ', 'ГЛУБИНА', 'ЗЕНИТ', 'СОСНОВЫЙ', 'ВЕТРОПАРК',
+    // v33 БАГФИКС (найден VLM-дефектовкой на знаке Р-20): массивы
+    // отстали от TOWNS_LAYOUT — на пикетном столбике трассы к
+    // тюрьме рисовались «Р-1» (fallback!) и буквально «undefined»
+    'ТЮРЬМА «ЮЖНАЯ»', 'НИКОЛЬСКАЯ']
   // номера трасс (по индексу ROAD_LINKS)
-  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18', 'Р-19']
+  const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18', 'Р-19',
+    'Р-20']   // v33 БАГФИКС: трасса тюрьмы (v31) рисовала «Р-1»
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -2745,9 +2892,25 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // уличный фонарь: столб с кронштейном и светильником
   const lightPoleMat = lam(0x3f444a)
   const lightHeadMat = lam(0xd8d8c0, { emissive: 0x6a6450 })
+  // v33 «НОЧНАЯ СМЕНА»: светильники всех уличных фонарей — на
+  // ОДНОМ материале; ночью emissive разгорается тёплым
+  // «натриевым» светом (палитра day→night в game.ts)
+  const lampGlowMats: THREE.MeshLambertMaterial[] = [lightHeadMat as THREE.MeshLambertMaterial]
+  // v33: координаты фонарей (для live-тестов: встать у головки)
+  const lampSpots: { x: number; z: number; y: number }[] = []
+  // v33: тёплое пятно на земле под фонарём (аддитивное, проявляется
+  // с ночью — без PointLight на каждый фонарь: 68 фонарей = 68
+  // реальных источников света убило бы ФПС; один материал — 1 draw call)
+  const lampPoolMat = new THREE.MeshBasicMaterial({
+    color: 0xffb45c, transparent: true, opacity: 0, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  })
+  const lampPoolGeo = new THREE.CircleGeometry(4.6, 14)
   function addStreetlight(x: number, z: number, ang: number) {
     const y = terrainHeight(x, z)
     if (y < 1.5) return
+    lampSpots.push({ x, z, y })
     const pole = new THREE.Mesh(streetPoleGeo, lightPoleMat)
     pole.position.set(x, y + 2.7, z)
     pole.castShadow = hi
@@ -2763,6 +2926,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     head.position.set(x + dx * 1.2, y + 5.22, z + dz * 1.2)
     head.rotation.y = ang
     staticRoot.add(head)
+    // v33: пятно света на земле ПОД головкой (аддитив, розжиг ночью)
+    const pool = new THREE.Mesh(lampPoolGeo, lampPoolMat)
+    pool.rotation.x = -Math.PI / 2
+    pool.position.set(x + dx * 1.2, y + 0.05, z + dz * 1.2)
+    staticRoot.add(pool)
     colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 5.4, r: 0.15 })
   }
   const streetPoleGeo = new THREE.CylinderGeometry(0.08, 0.11, 5.4, 8)
@@ -4327,6 +4495,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // домик смотрителя, причал с катером. Военный лут наверху.
   // ============================================================
   const beacons: THREE.Group[] = []
+  // v33 «НОЧНАЯ СМЕНА»: материалы аддитивных лучей маяка —
+  // в темноте лучи ярче (opacity = 0.16 + 0.18×nightK в game.ts)
+  const beaconMats: THREE.MeshBasicMaterial[] = []
   {
     const lh = towns.find(t => t.kind === 'lighthouse')
     if (lh) {
@@ -4430,6 +4601,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         color: 0xffedb0, transparent: true, opacity: 0.16, depthWrite: false,
         blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       })
+      beaconMats.push(beamMat)   // v33: лучи маяка ярче ночью
       for (const sgn of [-1, 1]) {
         const beam = new THREE.Mesh(new THREE.ConeGeometry(1.9, 34, 8, 1, true), beamMat)
         // конус лежит горизонтально: ось Y → X, остриё у фонаря
@@ -7049,17 +7221,28 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
             leaf.add(rail)
           }
           staticRoot.add(leaf)
-          // шлагбаум у проёма (поднят)
+          // шлагбаум у проёма (поднят). v33: КРАСНО-БЕЛЫЙ полосатый
+          // (VLM-дефектовка: сплошной красный цилиндр читался как
+          // «парящий артефакт» — теперь очевидно шлагбаум)
           const [bx, bz] = P(PRISON.gateW / 2 + 0.4, -PRISON.halfZ + 1.2)
           const bpost = new THREE.Mesh(boxGeo, steelMat)
           bpost.scale.set(0.18, 1.1, 0.18)
           bpost.position.set(bx, gy + 0.55, bz)
           staticRoot.add(bpost)
-          const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.6, 8), lam(0xc0392b))
-          boom.rotation.z = Math.PI / 2 - 0.5
-          boom.position.set(bx - 1.3, gy + 1.55, bz)
-          boom.castShadow = hi
-          staticRoot.add(boom)
+          const boomWhite = lam(0xe8e6e0)
+          for (let si = 0; si < 5; si++) {
+            const seg = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.065, 0.065, 3.6 / 5, 8),
+              si % 2 === 0 ? lam(0xc0392b) : boomWhite,
+            )
+            seg.rotation.z = Math.PI / 2 - 0.5
+            // сегменты вдоль стрелы (центры через 0.72 м, симметрично)
+            const sOff = (si - 2) * 0.72
+            seg.position.set(bx - 1.3 - Math.cos(0.5) * sOff,
+              gy + 1.55 - Math.sin(0.5) * sOff, bz)
+            seg.castShadow = hi
+            staticRoot.add(seg)
+          }
         }
       }
 
@@ -8443,7 +8626,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
 
-  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, bellPivot, searchlights, staticMeshes }
+  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, bellPivot, searchlights, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes }
 }
 
 // ------------------------------------------------------------
