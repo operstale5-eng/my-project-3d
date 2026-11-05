@@ -6,9 +6,9 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL, inTunnelVoid } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL, inTunnelVoid } from './world'
 import { CableCarSystem } from './cablecar'
-import { dayStateAt, mkDayState, nightVisionMul, flashVisMul } from './daycycle'
+import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData } from './world'
 import { LootManager, Airdrop } from './loot'
@@ -80,6 +80,8 @@ export interface HUDState {
   speedKmh: number
   vehicleHp: number
   vehicleName: string
+  /** v35 «ИСКАТЕЛЬ»: горит фара-прожектор «БАРСА» (ночная поездка) */
+  vehicleSpot: boolean
   fps: number
   renderPct: number
   smokes: number          // дымовые гранаты в запасе
@@ -582,6 +584,16 @@ export class Game {
   bellRung = 0
   private _bellTmp = new THREE.Vector3()
 
+  // ---- v35 «ИСКАТЕЛЬ»: фара-прожектор пикапа «БАРС» ----
+  /** прожектор «БАРСА» горит (вычислительно — каждый кадр: игрок
+   * за рулём пикапа И по-настоящему темно). Демаскирует ×1.75 */
+  spotSearchOn = false
+  /** свет создан лениво (как фонарик — без аллокаций до надобности) */
+  private spotSpot: THREE.SpotLight | null = null
+  private spotTarget: THREE.Object3D | null = null
+  private _spotDir = new THREE.Vector3()
+  private _spotPos = new THREE.Vector3()
+
   // ---- v33 «НОЧНАЯ СМЕНА»: фонарик игрока ----
   /** фонарик включён (тумблер L; свет — конус SpotLight от
    * камеры). Ночью ДЕМАСКИРУЕТ: боты замечают игрока с ×1.55
@@ -728,6 +740,9 @@ export class Game {
     // v24 «ГЛУБИНА»: карьерные самосвалы «БЕГЕМОТ» — на берме у
     // серпантина и на съезде с Р-7 (медленные, но живучие)
     for (const ts of TRUCK_SPOTS) this.vehicles.spawnAt('truck', ts.x, ts.z, ts.yaw, this.rand)
+    // v35 «ИСКАТЕЛЬ»: армейские пикапы «БАРС» — тюрьма/база/аэродром.
+    // Прожектор (ночь) создаётся лениво при первой поездке ниже
+    for (const ps of PICKUP_SPOTS) this.vehicles.spawnAt('pickup', ps.x, ps.z, ps.yaw, this.rand)
 
     // v28 «ВЫСОТА»: кабины канатной дороги — циркулируют
     // Санаторий ↔ Обсерватория непрерывно весь матч
@@ -2598,8 +2613,13 @@ export class Game {
       // как в тумане); СМЕНЫ погоды теперь учитываются каждый
       // кадр (раньше detectMul ставился один раз на старте)
       this.bots.detectMul = (this.weather.foggy ? 0.45 : 1) * nightVisionMul(nk)
-      // включённый фонарик демаскирует игрока (×1.55)
-      this.bots.playerVisMul = flashVisMul(nk, this.flashlight)
+      // включённый фонарик демаскирует игрока (×1.55);
+      // v35: фара-искатель «БАРСА» — ещё хуже (×1.75, берём максимум)
+      const nk0 = this._dayState.nightK
+      this.bots.playerVisMul = Math.max(
+        flashVisMul(nk0, this.flashlight),
+        spotVisMul(nk0, this.spotSearchOn),
+      )
     }
 
     // v33 «НОЧНАЯ СМЕНА»: ФОНАРИК — конус света от камеры
@@ -2615,6 +2635,39 @@ export class Game {
         this.camera.getWorldDirection(this._flashDir)
         this.flashSpot.position.copy(this.camera.position).addScaledVector(this._flashDir, 0.35)
         this.flashTarget.position.copy(this.camera.position).addScaledVector(this._flashDir, 40)
+      }
+    }
+
+    // v35 «ИСКАТЕЛЬ»: ФАРА-ПРОЖЕКТОР «БАРСА» — конус с крыши кабины
+    // (1600 кд, 190 м, шире фонарика), смотрит куда водитель вертит
+    // головой (yaw/pitch игрока — камера). Днём — декоративная
+    // головка на стойке. Демаскирует ×1.75 — свет виден ботам.
+    {
+      const drv = this.player.driving ? this.vehicles.current() : null
+      const isPickup = !!drv && drv.kind === 'pickup' && !drv.destroyed
+      const nk = this._dayState.nightK
+      const on = isPickup && this.player.state !== 'dead' && nk > 0.22
+      this.spotSearchOn = on
+      if (on && !this.spotSpot) {
+        // ленивое создание (как фонарик v33): в физическом режиме
+        // intensity в канделах — 1600 кд: пятно на 40 м и размытый
+        // конус до 190 м (фонарик — 1000 кд / 62 м)
+        this.spotSpot = new THREE.SpotLight(0xffedc0, 0, 190, 0.42, 0.55, 2)
+        this.spotTarget = new THREE.Object3D()
+        this.scene.add(this.spotSpot, this.spotTarget)
+        this.spotSpot.target = this.spotTarget
+        this.spotSpot.castShadow = false
+      }
+      if (this.spotSpot && this.spotTarget) {
+        this.spotSpot.intensity = on ? 1600 : 0
+        if (on && drv) {
+          // источник — головка искателя на крыше (мировые координаты)
+          const head = drv.spotMesh ?? drv.mesh
+          head.getWorldPosition(this._spotPos)
+          this.spotSpot.position.copy(this._spotPos)
+          this.camera.getWorldDirection(this._spotDir)
+          this.spotTarget.position.copy(this._spotPos).addScaledVector(this._spotDir, 55)
+        }
       }
     }
 
@@ -2735,7 +2788,8 @@ export class Game {
       driving: this.player.driving,
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
-      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : 'БАГГИ «ШИЛО»') : '',
+      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : drv.kind === 'pickup' ? 'ПИКАП «БАРС»' : 'БАГГИ «ШИЛО»') : '',
+      vehicleSpot: this.spotSearchOn,
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),
       smokes: this.player.inv.smokes,

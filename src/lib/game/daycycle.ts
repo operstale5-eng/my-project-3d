@@ -58,6 +58,9 @@ export const NIGHT = {
   visionMul: 0.45,   // зрение ботов в полной ночи (как в тумане)
   flashDemask: 1.55, // включённый фонарик демаскирует игрока
   flashOn: 0.25,     // порог nightK: фонарик уже «виден» ботам
+  // v35 «ИСКАТЕЛЬ»: прожектор пикапа «БАРС» демаскирует СИЛЬНЕЕ
+  // фонарика — светит далеко и ярко (1600 кд конусом с крыши)
+  spotDemask: 1.75,
 }
 
 export interface DayState {
@@ -150,6 +153,13 @@ export function nightVisionMul(nightK: number): number {
  * с ×flashDemask дистанции — только когда по-настоящему темно) */
 export function flashVisMul(nightK: number, on: boolean): number {
   return on && nightK > NIGHT.flashOn ? NIGHT.flashDemask : 1
+}
+
+/** v35 «ИСКАТЕЛЬ»: фара-прожектор «БАРСА» демаскирует водителя
+ * сильнее фонарика (×spotDemask) — дальний яркий конус с крыши
+ * виден ботам даже сквозь сумрак; множитель посадки выключен */
+export function spotVisMul(nightK: number, on: boolean): number {
+  return on && nightK > NIGHT.flashOn ? NIGHT.spotDemask : 1
 }
 
 /** состояние дня на прогрессе p ∈ [0..1]. Без out — аллоцирует

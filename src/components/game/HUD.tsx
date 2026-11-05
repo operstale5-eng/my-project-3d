@@ -152,13 +152,16 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
               g.save()
               g.translate(vx, vy)
               g.rotate(Math.atan2(Math.cos(v.yaw), Math.sin(v.yaw)))
-              // v10: катера — голубой ромб, машины — белый прямоугольник
+              // v10: катера — голубой ромб, машины — белый прямоугольник;
+              // v35 «ИСКАТЕЛЬ»: пикапы «БАРС» — армейская зелень, крупнее
               g.fillStyle = v.destroyed ? 'rgba(45,45,45,0.95)'
-                : v.kind === 'boat' ? 'rgba(140,200,255,0.95)' : 'rgba(250,250,250,0.95)'
+                : v.kind === 'boat' ? 'rgba(140,200,255,0.95)'
+                  : v.kind === 'pickup' ? 'rgba(140,175,90,0.98)'
+                    : 'rgba(250,250,250,0.95)'
               g.strokeStyle = 'rgba(0,0,0,0.7)'
               g.lineWidth = 1
-              const vw = big ? 9 : 7
-              const vh = big ? 5 : 4
+              const vw = v.kind === 'pickup' ? (big ? 12 : 9) : big ? 9 : 7
+              const vh = v.kind === 'pickup' ? (big ? 7 : 5) : big ? 5 : 4
               g.fillRect(-vw / 2, -vh / 2, vw, vh)
               g.strokeRect(-vw / 2, -vh / 2, vw, vh)
               g.restore()
@@ -525,7 +528,11 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       {/* ------- Спидометр в машине ------- */}
       {hud.driving && !hud.riding && (
         <div className="absolute bottom-5 right-5 z-10 text-right">
-          <div className="text-xs text-white/70 mb-0.5 tracking-widest">{hud.vehicleName}</div>
+          <div className="text-xs text-white/70 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
+            {/* v35 «ИСКАТЕЛЬ»: фара-прожектор «БАРСА» горит ночью */}
+            {hud.vehicleSpot && <span className="text-[10px] text-amber-200 font-bold bg-amber-900/40 border border-amber-400/40 px-1.5 py-0.5 rounded tracking-wider">ИСКАТЕЛЬ ВКЛ · ДЕМАСКАЦИЯ</span>}
+            <span>{hud.vehicleName}</span>
+          </div>
           <div className="text-4xl font-bold leading-none">
             {hud.speedKmh}<span className="text-base text-white/50"> км/ч</span>
           </div>

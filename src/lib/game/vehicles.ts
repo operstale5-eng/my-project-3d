@@ -13,7 +13,7 @@ import type { PlayerController } from './player'
 import type { Bot } from './bots'
 import type { GameAudio } from './audio'
 
-export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck'
+export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck' | 'pickup'
 
 export interface Vehicle {
   id: number
@@ -37,6 +37,9 @@ export interface Vehicle {
   smokeT: number
   dustT: number
   wheelR: number       // v16: радиус колеса (крутятся честно — у мото он другой)
+  // v35 «ИСКАТЕЛЬ»: головка фары-искателя на крыше кабины (жирная
+  // точка для SpotLight прожектора, работающего ночью)
+  spotMesh?: THREE.Object3D
   // v19 «ПЕРЕКАТ»: бот-водитель (ИИ-руление к botTarget)
   botDriver: Bot | null
   botTarget: THREE.Vector3
@@ -717,6 +720,145 @@ function buildTruck(paint: number, hi: boolean): { group: THREE.Group; wheels: T
 }
 
 // ------------------------------------------------------------
+// v35 «ИСКАТЕЛЬ»: армейский пикап «БАРС» 4×4 — глухая кабина,
+// кунг-тент над кузовом, бугель-бар и ФАРА-ИСКАТЕЛЬ на крыше
+// (единственная машина с ночным прожектором — светит куда
+// смотрит водитель, но выдаёт позицию)
+// ------------------------------------------------------------
+function buildPickup(hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[]; spotMesh: THREE.Object3D } {
+  const g = new THREE.Group()
+  const paintMat = new THREE.MeshLambertMaterial({ color: 0x5c6b4a })   // армейский зелёный
+  const paintDark = new THREE.MeshLambertMaterial({ color: 0x46533a })
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2e3134 })
+  const metalMat = new THREE.MeshLambertMaterial({ color: 0x565b60 })
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x9ab8c8, transparent: true, opacity: 0.42 })
+  const tarpMat = new THREE.MeshLambertMaterial({ color: 0x4a5340 })    // тент кунга
+  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+  const tailMat = new THREE.MeshLambertMaterial({ color: 0x8a2820, emissive: 0x40100a })
+
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.castShadow = hi
+    m.receiveShadow = hi
+    g.add(m)
+    return m
+  }
+
+  // рама + широкие пороги
+  box(0.14, 0.18, 4.5, darkMat, -0.5, 0.4, 0)
+  box(0.14, 0.18, 4.5, darkMat, 0.5, 0.4, 0)
+  box(0.22, 0.1, 2.6, metalMat, -1.0, 0.62, -0.4)
+  box(0.22, 0.1, 2.6, metalMat, 1.0, 0.62, -0.4)
+  // ---- кабина с ГЛУХОЙ крышей (в отличие от открытого джипа) ----
+  box(1.86, 0.66, 1.9, paintMat, 0, 0.98, 1.25)          // низ кабины
+  box(1.86, 0.62, 1.86, paintMat, 0, 1.62, 1.22)         // верх кабины
+  const ws = box(1.72, 0.5, 0.05, glassMat, 0, 1.62, 2.18)
+  ws.rotation.x = -0.12                                   // лобовое
+  box(0.05, 0.42, 1.5, glassMat, -0.93, 1.6, 1.2)         // боковые стёкла
+  box(0.05, 0.42, 1.5, glassMat, 0.93, 1.6, 1.2)
+  box(1.9, 0.09, 2.0, paintDark, 0, 1.96, 1.22)            // крыша
+  // бугель-«кенгурятник»: решётка + боковые стойки к бамперу + крюк-лебёдка
+  // (v35.1 по VLM: горизонтальные прутья висели без крепления по краям)
+  box(1.9, 0.14, 0.2, metalMat, 0, 0.82, 2.42)
+  for (let i = 0; i < 3; i++) box(1.9, 0.05, 0.05, metalMat, 0, 0.5 + i * 0.32, 2.5)
+  for (const sx of [-0.9, 0.9]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.75, 0.06), metalMat)
+    post.position.set(sx, 0.68, 2.46)
+    g.add(post)
+  }
+  const hook = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.03, 6, 10), metalMat)
+  hook.position.set(0, 0.6, 2.62)
+  hook.rotation.y = Math.PI / 2
+  g.add(hook)
+  // фары (спереди) + габариты (v35.1 БАГФИКС по VLM: стояли в СЕРЕДИНЕ
+  // кузова z=0.26 — не видны с кормы; v35.2 по VLM: у нижних углов их
+  // закрывала запаска/канистра и они терялись — теперь КРУПНЕЕ, СВЕТЛЕЕ,
+  // на ВЕРХНИХ углах заднего клапана, с усиленным emissive)
+  for (const sx of [-0.62, 0.62]) {
+    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 10), lightMat)
+    hl.rotation.x = Math.PI / 2
+    hl.position.set(sx, 1.06, 2.24)
+    g.add(hl)
+  }
+  const tailBright = new THREE.MeshLambertMaterial({ color: 0xb03024, emissive: 0x70160c })
+  box(0.3, 0.16, 0.06, tailBright, -0.72, 1.78, -2.53)
+  box(0.3, 0.16, 0.06, tailBright, 0.72, 1.78, -2.53)
+  // ---- ФАРА-ИСКАТЕЛЬ: стойка над ПЕРЕДНЕЙ кромкой крыши, корпус крупный
+  // (v35.1 по VLM: головка была мелкой и «тонула» за крышей; стойка
+  // стояла в середине крыши и читалась как труба СКВОЗЬ кузов)
+  const spotPole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.38, 8), metalMat)
+  spotPole.position.set(0, 2.17, 1.55)
+  spotPole.castShadow = hi
+  g.add(spotPole)
+  // подкос от крыши к верху стойки (треугольник жёсткости)
+  const brace = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.42), metalMat)
+  brace.position.set(0, 2.34, 1.77)
+  brace.rotation.x = -0.75
+  g.add(brace)
+  const spotHead = new THREE.Group()                       // головка: корпус + «стекло»
+  spotHead.position.set(0, 2.42, 1.5)
+  spotHead.rotation.x = 0.5                                  // смотрит вперёд-вниз (днём декор)
+  const shBody = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.34, 12), darkMat)
+  shBody.rotation.x = Math.PI / 2
+  shBody.castShadow = hi
+  spotHead.add(shBody)
+  const shGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.06, 12), lightMat)
+  shGlass.rotation.x = Math.PI / 2
+  shGlass.position.z = 0.19
+  spotHead.add(shGlass)
+  g.add(spotHead)
+  const spotMesh = spotHead                                 // для прожектора game.ts
+  // ---- кунг: каркас дуг + тент над грузовой платформой ----
+  box(1.9, 0.3, 2.6, paintDark, 0, 0.94, -1.25)            // платформа
+  for (let i = 0; i < 3; i++) {
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.045, 6, 12, Math.PI), metalMat)
+    arc.rotation.y = Math.PI / 2
+    arc.position.set(0, 1.06, -0.35 - i * 0.9)
+    arc.castShadow = hi
+    g.add(arc)
+  }
+  box(1.92, 0.07, 0.9, tarpMat, 0, 2.0, -1.25)            // тент: плоские полотна
+  box(0.06, 0.9, 2.55, tarpMat, -0.95, 1.5, -1.25)
+  box(0.06, 0.9, 2.55, tarpMat, 0.95, 1.5, -1.25)
+  box(1.92, 0.62, 0.05, tarpMat, 0, 1.62, -2.5)            // задний клапан
+  box(1.92, 0.07, 0.05, metalMat, 0, 2.02, -0.3)          // горловина кузова у кабины
+  // запаска на корме: на кронштейне-площадке (v35.1 по VLM: «парила»
+  // над бампером без опоры) + канистра
+  const spareMount = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.5, 0.07), metalMat)
+  spareMount.position.set(-0.5, 1.0, -2.6)
+  g.add(spareMount)
+  const spare = makeWheel(0.5, 0.34, hi)
+  spare.rotation.y = Math.PI / 2
+  spare.position.set(-0.5, 1.0, -2.68)
+  g.add(spare)
+  box(0.34, 0.4, 0.16, new THREE.MeshLambertMaterial({ color: 0x5a3a2a }), 0.62, 1.12, -2.6)
+
+  // колёса: 4×4, крупнее джиповых
+  const wheels: THREE.Object3D[] = []
+  const frontSteer: THREE.Group[] = []
+  const layout: [number, number, boolean][] = [
+    [-0.98, 1.45, true], [0.98, 1.45, true], [-0.98, -1.45, false], [0.98, -1.45, false],
+  ]
+  for (const [x, z, front] of layout) {
+    const w = makeWheel(0.5, 0.4, hi)
+    if (front) {
+      const sg = new THREE.Group()
+      sg.position.set(x, 0.5, z)
+      sg.add(w)
+      w.position.set(0, 0, 0)
+      g.add(sg)
+      frontSteer.push(sg)
+    } else {
+      w.position.set(x, 0.5, z)
+      g.add(w)
+    }
+    wheels.push(w)
+  }
+  return { group: g, wheels, frontSteer, spotMesh }
+}
+
+// ------------------------------------------------------------
 // Луч против ориентированного бокса машины (OBB)
 // ------------------------------------------------------------
 export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vector3): number | null {
@@ -730,8 +872,8 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   const dx = dir.x * cosY - dir.z * sinY
   const dz = dir.x * sinY + dir.z * cosY
   const dy = dir.y
-  const hx = v.kind === 'jeep' ? 1.0 : v.kind === 'moto' ? 0.45 : 0.88
-  const hz = v.kind === 'jeep' ? 2.25 : v.kind === 'moto' ? 1.15 : 1.7
+  const hx = v.kind === 'jeep' ? 1.0 : v.kind === 'moto' ? 0.45 : v.kind === 'pickup' ? 1.1 : 0.88
+  const hz = v.kind === 'jeep' ? 2.25 : v.kind === 'moto' ? 1.15 : v.kind === 'pickup' ? 2.6 : 1.7
   const hy = v.kind === 'moto' ? 0.65 : 0.85
   let tmin = 0, tmax = Infinity
   const axes: [number, number, number][] = [[lx, dx, hx], [ly, dy, hy], [lz, dz, hz]]
@@ -825,11 +967,14 @@ export class VehicleManager {
 
   private spawn(kind: VehicleKind, pos: THREE.Vector3, rand: () => number, yawOverride?: number): Vehicle {
     const paint = PAINTS[Math.floor(rand() * PAINTS.length)]
-    const built = kind === 'jeep' ? buildJeep(paint, this.hi)
-      : kind === 'buggy' ? buildBuggy(paint, this.hi)
-        : kind === 'moto' ? buildMoto(paint, this.hi)
-          : kind === 'truck' ? buildTruck(paint, this.hi)
-            : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
+    const isPickup = kind === 'pickup'
+    const built = isPickup
+      ? buildPickup(this.hi)
+      : kind === 'jeep' ? buildJeep(paint, this.hi)
+        : kind === 'buggy' ? buildBuggy(paint, this.hi)
+          : kind === 'moto' ? buildMoto(paint, this.hi)
+            : kind === 'truck' ? buildTruck(paint, this.hi)
+              : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
     const yaw = yawOverride ?? rand() * Math.PI * 2
     built.group.position.copy(pos)
     built.group.rotation.y = yaw
@@ -839,8 +984,8 @@ export class VehicleManager {
     const isTruck = kind === 'truck'
     const collider: Collider = {
       kind: 'box', cx: pos.x, cz: pos.z,
-      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : isTruck ? 2.75 : 1.9),
-      hx: isBoat ? 1.05 : isMoto ? 0.55 : isTruck ? 1.3 : 1.0, hz: isBoat ? 2.45 : isMoto ? 1.25 : isTruck ? 3.15 : 2.2,
+      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : 1.9),
+      hx: isBoat ? 1.05 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : 1.0, hz: isBoat ? 2.45 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : 2.2,
       vehicle: true,
     }
     dynamicColliders.push(collider)
@@ -852,22 +997,24 @@ export class VehicleManager {
       yaw,
       speed: 0,
       steerVis: 0,
-      // v24: самосвал — жирный (200 HP) и неспешный (16.5 м/с),
-      // зато разгоняется как бульдозер и таранит всё
-      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : isTruck ? 200 : 75,
-      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : isTruck ? 200 : 75,
+      // v35 «ИСКАТЕЛЬ»: пикап «БАРС» — 160 HP, 25 м/с (90 км/ч),
+      // разгон медленнее джипа, зато клиренс/проходимость — лезет
+      // куда джип не доедет (за счёт массы переваливает уклоны)
+      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : 75,
+      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : 75,
       destroyed: false,
       occupied: false,
       hitByPlayer: false,
       wheels: built.wheels,
       frontSteer: built.frontSteer,
+      spotMesh: isPickup ? (built as unknown as { spotMesh: THREE.Object3D }).spotMesh : undefined,
       collider,
-      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isMoto ? 33 : isTruck ? 16.5 : 29,
-      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isMoto ? 10.5 : isTruck ? 4.6 : 8.6,
-      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isMoto ? 2.5 : isTruck ? 1.05 : 2.15,
+      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isMoto ? 33 : isTruck ? 16.5 : isPickup ? 25 : 29,
+      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isMoto ? 10.5 : isTruck ? 4.6 : isPickup ? 6.0 : 8.6,
+      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isMoto ? 2.5 : isTruck ? 1.05 : isPickup ? 1.55 : 2.15,
       smokeT: 0,
       dustT: 0,
-      wheelR: isMoto ? 0.33 : isTruck ? 0.62 : 0.46,
+      wheelR: isMoto ? 0.33 : isTruck ? 0.62 : isPickup ? 0.5 : 0.46,
       botDriver: null,
       botTarget: new THREE.Vector3(),
       stuckT: 0,
@@ -911,8 +1058,9 @@ export class VehicleManager {
     let bd = r * r
     for (const v of this.vehicles) {
       // v24: самосвалы боты не берут (медленный — не доедет к зоне;
-      // ИИ-руление настраивалось по лёгким машинам)
-      if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat' || v.kind === 'truck') continue
+      // ИИ-руление настраивалось по лёгким машинам); v35: и «БАРС» —
+      // тяжёлый пикап с кунгом — армейская техника только для игрока
+      if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat' || v.kind === 'truck' || v.kind === 'pickup') continue
       const d = (v.pos.x - x) ** 2 + (v.pos.z - z) ** 2
       if (d < bd) { bd = d; best = v }
     }
@@ -926,7 +1074,7 @@ export class VehicleManager {
   }
 
   enterBot(v: Vehicle, bot: Bot): boolean {
-    if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat' || v.kind === 'truck') return false
+    if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat' || v.kind === 'truck' || v.kind === 'pickup') return false
     v.botDriver = bot
     v.stuckT = 0
     v.unstuckT = 0
