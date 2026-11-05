@@ -168,6 +168,31 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
             }
           }
 
+          // v37 «ЗАПАДНЯ»: СВОИ мины — красные треугольники (как на
+          // военных картах: опасность «постановки»); только свои —
+          // чужих мин не видно (в этом и смысл ловушки).
+          // v37-фикс: 7px маркер был НЕРАЗЛИЧИМ (уничтожался JPEG-
+          // сжатием скриншотов) → крупный знак 15px с жирной обводкой
+          if (game.mines && game.mines.length > 0) {
+            for (const mn of game.mines) {
+              const [mx, my] = toPx(mn.pos.x, mn.pos.z)
+              if (mx < -12 || mx > size + 12 || my < -12 || my > size + 12) continue
+              g.save()
+              g.translate(mx, my)
+              g.fillStyle = 'rgba(225,60,45,0.95)'
+              g.strokeStyle = 'rgba(255,235,230,0.9)'
+              g.lineWidth = big ? 2 : 1.5
+              const mw = big ? 15 : 9
+              g.beginPath()
+              g.moveTo(0, -mw)
+              g.lineTo(mw * 0.8, mw * 0.65)
+              g.lineTo(-mw * 0.8, mw * 0.65)
+              g.closePath()
+              g.fill(); g.stroke()
+              g.restore()
+            }
+          }
+
           // игрок — стрелка
           const [plX, plY] = big ? toPx(game.player.pos.x, game.player.pos.z) : [size / 2, size / 2]
           g.save()
@@ -657,6 +682,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             <span className={hud.smokes > 0 ? 'text-sky-200' : 'text-white/30'}>◍ Дымы: {hud.smokes}</span>
             <span className={hud.molotovs > 0 ? 'text-orange-300' : 'text-white/30'}>🔥 Молотовы: {hud.molotovs}</span>
             <span className={hud.flashes > 0 ? 'text-yellow-200' : 'text-white/30'}>⚡ ЗАРЯ: {hud.flashes}</span>
+            {/* v37 «ЗАПАДНЯ»: мины + счётчик ПОСТАВЛЕННЫХ (активная ловушка) */}
+            <span className={hud.mines > 0 ? 'text-red-300' : 'text-white/30'}>◉ Мины: {hud.mines}{hud.minesActive > 0 ? ` (${hud.minesActive} активна${hud.minesActive > 1 ? 'х' : ''})` : ''}</span>
           </div>
           {/* стойка + заглядывание (v17) */}
           {/* v34.1 ЧИСТЫЕ КЛАВИШИ: крипто-подсказка «C · Z» выглядела как
@@ -717,6 +744,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">J молотов</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">K заря</span>
+          {/* v37 «ЗАПАДНЯ»: мина — четвёртая "стационарная" механика после ночи/тоннеля/пулемёта */}
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">B мина</span>
           {/* v34.1: «C сесть» переехал сюда из крипто-подсказки «C · Z» у стойки */}
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">C сесть</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Z лёжа</span>

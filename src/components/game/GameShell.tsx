@@ -253,6 +253,16 @@ export default function GameShell() {
       if (e.code === 'KeyJ') g.throwMolotov()
       // v13 «ЗАРЯ»: светошумовая граната
       if (e.code === 'KeyK') g.throwFlash()
+      // v37 «ЗАПАДНЯ»: постановка мины «ЛЕПЕСТОК» — с тостом-результатом
+      // (лимит/вода/стена — игроку видно ПОЧЕМУ не поставилось)
+      if (e.code === 'KeyB') {
+        const label = g.placeMine()
+        if (label) {
+          setPickupToast(label)
+          if (toastTimer.current) clearTimeout(toastTimer.current)
+          toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
+        }
+      }
       // v12 БАГФИКС: медпакет был без хоткея — предмет нельзя было применить
       if (e.code === 'Digit5') g.player.useHeal('medkit')
       if (e.code === 'Digit7') g.player.useHeal('bandage')

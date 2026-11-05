@@ -23,6 +23,7 @@ interface InvSnapshot {
   smokes: number
   molotovs: number
   flashes: number
+  mines: number
   vestLevel: number
   helmetLevel: number
   kills: number
@@ -55,6 +56,7 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
         smokes: p.inv.smokes,
         molotovs: p.inv.molotovs,
         flashes: p.inv.flashes,
+        mines: p.inv.mines,
         vestLevel: p.inv.vestLevel,
         helmetLevel: p.inv.helmetLevel,
         kills: p.stats.kills,
@@ -164,6 +166,11 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
               <div className={`flex justify-between text-sm px-2 py-1 rounded ${inv.flashes > 0 ? 'bg-white/5' : 'opacity-30'}`}>
                 <span>Светошумовая «ЗАРЯ» <span className="text-white/40 text-[10px] ml-2">[K]</span></span>
                 <span className="font-bold">{inv.flashes}</span>
+              </div>
+              {/* v37 «ЗАПАДНЯ»: мина — расходник с постановкой */}
+              <div className={`flex justify-between text-sm px-2 py-1 rounded ${inv.mines > 0 ? 'bg-white/5' : 'opacity-30'}`}>
+                <span>Мина «ЛЕПЕСТОК» <span className="text-white/40 text-[10px] ml-2">[B]</span></span>
+                <span className="font-bold">{inv.mines}</span>
               </div>
             </div>
           </div>

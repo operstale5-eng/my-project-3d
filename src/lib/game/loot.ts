@@ -8,7 +8,7 @@ import type { AmmoType, LootTier, LootEntry } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel } from './weapons3d'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'attach'
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'attach'
 
 export interface LootItem {
   kind: LootKind
@@ -59,6 +59,9 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     case 'smoke': return { kind: 'smoke', id: 'smoke', amount: rand() < 0.6 ? 1 : 2 }
     case 'molotov': return { kind: 'molotov', id: 'molotov', amount: rand() < 0.5 ? 1 : 2 }
     case 'flash': return { kind: 'flash', id: 'flash', amount: rand() < 0.6 ? 1 : 2 }
+    // v37 «ЗАПАДНЯ»: мина — ОДНА в пачке (не стакается в горсть):
+    // ловушка требует осмысленной постановки, а не «засева» поля
+    case 'mine': return { kind: 'mine', id: 'mine', amount: 1 }
     case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
   }
 }
@@ -74,6 +77,7 @@ export function lootLabel(item: LootItem): string {
     case 'smoke': return 'Дымовая граната'
     case 'molotov': return 'Коктейль Молотова'
     case 'flash': return 'Светошумовая «ЗАРЯ»'
+    case 'mine': return 'Осколочная мина «ЛЕПЕСТОК»' // v37 «ЗАПАДНЯ»
     case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
   }
 }
@@ -127,6 +131,7 @@ export class LootManager {
       case 'smoke': return 0x8a97a5
       case 'molotov': return 0xa86820
       case 'flash': return 0xd8b02a
+      case 'mine': return 0x4a5a3a // v37 «ЗАПАДНЯ»: армейская зелень с тёмным крапом
       case 'attach': return 0x3a6a8a
     }
   }
@@ -180,6 +185,23 @@ export class LootManager {
     } else if (item.kind === 'attach') {
       // модули — узнаваемые мелкие формы
       mesh = this.buildAttachMesh(item.id)
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'mine') {
+      // v37 «ЗАПАДНЯ»: диск-мина с усиками-датчиками (лежащий
+      // в луте вариант: заметен, но без LED — LED только у
+      // поставленной в мире мины)
+      const g = new THREE.Group()
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.07, 10), this.mat(0x4a5a3a))
+      disc.position.y = 0.045
+      g.add(disc)
+      for (let w = 0; w < 3; w++) {
+        const ang = (w / 3) * Math.PI * 2 + 0.5
+        const whisker = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 4), this.mat(0x8a8a7a))
+        whisker.position.set(Math.cos(ang) * 0.1, 0.12, Math.sin(ang) * 0.1)
+        whisker.rotation.set(Math.sin(ang) * 0.5, 0, Math.cos(ang) * 0.5)
+        g.add(whisker)
+      }
+      mesh = g
       mesh.rotation.y = this.rand() * Math.PI * 2
     } else if (item.kind === 'flash') {
       // v13: жестяная банка «ЗАРЯ» с жёлтой полосой
@@ -302,6 +324,9 @@ export class LootManager {
       items.push({ kind: 'attach', id: attPool[Math.floor(this.rand() * attPool.length)], amount: 0 })
     }
     if (this.rand() < 0.4) items.push({ kind: 'molotov', id: 'molotov', amount: 1 })
+    // v37 «ЗАПАДНЯ»: с трети бойцов при себе мина — укомплектованы
+    // «по уставу» (подбирается и ставится уже игроком)
+    if (this.rand() < 0.35) items.push({ kind: 'mine', id: 'mine', amount: 1 })
     return items
   }
 
@@ -401,6 +426,9 @@ export class Airdrop {
     const attPool = ['scope4x', 'extmag', 'suppressor', 'compensator']
     this.contents.push({ kind: 'attach', id: attPool[Math.floor(rand() * attPool.length)], amount: 0 })
     if (rand() < 0.5) this.contents.push({ kind: 'molotov', id: 'molotov', amount: 2 })
+    // v37 «ЗАПАДНЯ»: мины — стратегическая начинка аирдропа
+    // (охота на тех, кто поедет за ящиком на машине)
+    if (rand() < 0.55) this.contents.push({ kind: 'mine', id: 'mine', amount: 2 })
   }
 
   update(dt: number, groundY: number): boolean {

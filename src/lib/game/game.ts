@@ -4,7 +4,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN } from './constants'
+import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE } from './constants'
 import type { WeaponDef } from './constants'
 import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL, inTunnelVoid, TURRET_SPOTS } from './world'
 import { CableCarSystem } from './cablecar'
@@ -125,6 +125,9 @@ export interface HUDState {
   turretHeat: number      // нагрев ствола 0..1
   turretLocked: boolean   // перегрев: вентиляция, огонь заблокирован
   turretReload: number    // идёт смена ленты (сек до конца, 0 = нет)
+  // ---- v37 «ЗАПАДНЯ»: мины ----
+  mines: number           // в рюкзаке
+  minesActive: number     // поставленных (ловушки на карте)
 }
 
 /** v36 «КАРАУЛ»: состояние станкового «УТЁСА» (логика в game.ts,
@@ -493,6 +496,18 @@ interface FireZone { pos: THREE.Vector3; r: number; t: number; dur: number; crac
 interface RocketEntity { mesh: THREE.Group; vel: THREE.Vector3; life: number; fromPlayer: boolean; smokeT: number }
 // v31 «ЗАСОВ»: болт арбалета — снаряд с гравитацией, залипает в препятствиях
 interface BoltEntity { mesh: THREE.Group; vel: THREE.Vector3; life: number }
+// v37 «ЗАПАДНЯ»: поставленная мина «ЛЕПЕСТОК». Взвод 1.2 с (armT),
+// потом ЛЮБОЙ пехотный/техника в радиусе — подрыв. LED мигает
+// (мигающий material переиспользуем через ссылку ledMat)
+export interface MineEntity {
+  mesh: THREE.Group
+  pos: THREE.Vector3
+  armT: number          // >0 — взводится (не срабатывает)
+  beepT: number         // таймер писка взвода
+  ledMat: THREE.MeshBasicMaterial
+  haloMat: THREE.MeshBasicMaterial
+  ledOn: boolean
+}
 
 export class Game {
   renderer: THREE.WebGLRenderer
@@ -542,6 +557,10 @@ export class Game {
   private rockets: RocketEntity[] = []
   // v31 «ЗАСОВ»: летящие болты арбалета «ЕГЕРЬ»
   private bolts: BoltEntity[] = []
+  // v37 «ЗАПАДНЯ»: поставленные мины (public — миникарта рисует маркеры)
+  mines: MineEntity[] = []
+  private mineCd = 0
+  mineBoomCount = 0 // для тестов: сколько мин сработало
   private sunLight!: THREE.DirectionalLight
   private ambientLight!: THREE.HemisphereLight
   private zoneTickTimer = 0
@@ -1243,11 +1262,36 @@ export class Game {
           }
         }
       }
+      // v37 «ЗАПАДНЯ»: МИНА — расстреливаемая цель (сфера Ø0.64 у
+      // земли): пуля по диску — мгновенная детонация. Умение сапёра:
+      // заметил «усики» на дороге — снимай мину огнём издалека
+      let hitMineIdx = -1
+      if (fromPlayer && this.mines.length > 0) {
+        for (let mi = 0; mi < this.mines.length; mi++) {
+          const m = this.mines[mi]
+          const c = new THREE.Vector3(m.pos.x, m.pos.y + 0.06, m.pos.z)
+          const t = raySphere(origin, d, c, 0.32)
+          if (t >= 0 && t < hitDist) {
+            hitDist = t
+            hitPoint = origin.clone().addScaledVector(d, t)
+            hitBot = null
+            head = false
+            hitVehicle = null
+            hitWall = null
+            hitMineIdx = mi
+          }
+        }
+      }
       // трассер-«штрих» летит от дула + импульсный свет
       const muzzle = origin.clone().addScaledVector(d, 0.9)
       this.effects.spawnTracer(muzzle, hitPoint)
       if (fromPlayer) this.effects.muzzleFlash(origin, d)
-      if (hitVehicle) {
+      if (hitMineIdx >= 0) {
+        // пуля прошила диск — детонация на месте (как расстрел мины
+        // в жизни: снаряд бьёт по корпусу, срабатывает взрыватель)
+        this.effects.impact(hitPoint, d.clone().negate(), 'metal')
+        this.detonateMine(hitMineIdx)
+      } else if (hitVehicle) {
         this.vehicles.damage(hitVehicle, w.damage * 1.6, true)
         this.effects.impact(hitPoint, d.clone().negate(), 'metal')
         this.spawnParticles(hitPoint, 0xd8b840, 4, 2)
@@ -1695,8 +1739,8 @@ export class Game {
         // v13: честная подпись (граната бота → имя бота) + запись в килл-фид
         // v16: + бочка — свой суффикс у самоубийцы-«поджигателя»
         this.playerKiller = fromPlayer
-          ? (weaponLabel === 'ГРАНАТА' ? `${this.pn()} (граната)` : weaponLabel === 'БОЧКА' ? `${this.pn()} (бочка)` : `${this.pn()} (машина)`)
-          : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : weaponLabel === 'БОЧКА' ? 'ВЗРЫВ БОЧКИ' : 'ВЗРЫВ МАШИНЫ'))
+          ? (weaponLabel === 'ГРАНАТА' ? `${this.pn()} (граната)` : weaponLabel === 'БОЧКА' ? `${this.pn()} (бочка)` : weaponLabel === 'МИНА' ? `${this.pn()} (мина)` : `${this.pn()} (машина)`)
+          : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : weaponLabel === 'БОЧКА' ? 'ВЗРЫВ БОЧКИ' : weaponLabel === 'МИНА' ? 'ЗАПАДНЯ' : 'ВЗРЫВ МАШИНЫ'))
         this.callbacks.onKillFeed?.({ killer: this.playerKiller, victim: this.pn(), weapon: weaponLabel, t: performance.now() })
         this.endMatch(false)
       }
@@ -2011,6 +2055,158 @@ export class Game {
       const mats = Array.isArray(m.material) ? m.material : [m.material]
       for (const mm of mats) mm?.dispose()
     })
+  }
+
+  // ------------------------------------------------------------
+  // v37 «ЗАПАДНЯ»: ОСКОЛОЧНАЯ МИНА «ЛЕПЕСТОК»
+  // ПЕРВОЕ стационарное средство игрока: не бросок, а постановка
+  // (B) у ног. Диск с усиками-датчиками + красный LED (мигает
+  // при взводе часто, после — редкая «точка» для внимательных).
+  // Взвод 1.2 с: писк — можно успеть отойти. Срабатывает от ЛЮБОГО:
+  // бот, машина, сам поставивший. Мины расстреливаются (пуля →
+  // детонация). Взрыв: 118 урона / r 7, техника — 190, слух 520 м.
+  // ------------------------------------------------------------
+  placeMine(): string {
+    // вождению/пулемёту/свободному обзору — нет; только пешком на земле
+    if (this.player.state !== 'ground' || this.player.driving || this.player.manning || this.player.freeLook) return ''
+    if (this.player.inv.mines <= 0) return ''
+    if (this.mineCd > 0) return ''
+    if (this.mines.length >= MINE.maxActive) return 'МИНЫ: ЛИМИТ 4 АКТИВНЫХ'
+    const dir = this.player.lookDir()
+    const eye = this.player.eyePos()
+    const flat = new THREE.Vector3(dir.x, 0, dir.z)
+    if (flat.lengthSq() < 1e-4) flat.set(0, 0, -1)
+    flat.normalize()
+    const fx = eye.x + flat.x * MINE.placeDist
+    const fz = eye.z + flat.z * MINE.placeDist
+    // в воду не ставим — «ЛЕПЕСТОК» не тонет, он мокнет (потом не взводится)
+    if (terrainHeight(fx, fz) < MINE.minDepth) return 'ВОДА: МИНА НЕ СТАВИТСЯ'
+    // за стену тоже: если на пути коллайдер ближе точки — отказ
+    const fy = floorHeight(fx, fz, eye.y)
+    const wall = raycastColliders(eye, flat, MINE.placeDist)
+    if (wall && wall.dist < MINE.placeDist - 0.15) return 'СТЕНА: НЕТ МЕСТА'
+
+    this.player.inv.mines--
+    this.mineCd = MINE.placeCd
+
+    // ---- 3D: плоский диск + усики-датчики + LED ----
+    const g = new THREE.Group()
+    const bodyMat = new THREE.MeshLambertMaterial({ color: 0x4a5538 })
+    const steelMat = new THREE.MeshLambertMaterial({ color: 0x8a8a7a })
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.17, 0.075, 12), bodyMat)
+    disc.position.y = 0.038
+    g.add(disc)
+    // верхняя тарелка чуть меньше — «ступка» корпуса читается
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.155, 0.035, 12), bodyMat)
+    top.position.y = 0.09
+    g.add(top)
+    // усики-датчики (3 пружинные антенны)
+    for (let w = 0; w < 3; w++) {
+      const ang = (w / 3) * Math.PI * 2 + 0.5
+      const whisker = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.005, 0.22, 4), steelMat)
+      whisker.position.set(Math.cos(ang) * 0.11, 0.19, Math.sin(ang) * 0.11)
+      whisker.rotation.set(Math.sin(ang) * 0.55, 0, Math.cos(ang) * 0.55)
+      g.add(whisker)
+    }
+    // LED — крупная точка + гало (мигаем ОДНИМ материалом: ярко/тускло)
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0xff2418 })
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), ledMat)
+    led.position.set(0, 0.115, 0)
+    g.add(led)
+    // v37: гало — additive-сфера поверх LED: свечение видно издалека,
+    // мигает синхронно (тот же материал ссылается из MineEntity)
+    const halo = new THREE.Mesh(
+      new THREE.SphereGeometry(0.075, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0xff3020, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+    )
+    halo.position.set(0, 0.115, 0)
+    g.add(halo)
+    g.position.set(fx, fy + 0.01, fz)
+    this.scene.add(g)
+
+    this.mines.push({ mesh: g, pos: g.position.clone(), armT: MINE.armTime, beepT: 0, ledMat, haloMat: halo.material as THREE.MeshBasicMaterial, ledOn: true })
+    audio.minePlant()
+    return 'МИНА ПОСТАВЛЕНА · ВЗВОД'
+  }
+
+  private updateMines(dt: number) {
+    if (this.mineCd > 0) this.mineCd -= dt
+    const r2 = MINE.triggerR * MINE.triggerR
+    const rv2 = MINE.triggerVehR * MINE.triggerVehR
+    const now = performance.now() / 1000
+    for (let i = this.mines.length - 1; i >= 0; i--) {
+      const m = this.mines[i]
+      // ---- взвод: писк + быстрый LED ----
+      if (m.armT > 0) {
+        m.armT -= dt
+        m.beepT -= dt
+        if (m.beepT <= 0) {
+          m.beepT = 0.15
+          audio.mineBeep(m.pos.distanceTo(this.player.eyePos()))
+        }
+        if (m.armT <= 0) {
+          // взведена — контрольный «двойной» писк
+          audio.mineBeep(m.pos.distanceTo(this.player.eyePos()))
+        }
+      }
+      // LED: взвод — частая пульсация (10 Гц), взведена — «точка» 1.2 Гц;
+      // duty 62% — большую часть времени ГОРИТ (заметность для глаз/VLM)
+      const hz = m.armT > 0 ? 10 : 1.2
+      const on = (now * hz) % 1 < 0.62
+      if (on !== m.ledOn) {
+        m.ledOn = on
+        m.ledMat.color.setHex(on ? 0xff2418 : 0x341008)
+        m.haloMat.opacity = on ? 0.55 : 0.04
+      }
+      if (m.armT > 0) continue
+
+      // ---- срабатывание: пехота (боты + сам игрок) ----
+      let boom = false
+      for (const b of this.bots.bots) {
+        if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+        const dx = b.pos.x - m.pos.x
+        const dz = b.pos.z - m.pos.z
+        const dy = Math.abs(b.pos.y - m.pos.y)
+        if (dy < 2.2 && dx * dx + dz * dz < r2) { boom = true; break }
+      }
+      if (!boom && this.player.state === 'ground' && !this.player.driving && !this.player.manning) {
+        const dx = this.player.pos.x - m.pos.x
+        const dz = this.player.pos.z - m.pos.z
+        const dy = Math.abs(this.player.pos.y - m.pos.y)
+        if (dy < 2.2 && dx * dx + dz * dz < r2) boom = true
+      }
+      // ---- срабатывание: техника (радиус шире — колесо у диска) ----
+      if (!boom) {
+        for (const v of this.vehicles.vehicles) {
+          if (v.destroyed) continue
+          const dx = v.pos.x - m.pos.x
+          const dz = v.pos.z - m.pos.z
+          const dy = Math.abs(v.pos.y - m.pos.y)
+          if (dy < 3 && dx * dx + dz * dz < rv2) { boom = true; break }
+        }
+      }
+      if (boom) this.detonateMine(i)
+    }
+  }
+
+  /** Подрыв мины (по индексу в this.mines). Урон: explosion()
+   *  (игрок/боты/стены-фаллоф/бочки) + техника + слух ботов 520 м */
+  private detonateMine(idx: number) {
+    const m = this.mines[idx]
+    if (!m) return
+    this.mines.splice(idx, 1)
+    this.removeGrenade(m.mesh) // трюк: диспоузит геометрию/материалы (v14)
+    this.mineBoomCount++
+    this.explosion(m.pos.clone(), MINE.radius, MINE.damage, true, 'МИНА')
+    // техника: 190 в эпицентре (джип 160 ХП — один подрыв рвёт ход),
+    // фаллоф по дистанции — как осколочный поток в борт
+    for (const v of this.vehicles.vehicles) {
+      if (v.destroyed) continue
+      const d = Math.hypot(v.pos.x - m.pos.x, v.pos.z - m.pos.z)
+      if (d < MINE.radius) this.vehicles.damage(v, MINE.vehDamage * (1 - d / MINE.radius), true)
+    }
+    // выжившие в 520 м идут смотреть (как на колокол — без точной цели)
+    this.bots.alertFromShot(m.pos, MINE.hearRadius)
   }
 
   // ------------------------------------------------------------
@@ -2620,6 +2816,8 @@ export class Game {
     this.updateBolts(dt)
     this.updateRedZoneBombs(dt)
     this.updateFireZones(dt)
+    // ---- v37 «ЗАПАДНЯ»: мины (взвод/LED/срабатывание) ----
+    this.updateMines(dt)
     this.barrels.update(dt)
 
     // ---- отсечение дальнего лута (раз в 0.25 с — дёшево) ----
@@ -2978,6 +3176,9 @@ export class Game {
       vestLevel: this.player.inv.vestLevel,
       helmetLevel: this.player.inv.helmetLevel,
       grenades: this.player.inv.grenades,
+      // v37 «ЗАПАДНЯ»: мины в рюкзаке + поставленные (HUD/карта)
+      mines: this.player.inv.mines,
+      minesActive: this.mines.length,
       planePrompt: this.phase === 'plane' && !this.planeJumped,
       // v12: высота — от актуальной опоры (палуба/рельеф); в воде — 0
       altitude: (() => {
@@ -3072,6 +3273,12 @@ export class Game {
     this.zone.dispose(this.scene)
     this.airdrop?.dispose(this.scene)
     this.airdrop = null
+    // v37 «ЗАПАДНЯ»: мины — полный диспоуз (геометрия/материалы),
+    // removeGrenade уже умеет (траверс + dispose)
+    for (const m of this.mines) this.removeGrenade(m.mesh)
+    this.mines.length = 0
+    this.mineCd = 0
+    this.mineBoomCount = 0
     // v18: транспортник аирдропа + снаряды красной зоны
     this.cargoPlane?.dispose(this.scene)
     this.cargoPlane = null

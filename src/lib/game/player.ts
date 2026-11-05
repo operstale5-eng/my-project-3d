@@ -38,6 +38,7 @@ export interface PlayerInventory {
   smokes: number
   molotovs: number
   flashes: number        // v13 «ЗАРЯ»: светошумовые
+  mines: number         // v37 «ЗАПАДНЯ»: осколочные мины «ЛЕПЕСТОК»
   vestLevel: number   // 0..3
   helmetLevel: number
 }
@@ -113,6 +114,7 @@ export class PlayerController {
     smokes: 0,
     molotovs: 0,
     flashes: 0,
+    mines: 0, // v37 «ЗАПАДНЯ»
     vestLevel: 0,
     helmetLevel: 0,
   }
@@ -856,6 +858,10 @@ export class PlayerController {
       case 'flash': {
         this.inv.flashes += item.amount
         return `«ЗАРЯ» +${item.amount}`
+      }
+      case 'mine': {
+        this.inv.mines += item.amount
+        return `Мина +${item.amount}`
       }
       case 'attach': {
         const label = this.attachModule(item.id)

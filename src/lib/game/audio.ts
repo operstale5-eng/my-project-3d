@@ -574,6 +574,30 @@ export class GameAudio {
   // бросок: свист бутылки
   molotovThrow() { this.tone(680, 0.28, 0.06, 'sine') }
 
+  // ---------------- v37 «ЗАПАДНЯ»: мина ----------------
+  /** постановка: корпус стукнулся о землю + щелчок взведения */
+  minePlant() {
+    this.tone(180, 0.06, 0.20, 'triangle')
+    this.later(90, () => this.tone(920, 0.04, 0.12, 'square'))
+  }
+
+  /** писк взвода/тревоги: крошечный «цифровой» чирп 2.2 кГц.
+   *  Слышишь близко — значит мина уже под чьими-то ногами */
+  mineBeep(dist = 0) {
+    if (!this.ctx || !this.master) return
+    const { gain } = this.panFromDir(0, dist)
+    if (gain <= 0.001) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const osc = ctx.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(2200, t)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.085 * gain, t)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09)
+    osc.connect(g); g.connect(this.master)
+    osc.start(t); osc.stop(t + 0.1)
+  }
+
   // разбитие бутылки + вспышка огня
   molotovBreak(dist = 0) {
     if (!this.ctx || !this.master) return
