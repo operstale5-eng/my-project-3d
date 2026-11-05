@@ -8429,6 +8429,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         lootSpots.push({ x: TX - 0.5, z: cz + 0.9, y: F + 0.62, tier: 'military', inside: true, guaranteed: true, forceId: 'crossbow' })
         lootSpots.push({ x: TX + 0.55, z: cz + 0.6, y: F + 0.35, tier: 'military', inside: true, guaranteed: true, forceId: 'bolt' })
         lootSpots.push({ x: TX - 0.5, z: cz + 1.6, y: F + 0.62, tier: 'military', inside: true, guaranteed: true, forceId: 'medkit' })
+        // v38 «СОВА»: ночная оптика в комплекте побега — ИТК-9 выдают
+        // фонарь конвою, беглецы берут пассивную оптику (не демаскирует)
+        lootSpots.push({ x: TX + 0.55, z: cz + 1.6, y: F + 0.62, tier: 'military', inside: true, guaranteed: true, forceId: 'pnv' })
         lootSpots.push({ x: TX + 0.55, z: cz + 1.6, y: F + 0.35, tier: 'military', inside: true, guaranteed: true })
         // лут в нише середины хода (припасы землекопов)
         lootSpots.push({ x: TX - 0.55, z: 664.2, y: F + 0.42, tier: 'mid', inside: true, guaranteed: true })

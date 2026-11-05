@@ -778,6 +778,63 @@ export class GameAudio {
     this.later(70, () => this.tone(on ? 1150 : 850, 0.025, 0.06, 'square'))
   }
 
+  // ---------------- v38 «СОВА»: ПНВ ----------------
+  private nvHumNodes: { osc: OscillatorNode; lfo: OscillatorNode; gain: GainNode } | null = null
+
+  /** тумблер ПНВ: включение — восходящий «писк ЭОП» (прибор ожил),
+   *  выключение — нисходящий и глуше */
+  clickNV(on: boolean) {
+    this.tone(on ? 900 : 700, 0.05, 0.1, 'triangle')
+    this.later(60, () => this.tone(on ? 1350 : 500, 0.05, 0.07, 'triangle'))
+  }
+
+  /** ровный тихий гул высокого напряжения (питание ЭОП):
+   *  треугольник 96 Гц + медленное «дыхание» LFO 0.5 Гц */
+  startNVHum() {
+    if (!this.ctx || !this.master || this.nvHumNodes) return
+    const ctx = this.ctx
+    const osc = ctx.createOscillator()
+    osc.type = 'triangle'
+    osc.frequency.value = 96
+    const lfo = ctx.createOscillator()
+    lfo.type = 'sine'
+    lfo.frequency.value = 0.5
+    const lfoGain = ctx.createGain()
+    lfoGain.gain.value = 0.004
+    const g = ctx.createGain()
+    g.gain.value = 0
+    g.gain.setTargetAtTime(0.016, ctx.currentTime, 0.4)
+    lfo.connect(lfoGain)
+    lfoGain.connect(g.gain)
+    osc.connect(g)
+    g.connect(this.master)
+    osc.start()
+    lfo.start()
+    this.nvHumNodes = { osc, lfo, gain: g }
+  }
+
+  stopNVHum() {
+    if (!this.nvHumNodes) return
+    try { this.nvHumNodes.osc.stop() } catch { /* noop */ }
+    try { this.nvHumNodes.lfo.stop() } catch { /* noop */ }
+    try { this.nvHumNodes.osc.disconnect() } catch { /* noop */ }
+    try { this.nvHumNodes.lfo.disconnect() } catch { /* noop */ }
+    try { this.nvHumNodes.gain.disconnect() } catch { /* noop */ }
+    this.nvHumNodes = null
+  }
+
+  /** батарея на исходе — двойной «пик-пик» (раз в 4 с, тихо) */
+  nvLowBeep() {
+    this.tone(1750, 0.05, 0.08, 'square')
+    this.later(120, () => this.tone(1750, 0.05, 0.08, 'square'))
+  }
+
+  /** батарея села: нисходящий «стон» прибора — и тишина */
+  nvDead() {
+    this.tone(1200, 0.4, 0.1, 'triangle')
+    this.later(160, () => this.tone(700, 0.5, 0.08, 'triangle'))
+  }
+
   metalHit() {
     if (!this.ctx || !this.master) return
     const ctx = this.ctx

@@ -7,7 +7,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { useGameStore } from '@/store/gameStore'
-import { MAP_SIZE } from '@/lib/game/constants'
+import { MAP_SIZE, NV, nvDarkK } from '@/lib/game/constants'
 import { ROAD_LINKS, TOWNS_LAYOUT } from '@/lib/game/world'
 import type { Game } from '@/lib/game/game'
 
@@ -335,9 +335,13 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         {hud.flashOn && (
           <span className="text-amber-200 font-bold"> · ФОНАРИК ВКЛ</span>
         )}
+        {/* v38 «СОВА»: ночная оптика включена (пассивная — не демаскирует) */}
+        {hud.nvOn && (
+          <span className="text-green-300 font-bold"> · ПНВ ВКЛ</span>
+        )}
         {/* v34 «ПОДКОП»: подземный ход — темно даже днём */}
         {hud.tunnelIn && (
-          <span className="text-amber-300/90 font-bold"> · ПОДЗЕМНЫЙ ХОД{!hud.flashOn ? ' · ТЕМНО — L: ФОНАРИК' : ''}</span>
+          <span className="text-amber-300/90 font-bold"> · ПОДЗЕМНЫЙ ХОД{!hud.flashOn ? ` · ТЕМНО — L: ФОНАРИК${hud.nvHas ? ' · N: ПНВ' : ''}` : ''}</span>
         )}
       </div>
 
@@ -392,6 +396,30 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       {hud.flashT > 0 && (
         <div className="absolute inset-0 z-[45] pointer-events-none bg-white"
           style={{ opacity: Math.min(0.97, hud.flashT * (0.25 + hud.flashPower * 0.9)) }} />
+      )}
+
+      {/* ------- v38 «СОВА»: плёнка ЭОП — зелёный фосфор, строчная
+                   развёртка и виньетка окуляров (только при включённом
+                   ПНВ; z-[5]: ПОВЕРХ 3D-мира, ПОД всеми панелями HUD —
+                   интерфейс, как OLED-микросхема, остаётся ярким поверх
+                   зелёной картинки) ------- */}
+      {hud.nvOn && (
+        <div className="absolute inset-0 z-[5] pointer-events-none nv-flicker" style={{
+          background: [
+            'radial-gradient(ellipse at center, transparent 46%, rgba(0, 10, 4, 0.52) 100%)',
+            'repeating-linear-gradient(0deg, rgba(0, 14, 6, 0.13) 0px, rgba(0, 14, 6, 0.13) 1px, transparent 1px, transparent 3px)',
+            'linear-gradient(rgba(24, 96, 44, 0.26), rgba(24, 96, 44, 0.26))',
+          ].join(', '),
+        }} />
+      )}
+      {/* v38: ДЕНЬ через ЭОП — яркий вход ПЕРЕСЫЩАЕТ усилитель: картинка
+          выцветает в бледно-зелёную «пересветку» (слой тает до нуля
+          в темноте). Честная плата за забытый включённый прибор */}
+      {hud.nvOn && (
+        <div className="absolute inset-0 z-[5] pointer-events-none" style={{
+          opacity: +(Math.max(0, 1 - nvDarkK(hud.nightK, hud.tunnelIn)) * 0.42).toFixed(3),
+          background: 'linear-gradient(rgba(206, 255, 216, 0.95), rgba(206, 255, 216, 0.95))',
+        }} />
       )}
 
       {/* ------- Снайперский прицел ------- */}
@@ -454,7 +482,10 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           по корпусу, а не по взгляду
           v25: при бинокле «ЗЕНИТ-10» прицел тоже скрыт — рисуем сетку бинокля ------- */}
       {hud.state === 'ground' && !hud.scoped && !hud.driving && !hud.freelook && !hud.binoc && (
-        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20"
+          style={hud.nvOn
+            ? { filter: 'drop-shadow(0 0 1.5px rgba(0, 24, 8, 0.95)) drop-shadow(0 0 1px #eaffea)' }
+            : undefined}>
           <div className="relative" style={{ width: 44, height: 44 }}>
             {(() => {
               const gap = 5 + Math.min(17, hud.spreadNow * 260)
@@ -653,6 +684,25 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       {/* ------- Здоровье + буст ------- */}
       {hud.state !== 'plane' && hud.state !== 'dead' && (
         <div className="absolute bottom-5 left-5 z-10 w-[320px]">
+          {/* v38 «СОВА»: панель ПНВ — над полосами, только когда включён;
+              заряд тает на глазах, низкий — красный пульс;
+              тёмная подложка — заголовок читается и сквозь зелень */}
+          {hud.nvOn && (
+            <div className="mb-1.5 bg-black/50 px-2 py-1 rounded border border-green-900/50">
+              <div className="flex justify-between text-[10px] font-bold tracking-widest mb-0.5">
+                <span className="text-green-300" style={{ textShadow: '0 1px 2px #000' }}>ПНВ «СОВА»</span>
+                <span className={hud.nvCharge <= NV.lowBeep ? 'text-red-300 animate-pulse' : 'text-green-200/90'} style={{ textShadow: '0 1px 2px #000' }}>
+                  БАТАРЕЯ {Math.ceil(hud.nvCharge)} с
+                </span>
+              </div>
+              <div className="h-1.5 bg-black/60 rounded-sm overflow-hidden border border-green-900/60">
+                <div className="h-full transition-all" style={{
+                  width: `${Math.min(100, hud.nvCharge / NV.batterySec * 100)}%`,
+                  background: hud.nvCharge <= NV.lowBeep ? '#d05050' : 'linear-gradient(to right, #3f9f5f, #6fd08a)',
+                }} />
+              </div>
+            </div>
+          )}
           {/* буст */}
           <div className="h-2 bg-black/60 rounded-sm overflow-hidden mb-1 flex">
             <div className="h-full" style={{ width: `${hud.boost}%`, background: 'linear-gradient(to right, #e8a030, #ffd060)' }} />
@@ -746,6 +796,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">K заря</span>
           {/* v37 «ЗАПАДНЯ»: мина — четвёртая "стационарная" механика после ночи/тоннеля/пулемёта */}
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">B мина</span>
+          {/* v38 «СОВА»: чип появляется только когда прибор в рюкзаке */}
+          {hud.nvHas && <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">N ночник</span>}
           {/* v34.1: «C сесть» переехал сюда из крипто-подсказки «C · Z» у стойки */}
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">C сесть</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Z лёжа</span>
@@ -776,6 +828,11 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           100% { transform: scale(1); }
         }
         .toast-pop { animation: toastPop 0.35s ease-out; }
+        @keyframes nvFlicker {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.93; }
+        }
+        .nv-flicker { animation: nvFlicker 2.8s ease-in-out infinite; }
       `}</style>
     </div>
   )

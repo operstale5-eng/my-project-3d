@@ -369,7 +369,7 @@ export const DIFFICULTIES: DifficultyDef[] = [
 // ------------------------------------------------------------
 // Лут-таблицы по тиру
 // ------------------------------------------------------------
-export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'attach'; id?: string; weight: number }
+export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach'; id?: string; weight: number }
 
 export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   common: [
@@ -477,6 +477,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'molotov', id: 'molotov', weight: 5 },
     { kind: 'flash', id: 'flash', weight: 8 },
     { kind: 'mine', id: 'mine', weight: 6 }, // v37 «ЗАПАДНЯ»: ловушка — только военный тир
+    { kind: 'pnv', id: 'pnv', weight: 2 },  // v38 «СОВА»: ночная оптика — редкость военного тира
     { kind: 'attach', id: 'scope4x', weight: 10 },
     { kind: 'attach', id: 'extmag', weight: 10 },
     { kind: 'attach', id: 'suppressor', weight: 8 },
@@ -592,6 +593,39 @@ export const MINE = {
   minDepth: 0.15,
 }
 
+// ------------------------------------------------------------
+// v38 «СОВА»: ПНВ — прибор ночного видения. ПАССИВНАЯ оптика:
+// усиливает уже приходящий свет (экспозиция рендера), НЕ демаскирует
+// (в отличие от фонарика ×1.55). Плата — батарея и уязвимость к
+// вспышкам («ЗАРЯ» бьёт сильнее, молния слепит на миг).
+// ------------------------------------------------------------
+export const NV = {
+  /** заряд батареи, с — одной ночи хватает с запасом, двух нет */
+  batterySec: 90,
+  /** усиление экспозиции в полной темноте: base × (1 + boost·darkK)
+   *  1.55 → ×2.55 в глухую ночь (как «прокачанное зрение», не «солнце»)
+   */
+  boost: 1.55,
+  /** «ЗАРЯ» через ЭОП бьёт сильнее (усилитель честно усиливает вспышку) */
+  flashMul: 1.6,
+  /** молния при включённом ПНВ: пелена на столько секунд */
+  boltFlashT: 1.1,
+  /** тьма подземного хода для ПНВ — почти как ночь (там нет луны) */
+  tunnelDark: 0.85,
+  /** заряд ниже которого пикнет батарея (с) */
+  lowBeep: 15,
+}
+
+/** v38: «сколько сейчас темноты» для ПНВ — ночь на улице или тьма хода */
+export function nvDarkK(nightK: number, tunnelIn: boolean): number {
+  return tunnelIn ? Math.max(nightK, NV.tunnelDark) : nightK
+}
+
+/** v38: множитель экспозиции рендера при включённом ПНВ */
+export function nvExposureMul(darkK: number): number {
+  return 1 + NV.boost * darkK
+}
+
 // Управление (для экрана «Управление»)
 export const CONTROLS_LIST: [string, string][] = [
   ['W A S D', 'Передвижение / вождение'],
@@ -613,6 +647,7 @@ export const CONTROLS_LIST: [string, string][] = [
   ['K', 'Светошумовая «ЗАРЯ» (ослепляет врагов)'],
   ['B', 'Мина «ЛЕПЕСТОК» — поставить у ног (взвод 1.2 с, 4 шт.)'],
   ['L', 'Фонарик (ночью видит дальше — но демаскирует!)'],
+  ['N', 'ПНВ «СОВА» — ночное зрение без демаскировки (батарея 90 с, вспышки бьют сильнее)'], // v38
   ['7 8 9 0', 'Бинт / Аптечка / Энергетик / Обезболивающее'],
   ['5', 'Медпакет (полное лечение)'],
   ['ESC', 'Пауза / настройки'],

@@ -4,7 +4,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE } from './constants'
+import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
 import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL, inTunnelVoid, TURRET_SPOTS } from './world'
 import { CableCarSystem } from './cablecar'
@@ -113,6 +113,12 @@ export interface HUDState {
   flashOn: boolean
   /** v33: 0 днём → 1 полная ночь (HUD: «стемнело») */
   nightK: number
+  /** v38 «СОВА»: ПНВ включён — зелёная плёнка ЭОП + панель батареи */
+  nvOn: boolean
+  /** v38: остаток батареи ПНВ, с */
+  nvCharge: number
+  /** v38: ПНВ лежит в рюкзаке (для подсказок/инвентаря) */
+  nvHas: boolean
   /** v34 «ПОДКОП»: игрок в подземном ходе ИТК-9 — темно и днём,
    * HUD подсказывает включить фонарик (L) */
   tunnelIn: boolean
@@ -661,6 +667,19 @@ export class Game {
   private _flashDir = new THREE.Vector3()
   /** счётчик переключений (для live-тестов) */
   flashlightToggled = 0
+
+  // ---- v38 «СОВА»: ПНВ игрока ----
+  /** ПНВ включён (тумблер N). ПАССИВНАЯ оптика: свет никуда не
+   *  идёт — НЕ демаскирует (в отличие от фонарика ×1.55). Плата:
+   *  батарея 90 с, «ЗАРЯ» слепит ×1.6, молния — пелена на миг */
+  nvOn = false
+  /** счётчик переключений (для live-тестов) */
+  nvToggled = 0
+  /** базовая экспозиция рендера (ultra 1.3 / high 1.22) — ПНВ
+   *  умножает её на (1 + 1.55·darkK), выключение возвращает как было */
+  private exposureBase = 1.22
+  /** таймер между «пик-пик» низкого заряда (с) */
+  private nvBeepT = 0
   /** палитра светильников уличных фонарей: день (как было) → ночь
    * (тёплый «натриевый» свет — emissive материала) */
   private _lampDay = new THREE.Color().setHex(0x6a6450)
@@ -687,6 +706,7 @@ export class Game {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping
       this.renderer.toneMappingExposure = ultra ? 1.3 : 1.22
     }
+    this.exposureBase = ultra ? 1.3 : 1.22
 
     // ---------- сцена ----------
     this.scene = new THREE.Scene()
@@ -1888,7 +1908,9 @@ export class Game {
       if (dirTo.lengthSq() > 0.01) {
         dirTo.normalize()
         const facing = Math.max(0, dirTo.dot(this.player.lookDir())) // спиной не слепит
-        const power = (1 - d / 22) * (0.3 + 0.7 * facing)
+        // v38 «СОВА»: через ЭОП вспышка бьёт сильнее — усилитель
+        // честно усиливает и то, что жжёт сетчатку (×1.6)
+        const power = Math.min(1, (1 - d / 22) * (0.3 + 0.7 * facing) * (this.nvOn ? NV.flashMul : 1))
         if (power > 0.1) {
           // вспышка рядом и в лицо → «белым бело» до ~3.8 с
           // v14 БАГФИКС: вторая (слабее) «ЗАРЯ» ЗАТИРАЛА остаток
@@ -2279,6 +2301,23 @@ export class Game {
     }
     audio.clickFlashlight(this.flashlight)
     return this.flashlight ? 'ФОНАРИК: ВКЛ' : 'ФОНАРИК: ВЫКЛ'
+  }
+
+  /** v38 «СОВА»: ПНВ — тумблер N. Пассивный усилитель приходящего
+   * света: экспозиция рендера растёт с темнотой (×2.55 в глухую
+   * ночь, в подземном ходе — почти как ночью), НЕ демаскирует.
+   * Плата — батарея и уязвимость к вспышкам. Днём включать можно,
+   * но усиливать нечего — картинка просто зеленеет */
+  toggleNV(): string {
+    if (this.player.state === 'dead' || this.player.state === 'freefall' || this.player.state === 'parachute') return ''
+    if (!this.player.inv.pnv) return 'ПНВ «СОВА» НЕ НАЙДЕН — ИЩИТЕ В ВОЕННОМ ТИРЕ / АИРДРОПЕ'
+    if (!this.nvOn && this.player.inv.pnvCharge <= 0) return 'ПНВ: БАТАРЕЯ СЕЛА'
+    this.nvOn = !this.nvOn
+    this.nvToggled++
+    audio.clickNV(this.nvOn)
+    if (this.nvOn) audio.startNVHum()
+    else audio.stopNVHum()
+    return this.nvOn ? 'ПНВ «СОВА»: ВКЛ' : 'ПНВ: ВЫКЛ'
   }
 
   interact(): string | null {
@@ -2887,6 +2926,12 @@ export class Game {
     // v29: множитель ambient от времени суток (вычислен в начале кадра)
     // умножается на вспышку молнии
     this.ambientLight.intensity = this.ambientBase * this._dayState.ambI * (1 + wres.flash * 2.4)
+    // v38 «СОВА»: молния через ЭОП — пелена на миг (усилитель
+    // усиливает и её). Без ПНВ молния глаз не слепит — как в жизни
+    if (this.nvOn && wres.flash > 0.55) {
+      this.playerFlashT = Math.max(this.playerFlashT, NV.boltFlashT)
+      this.playerFlashPower = Math.max(this.playerFlashPower, 0.75)
+    }
     // звук дождя включается при приземлении
     if (this.weather.active && !this.rainStarted && this.player.state === 'ground') {
       this.rainStarted = true
@@ -3042,6 +3087,47 @@ export class Game {
         this.camera.getWorldDirection(this._flashDir)
         this.flashSpot.position.copy(this.camera.position).addScaledVector(this._flashDir, 0.35)
         this.flashTarget.position.copy(this.camera.position).addScaledVector(this._flashDir, 40)
+      }
+    }
+
+    // ---- v38 «СОВА»: ПНВ — батарея и экспозиция рендера ----
+    {
+      const inv = this.player.inv
+      // смерть/конец — прибор гаснет сам (гул тоже)
+      if (this.nvOn && this.player.state === 'dead') {
+        this.nvOn = false
+        audio.stopNVHum()
+      }
+      // батарея: ест только включённый прибор; села — сам выключился
+      if (this.nvOn) {
+        inv.pnvCharge = Math.max(0, inv.pnvCharge - dt)
+        if (inv.pnvCharge <= 0) {
+          this.nvOn = false
+          audio.stopNVHum()
+          audio.nvDead()
+        } else if (inv.pnvCharge <= NV.lowBeep) {
+          this.nvBeepT -= dt
+          if (this.nvBeepT <= 0) {
+            this.nvBeepT = 4
+            audio.nvLowBeep()
+          }
+        }
+      }
+      // экспозиция: растёт с темнотой — днём усиливать нечего
+      // (картинка просто зеленеет от плёнки HUD), в подземном ходе
+      // темно и днём — там ПНВ работает (беглецам на заметку)
+      const darkK = nvDarkK(
+        this._dayState.nightK,
+        inTunnelVoid(this.player.pos.x, this.player.pos.y, this.player.pos.z),
+      )
+      const mul = this.nvOn ? nvExposureMul(darkK) : 1
+      if (this.settings.quality !== 'low') {
+        // ACES-пайплайн: поднимаем экспозицию целиком (как «прокачанное зрение»)
+        this.renderer.toneMappingExposure = this.exposureBase * mul
+      } else if (mul > 1) {
+        // low: тонмаппинга нет — усиливаем ambient (переназначается
+        // каждый кадр выше, так что умножение не накапливается)
+        this.ambientLight.intensity *= mul
       }
     }
 
@@ -3227,6 +3313,10 @@ export class Game {
       freelook: this.player.freeLook,
       // v33 «НОЧНАЯ СМЕНА»: фонарик и глубина ночи (для HUD)
       flashOn: this.flashlight,
+      // v38 «СОВА»: ночная оптика (плёнка ЭОП + панель батареи)
+      nvOn: this.nvOn,
+      nvCharge: this.player.inv.pnvCharge,
+      nvHas: this.player.inv.pnv,
       nightK: this._dayState.nightK,
       // v34 «ПОДКОП»: игрок в подземном ходе (HUD-индикатор +
       // подсказка включить фонарик — в тоннеле темно и днём)
@@ -3263,6 +3353,7 @@ export class Game {
     audio.stopRain()
     // v14: отложенные звуки (победа/смерть/перезарядка) не играют в меню
     audio.stopMatchSounds()
+    audio.stopNVHum() // v38 «СОВА»: гул ЭОП не должен пережить матч
     this.vehicles.dispose()
     this.cable.dispose()
     this.barrels.dispose(this.scene)

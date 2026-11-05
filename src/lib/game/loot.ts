@@ -8,7 +8,7 @@ import type { AmmoType, LootTier, LootEntry } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel } from './weapons3d'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'attach'
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach'
 
 export interface LootItem {
   kind: LootKind
@@ -62,6 +62,9 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     // v37 «ЗАПАДНЯ»: мина — ОДНА в пачке (не стакается в горсть):
     // ловушка требует осмысленной постановки, а не «засева» поля
     case 'mine': return { kind: 'mine', id: 'mine', amount: 1 }
+    // v38 «СОВА»: ПНВ — экипировка (как броня/шлем): единственный,
+    // не стакается; вторая пара на земле не нужна
+    case 'pnv': return { kind: 'pnv', id: 'pnv', amount: 0 }
     case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
   }
 }
@@ -78,6 +81,7 @@ export function lootLabel(item: LootItem): string {
     case 'molotov': return 'Коктейль Молотова'
     case 'flash': return 'Светошумовая «ЗАРЯ»'
     case 'mine': return 'Осколочная мина «ЛЕПЕСТОК»' // v37 «ЗАПАДНЯ»
+    case 'pnv': return 'ПНВ «СОВА»' // v38 «СОВА»
     case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
   }
 }
@@ -132,6 +136,7 @@ export class LootManager {
       case 'molotov': return 0xa86820
       case 'flash': return 0xd8b02a
       case 'mine': return 0x4a5a3a // v37 «ЗАПАДНЯ»: армейская зелень с тёмным крапом
+      case 'pnv': return 0x1f3a2a // v38 «СОВА»: тёмная зелень оптики
       case 'attach': return 0x3a6a8a
     }
   }
@@ -154,6 +159,9 @@ export class LootManager {
             // тюрьмы — пачка максимального размера, без рандома)
             const adef = AMMO_PACKS[s.forceId as AmmoType]
             if (adef) this.spawn({ kind: 'ammo', id: s.forceId, amount: adef[1] } as LootItem, s.x, s.y, s.z, s.tier)
+            // v38 «СОВА»: фирменный ПНВ (схрон беглых в подземном
+            // ходе — ночной побег: ИТК-9 выдают фонарь, беглецы берут оптику)
+            else if (s.forceId === 'pnv') this.spawn({ kind: 'pnv', id: 'pnv', amount: 0 } as LootItem, s.x, s.y, s.z, s.tier)
           }
         }
         continue
@@ -201,6 +209,36 @@ export class LootManager {
         whisker.rotation.set(Math.sin(ang) * 0.5, 0, Math.cos(ang) * 0.5)
         g.add(whisker)
       }
+      mesh = g
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'pnv') {
+      // v38 «СОВА»: очки-прибор — два тубуса с объективами
+      // и мостиком (лежит, как бинокль — сосед по оптике)
+      const g = new THREE.Group()
+      const rubber = this.mat(0x27402c)
+      for (const sx of [-0.075, 0.075]) {
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 10), rubber)
+        tube.rotation.z = Math.PI / 2
+        tube.position.set(0, 0.09, sx)
+        g.add(tube)
+        // передняя линза крупнее корпуса (объектив ЭОП)
+        const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.03, 10), this.mat(0x0d1c12))
+        lens.rotation.z = Math.PI / 2
+        lens.position.set(-0.115, 0.09, sx)
+        g.add(lens)
+        // окуляр сзади — тёмная резинка
+        const oc = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.035, 8), this.mat(0x11150f))
+        oc.rotation.z = Math.PI / 2
+        oc.position.set(0.115, 0.09, sx)
+        g.add(oc)
+      }
+      // мостик и наголовная дуга
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.02, 0.1), this.mat(0x1c2a1e))
+      bridge.position.set(0, 0.145, 0)
+      g.add(bridge)
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.2, 0.16), this.mat(0x141710))
+      strap.position.set(0.06, 0.16, 0)
+      g.add(strap)
       mesh = g
       mesh.rotation.y = this.rand() * Math.PI * 2
     } else if (item.kind === 'flash') {
@@ -429,6 +467,9 @@ export class Airdrop {
     // v37 «ЗАПАДНЯ»: мины — стратегическая начинка аирдропа
     // (охота на тех, кто поедет за ящиком на машине)
     if (rand() < 0.55) this.contents.push({ kind: 'mine', id: 'mine', amount: 2 })
+    // v38 «СОВА»: ночная оптика — полувековой шанс в ящике
+    // (кто возьмёт — встретит финальные круги во всеоружии)
+    if (rand() < 0.5) this.contents.push({ kind: 'pnv', id: 'pnv', amount: 0 })
   }
 
   update(dt: number, groundY: number): boolean {

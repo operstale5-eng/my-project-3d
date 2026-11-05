@@ -243,6 +243,16 @@ export default function GameShell() {
           toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
         }
       }
+      // v38 «СОВА»: ПНВ — пассивная ночная оптика: не демаскирует,
+      // но батарея тает (90 с), а «ЗАРЯ»/молния слепят сильнее
+      if (e.code === 'KeyN') {
+        const label = g.toggleNV()
+        if (label) {
+          setPickupToast(label)
+          if (toastTimer.current) clearTimeout(toastTimer.current)
+          toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
+        }
+      }
       if (e.code === 'KeyR') g.player.tryReload()
       if (e.code === 'Digit1') g.player.switchSlot(0)
       if (e.code === 'Digit2') g.player.switchSlot(1)
