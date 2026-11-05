@@ -73,6 +73,10 @@ export class PlayerController {
   eyeH = 1.62
   private eyeCur = 1.62   // текущая высота глаз (плавная смена стойки)
   driving = false   // за рулём транспорта
+  /** v36 «КАРАУЛ»: за станковым пулемётом «УТЁС» (движение
+   *  заблокировано, взгляд = наводка ствола; огонь — через
+   *  onTurretFire, всё хозяйство — в game.ts) */
+  manning = false
 
   // v15 «ШТУРМ» — ВЫНОСЛИВОСТЬ: спринт расходует запас (9/с),
   // восстановление — 7/с на ходу, 11/с стоя, 14/с сидя/лёжа;
@@ -145,6 +149,9 @@ export class PlayerController {
 
   onShot?: (w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3, eff: EffStats) => void
   onMelee?: () => void
+  /** v36 «КАРАУЛ»: ЛКМ за станковым «УТЁСом» — очередь (логика
+   *  ленты/перегрева в game.ts; здесь только делегирование) */
+  onTurretFire?: () => void
   onStateChange?: (s: PlayerState) => void
   /** v12 «ПАДЕНИЕ»: сильный удар о землю (вызывается при приземлении
    *  со скоростью выше безопасной; killed — упал насмерть) */
@@ -398,8 +405,9 @@ export class PlayerController {
   }
 
   private updateGround(dt: number) {
-    // за рулём позицию синхронизирует транспорт
-    if (this.driving) return
+    // за рулём позицию синхронизирует транспорт; v36: за станковым
+    // «УТЁСом» игрок стоит на месте — наводка только взглядом
+    if (this.driving || this.manning) return
     const k = this.keys
     let mx = 0, mz = 0
     if (k['KeyW']) mz += 1
@@ -611,6 +619,13 @@ export class PlayerController {
     // (ствол смотрит по корпусу, прицел скрыт)
     if (this.freeLook) return false
     if (this.state !== 'ground' || this.driving) return false
+    // v36 «КАРАУЛ»: за станковым «УТЁСом» — очередь через делегат
+    // (лента/перегрев/наведение — в game.ts). freeLook выше уже
+    // отсёк случай «голова свёрнута» — пули не летят против взгляда
+    if (this.manning) {
+      this.onTurretFire?.()
+      return true
+    }
     if (this.fireCooldown > 0 || this.reloadTimer > 0 || this.switchTimer > 0 || this.healTimer > 0) return false
     const w = this.activeWeapon()
     const slot = this.activeSlotData()

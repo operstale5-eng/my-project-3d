@@ -4,13 +4,13 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS } from './constants'
+import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL, inTunnelVoid } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL, inTunnelVoid, TURRET_SPOTS } from './world'
 import { CableCarSystem } from './cablecar'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul } from './daycycle'
 import type { DayState } from './daycycle'
-import type { WorldData } from './world'
+import type { WorldData, TurretVisual } from './world'
 import { LootManager, Airdrop } from './loot'
 import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
@@ -119,6 +119,33 @@ export interface HUDState {
   riding: boolean         // v28 «ВЫСОТА»: едем в кабинке канатки
   cableAlt: number        // v28: высота кабины над рельефом (м)
   cableLeft: number       // v28: до конца трассы (м)
+  // ---- v36 «КАРАУЛ»: панель станкового «УТЁСА» ----
+  turret: boolean         // игрок за пулемётом
+  turretBelt: number      // патронов в ленте (0..50)
+  turretHeat: number      // нагрев ствола 0..1
+  turretLocked: boolean   // перегрев: вентиляция, огонь заблокирован
+  turretReload: number    // идёт смена ленты (сек до конца, 0 = нет)
+}
+
+/** v36 «КАРАУЛ»: состояние станкового «УТЁСА» (логика в game.ts,
+ *  модель — в world.ts/TURRET_SPOTS; визуал связан по индексу) */
+export interface TurretState {
+  x: number; z: number; floorY: number
+  baseYaw: number
+  onTower: boolean
+  /** визуал: head — азимут, inner — угол места */
+  head: THREE.Group
+  inner: THREE.Group
+  /** точка дула в координатах inner (вспышка/дым перегрева) */
+  muzzle: THREE.Vector3
+  belt: number          // 0..TURRET.belt
+  heat: number          // 0..1
+  locked: boolean       // перегрев → вентиляция
+  cooldown: number      // сек до следующего выстрела
+  reloadT: number       // >0 — смена ленты
+  /** «под нагрузкой»: <0.45 с после последнего выстрела — ствол
+   *  НЕ остывает (очередь греет быстрее, чем радиатор остужает) */
+  hotHold: number
 }
 
 // ------------------------------------------------------------
@@ -594,6 +621,16 @@ export class Game {
   private _spotDir = new THREE.Vector3()
   private _spotPos = new THREE.Vector3()
 
+  // ---- v36 «КАРАУЛ»: станковые НСВ-12,7 «УТЁС» ----
+  /** все 6 пулемётов острова (4 вышки ИТК-9 + 2 гнезда «ЩИТА») */
+  turrets: TurretState[] = []
+  /** за каким сейчас игрок (null = пешком). Наводка = взгляд */
+  mannedTurret: TurretState | null = null
+  /** сколько ещё секунд вспышки очереди демаскируют стрелка */
+  private turretGlowT = 0
+  /** выстрелов из «УТЁСОВ» за матч (для live-тестов/статистики) */
+  turretShots = 0
+
   // ---- v33 «НОЧНАЯ СМЕНА»: фонарик игрока ----
   /** фонарик включён (тумблер L; свет — конус SpotLight от
    * камеры). Ночью ДЕМАСКИРУЕТ: боты замечают игрока с ×1.55
@@ -743,6 +780,20 @@ export class Game {
     // v35 «ИСКАТЕЛЬ»: армейские пикапы «БАРС» — тюрьма/база/аэродром.
     // Прожектор (ночь) создаётся лениво при первой поездке ниже
     for (const ps of PICKUP_SPOTS) this.vehicles.spawnAt('pickup', ps.x, ps.z, ps.yaw, this.rand)
+
+    // v36 «КАРАУЛ»: станковые «УТЁСЫ» — связываем логику с моделями
+    // (TURRET_SPOTS и world.turrets идут в одном порядке: 4 вышки
+    // ИТК-9, затем 2 гнезда базы «ЩИТ» — построение в world.ts)
+    this.turrets = TURRET_SPOTS.map((spot, i) => {
+      const vis: TurretVisual | undefined = this.world.turrets[i]
+      return {
+        x: spot.x, z: spot.z, floorY: spot.y, baseYaw: spot.baseYaw, onTower: spot.onTower,
+        head: vis?.head ?? new THREE.Group(),
+        inner: vis?.inner ?? new THREE.Group(),
+        muzzle: vis?.muzzle ?? new THREE.Vector3(),
+        belt: TURRET.belt, heat: 0, locked: false, cooldown: 0, reloadT: 0, hotHold: 0,
+      }
+    })
 
     // v28 «ВЫСОТА»: кабины канатной дороги — циркулируют
     // Санаторий ↔ Обсерватория непрерывно весь матч
@@ -921,6 +972,8 @@ export class Game {
       // радиус уже учтён в effectiveStats: глушитель сжимает его до ~24 м
       this.bots.alertFromShot(origin, eff.hearRadius)
     }
+    // v36 «КАРАУЛ»: ЛКМ за станковым «УТЁСом» — очередь 12.7 мм
+    this.player.onTurretFire = () => this.turretFire()
     this.player.onMelee = () => this.meleeAttack()
     // v12 «ПАДЕНИЕ»: звук удара + смерть от падения
     this.player.onFallDamage = (dmg, killed) => {
@@ -1019,6 +1072,9 @@ export class Game {
       if (v) this.vehicles.exitPlayer(v, this.player)
       else this.cable.detachPlayer(this.player)   // v28: были в кабинке канатки
     }
+    // v36 «КАРАУЛ»: за пулемётом — сходим (дальше камера наблюдателя
+    // свободна, HUD не показывает панель «УТЁСА» после смерти)
+    if (this.player.manning) this.exitTurret()
     const place = win ? 1 : this.bots.aliveCount() + 1
     const total = this.bots.bots.length + 1
     const st = this.player.stats
@@ -1671,7 +1727,7 @@ export class Game {
   // ------------------------------------------------------------
   throwGrenade() {
     // v22: свободный обзор — бросаем по корпусу, не по взгляду: нельзя
-    if (this.player.freeLook || this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    if (this.player.freeLook || this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
     this.player.inv.grenades--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -1690,7 +1746,7 @@ export class Game {
 
   // Дымовая граната: жестяная банка, после замедлителя — завеса
   throwSmoke() {
-    if (this.player.freeLook || this.player.inv.smokes <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    if (this.player.freeLook || this.player.inv.smokes <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
     this.player.inv.smokes--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -1710,7 +1766,7 @@ export class Game {
 
   // Коктейль Молотова: бутылка с тряпкой, разбивается при ударе о землю/стену
   throwMolotov() {
-    if (this.player.freeLook || this.player.inv.molotovs <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    if (this.player.freeLook || this.player.inv.molotovs <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
     this.player.inv.molotovs--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -1747,7 +1803,7 @@ export class Game {
   // v13 «ЗАРЯ»: светошумовая граната
   // ------------------------------------------------------------
   throwFlash() {
-    if (this.player.freeLook || this.player.inv.flashes <= 0 || this.player.state !== 'ground' || this.player.driving) return
+    if (this.player.freeLook || this.player.inv.flashes <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
     this.player.inv.flashes--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, 0.6)
@@ -2040,6 +2096,21 @@ export class Game {
       return 'БЛАГОВЕСТ: БОТЫ УСЛЫШАЛИ ЗВОН И ИДУТ ПРОВЕРЯТЬ'
     }
 
+    // v36 «КАРАУЛ»: станковый «УТЁС» — сесть за пулемёт / сойти.
+    // Ветка ПЕРВОЙ: за пулемётом F значит «покинуть», рядом с ним —
+    // «заступить» (машина/дверь/лут подождут — они не уезжают)
+    if (this.player.manning) {
+      this.exitTurret()
+      return 'СОШЛИ С ПУЛЕМЁТА'
+    }
+    {
+      const tr = this.turretNear()
+      if (tr) {
+        this.enterTurret(tr)
+        return '«УТЁС» 12,7 ММ: ЛКМ — ОЧЕРЕДЬ · СЛЕДИ ЗА ПЕРЕГРЕВОМ'
+      }
+    }
+
     // v28 «ВЫСОТА»: канатная дорога — посадка/высадка ПЕРЕД
     // машинами (пока едем в кабинке, vehicles.current() = null,
     // обычная ветка «выход из машины» нас не найдёт)
@@ -2135,6 +2206,126 @@ export class Game {
     this.bots.alertFromShot(pos, BELL.hearRadius)
   }
 
+  // ------------------------------------------------------------
+  // v36 «КАРАУЛ»: СТАНЦИОНАРНЫЙ НСВ-12,7 «УТЁС»
+  // ------------------------------------------------------------
+  /** ближайший «УТЁС» в радиусе посадки (и по высоте — турели
+   *  на вышках не «ловят» игрока, идущего по двору под ними) */
+  private turretNear(): TurretState | null {
+    const p = this.player.pos
+    let best: TurretState | null = null
+    let bd = TURRET.mountR * TURRET.mountR
+    for (const t of this.turrets) {
+      if (Math.abs(p.y - t.floorY) > 1.6) continue
+      const d = (p.x - t.x) ** 2 + (p.z - t.z) ** 2
+      if (d < bd) { bd = d; best = t }
+    }
+    return best
+  }
+
+  /** заступить за пулемёт: позиция стрелка за сцепкой, наводка = взгляд */
+  private enterTurret(t: TurretState) {
+    this.mannedTurret = t
+    const p = this.player
+    p.manning = true
+    p.crouched = false
+    p.prone = false
+    p.cancelActions()
+    // встали ЗА стволом (по текущему наведению), взгляд вдоль ствола
+    const yaw = t.head.rotation.y
+    p.pos.set(t.x + Math.sin(yaw) * 0.62, t.floorY + 0.02, t.z + Math.cos(yaw) * 0.62)
+    p.yaw = yaw
+    p.pitch = -0.12
+    audio.turretMount()
+  }
+
+  /** сойти: остаёмся там же (платформа/гнездо ровные), оружие
+   *  остаётся наведённым, как оставили (визуально честно) */
+  private exitTurret() {
+    this.mannedTurret = null
+    this.player.manning = false
+    this.player.firing = false
+  }
+
+  /** очередь 12.7 мм: лента → перегрев → hitscan + слух 900 м */
+  private turretFire() {
+    const t = this.mannedTurret
+    if (!t) return
+    if (this.player.state !== 'ground' || this.player.freeLook) return
+    if (t.cooldown > 0 || t.locked) return
+    if (t.reloadT > 0) return
+    if (t.belt <= 0) {
+      // лента пуста — смена (6 с): очередь замолкает, HUD считает
+      t.reloadT = TURRET.beltReload
+      audio.turretBelt()
+      return
+    }
+    t.belt--
+    t.cooldown = TURRET.rof
+    t.heat = Math.min(1, t.heat + TURRET.heatPerShot)
+    t.hotHold = 0.45
+    if (t.heat >= TURRET.lockAt) {
+      t.locked = true
+      audio.turretOverheat()
+      // пар из-под ствола: мировая позиция дула
+      this.spawnParticles(t.inner.localToWorld(t.muzzle.clone()), 0xd8d8d8, 14, 1.4)
+    }
+    // направление = взгляд стрелка; разброс растёт с нагревом ствола
+    const dir = this.player.lookDir()
+    const spread = TURRET.spreadBase + t.heat * TURRET.spreadHeat
+    dir.x += (Math.random() - 0.5) * spread * 2
+    dir.y += (Math.random() - 0.5) * spread * 2
+    dir.z += (Math.random() - 0.5) * spread * 2
+    dir.normalize()
+    const origin = this.player.eyePos()
+    this.fireHitscan(TURRET_WPN, dir, origin, true)
+    this.bots.alertFromShot(origin, TURRET.hearRadius)
+    this.player.stats.shotsFired++
+    this.turretShots++
+    this.turretGlowT = TURRET.visT
+    // подброс камеры (компенсируется мышью — очередь «лесенкой»)
+    this.player.pitch = Math.min(1.45, this.player.pitch + TURRET.recoilPitch * (0.7 + Math.random() * 0.6))
+    this.shakeT = Math.max(this.shakeT, 0.16)
+    this.shakeAmp = Math.max(this.shakeAmp, TURRET.shakeAmp)
+    audio.turretShot(t.heat)
+  }
+
+  /** каждый кадр: наводка, охлаждение, лента, огонь зажатой ЛКМ */
+  private updateTurrets(dt: number) {
+    if (this.turretGlowT > 0) this.turretGlowT -= dt
+    const t = this.mannedTurret
+    if (t && this.player.manning) {
+      // ствол повторяет взгляд: азимут + угол места
+      t.head.rotation.y = this.player.yaw
+      t.inner.rotation.x = this.player.pitch
+      // вертикаль станка: ниже парапета не вертится (−1.15..+0.35)
+      this.player.pitch = Math.max(-1.15, Math.min(0.35, this.player.pitch))
+      // огонь зажатой ЛКМ (клик мгновенно — через onTurretFire)
+      if (this.player.firing && this.player.state === 'ground' && !this.player.freeLook) {
+        this.turretFire()
+      }
+    }
+    for (const tt of this.turrets) {
+      tt.cooldown = Math.max(0, tt.cooldown - dt)
+      // ствол: очередь греет быстрее, чем он остывает — остывание
+      // только на паузах > 0.45 с (hotHold); в вентиляции после
+      // перегрева — усиленный продув (0.30/с, очередь молчит)
+      if (tt.hotHold > 0) {
+        tt.hotHold -= dt
+      } else if (tt.locked) {
+        tt.heat = Math.max(0, tt.heat - TURRET.coolLocked * dt)
+        if (tt.heat <= TURRET.unlockAt) tt.locked = false
+      } else {
+        tt.heat = Math.max(0, tt.heat - TURRET.coolIdle * dt)
+      }
+      // смена ленты
+      if (tt.reloadT > 0) {
+        tt.reloadT -= dt
+        if (tt.reloadT <= 0) tt.belt = TURRET.belt
+      }
+    }
+  }
+
   // подпись ближайшего интерактивного объекта (дверь/машина/лут)
   private interactLabel(): string | null {
     if (this.player.state !== 'ground') return null
@@ -2143,6 +2334,13 @@ export class Game {
       if (this.bellCooldown > 0) return 'КОЛОКОЛ ЕЩЁ КАЧАЕТСЯ…'
       return 'УДАРИТЬ В КОЛОКОЛ [F] — ЗВОНИ СМЫСЛ ТОЛЬКО РАЗВЕДКОЙ'
     }
+    // v36 «КАРАУЛ»: за станковым «УТЁСом» / рядом с ним
+    if (this.player.manning) {
+      const t = this.mannedTurret
+      if (t && t.locked) return 'ПЕРЕГРЕВ — ВЕНТИЛЯЦИЯ… [F] — СОЙТИ'
+      return 'СОЙТИ С ПУЛЕМЁТА [F]'
+    }
+    if (!this.player.driving && this.turretNear()) return 'ЗАСТУПИТЬ ЗА «УТЁС» [F]'
     // v28 «ВЫСОТА»: в кабинке канатки — предлагаем выход
     if (this.player.driving && this.cable.riding) return 'ВЫЙТИ ИЗ КАБИНКИ [F]'
     if (this.player.driving) return 'ВЫЙТИ ИЗ МАШИНЫ'
@@ -2346,18 +2544,23 @@ export class Game {
       this.camera.position.z += (Math.random() - 0.5) * a
       if (this.shakeT <= 0) this.shakeAmp = 0
     }
-    // в самолёте оружие убрано (и после смерти его тоже не видно)
-    this.player.viewModel.visible = this.player.state === 'ground'
+    // в самолёте оружие убрано (и после смерти его тоже не видно);
+    // v36: за станковым «УТЁСом» — руки на пулемёте, viewmodel убран
+    this.player.viewModel.visible = (this.player.state === 'ground'
       || this.player.state === 'freefall'
-      || this.player.state === 'parachute'
+      || this.player.state === 'parachute') && !this.player.manning
 
-    // FOV (ADS с учётом оптики + лёгкий разгон на спринте)
+    // FOV (ADS с учётом оптики + лёгкий разгон на спринте);
+    // v36: за «УТЁСом» ПКМ — лёгкое «прицеливание» по механическому
+    // ring-прицелу (×1.15): не сетка снайпера, просто чуть ближе
     const w = this.player.activeWeapon()
     const eff = this.player.effectiveStats()
     const sprintFov = this.player.sprinting && this.player.state === 'ground' && !this.player.driving ? 5 : 0
-    const targetFov = this.player.ads && this.player.state === 'ground' && !this.player.driving
-      ? this.settings.fov / eff.adsZoom
-      : this.settings.fov + sprintFov
+    const targetFov = this.player.manning && this.player.ads
+      ? this.settings.fov / TURRET_WPN.adsZoom
+      : this.player.ads && this.player.state === 'ground' && !this.player.driving
+        ? this.settings.fov / eff.adsZoom
+        : this.settings.fov + sprintFov
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12)
     this.camera.updateProjectionMatrix()
 
@@ -2391,6 +2594,9 @@ export class Game {
     }
     const focus = this.spectating ? this.camera.position : this.player.pos
     this.bots.update(dt, focus, this.player.state !== 'dead', dmgFn)
+
+    // ---- v36 «КАРАУЛ»: станковые «УТЁСЫ» (наводка/лента/перегрев) ----
+    this.updateTurrets(dt)
 
     // ---- дымовые завесы: живёт ~18 с, радиус растёт, потом тает ----
     for (let i = this.smokeClouds.length - 1; i >= 0; i--) {
@@ -2614,11 +2820,14 @@ export class Game {
       // кадр (раньше detectMul ставился один раз на старте)
       this.bots.detectMul = (this.weather.foggy ? 0.45 : 1) * nightVisionMul(nk)
       // включённый фонарик демаскирует игрока (×1.55);
-      // v35: фара-искатель «БАРСА» — ещё хуже (×1.75, берём максимум)
+      // v35: фара-искатель «БАРСА» — ещё хуже (×1.75, берём максимум);
+      // v36 «КАРАУЛ»: очередь «УТЁСА» — вспышки 12.7 мм на позиции
+      // (×1.6 на 3 с после последнего выстрела, день/ночь без разницы)
       const nk0 = this._dayState.nightK
       this.bots.playerVisMul = Math.max(
         flashVisMul(nk0, this.flashlight),
         spotVisMul(nk0, this.spotSearchOn),
+        this.turretGlowT > 0 ? TURRET.visMul : 1,
       )
     }
 
@@ -2835,6 +3044,12 @@ export class Game {
         const cab = this.cable?.riding as unknown as { d: number } | null | undefined
         return cab ? Math.round(CABLE_LEN - cab.d) : 0
       })(),
+      // ---- v36 «КАРАУЛ»: панель станкового «УТЁСА» ----
+      turret: this.player.manning,
+      turretBelt: this.mannedTurret ? this.mannedTurret.belt : 0,
+      turretHeat: this.mannedTurret ? this.mannedTurret.heat : 0,
+      turretLocked: this.mannedTurret ? this.mannedTurret.locked : false,
+      turretReload: this.mannedTurret ? Math.max(0, this.mannedTurret.reloadT) : 0,
     }
   }
 

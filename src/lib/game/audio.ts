@@ -152,6 +152,81 @@ export class GameAudio {
     osc.start(t); osc.stop(t + dur)
   }
 
+  // ---------------- v36 «КАРАУЛ»: станковый НСВ-12,7 «УТЁС» ----------------
+
+  /** очередь «УТЁСА»: двойной удар — раскатистое тело 46→24 Гц
+   *  (тяжёлая птица) + жёсткий крэк сквозь lowpass 1100→90. Громче
+   *  всего оружия игры (за спиной у стрелка). Нагрев > 0.45 — ствол
+   *  «звенит» тонким обертоном (растёт с жарой) */
+  turretShot(heat: number) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.42)
+    if (!src.buffer) return
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.setValueAtTime(1100, t)
+    lp.frequency.exponentialRampToValueAtTime(90, t + 0.34)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.85, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.34)
+    src.connect(lp); lp.connect(g); g.connect(this.master)
+    src.start(t); src.stop(t + 0.45)
+    const osc = ctx.createOscillator()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(46, t)
+    osc.frequency.exponentialRampToValueAtTime(24, t + 0.3)
+    const og = ctx.createGain()
+    og.gain.setValueAtTime(0.8, t)
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.3)
+    osc.connect(og); og.connect(this.master)
+    osc.start(t); osc.stop(t + 0.32)
+    if (heat > 0.45) {
+      const o2 = ctx.createOscillator()
+      o2.type = 'sine'
+      o2.frequency.setValueAtTime(2300 + heat * 900, t)
+      const g2 = ctx.createGain()
+      g2.gain.setValueAtTime(0.06 * heat, t)
+      g2.gain.exponentialRampToValueAtTime(0.001, t + 0.22)
+      o2.connect(g2); g2.connect(this.master)
+      o2.start(t); o2.stop(t + 0.24)
+    }
+  }
+
+  /** заступили за пулемёт: лязг рукояток-«бабочки» (двойной щелчок) */
+  turretMount() {
+    this.tone(340, 0.05, 0.16, 'square')
+    this.later(70, () => this.tone(240, 0.07, 0.14, 'square'))
+  }
+
+  /** смена ленты: короб вниз (глухой стук) → пауза → короб вверх,
+   *  передёрнутый затвор в конце 6-секундной смены */
+  turretBelt() {
+    this.tone(120, 0.12, 0.2, 'triangle')
+    this.later(600, () => this.tone(90, 0.16, 0.22, 'triangle'))
+    this.later(5200, () => this.tone(420, 0.05, 0.16, 'square'))
+  }
+
+  /** перегрев: шипение пара из-под ствола (bandpass 2600→700, 1.6 с) */
+  turretOverheat() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(1.6)
+    if (!src.buffer) return
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(2600, t)
+    bp.frequency.exponentialRampToValueAtTime(700, t + 1.5)
+    bp.Q.value = 1.2
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.3, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.5)
+    src.connect(bp); bp.connect(g); g.connect(this.master)
+    src.start(t)
+  }
+
   // ---------------- Попадания ----------------
   hitmarker() {
     if (!this.ctx || !this.master) return

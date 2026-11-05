@@ -454,6 +454,42 @@ export const PRISON = {
 }
 
 // ------------------------------------------------------------
+// v36 «КАРАУЛ»: точки станковых пулемётов НСВ-12,7 «УТЁС».
+// 4 — на платформах вышек ИТК-9 (высокая тумба-пьедестал,
+// ствол НАД парапетом), 2 — в мешочных гнездах базы «ЩИТ»
+// (станок-тренога за мешками, ствол поверх бруствера 0.92).
+// baseYaw — исходное наведение (выехал на «открытый» сектор).
+// ------------------------------------------------------------
+export interface TurretSpot {
+  x: number; z: number
+  /** высота ПОЛА (платформа вышки / земля) */
+  y: number
+  /** исходный азимут наведения (рад) */
+  baseYaw: number
+  /** вышка ИТК-9 (высокая тумба) или наземное гнездо (тренога) */
+  onTower: boolean
+}
+
+export const TURRET_SPOTS: TurretSpot[] = [
+  // 4 вышки: наведение «наружу от центра двора»
+  ...PRISON.towers.map(tw => {
+    const out = Math.hypot(tw.x, tw.z)
+    return {
+      x: PRISON.x + tw.x, z: PRISON.z + tw.z,
+      y: PRISON.baseH + PRISON.towerH + 0.16,
+      baseYaw: Math.atan2(-tw.x / out, -tw.z / out),
+      onTower: true,
+    }
+  }),
+  // база «ЩИТ» (60,-140): гнёзда за существующими мешками
+  // стена A (30,-160) вдоль X — стрелок на 0.6 южнее (внутрь),
+  // смотрит наружу (от центра базы, ~ССЗ)
+  { x: 30, z: -159.4, y: 26, baseYaw: Math.atan2(0.83, 0.55), onTower: false },
+  // стена B (85,-125) вдоль Z — стрелок на 0.6 западнее, смотрит на восток
+  { x: 84.4, z: -125, y: 26, baseYaw: -Math.PI / 2, onTower: false },
+]
+
+// ------------------------------------------------------------
 // v34 «ПОДКОП»: тайный ход ИТК-9. Разведка рельефа (v34_probe)
 // показала: юг мыса — обрыв к воде уже в 78 м от плаца, восток —
 // полка ~4.2 м с риском ошибки рельеф-меша на склоне. ВЫБРАН
@@ -1004,6 +1040,9 @@ export interface WorldData {
   /** v32 «БЛАГОВЕСТ»: прожекторы тюремных вышек — включаются
    * в сумерках, лучи качаются по двору (анимация в game.ts) */
   searchlights: SearchLight[]
+  /** v36 «КАРАУЛ»: станковые «УТЁСЫ» — наведение по взгляду
+   * стрелка (анимация в game.ts), точки в TURRET_SPOTS */
+  turrets: TurretVisual[]
   /** v33 «НОЧНАЯ СМЕНА»: звёзды на купола — проявляются с ночи
    * (opacity = nightK, позиция следует за камерой) */
   stars: THREE.Points
@@ -1030,7 +1069,7 @@ export interface WorldData {
   staticMeshes: THREE.Mesh[]
 }
 
-/** v32 «БЛАГОВЕСТ»: прожектор вышки тюрьмы — луч-конус + пятно
+/** v32 «БЛАГОВЕВОСТ»: прожектор вышки тюрьмы — луч-конус + пятно
  * на земле в одной группе (вращение = «прочёсывание» двора) */
 export interface SearchLight {
   group: THREE.Group
@@ -1039,6 +1078,15 @@ export interface SearchLight {
   phase: number
   beamMat: THREE.MeshBasicMaterial
   spotMat: THREE.MeshBasicMaterial
+}
+
+/** v36 «КАРАУЛ»: станковый «УТЁС». head вращается по азимуту,
+ * inner — вертикальная наводка (game.ts повторяет взгляд стрелка);
+ * точка дула в локальных координатах inner — для вспышки/дыма */
+export interface TurretVisual {
+  head: THREE.Group
+  inner: THREE.Group
+  muzzle: THREE.Vector3
 }
 
 export type WorldQuality = 'low' | 'high' | 'ultra'
@@ -3021,6 +3069,161 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     })
   }
 
+  // ------------------------------------------------------------
+  // v36 «КАРАУЛ»: СТАНЦИОНАРНЫЙ НСВ-12,7 «УТЁС».
+  // Неподвижная опора (тумба на вышке / тренога на земле) — в
+  // staticRoot (сольётся со статикой). Вращающаяся голова —
+  // отдельные группы в scene: head (азимут) → inner (угол).
+  // Голова слита в 4 меша по материалам (mergeGeometries — как
+  // роторы турбин): вся артиллерия = 24 draw call на 6 пулемётов.
+  // ------------------------------------------------------------
+  const turretVisuals: TurretVisual[] = []
+  function addTurret(x: number, z: number, floorY: number, baseYaw: number, onTower: boolean) {
+    const gunMat = lam(0x3a4046)      // воронёная сталь
+    const darkMat = lam(0x2b3036)     // тёмные узлы
+    const oliveMat = lam(0x5a5f46)    // оливковый короб
+    const brassMat = lam(0xc9a23a)    // латунь ленты
+    const steelMat2 = lam(0x4a4f55)   // опора
+
+    // ---- НЕПОДВИЖНАЯ ОПОРА ----
+    // VLM-дефектовка волна 1: у мешков (верх ~0.87–0.92) ствол оси
+    // +1.01 просаживался в укрытие на экране (зазор 9–14 см — на
+    // 720p читалось как «проход сквозь мешки»). Тренога ВЫШЕ:
+    // пивот 1.02, ось ствола +1.18 → над бруствером 26–33 см
+    const pivotH = onTower ? 1.30 : 1.02
+    if (onTower) {
+      // тумба-пьедестал: ствол (ось на +1.46) идёт НАД парапетом
+      // (верх 1.10) — сектор по вертикали без самопрострела
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.19, pivotH, 10), steelMat2)
+      ped.position.set(x, floorY + pivotH / 2, z)
+      ped.castShadow = hi
+      staticRoot.add(ped)
+      const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.09, 12), steelMat2)
+      flange.position.set(x, floorY + 0.05, z)
+      flange.castShadow = hi
+      staticRoot.add(flange)
+      for (let i = 0; i < 4; i++) {
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.1, 6), darkMat)
+        bolt.position.set(x + Math.cos(i * Math.PI / 2) * 0.25, floorY + 0.11, z + Math.sin(i * Math.PI / 2) * 0.25)
+        staticRoot.add(bolt)
+      }
+      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: floorY, y1: floorY + pivotH, r: 0.22 })
+      // VLM волна 1: узел «тумба→пулемёт» не читался — хомут-воротник
+      // поверх тумбы (чёткая ступенька перехода к цапфе)
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.1, 10), darkMat)
+      collar.position.set(x, floorY + pivotH - 0.02, z)
+      collar.castShadow = hi
+      staticRoot.add(collar)
+    } else {
+      // станок-тренога: 3 ноги по 120°, наклон ~33°, ступни-пятки
+      const legGeo = new THREE.BoxGeometry(0.07, 1.18, 0.09)
+      for (let i = 0; i < 3; i++) {
+        const a = i * Math.PI * 2 / 3 + 0.5
+        const fx = x + Math.cos(a) * 0.62, fz = z + Math.sin(a) * 0.62
+        const leg = new THREE.Mesh(legGeo, steelMat2)
+        leg.position.set((x + fx) / 2, floorY + pivotH / 2 - 0.03, (z + fz) / 2)
+        leg.quaternion.setFromAxisAngle(new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)), 0.58)
+        leg.castShadow = hi
+        staticRoot.add(leg)
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 0.22), darkMat)
+        foot.position.set(fx, floorY + 0.03, fz)
+        foot.rotation.y = -a
+        staticRoot.add(foot)
+      }
+      // втулка-пятник под цапфой
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, 0.36, 8), darkMat)
+      hub.position.set(x, floorY + 0.84, z)
+      staticRoot.add(hub)
+      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: floorY, y1: floorY + 0.86, r: 0.24 })
+      // ящик боеприпасов у гнезда + гильзы после смены
+      const crate = new THREE.Mesh(boxGeo, oliveMat)
+      crate.scale.set(0.78, 0.42, 0.5)
+      crate.position.set(x - 1.15, floorY + 0.21, z + 0.3)
+      crate.rotation.y = 0.4
+      crate.castShadow = hi
+      staticRoot.add(crate)
+      const crateLid = new THREE.Mesh(boxGeo, darkMat)
+      crateLid.scale.set(0.8, 0.06, 0.52)
+      crateLid.position.set(x - 1.15, floorY + 0.44, z + 0.3)
+      crateLid.rotation.y = 0.4
+      staticRoot.add(crateLid)
+      const casingGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.055, 5)
+      const rnd = mulberry32(Math.floor(x * 17 + z * 3))
+      for (let i = 0; i < 9; i++) {
+        const cz2 = casingGeo.clone()
+        const m4 = new THREE.Matrix4()
+          .makeRotationZ(Math.PI / 2 + (rnd() - 0.5) * 0.3)
+          .premultiply(new THREE.Matrix4().makeRotationY(rnd() * Math.PI * 2))
+        m4.setPosition(x + (rnd() - 0.5) * 1.6, floorY + 0.028, z + (rnd() - 0.5) * 1.6)
+        cz2.applyMatrix4(m4)
+        const cm = new THREE.Mesh(cz2, brassMat)
+        staticRoot.add(cm)
+      }
+    }
+
+    // ---- ВРАЩАЮЩАЯСЯ ГОЛОВА (сливается по материалам) ----
+    // локальные оси: вперёд = -Z (как взгляд игрока), ось ствола y+0.16
+    const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>()
+    const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, px: number, py: number, pz: number, rx = 0, ry = 0) => {
+      const m4 = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, 0))
+      m4.setPosition(px, py, pz)
+      const g = geo.clone().applyMatrix4(m4)
+      let arr = buckets.get(mat)
+      if (!arr) { arr = []; buckets.set(mat, arr) }
+      arr.push(g)
+    }
+    const barrelGeo = new THREE.CylinderGeometry(0.042, 0.042, 1.35, 8)
+    const ringGeo = new THREE.CylinderGeometry(0.058, 0.058, 0.055, 8)
+    const brakeGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.18, 8)
+    const cyl = (r: number, h: number, seg = 8) => new THREE.CylinderGeometry(r, r, h, seg)
+    // цапфа + ствольная коробка + крышка (цапфа крупнее — узел
+    // «опора→оружие» читается и издалека)
+    mk(new THREE.BoxGeometry(0.2, 0.3, 0.26), darkMat, 0, 0.02, 0.12)
+    mk(new THREE.BoxGeometry(0.3, 0.24, 0.88), gunMat, 0, 0.1, 0.3)
+    mk(new THREE.BoxGeometry(0.32, 0.05, 0.9), darkMat, 0, 0.235, 0.3)
+    // ствол вдоль -Z (ось цилиндра +Y → поворот X на 90°)
+    mk(barrelGeo, gunMat, 0, 0.16, -0.82, Math.PI / 2)
+    // рёбра-радиатор ствола
+    for (const rz of [-0.38, -0.63, -0.88, -1.13]) mk(ringGeo, darkMat, 0, 0.16, rz, Math.PI / 2)
+    // дульный тормоз + торец
+    mk(brakeGeo, darkMat, 0, 0.16, -1.47, Math.PI / 2)
+    mk(cyl(0.068, 0.03), darkMat, 0, 0.16, -1.565, Math.PI / 2)
+    // короб с лентой (правый борт) + горловина
+    mk(new THREE.BoxGeometry(0.38, 0.28, 0.44), oliveMat, 0.33, 0.02, 0.32)
+    mk(new THREE.BoxGeometry(0.4, 0.045, 0.46), darkMat, 0.33, 0.17, 0.32)
+    // лента: 5 звеньев дугой от короба к приёмнику
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4
+      mk(new THREE.BoxGeometry(0.05, 0.045, 0.1), brassMat,
+        0.31 - t * 0.17, 0.2 + Math.sin(t * Math.PI) * 0.05, 0.27 - t * 0.09)
+    }
+    // рукоятки-«бабочка» + спуская скоба
+    mk(new THREE.BoxGeometry(0.1, 0.17, 0.035), darkMat, -0.14, 0.24, 0.78)
+    mk(new THREE.BoxGeometry(0.1, 0.17, 0.035), darkMat, 0.14, 0.24, 0.78)
+    mk(cyl(0.022, 0.3), darkMat, 0, 0.24, 0.78, 0, Math.PI / 2)
+    mk(cyl(0.02, 0.16), darkMat, 0, 0.14, 0.82, 0, Math.PI / 2)
+    // прицельная стойка + козырёк
+    mk(new THREE.BoxGeometry(0.04, 0.13, 0.05), darkMat, 0, 0.32, 0.04)
+    mk(new THREE.BoxGeometry(0.09, 0.035, 0.1), darkMat, 0, 0.39, 0.05)
+    // рукоять перезарядки (слева, назад-вверх)
+    mk(cyl(0.025, 0.3), gunMat, -0.19, 0.18, 0.52, Math.PI / 2 + 0.5)
+
+    const head = new THREE.Group()
+    head.position.set(x, floorY + pivotH, z)
+    head.rotation.y = baseYaw
+    const inner = new THREE.Group()
+    head.add(inner)
+    for (const [mat, geos] of buckets) {
+      const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
+      if (!merged) continue
+      const m = new THREE.Mesh(merged, mat)
+      m.castShadow = hi
+      inner.add(m)
+    }
+    scene.add(head)
+    turretVisuals.push({ head, inner, muzzle: new THREE.Vector3(0, 0.16, -1.58) })
+  }
+
   // вертолётная площадка (на военной базе)
   const helipadMat = lam(0x3c3f42)
   const helipadLineMat = lam(0xd8d8d0, { basic: true })
@@ -3147,6 +3350,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       addSandbagWall(mil.x + 25, mil.z + 15, 5.2, false)
       addSandbagWall(mil.x - 10, mil.z + 40, 4.6, true)
       addHelipad(mil.x + 55, mil.z - 50)
+      // v36 «КАРАУЛ»: два «УТЁСА» в мешочных гнёздах — за стеной A
+      // (западный край, смотрит наружу от центра базы) и за стеной B
+      // (восточный край, смотрит на восток). Пол — рельеф (флаттен 190)
+      addTurret(mil.x - 30, mil.z - 20 + 0.6, terrainHeight(mil.x - 30, mil.z - 20 + 0.6), Math.atan2(0.83, 0.55), false)
+      addTurret(mil.x + 25 - 0.6, mil.z + 15, terrainHeight(mil.x + 25 - 0.6, mil.z + 15), -Math.PI / 2, false)
     }
   }
 
@@ -7453,6 +7661,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         }
         // лут поста охраны (на платформе)
         lootSpots.push({ x: tx + Math.cos(tw.stairA + Math.PI / 2) * 0.9, z: tz + Math.sin(tw.stairA + Math.PI / 2) * 0.9, y: gy + th + 0.4, tier: 'mid', inside: true })
+        // v36 «КАРАУЛ»: «УТЁС» на тумбе в ЦЕНТРЕ платформы (стабильное
+        // основание, ствол над парапетом, исходно — наружу от двора;
+        // TURRET_SPOTS[ti] — та же точка/азимут, единый источник)
+        addTurret(tx, tz, gy + th + 0.16, TURRET_SPOTS[ti].baseYaw, true)
       }
 
       // ---- КОРПУС КАМЕР: 26×9, коридор по центру, 5+5 камер ----
@@ -9039,7 +9251,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
 
-  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, bellPivot, searchlights, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes }
+  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, bellPivot, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes }
 }
 
 // ------------------------------------------------------------
@@ -9254,6 +9466,24 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillStyle = 'rgba(255,238,180,0.95)'
     g.textAlign = 'center'
     g.fillText('ТЮРЬМА', lx2, lz2 + 4)
+  }
+
+  // v36 «КАРАУЛ»: «УТЁСЫ» — ромбы огневых точек (4 вышки тюрьмы +
+  // 2 гнезда базы «ЩИТ»). VLM-волны 3-5: 3px-ромб был невидим →
+  // размер size/85; красно-оранжевый сливался с бурыми пятнами
+  // рельефа и красными метками «Р-XX» → БЕЛЫЙ с тёмной обводкой:
+  // максимальный контраст на любой подложке карты
+  {
+    const dr = Math.max(3.4, size / 85)
+    g.lineWidth = Math.max(1.6, size / 180)
+    g.strokeStyle = 'rgba(38,24,18,0.95)'
+    g.fillStyle = 'rgba(255,252,246,0.97)'
+    for (const ts of TURRET_SPOTS) {
+      const mx = toPx(ts.x), mz = toPx(ts.z)
+      g.beginPath()
+      g.moveTo(mx, mz - dr); g.lineTo(mx + dr, mz); g.lineTo(mx, mz + dr); g.lineTo(mx - dr, mz)
+      g.closePath(); g.fill(); g.stroke()
+    }
   }
 
   // v32 «БЛАГОВЕСТ»: церковь — белый прямоугольник наоса + квадрат

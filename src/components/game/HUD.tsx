@@ -546,6 +546,38 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
+      {/* ------- v36 «КАРАУЛ»: панель станкового «УТЁС» -------
+          VLM/зонд: панель высотой ~100px упиралась в круг миникарты
+          (доступно 76px) → 3 строки: заголовок+лента в одной строке,
+          шкала нагрева с подписью, подсказки. Высота ~56px */}
+      {hud.turret && (
+        <div className="absolute bottom-5 right-5 z-10 text-right leading-tight">
+          <div className="flex items-baseline justify-end gap-2.5">
+            <span className="text-sm font-bold text-amber-200 tracking-wider">НСВ-12,7 «УТЁС»</span>
+            {hud.turretReload > 0 ? (
+              <span className="text-sm font-bold text-yellow-300 animate-pulse">СМЕНА ЛЕНТЫ…</span>
+            ) : (
+              <span className="text-xl font-bold leading-none">
+                <span className={hud.turretBelt === 0 ? 'text-red-400' : ''}>{hud.turretBelt}</span>
+                <span className="text-white/50 text-xs"> / 50</span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2 mt-1">
+            <span className={`text-[9px] font-bold tracking-wider ${hud.turretLocked ? 'text-red-400' : 'text-white/55'}`}>
+              {hud.turretLocked ? 'ПЕРЕГРЕВ' : 'НАГРЕВ'}
+            </span>
+            <div className="h-1.5 w-32 bg-black/60 rounded overflow-hidden border border-white/20">
+              <div className={`h-full ${hud.turretLocked ? 'animate-pulse' : ''}`} style={{
+                width: `${Math.round(hud.turretHeat * 100)}%`,
+                background: hud.turretLocked ? '#d03030' : hud.turretHeat > 0.7 ? '#e8b830' : hud.turretHeat > 0.45 ? '#d8c040' : '#7dc95e',
+              }} />
+            </div>
+          </div>
+          <div className="text-[10px] text-white/60 mt-0.5">ЛКМ — ОЧЕРЕДЬ · ПКМ — ПРИЦЕЛ · F — СОЙТИ</div>
+        </div>
+      )}
+
       {/* ------- Подсказка лута / дверей / машин ------- */}
       {lootPrompt && hud.state === 'ground' && (
         <div className="absolute left-1/2 top-[58%] -translate-x-1/2 z-10 bg-black/60 px-4 py-1.5 rounded border border-white/25 flex items-center gap-3">
@@ -644,7 +676,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       )}
 
       {/* ------- Оружие + боезапас + модули ------- */}
-      {hud.state === 'ground' && !hud.driving && (
+      {hud.state === 'ground' && !hud.driving && !hud.turret && (
         <div className="absolute bottom-5 right-5 z-10 text-right">
           <div className="text-sm text-white/85 mb-0.5 flex items-center gap-2 justify-end">
             {hud.silenced && <span className="text-[10px] text-cyan-300/90 bg-cyan-900/40 border border-cyan-400/30 px-1.5 py-0.5 rounded tracking-wider">ТИХИЙ</span>}
