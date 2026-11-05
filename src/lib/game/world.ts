@@ -9317,17 +9317,24 @@ export function renderMinimap(size: number): HTMLCanvasElement {
   }
 
   // v16 «ЗАПРАВКА»: АЗС «Галоген» — красная точка-капля у Р-10
+  // v34.1 ЧИСТЫЕ КЛАВИШИ: подпись РАНЬШЕ рисовалась ПОВЕРХ точки мелкими
+  // буквами без обводки — на зуме читалась как «A-Z-C»/одиночная «Z»
+  // (дефект-репорт пользователя: «на карте висит буква Z»). Теперь
+  // подпись ПОД точкой, крупнее, с тёмной обводкой — читается «АЗС».
   {
     const px = toPx(465), py = toPx(172)
     g.fillStyle = 'rgba(200,50,40,0.95)'
     g.beginPath()
-    g.arc(px, py, 3.4, 0, Math.PI * 2)
+    g.arc(px, py, 3.6, 0, Math.PI * 2)
     g.fill()
-    g.fillStyle = 'rgba(255,255,255,0.9)'
-    g.font = 'bold 7px Arial'
+    g.font = 'bold 8px Arial'
     g.textAlign = 'center'
-    g.textBaseline = 'middle'
-    g.fillText('АЗС', px, py)
+    g.textBaseline = 'top'
+    g.lineWidth = 2.2
+    g.strokeStyle = 'rgba(30,26,22,0.85)'
+    g.strokeText('АЗС', px, py + 4.5)
+    g.fillStyle = 'rgba(255,255,255,0.95)'
+    g.fillText('АЗС', px, py + 4.5)
   }
 
   // v21 «РУМБ»: маяк — красно-белая точка с лучиками

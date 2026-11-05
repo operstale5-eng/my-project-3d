@@ -620,11 +620,13 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             <span className={hud.flashes > 0 ? 'text-yellow-200' : 'text-white/30'}>⚡ ЗАРЯ: {hud.flashes}</span>
           </div>
           {/* стойка + заглядывание (v17) */}
+          {/* v34.1 ЧИСТЫЕ КЛАВИШИ: крипто-подсказка «C · Z» выглядела как
+              «висящая буква Z» в конце строки (дефект-репорт пользователя);
+              подсказки стоки теперь только в нижней панели — «C сесть · Z лёжа» */}
           <div className="mt-1.5 flex items-center gap-2">
             <span className={`text-[10px] tracking-widest font-bold ${hud.stance === 'prone' ? 'text-green-300' : hud.stance === 'crouch' ? 'text-yellow-200' : 'text-white/40'}`}>
               {hud.stance === 'prone' ? '▂ ЛЁЖА' : hud.stance === 'crouch' ? '▄ СИДЯ' : '█ СТОЯ'}
             </span>
-            <span className="text-[9px] text-white/30">C · Z</span>
             {Math.abs(hud.lean) > 0.08 && (
               <span className={`text-[10px] font-bold tracking-widest ${hud.lean < 0 ? 'text-cyan-300' : 'text-cyan-300'}`}>
                 {hud.lean < 0 ? '◀ ЗАГЛЯД' : 'ЗАГЛЯД ▶'}
@@ -676,6 +678,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">J молотов</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">K заря</span>
+          {/* v34.1: «C сесть» переехал сюда из крипто-подсказки «C · Z» у стойки */}
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">C сесть</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Z лёжа</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">TAB инвентарь</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">M карта</span>
