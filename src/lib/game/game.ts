@@ -3069,6 +3069,27 @@ export class Game {
     // v30 «ВЕТЕР»: роторы ВЭУ крутятся (у каждой свой темп/фаза;
     // тени от лопастей поворачиваются вместе с солнцем v29)
     for (const tb of this.world.turbines) tb.rotation.z += (tb.userData as { spin: number }).spin * dt
+    // v44 «ЛУЧ»: аттракционы парка — колесо медленно вращается
+    // (~63 с оборот), кабинки КОНТР-вращаются (висят вертикально)
+    // с лёгким покачиванием на подвесе; карусель крутится быстрее,
+    // лошадки подпрыгивают в противофазе (по кругу — волна)
+    {
+      const pa = this.world.parkAnim
+      if (pa.gondolas.length) {
+        pa.wheel.rotation.z += pa.wheelSpin * dt
+        const wa = pa.wheel.rotation.z
+        for (let i = 0; i < pa.gondolas.length; i++) {
+          pa.gondolas[i].rotation.z = -wa + Math.sin(this.matchTime * 1.1 + i * 1.7) * 0.06
+        }
+      }
+      if (pa.horses.length) {
+        pa.carousel.rotation.y += pa.carouselSpin * dt
+        const ca = pa.carousel.rotation.y
+        for (let i = 0; i < pa.horses.length; i++) {
+          pa.horses[i].position.y = pa.horseBaseY[i] + Math.sin(ca * 2 + i * Math.PI * 2 / pa.horses.length) * 0.22
+        }
+      }
+    }
     // v32 «БЛАГОВЕСТ»: ПРОЖЕКТОРЫ ТЮРЬМЫ — в сумерках (sunI < 0.72)
     // включаются с плавным розжигом (0.08-полоса) и КАЧАЮТ лучи по
     // двору (каждый со своим темпом/фазой — как роторы v30).

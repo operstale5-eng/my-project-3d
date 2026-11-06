@@ -95,7 +95,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park'
 
 export interface Town {
   name: string
@@ -412,6 +412,14 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // грунтовая тропа к Луговому. flat 45: диски Щита (190) и Зенита
   // (85) не пересекаются (238/134 ≥ 235/130)
   { name: 'БАШНЯ «АРТЕЗИАН»', x: -30, z: -360, flat: 45, baseH: 12, tier: 'mid', buildingCount: 0, radius: 28, kind: 'watertower' },
+  // v44 «ЛУЧ»: 22-я локация — заброшенный парк культуры и отдыха
+  // на южном обрыве (плато 9.2 м, вода в ~110 м к югу — колесо
+  // обозрения висит над морем). flat-круг ПОЛНОСТЬЮ изолирован:
+  // до Железногорска (flat 160) 259−160=99 м, до Разъезда (95)
+  // 92 м, до Тюрьмы (92) 125 м — швов с чужими флаттенами нет.
+  // Трасса Р-21 от Железногорска (259 м по суше, без воды — мост
+  // не нужен). Весь реквизит вручную (колесо/карусель/будки)
+  { name: 'ПАРК «ЛУЧ»', x: 120, z: 490, flat: 62, baseH: 9.2, tier: 'mid', buildingCount: 0, radius: 55, kind: 'park' },
 ]
 
 // ------------------------------------------------------------
@@ -528,6 +536,39 @@ export const WINDFARM = {
   shedX: 5, shedZ: -528, shedW: 10, shedD: 7, shedH: 3.4, shedYaw: 0,
   // повышающая подстанция (юго-запад, у отвода ЛЭП)
   subX: -30, subZ: -532,
+}
+
+// ------------------------------------------------------------
+// v44 «ЛУЧ»: геометрия парка культуры и отдыха «ЛУЧ» — 22-я
+// локация на южном обрыве (плато 9.2 м; вода в ~110 м к югу —
+// колесо обозрения «висит» над морем, видно с Тюрьмы и с залива).
+// Р-21 подходит с северо-востока от Железногорска (259 м, суше).
+// Колесо: ступица 11.5 м, R 8.6 → верх ~29.5 м НУМ; кабинки
+// висят на 1 м над землёй в нижней точке. Карусель R 5.6 с 6
+// лошадками; качели; билетная будка; 2 ларька; портал «1961»;
+// ограда-живая изгородь R 46 с проёмом под Р-21; служебный
+// балкон южной опоры колеса (лестница, лут). Анимация —
+// game.ts по world.parkAnim (колесо/кабинки/карусель/лошадки)
+// ------------------------------------------------------------
+export const PARK = {
+  x: 120, z: 490, baseH: 9.2,
+  // колесо обозрения (южнее центра — над обрывом)
+  wheelX: 120, wheelZ: 512,
+  wheelR: 8.6, hubH: 11.5,
+  gondolas: 8,
+  gondolaColors: [0xb03028, 0x2a6a9a, 0x3f7a3a, 0xb08a2a],
+  wheelSpin: 0.10,          // рад/с — оборот ~63 с
+  // карусель (запад)
+  carouselX: 88, carouselZ: 490,
+  carouselR: 5.6, horses: 6,
+  carouselSpin: 0.45,       // рад/с
+  // качели (юго-восток), будка (у въезда), ларьки, балкон
+  swingX: 152, swingZ: 505,
+  boothX: 165, boothZ: 480,
+  kiosk1X: 103, kiosk1Z: 498, kiosk2X: 103, kiosk2Z: 517,
+  balconyY: 5.76,           // служебный балкон южной опоры
+  plazaZ: 498, plazaR: 8.5, // плаза-диск (центр дороги)
+  hedgeR: 46,
 }
 
 // ------------------------------------------------------------
@@ -881,6 +922,7 @@ export const ROAD_LINKS: [number, number][] = [
   [17, 5], // v26: Р-18 Санаторий «СОСНОВЫЙ» — Ферма «Заречье» (спуск с холма к бухте)
   [18, 10], // v30: Р-19 Ветропарк «СЕВЕРНЫЙ» — Руины «Старый Форт» (вдоль северного берега)
   [19, 14], // v31: Р-20 Тюрьма «ЮЖНАЯ» — Разъезд «ПОЛДЕНЬ» (гребень южного мыса, по суше)
+  [21, 3], // v44: Р-21 Парк «ЛУЧ» — Железногорск (городской парк на обрыве)
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -909,6 +951,14 @@ export const ROAD_AXES: { ax: number; az: number; bx: number; bz: number; hw: nu
     ax: p[0], az: p[1], bx: ARTESIAN_PATH[i + 1][0], bz: ARTESIAN_PATH[i + 1][1], hw: 1.6,
   })),
 ]
+
+// v44 «ЛУЧ»: список полей (пшеничные лоскуты) — для юнит-тестов
+// «поле не на дороге» (заполняется addField в buildWorld)
+export const FIELDS: { cx: number; cz: number; w: number; d: number }[] = []
+
+// v44 «ЛУЧ»: сэмплы проводов ЛЭП (x,y,z тройками) — для юнит-теста
+// клиренса над рельефом/дорогами (заполняется powerLineAlong)
+export const POWER_WIRE_PTS: number[] = []
 
 /** расстояние точка→отрезок в плане */
 function distToSeg2D(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
@@ -1173,6 +1223,7 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     // v30: ветропарк — мастерская/склад (ставятся вручную в buildWorld)
     case 'windfarm': return r < 0.6 ? 'shed' : 'warehouse'
     case 'prison': return 'shed' // v31 «ЗАСОВ» (buildingCount 0 — вручную)
+    case 'park': return 'shed' // v44 «ЛУЧ» (buildingCount 0 — весь реквизит вручную)
     case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
@@ -1386,6 +1437,14 @@ export interface WorldData {
   lampPoolMat: THREE.MeshBasicMaterial
   /** Слитая статика мира (для очистки) */
   staticMeshes: THREE.Mesh[]
+  /** v44 «ЛУЧ»: аттракционы парка — колесо (rotation.z), кабинки
+   * (контр-вращение + лёгкое покачивание), карусель (rotation.y),
+   * лошадки (подпрыгивание по синусу); спины в константах */
+  parkAnim: {
+    wheel: THREE.Group; gondolas: THREE.Group[]
+    carousel: THREE.Group; horses: THREE.Group[]; horseBaseY: number[]
+    wheelSpin: number; carouselSpin: number
+  }
 }
 
 /** v32 «БЛАГОВЕВОСТ»: прожектор вышки тюрьмы — луч-конус + пятно
@@ -1748,6 +1807,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const towns = generateTowns()
   const hi = quality !== 'low'
   const ultra = quality === 'ultra'
+  // v44: ре-инициализация экспорт-списков (HMR/повторный buildWorld —
+  // иначе FIELDS/POWER_WIRE_PTS накапливаются дубликатами)
+  FIELDS.length = 0
+  POWER_WIRE_PTS.length = 0
 
   // v17 «БЕРЁЗА»: у аэродрома здания не «кольцом», а ФИКСИРОВАННО —
   // ангары вдоль ВПП (воротами на полосу), КПП-штаб у дороги Р-14,
@@ -2505,10 +2568,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v33 БАГФИКС (найден VLM-дефектовкой на знаке Р-20): массивы
     // отстали от TOWNS_LAYOUT — на пикетном столбике трассы к
     // тюрьме рисовались «Р-1» (fallback!) и буквально «undefined»
-    'ТЮРЬМА «ЮЖНАЯ»', 'АРТЕЗИАН']
+    'ТЮРЬМА «ЮЖНАЯ»', 'АРТЕЗИАН',
+    // v44: парк — короткое имя для щита Р-21 (влезает в шапку)
+    'ПАРК «ЛУЧ»']
   // номера трасс (по индексу ROAD_LINKS)
   const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18', 'Р-19',
-    'Р-20']   // v33 БАГФИКС: трасса тюрьмы (v31) рисовала «Р-1»
+    'Р-20',   // v33 БАГФИКС: трасса тюрьмы (v31) рисовала «Р-1»
+    'Р-21']   // v44: трасса парка «ЛУЧ»
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -2632,6 +2698,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           : kind === 'quarry' ? 'НЕРАБОЧАЯ ВЫРАБОТКА'
           : kind === 'windfarm' ? 'ВЕТРОЭНЕРГЕТИЧЕСКИЙ ПАРК'  // v30
           : kind === 'prison' ? 'ИСПРАВИТЕЛЬНАЯ КОЛОНИЯ · РЕЖИМНЫЙ ОБЪЕКТ'  // v31 «ЗАСОВ»
+          : kind === 'park' ? 'ПАРК КУЛЬТУРЫ И ОТДЫХА'  // v44 «ЛУЧ»
           : 'НАСЕЛЁННЫЙ ПУНКТ',
         w / 2, 24,
       )
@@ -3933,6 +4000,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // ограда/погост/колокол): случайные бочки и машины на святой
     // земле не ставим
     if (t.kind === 'watertower') continue
+    // v44 «ЛУЧ»: парк — зона аттракционов, случайные бочки/разбитые
+    // машины не в духе места: колесо/карусель/будки ставим вручную
+    if (t.kind === 'park') continue
     const rand2 = mulberry32(Math.floor((t.x + 1000) * 31 + t.z))
     const propsN = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 10 : 6
     for (let i = 0; i < propsN; i++) {
@@ -7505,7 +7575,27 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // поле (участок пшеницы — цветной лоскут по рельефу)
+  // v44 «ЛУЧ» БАГФИКС «жёлтое поверх асфальта»: поле у Лугового
+  // лежало углом НА ПОЛОТНЕ Р-12 (плоскость +0.07 накрывала плиту
+  // полотна +0.06 — сверху читалось как «жёлтый параллелограмм
+  // перекрывает дорогу»; живой замер: угол (−196,−130) в 4.4 м от
+  // оси). Теперь addField проверяет ВСЕ 4 угла против всех осей
+  // дорог (запас 8.5 м = полотно+бленд) — поле с дороги убрано
+  // (новое место в «клине» Р-12/Р-15, углы ≥22 м), а список FIELDS
+  // экспортирован для юнит-тестов
   function addField(cx: number, cz: number, w: number, d: number) {
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as [number, number][]) {
+      const px = cx + sx * w / 2, pz = cz + sz * d / 2
+      for (const ax of ROAD_AXES) {
+        const abx = ax.bx - ax.ax, abz = ax.bz - ax.az
+        const L2 = abx * abx + abz * abz || 1e-9
+        const t = Math.max(0, Math.min(1, ((px - ax.ax) * abx + (pz - ax.az) * abz) / L2))
+        if (Math.hypot(px - (ax.ax + abx * t), pz - (ax.az + abz * t)) < 8.5) {
+          console.warn(`[world] поле (${cx},${cz}) на дороге — пропущено`)
+          return
+        }
+      }
+    }
     const fg = new THREE.PlaneGeometry(w, d, 8, 6)
     fg.rotateX(-Math.PI / 2)
     const fp = fg.attributes.position as THREE.BufferAttribute
@@ -7516,9 +7606,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const field = new THREE.Mesh(fg, fieldMat)
     field.position.set(cx, 0, cz)
     staticRoot.add(field)
+    FIELDS.push({ cx, cz, w, d })
   }
-  // поле у Лугового
-  addField(-210, -120, 28, 20)
+  // поле у Лугового — в клине между Р-12 и Р-15 (углы ≥22 м от осей)
+  addField(-259, -117, 28, 20)
 
   // ---------- ЛЭП вдоль дорог (провода — один LineSegments) ----------
   const powerPoleMat = lam(0x5a544a)
@@ -7574,16 +7665,24 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // сэмплируются, при нехватке верхушки ОБОИХ столбов пролёта
     // поднимаются (низкий провод приподнимается вместе с опорой)
     const wireSag = (span: number) => Math.min(2.2, span * 0.016)
-    for (let iter = 0; iter < 3; iter++) {
+    for (let iter = 0; iter < 8; iter++) {   // v44: 8 — коррекция ползёт по линии со скоростью 1 пролёт/итерацию
       for (let i = 0; i < poles.length - 1; i++) {
         const A = poles[i], B = poles[i + 1]
         const sag = wireSag(Math.hypot(B.x - A.x, B.z - A.z))
         let need = 0
-        for (let s = 1; s < 16; s++) {
-          const t = s / 16
+        for (let s = 1; s < 32; s++) {
+          const t = s / 32
           const wx = A.x + (B.x - A.x) * t, wz = A.z + (B.z - A.z) * t
           const wy = A.top + (B.top - A.top) * t - sag * 4 * t * (1 - t)
-          need = Math.max(need, terrainHeight(wx, wz) + 1.3 - wy)
+          // v44 «ЛУЧ» БАГФИКС «провод лежит на асфальте»: клиренс
+          // 1.3 м выглядел опасно низко — живой замер: 1.79 м над
+          // спуском Р-4 у (124,121), VLM дважды «провод почти на
+          // дороге / втыкается в склон». Теперь ≥4.5 м над рельефом
+          // и ≥6.0 м над дорожным коридором (полотно+3) — как
+          // настоящая ЛЭП; верхушки опор вытягивает клиренс-цикл
+          // (итераций 3→4: большой подъём за один проход)
+          const minClear = onAnyRoad(wx, wz, 6.5) ? 6.0 : 4.5
+          need = Math.max(need, terrainHeight(wx, wz) + minClear - wy)
           // v42: + крыши/дворы — провод не режет здания
           for (const ob of wireObstacles) {
             if (Math.abs(wx - ob.cx) < ob.hw && Math.abs(wz - ob.cz) < ob.hd) {
@@ -7628,6 +7727,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const geo2 = new THREE.BufferGeometry()
       geo2.setAttribute('position', new THREE.Float32BufferAttribute(wirePts, 3))
       scene.add(new THREE.LineSegments(geo2, powerWireMat))
+      // v44: сэмплы провода — для юнит-теста клиренса (грунт-правда)
+      for (let i = 0; i < wirePts.length; i += 3) {
+        POWER_WIRE_PTS.push(wirePts[i], wirePts[i + 1], wirePts[i + 2])
+      }
     }
   }
   // ============================================================
@@ -8042,6 +8145,513 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   powerLineAlong(1, 4)  // Приморск — Центральный
   powerLineAlong(3, 4)  // Железногорск — Центральный
   powerLineAlong(18, 16) // v30 «ВЕТЕР»: Ветропарк — Обсерватория (гребень, весь путь по сухому)
+
+  // ============================================================
+  // v44 «ЛУЧ»: ПАРК КУЛЬТУРЫ И ОТДЫХА «ЛУЧ» — колесо обозрения
+  // (вращается, 8 кабинок висят вертикально + покачиваются),
+  // карусель с лошадками (платформа крутится, лошадки
+  // подпрыгивают), качели, билетная будка, ларьки, топиарии,
+  // плаза-аллея, живая изгородь с проёмом под Р-21, парадный
+  // портал «ПАРК «ЛУЧ» · 1961». Анимация — game.ts по parkAnim.
+  // ============================================================
+  const parkAnim: {
+    wheel: THREE.Group; gondolas: THREE.Group[]
+    carousel: THREE.Group; horses: THREE.Group[]; horseBaseY: number[]
+    wheelSpin: number; carouselSpin: number
+  } = {
+    wheel: new THREE.Group(), gondolas: [],
+    carousel: new THREE.Group(), horses: [], horseBaseY: [],
+    wheelSpin: PARK.wheelSpin, carouselSpin: PARK.carouselSpin,
+  }
+  {
+    const pk = towns.find(t => t.kind === 'park')
+    if (pk) {
+      const gy = PARK.baseH
+      const steelMat = lam(0x8a8f96)
+      const steel2Mat = lam(0x61666e)
+      const redMat = lam(0xb03028)
+      const whiteMat = lam(0xe8e4da)
+      const woodMat = lam(0x7d5838)
+      const darkMat = lam(0x2e3134)
+      const gravelMat = lam(0x9a9186)
+
+      // ---- ПЛАЗА + АЛЛЕИ (декали по рельефу, +0.04 — под плитами) ----
+      {
+        const mkDisc = (cx: number, cz: number, r: number) => {
+          const geo = new THREE.CircleGeometry(r, 24)
+          geo.rotateX(-Math.PI / 2)
+          const p = geo.attributes.position as THREE.BufferAttribute
+          for (let i = 0; i < p.count; i++) p.setY(i, terrainHeight(p.getX(i) + cx, p.getZ(i) + cz) - gy + 0.04)
+          geo.computeVertexNormals()
+          const m = new THREE.Mesh(geo, gravelMat)
+          m.position.set(cx, gy, cz)
+          m.receiveShadow = hi
+          staticRoot.add(m)
+        }
+        const mkStrip = (ax: number, az: number, bx: number, bz: number, w: number) => {
+          const dx = bx - ax, dz = bz - az
+          const len = Math.hypot(dx, dz)
+          const geo = new THREE.PlaneGeometry(w, len, 2, 8)
+          geo.rotateX(-Math.PI / 2)
+          const p = geo.attributes.position as THREE.BufferAttribute
+          for (let i = 0; i < p.count; i++) {
+            const lx = p.getX(i), lz = p.getZ(i)
+            p.setY(i, terrainHeight(ax + lx, az + lz) - gy + 0.04)
+          }
+          geo.computeVertexNormals()
+          const m = new THREE.Mesh(geo, gravelMat)
+          m.position.set((ax + bx) / 2, gy, (az + bz) / 2)
+          // длинная ось стрипа после rotateX лежит вдоль ЛОКАЛЬНОГО Z:
+          // поворот Y поджимает её на (dx,dz) — θ = atan2(dx,dz)
+          m.rotation.y = Math.atan2(dx, dz)
+          m.receiveShadow = hi
+          staticRoot.add(m)
+        }
+        mkDisc(PARK.x, PARK.plazaZ, PARK.plazaR)                    // плаза у конца Р-21
+        mkStrip(PARK.x, 506, PARK.wheelX, PARK.wheelZ - 5.5, 3.4)   // к колесу
+        mkStrip(112, PARK.plazaZ - 4, PARK.carouselX + 6.5, PARK.carouselZ, 3.0) // к карусели
+        mkStrip(128, PARK.plazaZ + 2, PARK.swingX - 5, PARK.swingZ - 3, 2.6)     // к качелям
+      }
+
+      // ---- КОЛЕСО ОБОЗРЕНИЯ «ЛУЧ-22» ----
+      const wheel = parkAnim.wheel
+      wheel.position.set(PARK.wheelX, gy + PARK.hubH, PARK.wheelZ)
+      const gondolas = parkAnim.gondolas
+      {
+        const R = PARK.wheelR
+        // обод: внешний + внутренний тор + спицы + раскосы — ОДИН меш
+        const parts: THREE.BufferGeometry[] = []
+        const rim = new THREE.TorusGeometry(R, 0.15, 6, 28)
+        parts.push(rim)
+        const rimIn = new THREE.TorusGeometry(R * 0.58, 0.09, 6, 20)
+        parts.push(rimIn)
+        for (let k = 0; k < 8; k++) {
+          const a = k * Math.PI / 4
+          const spoke = new THREE.BoxGeometry(0.14, R, 0.12)
+          spoke.translate(0, R / 2, 0)
+          spoke.rotateZ(a)
+          parts.push(spoke)
+          // раскос внутренний→внешний (ферма)
+          const brace = new THREE.BoxGeometry(0.09, R * 0.42, 0.09)
+          brace.translate(Math.cos(a + Math.PI / 8) * R * 0.79, Math.sin(a + Math.PI / 8) * R * 0.79, 0)
+          brace.rotateZ(a + Math.PI / 8 + Math.PI / 2)
+          parts.push(brace)
+        }
+        const wheelMesh = new THREE.Mesh(mergeGeometries(parts, false)!, steelMat)
+        wheelMesh.castShadow = hi
+        wheel.add(wheelMesh)
+        // ступица (вращается вместе с колесом)
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.8, 12), steel2Mat)
+        hub.rotation.x = Math.PI / 2
+        wheel.add(hub)
+        // кабинки: группа на ободе — в game.ts контр-вращение
+        for (let k = 0; k < PARK.gondolas; k++) {
+          const a = k * Math.PI * 2 / PARK.gondolas
+          const g = new THREE.Group()
+          g.position.set(Math.cos(a) * R, Math.sin(a) * R, 0)
+          const col = lam(PARK.gondolaColors[k % PARK.gondolaColors.length])
+          // подвес: две тяги к кабинке
+          for (const sgn of [-1, 1]) {
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.35, 0.06), steel2Mat)
+            arm.position.set(0, -0.72, sgn * 0.5)
+            g.add(arm)
+          }
+          // кабинка: корпус + крыша-дуга + скамья
+          const cab = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.0, 0.95), col)
+          cab.position.y = -1.85
+          cab.castShadow = hi
+          g.add(cab)
+          const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 0.18, 10), whiteMat)
+          roof.position.y = -1.28
+          g.add(roof)
+          const seat = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.12, 0.7), woodMat)
+          seat.position.y = -2.1
+          g.add(seat)
+          // проёмы-окна (тёмные вставки)
+          const winMat = lam(0x1e262e)
+          for (const sgn of [-1, 1]) {
+            const win = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.55, 0.75), winMat)
+            win.position.set(sgn * 0.585, -1.8, 0)
+            g.add(win)
+          }
+          wheel.add(g)
+          gondolas.push(g)
+        }
+        // опоры: ДВЕ А-рамы по бокам плоскости колеса (z ±2.2)
+        for (const sz of [PARK.wheelZ - 2.2, PARK.wheelZ + 2.2]) {
+          for (const sx of [-1, 1]) {
+            const legLen = Math.hypot(4.2, PARK.hubH) * 1.03
+            const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, legLen, 8), steel2Mat)
+            leg.position.set(PARK.wheelX + sx * 2.1, gy + PARK.hubH / 2, sz)
+            leg.rotation.z = sx * Math.atan2(4.2, PARK.hubH)
+            leg.castShadow = hi
+            staticRoot.add(leg)
+            // коллайдер у основания (низ ноги — где игрок)
+            colliders.push({ kind: 'cylinder', cx: PARK.wheelX + sx * 4.0, cz: sz, y0: gy, y1: gy + 3.2, r: 0.55 })
+          }
+          // затяжка между ногами (на земле)
+          const tie = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.16, 0.16), steel2Mat)
+          tie.position.set(PARK.wheelX, gy + 0.9, sz)
+          staticRoot.add(tie)
+        }
+        // ось (статичная — сквозь ступицу) + мотор-короб на юге
+        const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 5.4, 10), steelMat)
+        axle.rotation.x = Math.PI / 2
+        axle.position.set(PARK.wheelX, gy + PARK.hubH, PARK.wheelZ)
+        staticRoot.add(axle)
+        const motor = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.1, 1.2), darkMat)
+        motor.position.set(PARK.wheelX, gy + PARK.hubH - 0.5, PARK.wheelZ + 3.1)
+        motor.castShadow = hi
+        staticRoot.add(motor)
+        colliders.push({ kind: 'box', cx: PARK.wheelX, cz: PARK.wheelZ + 3.1, y0: gy + PARK.hubH - 1.05, y1: gy + PARK.hubH + 0.55, hx: 0.75, hz: 0.6 })
+        scene.add(wheel)
+      }
+
+      // ---- СЛУЖЕБНЫЙ БАЛКОН южной опоры (лестница + лут) ----
+      {
+        const by = gy + PARK.balconyY
+        const plat = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.16, 1.9), steel2Mat)
+        plat.position.set(PARK.wheelX + 4.6, by, PARK.wheelZ + 2.2)
+        plat.castShadow = hi; plat.receiveShadow = hi
+        staticRoot.add(plat)
+        colliders.push({ kind: 'box', cx: PARK.wheelX + 4.6, cz: PARK.wheelZ + 2.2, y0: by - 0.08, y1: by + 0.08, hx: 1.5, hz: 0.95 })
+        // перила (запад и юг — восток примыкает к ногам)
+        {
+          const railW = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.0, 1.9), steel2Mat)
+          railW.position.set(PARK.wheelX + 4.6 - 1.45, by + 0.58, PARK.wheelZ + 2.2)
+          staticRoot.add(railW)
+          const railS = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.0, 0.12), steel2Mat)
+          railS.position.set(PARK.wheelX + 4.6, by + 0.58, PARK.wheelZ + 2.2 + 1.0)
+          staticRoot.add(railS)
+        }
+        // стойки балкона к земле (2 подкоса)
+        for (const sgn of [-0.7, 0.7]) {
+          const strut = new THREE.Mesh(new THREE.BoxGeometry(0.14, PARK.balconyY, 0.14), steel2Mat)
+          strut.position.set(PARK.wheelX + 4.6 + sgn, gy + PARK.balconyY / 2, PARK.wheelZ + 2.2 + 0.8)
+          staticRoot.add(strut)
+        }
+        // лестница к балкону: старт 9 м к ЮГУ от платформы, подъём
+        // на север — верхняя ступень приходит РОВНО на южную кромку
+        // (v44-дефектовка: первая версия шла на юг ОТ балкона — верх
+        // висел в воздухе; VLM: «верхний конец ни к чему не ведёт»)
+        addStairs(PARK.wheelX + 4.6, PARK.wheelZ + 11.9, gy, 18, 'n')
+        lootSpots.push({ x: PARK.wheelX + 4.6, z: PARK.wheelZ + 2.2, y: by + 0.6, tier: 'mid', inside: false })
+      }
+
+      // ---- КАРУСЕЛЬ ----
+      const carousel = parkAnim.carousel
+      carousel.position.set(PARK.carouselX, gy, PARK.carouselZ)
+      const horses = parkAnim.horses
+      {
+        const CR = PARK.carouselR
+        // статично: центральная колонна + крыша-конус + 6 столбов + флагшток
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 4.7, 10), steel2Mat)
+        pole.position.set(PARK.carouselX, gy + 2.35, PARK.carouselZ)
+        pole.castShadow = hi
+        staticRoot.add(pole)
+        colliders.push({ kind: 'cylinder', cx: PARK.carouselX, cz: PARK.carouselZ, y0: gy, y1: gy + 4.7, r: 0.4 })
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(CR + 1.2, 2.3, 16), redMat)
+        roof.position.set(PARK.carouselX, gy + 5.6, PARK.carouselZ)
+        roof.castShadow = hi
+        staticRoot.add(roof)
+        const finial = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), whiteMat)
+        finial.position.set(PARK.carouselX, gy + 6.85, PARK.carouselZ)
+        staticRoot.add(finial)
+        for (let k = 0; k < 6; k++) {
+          const a = k * Math.PI / 3 + 0.26
+          const rp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4.4, 8), steelMat)
+          rp.position.set(PARK.carouselX + Math.cos(a) * (CR + 0.6), gy + 2.2, PARK.carouselZ + Math.sin(a) * (CR + 0.6))
+          staticRoot.add(rp)
+        }
+        // вращается: платформа-диск (цилиндр) + бортовая юбка
+        const platf = new THREE.Mesh(new THREE.CylinderGeometry(CR, CR, 0.3, 20), woodMat)
+        platf.position.y = 0.32
+        platf.receiveShadow = hi
+        carousel.add(platf)
+        const skirt = new THREE.Mesh(new THREE.CylinderGeometry(CR + 0.06, CR + 0.06, 0.5, 20), redMat)
+        skirt.position.y = 0.14
+        carousel.add(skirt)
+        // лошадки: 6 групп на радиусе 3.9, носом по ходу
+        for (let k = 0; k < PARK.horses; k++) {
+          const a = k * Math.PI * 2 / PARK.horses
+          const h = new THREE.Group()
+          h.position.set(Math.cos(a) * 3.9, 1.05, Math.sin(a) * 3.9)
+          h.rotation.y = -a + Math.PI / 2   // нос по касательной
+          const horseCol = lam([0xd8d0c0, 0xb03028, 0xd8d0c0, 0x2a6a9a, 0xd8d0c0, 0x3f7a3a][k])
+          const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.5, 0.34), horseCol)
+          body.castShadow = hi
+          h.add(body)
+          const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.5, 0.24), horseCol)
+          neck.position.set(0.48, 0.32, 0)
+          neck.rotation.z = -0.5
+          h.add(neck)
+          const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.22), horseCol)
+          head.position.set(0.68, 0.52, 0)
+          h.add(head)
+          for (const [lx, lz] of [[-0.38, 0.13], [-0.38, -0.13], [0.38, 0.13], [0.38, -0.13]] as number[][]) {
+            const legH = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.55, 0.09), horseCol)
+            legH.position.set(lx, -0.5, lz)
+            legH.rotation.z = lx > 0 ? -0.45 : 0.45
+            h.add(legH)
+          }
+          const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.4), lam(0x6e4a32))
+          saddle.position.y = 0.3
+          h.add(saddle)
+          // шест сквозь лошадь (от платформы к крыше — вращается вместе)
+          const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.1, 8), steelMat)
+          stick.position.y = 1.55
+          h.add(stick)
+          carousel.add(h)
+          horses.push(h)
+          parkAnim.horseBaseY.push(1.05)
+        }
+        // коллайдер платформы (диск — круглый, вращение не важно)
+        colliders.push({ kind: 'cylinder', cx: PARK.carouselX, cz: PARK.carouselZ, y0: gy, y1: gy + 0.6, r: CR })
+        scene.add(carousel)
+        lootSpots.push({ x: PARK.carouselX, z: PARK.carouselZ, y: gy + 0.75, tier: 'common', inside: false })
+      }
+
+      // ---- КАЧЕЛИ (2 каркаса × 3 места) ----
+      {
+        const sx = PARK.swingX, sz = PARK.swingZ
+        const yaw = -0.62
+        const c = Math.cos(yaw), s = Math.sin(yaw)
+        const L = (lx: number, lz: number): [number, number] => [sx + lx * c + lz * s, sz - lx * s + lz * c]
+        for (const px of [-2.6, 2.6]) {
+          for (const sgn of [-1, 1]) {
+            const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 3.1, 8), steelMat)
+            const [wx, wz] = L(px, sgn * 1.7)
+            leg.position.set(wx, gy + 1.55, wz)
+            // А-рама: ноги разведены по локальному Z, сходятся вершиной
+            leg.rotation.x = -sgn * 0.45 * (px < 0 ? 1 : 1)
+            leg.rotation.y = -yaw
+            leg.castShadow = hi
+            staticRoot.add(leg)
+          }
+          const [cx2, cz2] = L(px, 0)
+          colliders.push({ kind: 'cylinder', cx: cx2, cz: cz2, y0: gy, y1: gy + 2.6, r: 0.3 })
+        }
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 6.0, 8), steelMat)
+        const [bxm, bzm] = L(0, 0)
+        beam.position.set(bxm, gy + 2.95, bzm)
+        // цилиндр вдоль Y → локальный X (rotation.z=π/2), затем yaw вокруг Y
+        beam.rotation.set(0, -yaw, Math.PI / 2)
+        beam.castShadow = hi
+        staticRoot.add(beam)
+        // 3 сиденья на цепях-стержнях
+        for (const px of [-1.8, 0, 1.8]) {
+          for (const sgn of [-1, 1]) {
+            const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.45, 6), darkMat)
+            const [wx, wz] = L(px, sgn * 0.28)
+            chain.position.set(wx, gy + 2.2, wz)
+            staticRoot.add(chain)
+          }
+          const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.34), woodMat)
+          const [wx, wz] = L(px, 0)
+          seat.position.set(wx, gy + 1.48, wz)
+          seat.rotation.y = -yaw
+          seat.castShadow = hi
+          staticRoot.add(seat)
+        }
+        lootSpots.push({ x: sx, z: sz, y: gy + 0.55, tier: 'common', inside: false })
+      }
+
+      // ---- БИЛЕТНАЯ БУДКА + ЛАРЬКИ ----
+      {
+        // будка: окошко к дороге (северо-запад), навес в полоску
+        const bx = PARK.boothX, bz = PARK.boothZ
+        const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.5, 2.4), lam(0xc9c2b2))
+        body.position.set(bx, gy + 1.25, bz)
+        body.castShadow = hi; body.receiveShadow = hi
+        staticRoot.add(body)
+        const roofB = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.18, 2.9), redMat)
+        roofB.position.set(bx, gy + 2.6, bz)
+        roofB.castShadow = hi
+        staticRoot.add(roofB)
+        const win = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 0.06), lam(0x1e262e))
+        win.position.set(bx - 0.72, gy + 1.5, bz)
+        win.rotation.y = Math.PI / 2
+        staticRoot.add(win)
+        // полосатый тент-навес над окошком
+        const awn = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.1, 0.9), whiteMat)
+        awn.position.set(bx - 1.35, gy + 2.12, bz)
+        awn.rotation.z = 0.3
+        staticRoot.add(awn)
+        colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gy, y1: gy + 2.5, hx: 1.2, hz: 1.2 })
+        lootSpots.push({ x: bx, z: bz, y: gy + 0.55, tier: 'mid', inside: false })
+
+        // ларьки ×2: прилавок открыт на юг, тент
+        const kiosk = (kx: number, kz: number) => {
+          const kb = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.3, 2.2), lam(0xbfae94))
+          kb.position.set(kx, gy + 1.15, kz)
+          kb.castShadow = hi; kb.receiveShadow = hi
+          staticRoot.add(kb)
+          const counter = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.5, 0.5), woodMat)
+          counter.position.set(kx, gy + 1.0, kz + 1.25)
+          staticRoot.add(counter)
+          const awn2 = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.12, 1.5), redMat)
+          awn2.position.set(kx, gy + 2.5, kz + 0.55)
+          awn2.rotation.x = -0.22
+          awn2.castShadow = hi
+          staticRoot.add(awn2)
+          colliders.push({ kind: 'box', cx: kx, cz: kz, y0: gy, y1: gy + 2.3, hx: 1.6, hz: 1.1 })
+          lootSpots.push({ x: kx, z: kz + 0.5, y: gy + 0.55, tier: 'common', inside: false })
+        }
+        kiosk(PARK.kiosk1X, PARK.kiosk1Z)
+        kiosk(PARK.kiosk2X, PARK.kiosk2Z)
+      }
+
+      // ---- ПАРАДНЫЙ ПОРТАЛ «ПАРК «ЛУЧ» · 1961» (над Р-21, на плато) ----
+      // v44: вдоль 50 дорога ещё на подъёме с моста (рельеф ~5 м) —
+      // портал бы «парил»; на along 28 дорога уже вышла на плато 9.2
+      {
+        // ось Р-21: парк → Железногорск
+        const zh = TOWNS_LAYOUT[3]
+        const dx = zh.x - PARK.x, dz = zh.z - PARK.z
+        const len = Math.hypot(dx, dz)
+        const ux = dx / len, uz = dz / len
+        const px = PARK.x + ux * 28, pz = PARK.z + uz * 28
+        const py = terrainHeight(px, pz)
+        const rotY = Math.atan2(uz, ux)
+        const g2 = new THREE.Group()
+        g2.position.set(px, py, pz)
+        g2.rotation.y = rotY
+        for (const sgn of [-1, 1]) {
+          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.7, 5.2, 0.7), whiteMat)
+          pillar.position.set(0, 2.6, sgn * 6.3)
+          pillar.castShadow = hi
+          g2.add(pillar)
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.35, 0.95), redMat)
+          cap.position.set(0, 5.35, sgn * 6.3)
+          g2.add(cap)
+          // локальный (0, sgn·6.3) при rotation.y=rotY → мир (sinθ, cosθ)·sgn·6.3
+          const pcx = px + Math.sin(rotY) * sgn * 6.3, pcz = pz + Math.cos(rotY) * sgn * 6.3
+          colliders.push({ kind: 'box', cx: pcx, cz: pcz, y0: py, y1: py + 5.2, hx: 0.45, hz: 0.45 })
+        }
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.0, 13.5), redMat)
+        beam.position.set(0, 5.0, 0)
+        beam.castShadow = hi
+        g2.add(beam)
+        // табличка лицом к приезжающим (нормаль +X локально)
+        const panel = textPanel(6.4, 1.5, (gc, w, h) => {
+          gc.fillStyle = '#b03028'
+          gc.fillRect(0, 0, w, h)
+          gc.strokeStyle = '#ffe9a8'
+          gc.lineWidth = 6
+          gc.strokeRect(8, 8, w - 16, h - 16)
+          gc.fillStyle = '#ffe9a8'
+          gc.font = 'bold 34px Arial'
+          gc.textAlign = 'center'
+          gc.textBaseline = 'middle'
+          gc.fillText('ПАРК «ЛУЧ»', w / 2, h / 2 - 18)
+          gc.font = 'bold 18px Arial'
+          gc.fillStyle = '#ffffff'
+          gc.fillText('ОСН. 1961', w / 2, h / 2 + 22)
+        })
+        panel.position.set(0.45, 5.0, 0)
+        panel.rotation.y = Math.PI / 2
+        g2.add(panel)
+        staticRoot.add(g2)
+      }
+
+      // ---- ЖИВАЯ ИЗГОРОДЬ R 46 (проём ±24° под Р-21) + ТОПИАРИИ ----
+      {
+        const roadA = Math.atan2(TOWNS_LAYOUT[3].z - PARK.z, TOWNS_LAYOUT[3].x - PARK.x)
+        const hedgeMat = lam(0x4a6a3a)
+        for (let k = 0; k < 16; k++) {
+          const a = k * Math.PI / 8 + Math.PI / 16
+          let da = Math.abs(a - roadA)
+          if (da > Math.PI) da = Math.PI * 2 - da
+          if (da < 0.42) continue // проём под дорогу (ширина ~38 м)
+          const hx = PARK.x + Math.cos(a) * PARK.hedgeR
+          const hz = PARK.z + Math.sin(a) * PARK.hedgeR
+          // v44: внешний обвод плато местами на бленде/дорожном плече —
+          // каждый блок сэмплирует СВОЙ рельеф (не gy), низ чуть заглублён
+          const hy = terrainHeight(hx, hz) - 0.06
+          const hedge = new THREE.Mesh(new THREE.BoxGeometry(17.5, 1.0, 1.1), hedgeMat)
+          hedge.position.set(hx, hy + 0.5, hz)
+          hedge.rotation.y = -a + Math.PI / 2
+          hedge.castShadow = hi; hedge.receiveShadow = hi
+          staticRoot.add(hedge)
+          // коллайдеры каждые ~6 м по хорде (тангенс угла a)
+          for (const tt of [-0.33, 0, 0.33]) {
+            colliders.push({
+              kind: 'box',
+              cx: hx + -Math.sin(a) * 17.5 * tt,
+              cz: hz + Math.cos(a) * 17.5 * tt,
+              y0: hy, y1: hy + 1.0, hx: 1.3, hz: 1.3,
+            })
+          }
+        }
+        // топиарии-шары у портала
+        const topMat = lam(0x3f6a30)
+        for (const [tx, tz] of [[PARK.x + 38, PARK.z - 18], [PARK.x + 38, PARK.z + 14], [PARK.x + 20, PARK.z - 34], [PARK.x + 16, PARK.z + 34]] as [number, number][]) {
+          const ty = terrainHeight(tx, tz)
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.1, 8), woodMat)
+          stem.position.set(tx, ty + 0.55, tz)
+          staticRoot.add(stem)
+          const ball = new THREE.Mesh(new THREE.SphereGeometry(0.85, 12, 10), topMat)
+          ball.position.set(tx, ty + 1.7, tz)
+          ball.castShadow = hi
+          staticRoot.add(ball)
+          colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: ty, y1: ty + 2.4, r: 0.5 })
+        }
+      }
+
+      // ---- ПАРКОВЫЕ ФОНАРИ-ШАРЫ (глоу ночью — v33 lampGlowMats) ----
+      {
+        const zh = TOWNS_LAYOUT[3]
+        const dx = zh.x - PARK.x, dz = zh.z - PARK.z
+        const len = Math.hypot(dx, dz)
+        const ux = dx / len, uz = dz / len
+        const lampSpotsPark: [number, number][] = [
+          [PARK.x + ux * 14 - uz * 6, PARK.z + uz * 14 + ux * 6],
+          [PARK.x + ux * 28 + uz * 6, PARK.z + uz * 28 - ux * 6],
+          [PARK.x + ux * 42 - uz * 6, PARK.z + uz * 42 + ux * 6],
+          [PARK.x - 4, PARK.z + 6],
+          [PARK.x + 6, PARK.z + 20],
+          [PARK.x - 10, PARK.z - 2],
+        ]
+        for (const [lx, lz] of lampSpotsPark) {
+          // v44: фонари вдоль Р-21 стоят на бленде плеча подъёма —
+          // каждый сэмплирует свой рельеф (не gy)
+          const ly = terrainHeight(lx, lz)
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 3.1, 8), darkMat)
+          pole.position.set(lx, ly + 1.55, lz)
+          pole.castShadow = hi
+          staticRoot.add(pole)
+          const globeMat = new THREE.MeshLambertMaterial({ color: 0x8a857a })
+          const globe = new THREE.Mesh(new THREE.SphereGeometry(0.26, 10, 8), globeMat)
+          globe.position.set(lx, ly + 3.25, lz)
+          staticRoot.add(globe)
+          lampGlowMats.push(globeMat)   // v33: тёплый натриевый глоу ночью
+          lampSpots.push({ x: lx, z: lz, y: ly + 3.25 })
+          colliders.push({ kind: 'cylinder', cx: lx, cz: lz, y0: ly, y1: ly + 3.1, r: 0.16 })
+        }
+      }
+
+      // ---- СКАМЕЙКИ У ПЛАЗЫ ----
+      {
+        for (const [bx, bz, ry] of [
+          [PARK.x - 9, PARK.z + 10, Math.PI / 2],
+          [PARK.x + 9, PARK.z + 12, -Math.PI / 2],
+          [PARK.x - 2, PARK.z + 18, 0],
+        ] as [number, number, number][]) {
+          const bench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.55), woodMat)
+          bench.position.set(bx, gy + 0.5, bz)
+          bench.rotation.y = ry
+          bench.castShadow = hi
+          staticRoot.add(bench)
+          for (const sgn of [-0.9, 0.9]) {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.45, 0.5), darkMat)
+            leg.position.set(bx + Math.cos(ry) * sgn, gy + 0.23, bz - Math.sin(ry) * sgn)
+            staticRoot.add(leg)
+          }
+          colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gy, y1: gy + 0.55, hx: 1.15, hz: 0.3 })
+        }
+      }
+    }
+  }
 
   // ============================================================
   // v31 «ЗАСОВ»: ТЮРЬМА «ЮЖНАЯ» — режимный объект на южном мысе.
@@ -9746,7 +10356,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // (мастерская Ветропарка) тоже; фильтр в одном месте ловит всех
   const barrelSpotsFinal = barrelSpots.filter(s => !onAnyRoad(s.x, s.z, 4.3))
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes }
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim }
 }
 
 // ------------------------------------------------------------
@@ -9791,11 +10401,13 @@ export function renderMinimap(size: number): HTMLCanvasElement {
 
   const toPx = (v: number) => v / MAP_SIZE * size + size / 2
 
-  // поля (пшеница)
+  // поля (пшеница) — v44: из FIELDS (те же лоскуты, что в мире;
+  // синхронизация с addField вместо дублирования координат)
   g.fillStyle = 'rgba(194,164,78,0.55)'
-  for (const [fx, fz, fw, fd] of [
-    [40 + 30, 180 + 46, 34, 26], [40 - 34, 180 + 20, 24, 18], [-210, -120, 28, 20],
-  ] as [number, number, number, number][]) {
+  const fieldRects: [number, number, number, number][] = FIELDS.length
+    ? FIELDS.map(f => [f.cx, f.cz, f.w, f.d])
+    : [[70, 226, 34, 26], [6, 200, 24, 18], [-259, -117, 28, 20]]
+  for (const [fx, fz, fw, fd] of fieldRects) {
     g.fillRect(toPx(fx - fw / 2), toPx(fz - fd / 2), fw / MAP_SIZE * size, fd / MAP_SIZE * size)
   }
 
@@ -10010,6 +10622,30 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillStyle = 'rgba(255,238,180,0.95)'
     g.textAlign = 'center'
     g.fillText('БАШНЯ', lx3, lz3 + 4)
+  }
+
+  // v44 «ЛУЧ»: парк — «колесо обозрения» на карте: кружок со
+  // спицами и точками-кабинками + подпись (читается как аттракцион)
+  {
+    const px = toPx(PARK.wheelX), pz = toPx(PARK.wheelZ)
+    const rr = Math.max(5, size / 82)
+    g.strokeStyle = 'rgba(255,238,180,0.95)'
+    g.lineWidth = Math.max(1.4, size / 300)
+    g.beginPath(); g.arc(px, pz, rr, 0, Math.PI * 2); g.stroke()
+    for (let b = 0; b < 4; b++) {
+      const a = b * Math.PI / 2 + 0.4
+      g.beginPath(); g.moveTo(px, pz)
+      g.lineTo(px + Math.cos(a) * rr, pz + Math.sin(a) * rr); g.stroke()
+    }
+    g.fillStyle = 'rgba(255,238,180,0.95)'
+    for (let b = 0; b < 4; b++) {
+      const a = b * Math.PI / 2 + 0.4
+      g.beginPath(); g.arc(px + Math.cos(a) * rr, pz + Math.sin(a) * rr, 1.4, 0, Math.PI * 2); g.fill()
+    }
+    g.font = `bold ${Math.max(8, size / 64)}px Arial`
+    g.fillStyle = 'rgba(255,238,180,0.95)'
+    g.textAlign = 'center'
+    g.fillText('ПАРК', toPx(PARK.x), toPx(PARK.z + 14) + 4)
   }
 
   // здания

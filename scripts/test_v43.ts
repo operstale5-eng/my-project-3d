@@ -300,7 +300,7 @@ function mulberry32(seed: number) {
     'ЗАТОНСКИЙ МОСТ': 156, 'ФОРТОВЫЙ МОСТ': 54, 'ЛУГОВО-ЛЕСНОЙ МОСТ': 148,
     'РУМБОВСКИЙ МОСТ': 76, 'ПОЛДЕНСКИЙ МОСТ': 74,
   }
-  check('4a. мостов 8 (Р-11 ФОРТОВЫЙ на месте)', BRIDGES.length === 8, `${BRIDGES.length}`)
+  check('4a. мостов 9 (8 старых + v44 ЛУЧЕЗАРНЫЙ на Р-21)', BRIDGES.length === 9, `${BRIDGES.length}`)
   for (const [name, want] of Object.entries(expected)) {
     const b = BRIDGES.find(x => x.name === name)
     check(`4b. ${name}: длина ≈${want} (±6)`, !!b && Math.abs(b.len - want) <= 6, b ? `len=${b.len.toFixed(0)}` : 'нет')
