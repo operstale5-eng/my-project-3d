@@ -1156,6 +1156,254 @@ function lam(color: number, opts: { emissive?: number; basic?: boolean; transpar
   return m
 }
 
+// ------------------------------------------------------------
+// v40 «ЗАБОР»: планировщик заборов «по земле» (чистая геометрия —
+// юнит-тесты гоняют инварианты без THREE-сцены).
+// Репорт игрока: «есть заборы и там очень плачевная история».
+// Аудит (scripts/fence_audit.ts) подтвердил: старые заборы ставились
+// по высоте ЦЕНТРА сегмента — на косогорах полотно висело или тонуло
+// (ступени между соседями до 5.38 м на ферме, 2.21 м на базе,
+// перепад внутри сегмента до 2.77 м), ферма вообще шла БЕЗ СТОЛБОВ —
+// тонкие рейки в воздухе. Теперь:
+//  • узлы по периметру + адаптивное подразбиение на косогорах
+//    (ошибка хорды ≤ 0.22 м — замеры кривизны, scripts/fence_curv.ts);
+//  • полотно НАКЛОНЕНО вдоль склона (направление 3D-хорды), низ
+//    заглублён в грунт (bury) — «дневного света» под забором нет;
+//  • столбы на каждом узле (бетон — рёбра как у ПО-2, дерево —
+//    жерди с двумя прожилинами), углы и ворота — рамы;
+//  • коллайдер на каждую панель — стена непрерывна, как раньше.
+// ------------------------------------------------------------
+export interface FenceSeg {
+  /** центр бокса */
+  x: number; y: number; z: number
+  /** размеры: sx — вдоль направления dir, sy — «вверх», sz — толщина */
+  sx: number; sy: number; sz: number
+  /** направление ДЛИНЫ (нормализовано); нет — бокс без поворота */
+  dir?: [number, number, number]
+  mat: 'panel' | 'post' | 'stripeLight' | 'stripeDark'
+  /** AABB-коллайдер (cx/cz = центр бокса) */
+  col?: { y0: number; y1: number; hx: number; hz: number }
+}
+
+/** v40: ворота забора: сторона + мировая координата ЦЕНТРА проёма
+ * вдоль стороны (x для сторон 0/2, z для 1/3) + ширина */
+export interface FenceGate { side: 0 | 1 | 2 | 3; at: number; w: number }
+
+/** v40: пересечения ТРАСС (центр→центр по ROAD_LINKS) со сторонами
+ * квадрата забора — там нужны ПРОЁМЫ, иначе забор перегородит дорогу
+ * (старый забор фермы стоял поперёк Р-18 и трассы на Центральный,
+ * база — поперёк своей трассы: асфальт упирался в стену) */
+export function roadGates(cx: number, cz: number, R: number, townIdx: number, w: number): FenceGate[] {
+  const gates: FenceGate[] = []
+  for (const [ai, bi] of ROAD_LINKS) {
+    if (ai !== townIdx && bi !== townIdx) continue
+    const other = TOWNS_LAYOUT[ai === townIdx ? bi : ai]
+    const dx = other.x - cx, dz = other.z - cz
+    // точка на линии: (cx + s·dx, cz + s·dz), s ∈ (0,1)
+    if (dz !== 0) {
+      const sN = -R / dz
+      if (sN > 0.02 && sN < 0.98) {
+        const at = cx + sN * dx
+        if (Math.abs(at - cx) <= R) gates.push({ side: 0, at, w })
+      }
+      const sS = R / dz
+      if (sS > 0.02 && sS < 0.98) {
+        const at = cx + sS * dx
+        if (Math.abs(at - cx) <= R) gates.push({ side: 2, at, w })
+      }
+    }
+    if (dx !== 0) {
+      const sE = R / dx
+      if (sE > 0.02 && sE < 0.98) {
+        const at = cz + sE * dz
+        if (Math.abs(at - cz) <= R) gates.push({ side: 1, at, w })
+      }
+      const sW = -R / dx
+      if (sW > 0.02 && sW < 0.98) {
+        const at = cz + sW * dz
+        if (Math.abs(at - cz) <= R) gates.push({ side: 3, at, w })
+      }
+    }
+  }
+  return gates
+}
+
+export function planFence(
+  cx: number, cz: number, R: number,
+  style: 'concrete' | 'wood', gates: FenceGate[],
+): FenceSeg[] {
+  const concrete = style === 'concrete'
+  const Hvis = concrete ? 2.4 : 1.15   // видимая высота над землёй
+  const bury = concrete ? 0.5 : 0.35   // заглубление низа в грунт
+  const segs: FenceSeg[] = []
+  const postKeys = new Set<string>()
+
+  // узлы одного прогона (a→b, включая оба конца): базовый шаг ~3 м,
+  // на косогоре делим пополам, пока хорда врёт относительно рельефа
+  // больше 0.22 м (глубина ≤ 4 → до ~0.19 м)
+  function runNodes(ax: number, az: number, bx: number, bz: number): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = []
+    const rec = (ax2: number, az2: number, bx2: number, bz2: number, depth: number) => {
+      const mx = (ax2 + bx2) / 2, mz = (az2 + bz2) / 2
+      const ha = terrainHeight(ax2, az2), hb = terrainHeight(bx2, bz2)
+      const hm = terrainHeight(mx, mz)
+      const split = depth < 4
+        && Math.hypot(bx2 - ax2, bz2 - az2) > 0.9
+        && Math.abs(hm - (ha + hb) / 2) > 0.22
+      if (split) {
+        rec(ax2, az2, mx, mz, depth + 1)
+        rec(mx, mz, bx2, bz2, depth + 1)
+      } else out.push({ x: ax2, z: az2 })
+    }
+    const len = Math.hypot(bx - ax, bz - az)
+    const n = Math.max(1, Math.round(len / 3))
+    for (let i = 0; i < n; i++) {
+      const t0 = i / n, t1 = (i + 1) / n
+      rec(ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1, 0)
+    }
+    out.push({ x: bx, z: bz })
+    return out
+  }
+
+  for (let side = 0; side < 4; side++) {
+    const horiz = side === 0 || side === 2
+    const fixed = side === 0 ? cz - R : side === 2 ? cz + R : side === 1 ? cx + R : cx - R
+    const base = horiz ? cx : cz
+    // ворота стороны → интервалы в локальной координате (слить соседние)
+    const ints = gates.filter(g => g.side === side)
+      .map(g => [g.at - base - g.w / 2, g.at - base + g.w / 2] as [number, number])
+      .sort((a, b) => a[0] - b[0])
+    const merged: [number, number][] = []
+    for (const iv of ints) {
+      const last = merged[merged.length - 1]
+      if (last && iv[0] <= last[1] + 0.5) last[1] = Math.max(last[1], iv[1])
+      else merged.push([iv[0], iv[1]])
+    }
+    // прогоны = [−R, R] минус ворота
+    const spans: [number, number][] = []
+    let cur = -R
+    for (const [g0, g1] of merged) {
+      const c0 = Math.max(g0, -R), c1 = Math.min(g1, R)
+      if (c0 > cur + 0.01) spans.push([cur, c0])
+      cur = Math.max(cur, c1)
+    }
+    if (cur < R - 0.01) spans.push([cur, R])
+    for (const [s0, s1] of spans) {
+      // прогоны НЕ сшиваются в один массив узлов: иначе концы
+      // соседних прогонов (по обе стороны ворот) станут «парой»
+      // и панель замостит проём — v40-баг, пойманный юнит-тестом
+      const ax = horiz ? cx + s0 : fixed, az = horiz ? fixed : cz + s0
+      const bx = horiz ? cx + s1 : fixed, bz = horiz ? fixed : cz + s1
+      const pts = runNodes(ax, az, bx, bz)
+      // полотно между узлами (наклон по 3D-хорде) + коллайдер
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const p = pts[i], q = pts[i + 1]
+        const ya = terrainHeight(p.x, p.z), yb = terrainHeight(q.x, q.z)
+        const dx = q.x - p.x, dz = q.z - p.z, dy = yb - ya
+        const len2 = Math.hypot(dx, dz)
+        const len3 = Math.hypot(len2, dy)
+        const mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2, my = (ya + yb) / 2
+        if (concrete) {
+          // плита ПО-2: sy = видимая высота + заглубление, центр так,
+          // что верх ≈ земля + Hvis, низ ≈ земля − bury (на обоих концах)
+          segs.push({
+            x: mx, y: my + (Hvis - bury) / 2, z: mz,
+            sx: len3 + 0.04, sy: Hvis + bury, sz: 0.26,
+            dir: [dx / len3, dy / len3, dz / len3],
+            mat: 'panel',
+            col: {
+              y0: Math.min(ya, yb) - 0.3, y1: Math.max(ya, yb) + Hvis - 0.05,
+              hx: Math.abs(dx) / 2 + 0.18, hz: Math.abs(dz) / 2 + 0.18,
+            },
+          })
+        } else {
+          // две прожилины между жердями — по склону
+          for (const off of [0.38, 0.88]) {
+            segs.push({
+              x: mx, y: my + off, z: mz,
+              sx: len3 + 0.12, sy: 0.16, sz: 0.07,
+              dir: [dx / len3, dy / len3, dz / len3],
+              mat: 'panel',
+            })
+          }
+          segs.push({
+            x: mx, z: mz, y: 0,
+            sx: 0, sy: 0, sz: 0, mat: 'panel',
+            col: {
+              y0: Math.min(ya, yb) - 0.3, y1: Math.max(ya, yb) + 1.05,
+              hx: Math.abs(dx) / 2 + 0.18, hz: Math.abs(dz) / 2 + 0.18,
+            },
+          })
+        }
+      }
+      // столбы на узлах (углы не дублируются между сторонами)
+      for (const n of pts) {
+        const key = `${n.x.toFixed(1)}_${n.z.toFixed(1)}`
+        if (postKeys.has(key)) continue
+        postKeys.add(key)
+        const ny = terrainHeight(n.x, n.z)
+        if (concrete) {
+          // ребро ПО-2: от ny−0.4 до ny+Hvis+0.35 (чуть выше плит)
+          segs.push({ x: n.x, y: ny + (Hvis - 0.05) / 2, z: n.z, sx: 0.3, sy: Hvis + 0.75, sz: 0.3, mat: 'post' })
+        } else {
+          // жердь: от ny−0.35 до ny+1.15
+          segs.push({ x: n.x, y: ny + 0.4, z: n.z, sx: 0.15, sy: 1.5, sz: 0.15, mat: 'post' })
+        }
+      }
+    }
+  }
+
+  // рамы ворот: усиленные столбы + перекладина; у бетона — «шахматка»
+  // КПП на 3.1 м (самосвал 2.75 проходит), у дерева — жердь над
+  // головой (1.95, игрок 1.8)
+  for (const g of gates) {
+    const horiz = g.side === 0 || g.side === 2
+    const fixed = g.side === 0 ? cz - R : g.side === 2 ? cz + R : g.side === 1 ? cx + R : cx - R
+    const pa = horiz ? { x: g.at - g.w / 2, z: fixed } : { x: fixed, z: g.at - g.w / 2 }
+    const pb = horiz ? { x: g.at + g.w / 2, z: fixed } : { x: fixed, z: g.at + g.w / 2 }
+    const yA = terrainHeight(pa.x, pa.z), yB = terrainHeight(pb.x, pb.z)
+    const beamY = Math.max(yA, yB) + (concrete ? 3.1 : 1.95)
+    for (const p of [pa, pb]) {
+      const gy = terrainHeight(p.x, p.z)
+      const bot = gy - 0.6
+      segs.push({
+        x: p.x, y: (bot + beamY + 0.12) / 2, z: p.z,
+        sx: concrete ? 0.45 : 0.22, sy: beamY + 0.12 - bot, sz: concrete ? 0.45 : 0.22,
+        mat: 'post',
+        // столбы ворот — твёрдые (машина не проезжает сквозь)
+        col: { y0: bot, y1: beamY + 0.12, hx: 0.24, hz: 0.24 },
+      })
+    }
+    if (concrete) {
+      const n = Math.max(4, Math.round(g.w / 1.8))
+      const sw = g.w / n
+      for (let i = 0; i < n; i++) {
+        const t = g.at - g.w / 2 + sw * (i + 0.5)
+        segs.push({
+          x: horiz ? t : fixed, y: beamY, z: horiz ? fixed : t,
+          sx: horiz ? sw + 0.01 : 0.3, sy: 0.3, sz: horiz ? 0.3 : sw + 0.01,
+          mat: i % 2 ? 'stripeDark' : 'stripeLight',
+        })
+      }
+      segs.push({
+        x: horiz ? g.at : fixed, y: 0, z: horiz ? fixed : g.at,
+        sx: 0, sy: 0, sz: 0, mat: 'panel',
+        col: {
+          y0: beamY - 0.15, y1: beamY + 0.15,
+          hx: horiz ? g.w / 2 : 0.16, hz: horiz ? 0.16 : g.w / 2,
+        },
+      })
+    } else {
+      segs.push({
+        x: horiz ? g.at : fixed, y: beamY, z: horiz ? fixed : g.at,
+        sx: horiz ? g.w + 0.5 : 0.14, sy: 0.14, sz: horiz ? 0.14 : g.w + 0.5,
+        mat: 'panel',
+      })
+    }
+  }
+  return segs
+}
+
 interface BakeBucket { mat: THREE.Material; cast: boolean; recv: boolean; geos: THREE.BufferGeometry[] }
 
 function bakeStaticRoot(root: THREE.Group, scene: THREE.Scene): THREE.Mesh[] {
@@ -4482,31 +4730,52 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     staticRoot.add(cabin)
   }
 
+  // ---------- v40 «ЗАБОР»: материалы и сборщик заборов ----------
+  // выделенные материалы (НЕ lam(): кэш общий, а трипланарная
+  // текстура на кэшированном материале «заразила» бы все меши того
+  // цвета) — как у зданий; после bakeStaticRoot склеиваются в 1 меш
+  // на 320-м чанк, рисуется дёшево
+  const fenceConcreteMat = new THREE.MeshLambertMaterial({ color: 0x6b6b60 })
+  applyWorldTexture(fenceConcreteMat, makeConcreteTexture(), 0.22, 0.5)
+  const fenceWoodMat = new THREE.MeshLambertMaterial({ color: 0x8a7a5a })
+  applyWorldTexture(fenceWoodMat, makePlankTexture(), 0.3, 0.5)
+  const fenceMats: Record<FenceSeg['mat'], THREE.Material> = {
+    panel: fenceConcreteMat, post: fenceConcreteMat,
+    stripeLight: lam(0xd8b020), stripeDark: lam(0x33322e),
+  }
+  const fenceWoodMats: Record<FenceSeg['mat'], THREE.Material> = {
+    panel: fenceWoodMat, post: fenceWoodMat,
+    stripeLight: lam(0xd8b020), stripeDark: lam(0x33322e),
+  }
+  const _fenceX = new THREE.Vector3(1, 0, 0)
+  const _fenceDir = new THREE.Vector3()
+  function addTerrainFence(cx: number, cz: number, R: number, style: 'concrete' | 'wood', gates: FenceGate[]) {
+    const mats = style === 'concrete' ? fenceMats : fenceWoodMats
+    for (const s of planFence(cx, cz, R, style, gates)) {
+      const m = new THREE.Mesh(boxGeo, mats[s.mat])
+      m.scale.set(s.sx, s.sy, s.sz)
+      m.position.set(s.x, s.y, s.z)
+      if (s.dir) m.quaternion.setFromUnitVectors(_fenceX, _fenceDir.set(s.dir[0], s.dir[1], s.dir[2]).normalize())
+      m.castShadow = hi
+      staticRoot.add(m)
+      if (s.col) colliders.push({ kind: 'box', cx: s.x, cz: s.z, y0: s.col.y0, y1: s.col.y1, hx: s.col.hx, hz: s.col.hz })
+    }
+  }
+
   // ---------- Военная база: забор, вышки, контейнеры ----------
   const towerLegGeo = new THREE.CylinderGeometry(0.16, 0.2, 5.2, 6)
   const towerRoofGeo = new THREE.ConeGeometry(3.4, 1.6, 4)
   const mil = towns[6]
   if (mil && mil.kind === 'military') {
-    const fenceMat = lam(0x6b6b60)
-    const R = 95
-    // забор по квадрату с воротами (юг и север)
-    for (let side = 0; side < 4; side++) {
-      for (let seg = -R; seg < R; seg += 6) {
-        // ворота на севере/юге в центре
-        if ((side === 0 || side === 2) && Math.abs(seg + 3) < 7) continue
-        const horiz = side === 0 || side === 2
-        const fx = side === 1 ? mil.x + R : side === 3 ? mil.x - R : mil.x + seg + 3
-        const fz = side === 0 ? mil.z - R : side === 2 ? mil.z + R : mil.z + seg + 3
-        const fy = terrainHeight(fx, fz)
-        if (fy < 1) continue
-        const fence = new THREE.Mesh(boxGeo, fenceMat)
-        fence.scale.set(horiz ? 6 : 0.3, 2.4, horiz ? 0.3 : 6)
-        fence.position.set(fx, fy + 1.2, fz)
-        fence.castShadow = hi
-        staticRoot.add(fence)
-        colliders.push({ kind: 'box', cx: fx, cz: fz, y0: fy, y1: fy + 2.4, hx: horiz ? 3 : 0.15, hz: horiz ? 0.15 : 3 })
-      }
-    }
+    // v40 «ЗАБОР»: бетонное полотно ПО-2 «по земле» — плиты наклонены
+    // по склону, рёбра на каждом узле, ворота-порталы с «шахматкой»
+    // (было: плоские слэбы по высоте центра — висели/топли на косогорах,
+    // ступени до 2.21 м; и стена ПОПЕРЁК собственной трассы на юге)
+    addTerrainFence(mil.x, mil.z, 95, 'concrete', [
+      { side: 0, at: mil.x, w: 12 },                                  // север, пешая
+      { side: 2, at: mil.x, w: 12 },                                  // юг, пешая
+      ...roadGates(mil.x, mil.z, 95, 6, 12),                          // трасса на Центральный (юг, x≈19.3)
+    ])
     // контейнеры на базе
     const rand = mulberry32(4242)
     for (let i = 0; i < 6; i++) {
@@ -6857,24 +7126,15 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const fieldMat = lam(0xc2a44e)
   const farm = towns[5]
   if (farm && farm.kind === 'farm') {
-    // деревянный забор-периметр
-    const fenceMat = lam(0x8a7a5a)
-    const FR = 52
-    for (let side = 0; side < 4; side++) {
-      for (let seg = -FR; seg < FR; seg += 3) {
-        if ((side === 0 || side === 2) && Math.abs(seg + 1.5) < 4) continue // ворота
-        const horiz = side === 0 || side === 2
-        const fx = side === 1 ? farm.x + FR : side === 3 ? farm.x - FR : farm.x + seg + 1.5
-        const fz = side === 0 ? farm.z - FR : side === 2 ? farm.z + FR : farm.z + seg + 1.5
-        const fy = terrainHeight(fx, fz)
-        if (fy < 1.5) continue
-        const post = new THREE.Mesh(boxGeo, fenceMat)
-        post.scale.set(horiz ? 3 : 0.12, 1.05, horiz ? 0.12 : 3)
-        post.position.set(fx, fy + 0.52, fz)
-        staticRoot.add(post)
-        colliders.push({ kind: 'box', cx: fx, cz: fz, y0: fy, y1: fy + 1.05, hx: horiz ? 1.5 : 0.06, hz: horiz ? 0.06 : 1.5 })
-      }
-    }
+    // v40 «ЗАБОР»: деревянный забор «по земле» — жерди-столбы на
+    // каждом узле + две прожилины, наклонённые по склону (было:
+    // тонкие рейки БЕЗ столбов по высоте центра — висели в воздухе,
+    // ступени до 5.38 м на восточной стороне; и полотно ПОПЕРЁК
+    // Р-18 и трассы на Центральный)
+    addTerrainFence(farm.x, farm.z, 52, 'wood', [
+      { side: 2, at: farm.x, w: 4 },                                  // юг, калитка
+      ...roadGates(farm.x, farm.z, 52, 5, 10),                        // Р-18 с востока (z≈179) + на Центральный (север, x≈28.4)
+    ])
     // пшеничное поле
     addField(farm.x + 30, farm.z + 46, 34, 26)
     addField(farm.x - 34, farm.z + 20, 24, 18)
