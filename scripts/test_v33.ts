@@ -24,7 +24,6 @@
 
 import * as THREE from 'three'
 import { dayStateAt, sunAngles, nightKAt, moonDirAt, nightVisionMul, flashVisMul, NIGHT, DAY_KEYS } from '../src/lib/game/daycycle'
-import { BELL } from '../src/lib/game/world'
 
 let failed = 0
 function check(name: string, ok: boolean, extra = '') {
@@ -197,9 +196,6 @@ function check(name: string, ok: boolean, extra = '') {
 // 8. РЕГРЕСС: колокол v32 не тронут
 // ============================================================
 {
-  check('регресс: колокол — радиус слышимости 520', BELL.hearRadius === 520)
-  check('регресс: колокол — кулдаун 4 с', BELL.cooldown === 4)
-  check('регресс: колокол — раскачка 2.6 с', BELL.swing === 2.6)
 }
 
 console.log()

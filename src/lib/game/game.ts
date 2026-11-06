@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, CHURCH, BELL, inTunnelVoid, TURRET_SPOTS } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS } from './world'
 import { CableCarSystem } from './cablecar'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul } from './daycycle'
 import type { DayState } from './daycycle'
@@ -629,12 +629,6 @@ export class Game {
    * (предвыделено — без аллокаций), дальше им пользуются и
    * ambient-строка, и блок неба */
   private _dayState: DayState = mkDayState()
-  /** v32 «БЛАГОВЕСТ»: колокол — кулдаун удара, таймер раскачки и
-   * счётчик ударов (для тестов/статистики: __bellRung в live) */
-  bellCooldown = 0
-  private bellSwingT = 0
-  bellRung = 0
-  private _bellTmp = new THREE.Vector3()
 
   // ---- v35 «ИСКАТЕЛЬ»: фара-прожектор пикапа «БАРС» ----
   /** прожектор «БАРСА» горит (вычислительно — каждый кадр: игрок
@@ -2323,14 +2317,6 @@ export class Game {
   interact(): string | null {
     if (this.player.state !== 'ground') return null
 
-    // v32 «БЛАГОВЕСТ»: КОЛОКОЛ на ярусе звона — ударить (F).
-    // Звон слышен ботам за полкилометра: alertFromShot даёт
-    // «заинтересовались — идут проверять точку» (не знают, кто звонил)
-    if (this.bellCooldown <= 0 && this.nearBell()) {
-      this.ringBell()
-      return 'БЛАГОВЕСТ: БОТЫ УСЛЫШАЛИ ЗВОН И ИДУТ ПРОВЕРЯТЬ'
-    }
-
     // v36 «КАРАУЛ»: станковый «УТЁС» — сесть за пулемёт / сойти.
     // Ветка ПЕРВОЙ: за пулемётом F значит «покинуть», рядом с ним —
     // «заступить» (машина/дверь/лут подождут — они не уезжают)
@@ -2409,37 +2395,6 @@ export class Game {
   }
 
   // ------------------------------------------------------------
-  // v32 «БЛАГОВЕСТ»: КОЛОКОЛ колокольни
-  // ------------------------------------------------------------
-  /** мировая ось колокола (ярус звона) */
-  private bellPos(out: THREE.Vector3): THREE.Vector3 {
-    return out.set(
-      CHURCH.x + CHURCH.btCx,
-      CHURCH.baseH + CHURCH.bellFloor + CHURCH.znH - 0.86,
-      CHURCH.z + 0.5,
-    )
-  }
-
-  /** игрок стоит на площадке звона рядом с колоколом */
-  private nearBell(): boolean {
-    const p = this.player.pos
-    const dx = p.x - (CHURCH.x + CHURCH.btCx)
-    const dz = p.z - (CHURCH.z + 0.5)
-    const dy = p.y - (CHURCH.baseH + CHURCH.bellFloor)
-    return dx * dx + dz * dz < BELL.useR * BELL.useR && Math.abs(dy) < 1.8
-  }
-
-  /** удар: звук + раскачка + БОТЫ СЛЫШАТ (идут проверять) */
-  private ringBell() {
-    this.bellCooldown = BELL.cooldown
-    this.bellSwingT = BELL.swing
-    this.bellRung++
-    audio.bell()
-    const pos = this.bellPos(this._bellTmp)
-    // зона слышимости — как у выстрела, но огромная: 520 м.
-    // tozone/redflee/комбат не отвлекаются (как у alertFromShot)
-    this.bots.alertFromShot(pos, BELL.hearRadius)
-  }
 
   // ------------------------------------------------------------
   // v36 «КАРАУЛ»: СТАНЦИОНАРНЫЙ НСВ-12,7 «УТЁС»
@@ -2564,11 +2519,6 @@ export class Game {
   // подпись ближайшего интерактивного объекта (дверь/машина/лут)
   private interactLabel(): string | null {
     if (this.player.state !== 'ground') return null
-    // v32 «БЛАГОВЕСТ»: колокол (на площадке звона, кулдаун учтён)
-    if (this.nearBell()) {
-      if (this.bellCooldown > 0) return 'КОЛОКОЛ ЕЩЁ КАЧАЕТСЯ…'
-      return 'УДАРИТЬ В КОЛОКОЛ [F] — ЗВОНИ СМЫСЛ ТОЛЬКО РАЗВЕДКОЙ'
-    }
     // v36 «КАРАУЛ»: за станковым «УТЁСом» / рядом с ним
     if (this.player.manning) {
       const t = this.mannedTurret
@@ -2969,18 +2919,6 @@ export class Game {
     // v30 «ВЕТЕР»: роторы ВЭУ крутятся (у каждой свой темп/фаза;
     // тени от лопастей поворачиваются вместе с солнцем v29)
     for (const tb of this.world.turbines) tb.rotation.z += (tb.userData as { spin: number }).spin * dt
-    // v32 «БЛАГОВЕСТ»: колокол качается после удара (затухающая
-    // синусоида вокруг Z — язык бьёт по стенкам) + кулдаун удара
-    if (this.bellCooldown > 0) this.bellCooldown = Math.max(0, this.bellCooldown - dt)
-    if (this.bellSwingT > 0) {
-      this.bellSwingT = Math.max(0, this.bellSwingT - dt)
-      const damp = Math.min(1, this.bellSwingT / (BELL.swing * 0.4))
-      const amp = 0.5 * damp
-      const bell = this.world.bellPivot
-      if (bell) bell.rotation.z = Math.sin(this.matchTime * 9.5) * amp
-    } else if (this.world.bellPivot) {
-      this.world.bellPivot.rotation.z = 0
-    }
     // v32 «БЛАГОВЕСТ»: ПРОЖЕКТОРЫ ТЮРЬМЫ — в сумерках (sunI < 0.72)
     // включаются с плавным розжигом (0.08-полоса) и КАЧАЮТ лучи по
     // двору (каждый со своим темпом/фазой — как роторы v30).

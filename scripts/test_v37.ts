@@ -19,7 +19,6 @@
 
 import { MINE, LOOT_TABLES, WEAPONS } from '../src/lib/game/constants'
 import { makeLootItem, lootLabel } from '../src/lib/game/loot'
-import { BELL } from '../src/lib/game/world'
 import { TURRET } from '../src/lib/game/constants'
 
 let failed = 0
@@ -64,7 +63,7 @@ function check(name: string, ok: boolean, extra = '') {
 // 3. Слух
 // ============================================================
 {
-  check('слух 520 м — как колокол', MINE.hearRadius === 520 && MINE.hearRadius === BELL.hearRadius, `${MINE.hearRadius}`)
+  check('слух 520 м — дальний слух стационарной ловушки', MINE.hearRadius === 520, `${MINE.hearRadius}`)
   check('громче выстрела (130-320), тише «УТЁСА» (900)', MINE.hearRadius > 320 && MINE.hearRadius < TURRET.hearRadius)
 }
 

@@ -21,7 +21,6 @@
 
 import { TURRET, TURRET_WPN, WEAPONS } from '../src/lib/game/constants'
 import { TURRET_SPOTS, PRISON, terrainHeight } from '../src/lib/game/world'
-import { BELL } from '../src/lib/game/world'
 import { WEAPONS as W } from '../src/lib/game/constants'
 
 let failed = 0
@@ -115,7 +114,7 @@ function check(name: string, ok: boolean, extra = '') {
 // 4. Демаскировка и слух
 // ============================================================
 {
-  check('слух 900 м — громче всего в игре', TURRET.hearRadius > 320 && TURRET.hearRadius > BELL.hearRadius, `${TURRET.hearRadius} м (РПГ 320, колокол ${BELL.hearRadius})`)
+  check('слух 900 м — громче всего в игре', TURRET.hearRadius > 320 && TURRET.hearRadius > 520, `${TURRET.hearRadius} м (РПГ 320, мина 520)`)
   check('вспышки демаскируют ×1.6 (между фонариком и фарой)', TURRET.visMul === 1.6)
   check('демаскирует 3 с после очереди', TURRET.visT === 3.0)
   // ночь: фонарик 1.55 / фара 1.75 / очередь 1.6 — очередь между ними
