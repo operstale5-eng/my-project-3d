@@ -2017,14 +2017,22 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         float m2 = sin(vWavePos.z * 0.42 + uTime * 1.1);
         float m3 = sin((vWavePos.x + vWavePos.z) * 0.27 + uTime * 0.8);
         float med = m1 * 0.5 + m2 * 0.35 + m3 * 0.4;
-        diffuseColor.rgb *= (0.90 + 0.13 * med + 0.06 * vWaveH);`)
+        // v42 «ПЕРЕСМОТР»: муар у горизонта — средние волны с частотой
+        // 0.35..0.42 1/м на дистанции 400+ м алиасятся в «клетку»
+        // (VLM: «клетчатый узор из точек/линий — типичный дефект
+        // мипмапов»). Гасим модуляцию цвета с дистанцией камеры
+        float medFade = clamp(1.0 - (length(vViewPosition) - 150.0) / 420.0, 0.0, 1.0);
+        diffuseColor.rgb *= (0.90 + (0.13 * med + 0.06 * vWaveH) * medFade);`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         {
-          // рябь + средние волны в нормалях — блики и блёстки
+          // рябь + средние волны в нормалях — блики и блёстки;
+          // v42: рябь с частотой 1.2..1.4 1/м видна до ~150 м, дальше
+          // превращается в пиксельный шум — гасим по дистанции
+          float ripFade = clamp(1.0 - (length(vViewPosition) - 80.0) / 240.0, 0.0, 1.0);
           vec3 rip = vec3(
-            sin(vWavePos.x * 1.4 + uTime * 2.2) * 0.14 + sin((vWavePos.x + vWavePos.z) * 0.8 + uTime * 1.5) * 0.10 + m3 * 0.22,
+            (sin(vWavePos.x * 1.4 + uTime * 2.2) * 0.14 + sin((vWavePos.x + vWavePos.z) * 0.8 + uTime * 1.5) * 0.10 + m3 * 0.22) * ripFade,
             0.0,
-            cos(vWavePos.z * 1.2 + uTime * 1.9) * 0.14 + cos((vWavePos.x - vWavePos.z) * 0.9 + uTime * 1.2) * 0.10 + m2 * 0.20
+            (cos(vWavePos.z * 1.2 + uTime * 1.9) * 0.14 + cos((vWavePos.x - vWavePos.z) * 0.9 + uTime * 1.2) * 0.10 + m2 * 0.20) * ripFade
           );
           normal = normalize(normal + rip);
           // френель: у горизонта вода отражает небо (v29: тон — uSkyTint)
@@ -3416,6 +3424,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const hoopMat = new THREE.MeshLambertMaterial({ color: 0x333333 })
 
   function addBarrel(x: number, z: number) {
+    // v42 «ПЕРЕСМОТР»: жёсткий предохранитель — бочка НИКОГДА не
+    // встаёт на полотно (жёлоб-рассадка 4480 не проверял дороги:
+    // бочки стояли на Р-1/Р-3/Р-9 — VLM: «ящик на перекрёстке»)
+    if (onAnyRoad(x, z, 4.3)) return
     const y = terrainHeight(x, z)
     if (y < 1.5) return
     const m = new THREE.Mesh(barrelGeo, barrelMats[Math.floor(Math.random() * barrelMats.length)])
@@ -3433,6 +3445,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const hoopGeo = new THREE.CylinderGeometry(0.435, 0.435, 0.07, 10)
 
   function addCrate(x: number, z: number, stack: number) {
+    // v42: ящики — тот же предохранитель (синяя коробка поперёк
+    // въезда в Порт закрывала знак «Порт Затон»)
+    if (onAnyRoad(x, z, 4.3)) return
     const y = terrainHeight(x, z)
     if (y < 1.5) return
     for (let s = 0; s < stack; s++) {
@@ -3454,6 +3469,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const carWheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 10)
   const carWheelMat = lam(0x1d1d1d)
   function addCarWreck(x: number, z: number, rotY: number) {
+    // v42: развалина не на полотне (жёсткий предохранитель)
+    if (onAnyRoad(x, z, 5.5)) return
     const y = terrainHeight(x, z)
     if (y < 1.8) return
     const g = new THREE.Group()
@@ -3546,6 +3563,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   })
   const lampPoolGeo = new THREE.CircleGeometry(4.6, 14)
   function addStreetlight(x: number, z: number, ang: number) {
+    // v42: фонарь не на полотне (ручной фонарь санатория стоял
+    // НА Р-4 — живой аудит: (186,201.5), зазор −3.2 м)
+    if (onAnyRoad(x, z, 4.3)) return
     const y = terrainHeight(x, z)
     if (y < 1.5) return
     lampSpots.push({ x, z, y })
@@ -3812,6 +3832,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ставятся на ДОРОЖНОЕ ПОЛОТНО — дороги идут через центры
   // городов, и ящик посреди асфальта читался как «разрыв дороги»
   // (репорт игрока: «дорога прерывается, сколотый асфальт»)
+  // v42 «ПЕРЕСМОТР»: + тропа АРТЕЗИАН — бочки у нижней станции
+  // стояли на тропе (VLM: «бочка посреди дороги»)
   function onAnyRoad(x: number, z: number, pad: number): boolean {
     for (const [ai, bi] of ROAD_LINKS) {
       const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
@@ -3821,6 +3843,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
     for (let s = 0; s < DIRT_ROAD_PTS.length - 1; s++) {
       const [ax, az] = DIRT_ROAD_PTS[s], [bx2, bz2] = DIRT_ROAD_PTS[s + 1]
+      const abx = bx2 - ax, abz = bz2 - az
+      const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
+      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < pad) return true
+    }
+    for (let s = 0; s < ARTESIAN_PATH.length - 1; s++) {
+      const [ax, az] = ARTESIAN_PATH[s], [bx2, bz2] = ARTESIAN_PATH[s + 1]
       const abx = bx2 - ax, abz = bz2 - az
       const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
       if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < pad) return true
@@ -4884,6 +4912,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const CONTAINER_COLORS = [0xa04030, 0x3050a0, 0x3a7040, 0xb07828, 0x707880, 0x8a5a68]
   const containerMats = CONTAINER_COLORS.map(c => lam(c))
   function addContainer(x: number, z: number, rotY: number, stack: number) {
+    // v42: контейнер не на полотне (базовые «случайные» стояли
+    // на Р-6 через двор базы)
+    if (onAnyRoad(x, z, 5.5)) return
     const baseY = terrainHeight(x, z)
     for (let s = 0; s < stack; s++) {
       const m = new THREE.Mesh(boxGeo, containerMats[Math.floor(Math.random() * containerMats.length)])
@@ -7364,8 +7395,18 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const logGeo = new THREE.CylinderGeometry(0.33, 0.33, 6, 8)
     const rand = mulberry32(313)
     for (let pile = 0; pile < 3; pile++) {
-      const px = saw.x + (rand() - 0.5) * 70
-      const pz = saw.z + (rand() - 0.5) * 70
+      // v42 «ПЕРЕСМОТР»: штабель брёвен не на полотне Р-12 — раньше
+      // «счастливый» бросок ставил штабель ПРЯМО на асфальт
+      // (живой аудит: (−377.9, 115.9), зазор −2.9 м; VLM: «штабель
+      // брёвен лежит прямо на асфальтированной площадке»).
+      // До 12 попыток — у Пилорамы достаточно чистых карманов
+      let px = 0, pz = 0, ok = false
+      for (let tries = 0; tries < 12 && !ok; tries++) {
+        px = saw.x + (rand() - 0.5) * 70
+        pz = saw.z + (rand() - 0.5) * 70
+        ok = !onAnyRoad(px, pz, 6.0)
+      }
+      if (!ok) continue
       const py = terrainHeight(px, pz)
       // брёвна: 3+2+1
       const layers: [number, number][] = [[0, 3], [1, 2], [2, 1]]
@@ -7384,8 +7425,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // штабель досок
     const plankMat = lam(0xa88a5c)
     for (let i = 0; i < 2; i++) {
-      const px = saw.x + (rand() - 0.5) * 60
-      const pz = saw.z + (rand() - 0.5) * 60
+      // v42: доски — та же проверка полотна (стопка 3×1.6 м)
+      let px = 0, pz = 0, ok = false
+      for (let tries = 0; tries < 12 && !ok; tries++) {
+        px = saw.x + (rand() - 0.5) * 60
+        pz = saw.z + (rand() - 0.5) * 60
+        ok = !onAnyRoad(px, pz, 5.0)
+      }
+      if (!ok) continue
       const py = terrainHeight(px, pz)
       const planks = new THREE.Mesh(boxGeo, plankMat)
       planks.scale.set(3, 1.3, 1.6)
@@ -7417,6 +7464,19 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const powerPoleMat = lam(0x5a544a)
   const powerWireMat = new THREE.LineBasicMaterial({ color: 0x222222 })
   const powerPoleGeo = new THREE.CylinderGeometry(0.18, 0.24, 9, 6)
+  // v42 «ПЕРЕСМОТР»: провода не сквозь ДОМА — клиренс-цикл ниже
+  // проверял только рельеф: на городе провода на 8.4 м резали
+  // крыши (VLM Приморск: «провод проходит сквозь модель дома»).
+  // Будки городов + дворы хуторов (примерно 5.5 м)
+  const wireObstacles: { cx: number; cz: number; hw: number; hd: number; top: number }[] = []
+  for (const t of towns) {
+    for (const b of t.buildings) {
+      wireObstacles.push({ cx: b.cx, cz: b.cz, hw: b.w / 2, hd: b.d / 2, top: terrainHeight(b.cx, b.cz) + b.h + 0.7 })
+    }
+  }
+  for (const p of HAMLET_PADS) {
+    wireObstacles.push({ cx: p.x, cz: p.z, hw: p.hw, hd: p.hd, top: p.h + 5.5 })
+  }
   function powerLineAlong(ai: number, bi: number) {
     const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
     const len = Math.hypot(b.x - a.x, b.z - a.z)
@@ -7435,6 +7495,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const z = a.z + (b.z - a.z) * t + perpZ * off
       const y = terrainHeight(x, z)
       if (y < 2) continue
+      // v42 «ПЕРЕСМОТР»: опора не встаёт на ЧУЖОЕ полотно. Вынос 8.5 м
+      // спасал только от СВОЕЙ трассы — на перекрёстках у центров
+      // городов опора попадала на ДРУГУЮ дорогу (живой аудит: 5 опор —
+      // Луговое (−184.8,−152), Центральный (−5.6,6.4) и (6.3,−5.8),
+      // Железногорск (356.3,374.2), Обсерватория (−154.9,−426.9);
+      // VLM: «бетонный столб посреди перекрёстка»). Пропущенная опора
+      // удлиняет пролёт — клиренс-цикл ниже поднимает провода
+      if (onAnyRoad(x, z, 4.8)) continue
       poles.push({ x, z, y, top: y + 8.4 })
     }
     // v41 «УЛИЦЫ» БАГФИКС «провода сквозь холм»: провода шли
@@ -7451,11 +7519,17 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         const A = poles[i], B = poles[i + 1]
         const sag = wireSag(Math.hypot(B.x - A.x, B.z - A.z))
         let need = 0
-        for (let s = 1; s < 8; s++) {
-          const t = s / 8
+        for (let s = 1; s < 16; s++) {
+          const t = s / 16
           const wx = A.x + (B.x - A.x) * t, wz = A.z + (B.z - A.z) * t
           const wy = A.top + (B.top - A.top) * t - sag * 4 * t * (1 - t)
           need = Math.max(need, terrainHeight(wx, wz) + 1.3 - wy)
+          // v42: + крыши/дворы — провод не режет здания
+          for (const ob of wireObstacles) {
+            if (Math.abs(wx - ob.cx) < ob.hw && Math.abs(wz - ob.cz) < ob.hd) {
+              need = Math.max(need, ob.top + 0.8 - wy)
+            }
+          }
         }
         if (need > 0) { A.top += need + 0.1; B.top += need + 0.1 }
       }
@@ -7480,8 +7554,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const A = poles[i], B = poles[i + 1]
       const sag = wireSag(Math.hypot(B.x - A.x, B.z - A.z))
       for (const wo of [-1.1, 1.1]) {
-        for (let s = 0; s < 8; s++) {
-          const t0 = s / 8, t1 = (s + 1) / 8
+        for (let s = 0; s < 12; s++) {
+          const t0 = s / 12, t1 = (s + 1) / 12
           const x0 = A.x + (B.x - A.x) * t0, z0 = A.z + (B.z - A.z) * t0
           const x1 = A.x + (B.x - A.x) * t1, z1 = A.z + (B.z - A.z) * t1
           const y0 = A.top + (B.top - A.top) * t0 - sag * 4 * t0 * (1 - t0)
@@ -9607,7 +9681,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
 
-  return { colliders, lootSpots, towns, barrelSpots, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes }
+  // v42 «ПЕРЕСМОТР»: взрывчатые бочки — финальный фильтр «не на
+  // полотне»: жёлоб 4480 не проверял дороги вообще, ручные пуши
+  // (мастерская Ветропарка) тоже; фильтр в одном месте ловит всех
+  const barrelSpotsFinal = barrelSpots.filter(s => !onAnyRoad(s.x, s.z, 4.3))
+
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes }
 }
 
 // ------------------------------------------------------------

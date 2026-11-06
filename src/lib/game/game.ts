@@ -6,8 +6,9 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES } from './world'
 import { CableCarSystem } from './cablecar'
+import { FaunaSystem, type Animal } from './fauna'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData, TurretVisual } from './world'
@@ -528,6 +529,8 @@ export class Game {
   vehicles: VehicleManager
   // v28 «ВЫСОТА»: канатная дорога «ЗАРЯ» (динамика кабин)
   cable: CableCarSystem
+  // v42 «ФАУНА»: олени + кабаны (дикая природа острова)
+  fauna: FaunaSystem
   // v16 «ЗАПРАВКА»: взрывные бочки
   barrels: BarrelManager
   plane: Plane | null = null
@@ -741,6 +744,12 @@ export class Game {
 
     // ---------- мир ----------
     this.world = buildWorld(this.scene, settings.quality)
+    // диагностический хук для живых аудитов (scripts/v*_live.js)
+    if (typeof window !== 'undefined') {
+      ;(window as unknown as { __terr?: (x: number, z: number) => number; __roads?: { ax: number; az: number; bx: number; bz: number; hw: number }[] }).__terr = terrainHeight
+      ;(window as unknown as { __roads?: { ax: number; az: number; bx: number; bz: number; hw: number }[] }).__roads = ROAD_AXES
+      ;(window as unknown as { __rc?: (o: THREE.Vector3, d: THREE.Vector3, max: number) => unknown }).__rc = raycastColliders
+    }
 
     // ---------- погода (дождь + молнии в трети матчей; v15: + туман) ----------
     this.weather = new WeatherSystem(this.scene, settings.quality, this.rand)
@@ -797,6 +806,25 @@ export class Game {
     this.loot = new LootManager(this.scene, this.rand)
     this.loot.spawnAll(this.world.lootSpots)
     this.zone = new ZoneManager(this.scene, this.rand)
+    // v42 «ФАУНА»: олени (3 стада) + кабаны (5 одиночек); таран
+    // кабана бьёт игрока и отбрасывает (как выстрел в спину)
+    this.fauna = new FaunaSystem(this.scene, this.rand)
+    this.fauna.onPlayerDamaged = (dmg, dirX, dirZ, attacker) => {
+      const actual = this.player.takeDamage(dmg, false)
+      if (actual > 0) {
+        // отброс от удара (горизонтальный импульс)
+        this.player.vel.x += dirX * 6.5
+        this.player.vel.z += dirZ * 6.5
+        this.shakeT = 0.4; this.shakeAmp = 0.35
+        this.damageDirs.push({ dir: Math.atan2(dirX, dirZ), t: 1 })
+        this.callbacks.onHUD?.(this.hudState())
+        if (this.player.state === 'dead') {
+          this.playerKiller = attacker
+          this.callbacks.onKillFeed?.({ killer: attacker, victim: this.pn(), weapon: 'КЛЫКИ', t: performance.now() })
+          this.endMatch(false)
+        }
+      }
+    }
     this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, settings.botCount)
     this.bots.assignDrops(this.world.towns, this.rand)
     this.bots.effects = this.effects
@@ -984,6 +1012,8 @@ export class Game {
 
     // игрок стреляет: с учётом модулей (глушитель уменьшает радиус слуха ботов)
     this.player.onShot = (w, dir, origin, eff) => {
+      // v42 «ФАУНА»: выстрел распугивает окрестных оленей/кабанов
+      this.fauna.alert(origin.x, origin.z)
       // v23 «ГОРН»: РПГ-7 — не хитскан: запускаем реактивную гранату
       // (дымный след, взрыв при встрече; взрывная волна — честная
       // physics-функция explosion())
@@ -1252,6 +1282,21 @@ export class Game {
           head = isHead
         }
       }
+      // v42 «ФАУНА»: животные — те же сферы, что у ботов (олень
+      // крупнее, кабан ниже); ближе бота — перекрывает его
+      let hitAnimal: Animal | null = null
+      let animalHead = false
+      if (fromPlayer) {
+        const fa = this.fauna.raycastHit(origin, d, hitDist)
+        if (fa) {
+          hitDist = fa.dist
+          hitPoint = origin.clone().addScaledVector(d, fa.dist)
+          hitAnimal = fa.animal
+          animalHead = fa.head
+          hitBot = null
+          head = false
+        }
+      }
       // стены, закрытые двери, стволы, скалы — пули сквозь них не летят
       const wallHit = raycastColliders(origin, d, hitDist)
       let hitWall: ReturnType<typeof raycastColliders> = null
@@ -1260,6 +1305,8 @@ export class Game {
         hitPoint = wallHit.point
         hitBot = null
         head = false
+        hitAnimal = null
+        animalHead = false
         hitWall = wallHit
       }
       // транспорт (OBB)
@@ -1271,6 +1318,8 @@ export class Game {
             hitPoint = origin.clone().addScaledVector(d, t)
             hitBot = null
             head = false
+            hitAnimal = null
+            animalHead = false
             hitVehicle = v
             hitWall = null
           }
@@ -1290,6 +1339,8 @@ export class Game {
             hitPoint = origin.clone().addScaledVector(d, t)
             hitBot = null
             head = false
+            hitAnimal = null
+            animalHead = false
             hitVehicle = null
             hitWall = null
             hitMineIdx = mi
@@ -1310,6 +1361,31 @@ export class Game {
         this.effects.impact(hitPoint, d.clone().negate(), 'metal')
         this.spawnParticles(hitPoint, 0xd8b840, 4, 2)
         audio.metalHit()
+      } else if (hitAnimal && fromPlayer) {
+        // v42 «ФАУНА»: охота — хитмаркер, урон, с туши падает «Дичь»
+        this.player.stats.shotsHit++
+        const dmgFalloff = Math.max(0.45, 1 - hitDist / (w.range * 1.6))
+        const dmg = w.damage * (animalHead ? 1.7 : 1) * dmgFalloff
+        const res = this.fauna.damage(hitAnimal, dmg)
+        this.player.stats.damage += res.actual
+        audio.hitmarker()
+        this.hitMarkerT = 0.3
+        this.hitDmgVal = Math.round(res.actual)
+        this.hitKillFlag = res.killed
+        this.hitSeqVal++
+        this.spawnParticles(hitPoint, 0x8a2020, 5, 0.7)
+        if (res.killed) {
+          const label = hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : 'КАБАН'
+          const n = hitAnimal.kind === 'deer' ? 3 : 2
+          for (let i = 0; i < n; i++) {
+            const ang = this.rand() * Math.PI * 2
+            this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
+              hitAnimal.pos.x + Math.cos(ang) * 1.15,
+              Math.max(hitAnimal.pos.y + 0.12, 0.35),
+              hitAnimal.pos.z + Math.sin(ang) * 1.15, 'common')
+          }
+          this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
+        }
       } else if (hitBot) {
         if (fromPlayer) {
           // точность: попадание засчитано (по любому фрагу очереди)
@@ -1356,6 +1432,41 @@ export class Game {
     const origin = this.player.eyePos()
     const dir = this.player.lookDir()
     audio.meleeSwing(w.id === 'machete')
+    // v42 «ФАУНА»: мачете добывает дичь не хуже пули (охота без
+    // выстрела — шум распугивает стада на 130 м)
+    for (const a of this.fauna.animals) {
+      if (!a.alive) continue
+      const d = a.pos.clone().add(new THREE.Vector3(0, 0.9 * a.scale, 0)).sub(origin)
+      const dist = d.length()
+      if (dist < w.range + 0.4) {
+        const ang = d.normalize().angleTo(dir)
+        if (ang < 1.0) {
+          const wall = raycastColliders(origin, d, dist)
+          if (wall && wall.dist < dist - 0.6) continue
+          const res = this.fauna.damage(a, w.damage * 1.5)
+          this.player.stats.damage += res.actual
+          audio.hitmarker()
+          audio.bodyHit()
+          this.hitMarkerT = 0.3
+          this.hitDmgVal = Math.round(res.actual)
+          this.hitKillFlag = res.killed
+          this.hitSeqVal++
+          if (res.killed) {
+            const label = a.kind === 'deer' ? 'ОЛЕНЬ' : 'КАБАН'
+            const n = a.kind === 'deer' ? 3 : 2
+            for (let i = 0; i < n; i++) {
+              const ang2 = this.rand() * Math.PI * 2
+              this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
+                a.pos.x + Math.cos(ang2) * 1.15,
+                Math.max(a.pos.y + 0.12, 0.35),
+                a.pos.z + Math.sin(ang2) * 1.15, 'common')
+            }
+            this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
+          }
+          return
+        }
+      }
+    }
     for (const b of this.bots.bots) {
       if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
       const d = b.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(origin)
@@ -1625,6 +1736,38 @@ export class Game {
         this.spawnParticles(hitP, 0xa02020, 5, 0.7)
         this.removeBolt(i)
         continue
+      }
+      // ---- v42 «ФАУНА»: болт бьёт и дичь (тихая охота арбалетом) ----
+      {
+        const fa = this.fauna.raycastHit(prev, dirN, segLen)
+        if (fa) {
+          const hitP = prev.clone().addScaledVector(dirN, fa.dist)
+          this.player.stats.shotsHit++
+          const w = WEAPONS.crossbow
+          const dmgFalloff = Math.max(0.45, 1 - fa.dist / (120 * 1.6))
+          const res = this.fauna.damage(fa.animal, w.damage * (fa.head ? 1.7 : 1) * dmgFalloff)
+          this.player.stats.damage += res.actual
+          audio.hitmarker()
+          this.hitMarkerT = 0.3
+          this.hitDmgVal = Math.round(res.actual)
+          this.hitKillFlag = res.killed
+          this.hitSeqVal++
+          this.spawnParticles(hitP, 0x8a2020, 5, 0.7)
+          if (res.killed) {
+            const label = fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : 'КАБАН'
+            const n = fa.animal.kind === 'deer' ? 3 : 2
+            for (let k = 0; k < n; k++) {
+              const ang = this.rand() * Math.PI * 2
+              this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
+                fa.animal.pos.x + Math.cos(ang) * 1.15,
+                Math.max(fa.animal.pos.y + 0.12, 0.35),
+                fa.animal.pos.z + Math.sin(ang) * 1.15, 'common')
+            }
+            this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
+          }
+          this.removeBolt(i)
+          continue
+        }
       }
       // ---- транспорт: щепки и вмятина, болт отскакивает в траву ----
       let hitVeh = false
@@ -2779,6 +2922,10 @@ export class Game {
     }
     const focus = this.spectating ? this.camera.position : this.player.pos
     this.bots.update(dt, focus, this.player.state !== 'dead', dmgFn)
+
+    // ---- v42 «ФАУНА»: стада пасутся/бегут, кабаны таранят ----
+    this.fauna.update(dt, this.player.pos, this.player.state !== 'dead',
+      this.player.state === 'ground' && !this.player.driving)
 
     // ---- v36 «КАРАУЛ»: станковые «УТЁСЫ» (наводка/лента/перегрев) ----
     this.updateTurrets(dt)

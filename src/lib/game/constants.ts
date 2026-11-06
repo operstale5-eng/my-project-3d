@@ -307,6 +307,9 @@ export const HEALS: Record<string, HealDef> = {
   medkit: { id: 'medkit', name: 'Медпакет', useTime: 8, kind: 'hp', value: 100, hpCap: 100, color: 0xe04040 },
   energy: { id: 'energy', name: 'Энергетик', useTime: 3, kind: 'boost', value: 40, color: 0xe8a030 },
   painkiller: { id: 'painkiller', name: 'Обезболивающее', useTime: 5, kind: 'boost', value: 60, color: 0xd8b840 },
+  // v42 «ФАУНА»: добыча охотника — лечит 55, НЕ спавнится в луте
+  // рандомно (в таблицах её нет) — только с оленя/кабана
+  meat: { id: 'meat', name: 'Дичь жареная', useTime: 5, kind: 'hp', value: 55, hpCap: 100, color: 0xb05a30 },
   // v16: убрана мусорная запись «granate» (kind: boost, value: 0) —
   // она не использовалась, но путала таблицу медикаментов
 }
