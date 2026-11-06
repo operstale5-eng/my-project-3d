@@ -581,6 +581,32 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
+      {/* ------- v45 «ПРОКАТ»: аттракцион парка (колесо/карусель) -------
+          Над миникартой (bottom-24+190px): у правого края живёт
+          панель оружия (райдер стреляет!) и миникарта — низ занят */}
+      {hud.parkRide && (
+        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+          <div className="text-xs text-amber-200/80 mb-0.5 tracking-widest">{hud.parkRide}</div>
+          <div className="text-4xl font-bold leading-none">
+            {hud.altitude}<span className="text-base text-white/50"> м</span>
+          </div>
+          <div className="text-[10px] text-white/60 mt-1">над рельефом · огонь разрешён</div>
+          <div className="text-[10px] text-amber-200/70 mt-1.5">
+            {hud.parkRide.startsWith('КОЛЕСО') ? 'F — ВЫЙТИ ВНИЗУ · В ПУТИ — ПРЫЖОК С ПАРАШЮТОМ' : 'F — СПЕШИТЬ'}
+          </div>
+        </div>
+      )}
+
+      {/* ------- v45: счёт ТИРа «МИШЕНЬ» ------- */}
+      {hud.tirHits > 0 && (
+        <div className="absolute bottom-16 left-1/2 -translate-x-1/2 z-10 text-center pointer-events-none">
+          <div className="text-[11px] text-amber-200/90 tracking-wider bg-black/45 px-3 py-1 rounded border border-amber-400/25">
+            ТИР «МИШЕНЬ» · ПОПАДАНИЙ: {hud.tirHits}
+            {hud.tirHits % 3 === 0 ? ' · ПРИЗ НА ПРИЛАВКЕ' : ` · до приза ${3 - (hud.tirHits % 3)}`}
+          </div>
+        </div>
+      )}
+
       {/* ------- Спидометр в машине ------- */}
       {hud.driving && !hud.riding && (
         <div className="absolute bottom-5 right-5 z-10 text-right">

@@ -23,6 +23,8 @@ import { VehicleManager, raycastVehicle } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
+import { RideSystem } from './rides'
+import { TirSystem } from './tir'
 import { audio } from './audio'
 import { EffectsSystem } from './effects'
 import { WeatherSystem } from './weather'
@@ -126,6 +128,11 @@ export interface HUDState {
   riding: boolean         // v28 «ВЫСОТА»: едем в кабинке канатки
   cableAlt: number        // v28: высота кабины над рельефом (м)
   cableLeft: number       // v28: до конца трассы (м)
+  /** v45 «ПРОКАТ»: на аттракционе парка — название (панель HUD);
+   *  пустая строка = идём пешком */
+  parkRide: string
+  /** v45: попадания в ТИР «МИШЕНЬ» за матч (счёт в HUD) */
+  tirHits: number
   // ---- v36 «КАРАУЛ»: панель станкового «УТЁСА» ----
   turret: boolean         // игрок за пулемётом
   turretBelt: number      // патронов в ленте (0..50)
@@ -529,6 +536,11 @@ export class Game {
   vehicles: VehicleManager
   // v28 «ВЫСОТА»: канатная дорога «ЗАРЯ» (динамика кабин)
   cable: CableCarSystem
+  // v45 «ПРОКАТ»: аттракционы парка «ЛУЧ» — посадка на колесо/
+  // карусель (флаг player.riding — стрельба разрешена)
+  rides: RideSystem
+  // v45: ТИР «МИШЕНЬ» — утки-поп-ап, призы за 3 попадания
+  tir: TirSystem
   // v42 «ФАУНА»: олени + кабаны (дикая природа острова)
   fauna: FaunaSystem
   // v16 «ЗАПРАВКА»: взрывные бочки
@@ -860,6 +872,10 @@ export class Game {
     // Санаторий ↔ Обсерватория непрерывно весь матч
     this.cable = new CableCarSystem(this.scene, settings.quality !== 'low')
 
+    // v45 «ПРОКАТ»: посадка на аттракционы парка + ТИР «МИШЕНЬ»
+    this.rides = new RideSystem(this.world.parkAnim)
+    this.tir = new TirSystem(this.scene, settings.quality !== 'low')
+
     // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
     this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
     this.barrels.hooks = {
@@ -1135,6 +1151,9 @@ export class Game {
       if (v) this.vehicles.exitPlayer(v, this.player)
       else this.cable.detachPlayer(this.player)   // v28: были в кабинке канатки
     }
+    // v45 «ПРОКАТ»: были на колесе/карусели — освобождаем аттракцион
+    // (панель HUD гаснет, дальше камера наблюдателя свободна)
+    if (this.player.riding) this.rides.detachPlayer(this.player)
     // v36 «КАРАУЛ»: за пулемётом — сходим (дальше камера наблюдателя
     // свободна, HUD не показывает панель «УТЁСА» после смерти)
     if (this.player.manning) this.exitTurret()
@@ -1347,6 +1366,25 @@ export class Game {
           }
         }
       }
+      // v45 «ПРОКАТ»: ТИР «МИШЕНЬ» — утка-поп-ап (сфера r 0.34,
+      // только ПОДНЯТАЯ): пуля роняет мишень; каждое 3-е
+      // попадание — приз на прилавок павильона
+      let hitTirIdx = -1
+      if (fromPlayer) {
+        const tt = this.tir.raycastHit(origin, d, hitDist)
+        if (tt) {
+          hitDist = tt.dist
+          hitPoint = origin.clone().addScaledVector(d, tt.dist)
+          hitBot = null
+          head = false
+          hitAnimal = null
+          animalHead = false
+          hitVehicle = null
+          hitWall = null
+          hitMineIdx = -1
+          hitTirIdx = tt.idx
+        }
+      }
       // трассер-«штрих» летит от дула + импульсный свет
       const muzzle = origin.clone().addScaledVector(d, 0.9)
       this.effects.spawnTracer(muzzle, hitPoint)
@@ -1356,6 +1394,25 @@ export class Game {
         // в жизни: снаряд бьёт по корпусу, срабатывает взрыватель)
         this.effects.impact(hitPoint, d.clone().negate(), 'metal')
         this.detonateMine(hitMineIdx)
+      } else if (hitTirIdx >= 0) {
+        // v45: утка сбита — щепки, счёт, приз на прилавок
+        this.player.stats.shotsHit++
+        this.effects.impact(hitPoint, d.clone().negate(), 'ground')
+        this.spawnParticles(hitPoint, 0xd8b830, 5, 1.2)
+        audio.hitmarker()
+        this.hitMarkerT = 0.3
+        this.hitDmgVal = 0
+        this.hitKillFlag = false
+        this.hitSeqVal++
+        const res = this.tir.hit(hitTirIdx)
+        this.callbacks.onEventToast?.('ТИР «МИШЕНЬ»', `ПОПАДАНИЕ — ${res.hits}`)
+        if (res.prize) {
+          const spot = this.tir.prizeSpot
+          for (const item of res.prize) {
+            this.loot.spawn(item, spot.x + (this.rand() - 0.5) * 1.2, spot.y, spot.z + (this.rand() - 0.5) * 0.5, 'common')
+          }
+          this.callbacks.onEventToast?.('ТИР: ПРИЗ', 'на прилавке павильона')
+        }
       } else if (hitVehicle) {
         this.vehicles.damage(hitVehicle, w.damage * 1.6, true)
         this.effects.impact(hitPoint, d.clone().negate(), 'metal')
@@ -2463,6 +2520,12 @@ export class Game {
   interact(): string | null {
     if (this.player.state !== 'ground') return null
 
+    // v45 «ПРОКАТ»: на аттракционе — F значит «выйти» (ветка
+    // ПЕРВОЙ: пулемёт/машина подождут — игрок в кабинке на высоте)
+    if (this.player.riding) {
+      return this.rides.exit(this.player)
+    }
+
     // v36 «КАРАУЛ»: станковый «УТЁС» — сесть за пулемёт / сойти.
     // Ветка ПЕРВОЙ: за пулемётом F значит «покинуть», рядом с ним —
     // «заступить» (машина/дверь/лут подождут — они не уезжают)
@@ -2476,6 +2539,13 @@ export class Game {
         this.enterTurret(tr)
         return '«УТЁС» 12,7 ММ: ЛКМ — ОЧЕРЕДЬ · СЛЕДИ ЗА ПЕРЕГРЕВОМ'
       }
+    }
+
+    // v45 «ПРОКАТ»: аттракционы — кабинка колеса в нижней зоне
+    // или лошадка карусели рядом (посадка — как в транспорт)
+    {
+      const t = this.rides.boardable(this.player.pos)
+      if (t) return this.rides.board(t, this.player)
     }
 
     // v28 «ВЫСОТА»: канатная дорога — посадка/высадка ПЕРЕД
@@ -2671,6 +2741,18 @@ export class Game {
       if (t && t.locked) return 'ПЕРЕГРЕВ — ВЕНТИЛЯЦИЯ… [F] — СОЙТИ'
       return 'СОЙТИ С ПУЛЕМЁТА [F]'
     }
+    // v45 «ПРОКАТ»: на аттракционе — предлагаем выход
+    if (this.player.riding) {
+      return this.rides.ride?.kind === 'wheel'
+        ? 'ВЫЙТИ У НИЖНЕЙ ТОЧКИ [F] · В ПУТИ — ПРЫЖОК'
+        : 'СПЕШИТЬ [F]'
+    }
+    if (!this.player.driving && !this.player.riding) {
+      const t = this.rides.boardable(this.player.pos)
+      if (t) return t.kind === 'wheel'
+        ? 'ПОКАТАТЬСЯ НА КОЛЕСЕ [F]'
+        : 'ПОКАТАТЬСЯ НА КАРУСЕЛИ [F]'
+    }
     if (!this.player.driving && this.turretNear()) return 'ЗАСТУПИТЬ ЗА «УТЁС» [F]'
     // v28 «ВЫСОТА»: в кабинке канатки — предлагаем выход
     if (this.player.driving && this.cable.riding) return 'ВЫЙТИ ИЗ КАБИНКИ [F]'
@@ -2764,6 +2846,47 @@ export class Game {
     }
     if (this.phase === 'plane' && this.planeJumped) {
       this.phase = 'playing'
+    }
+
+    // ---- v44 «ЛУЧ» + v45 «ПРОКАТ»: аттракционы парка ----
+    // Вращаем колесо/карусель ДО player.update и синхронизируем
+    // пассажира СРАЗУ (кабинка увозят игрока вверх — камера в
+    // этом же кадре читает свежую позицию, без «дрожания» кадр
+    // в кадр); утки ТИР ходят своим циклом; фонтан пульсирует,
+    // шары над порталом качаются
+    {
+      const pa = this.world.parkAnim
+      if (pa.gondolas.length) {
+        pa.wheel.rotation.z += pa.wheelSpin * dt
+        const wa = pa.wheel.rotation.z
+        for (let i = 0; i < pa.gondolas.length; i++) {
+          pa.gondolas[i].rotation.z = -wa + Math.sin(this.matchTime * 1.1 + i * 1.7) * 0.06
+        }
+      }
+      if (pa.horses.length) {
+        pa.carousel.rotation.y += pa.carouselSpin * dt
+        const ca = pa.carousel.rotation.y
+        for (let i = 0; i < pa.horses.length; i++) {
+          pa.horses[i].position.y = pa.horseBaseY[i] + Math.sin(ca * 2 + i * Math.PI * 2 / pa.horses.length) * 0.22
+        }
+      }
+      // v45: струя фонтана (масштаб-пульс, основание закреплено)
+      if (pa.jet) {
+        pa.jet.scale.y = 1 + Math.sin(this.matchTime * 3.1) * 0.14
+        pa.jet.scale.x = pa.jet.scale.z = 1 + Math.sin(this.matchTime * 2.3 + 1.1) * 0.1
+      }
+      // v45: связка шаров над порталом (каждый качается со своей фазой)
+      if (pa.balloons) {
+        for (let i = 0; i < pa.balloons.children.length; i++) {
+          const c = pa.balloons.children[i]
+          const baseY = (c.userData as { baseY: number }).baseY
+          c.position.y = baseY + Math.sin(this.matchTime * 0.85 + i * 1.3) * 0.22
+        }
+      }
+      // v45 «ПРОКАТ»: пассажир колеса/карусели едет с кабинкой
+      this.rides.update(this.player)
+      // v45: утки ТИР — цикл поднят/спрятан + падение сбитых
+      this.tir.update(dt)
     }
 
     // ---- игрок ----
@@ -3069,27 +3192,9 @@ export class Game {
     // v30 «ВЕТЕР»: роторы ВЭУ крутятся (у каждой свой темп/фаза;
     // тени от лопастей поворачиваются вместе с солнцем v29)
     for (const tb of this.world.turbines) tb.rotation.z += (tb.userData as { spin: number }).spin * dt
-    // v44 «ЛУЧ»: аттракционы парка — колесо медленно вращается
-    // (~63 с оборот), кабинки КОНТР-вращаются (висят вертикально)
-    // с лёгким покачиванием на подвесе; карусель крутится быстрее,
-    // лошадки подпрыгивают в противофазе (по кругу — волна)
-    {
-      const pa = this.world.parkAnim
-      if (pa.gondolas.length) {
-        pa.wheel.rotation.z += pa.wheelSpin * dt
-        const wa = pa.wheel.rotation.z
-        for (let i = 0; i < pa.gondolas.length; i++) {
-          pa.gondolas[i].rotation.z = -wa + Math.sin(this.matchTime * 1.1 + i * 1.7) * 0.06
-        }
-      }
-      if (pa.horses.length) {
-        pa.carousel.rotation.y += pa.carouselSpin * dt
-        const ca = pa.carousel.rotation.y
-        for (let i = 0; i < pa.horses.length; i++) {
-          pa.horses[i].position.y = pa.horseBaseY[i] + Math.sin(ca * 2 + i * Math.PI * 2 / pa.horses.length) * 0.22
-        }
-      }
-    }
+    // v44 «ЛУЧ»: аттракционы парка вращаются РАНЬШЕ в кадре
+    // (блок перенесён к player.update — v45 «ПРОКАТ»: пассажир
+    // синхронизируется до камеры, без отставания на кадр)
     // v32 «БЛАГОВЕСТ»: ПРОЖЕКТОРЫ ТЮРЬМЫ — в сумерках (sunI < 0.72)
     // включаются с плавным розжигом (0.08-полоса) и КАЧАЮТ лучи по
     // двору (каждый со своим темпом/фазой — как роторы v30).
@@ -3432,6 +3537,11 @@ export class Game {
       tunnelIn: inTunnelVoid(this.player.pos.x, this.player.pos.y, this.player.pos.z),
       // v28 «ВЫСОТА»: панель кабины канатки (вместо спидометра)
       riding: !!this.cable?.riding,
+      // v45 «ПРОКАТ»: панель аттракциона (высота — общая altitude)
+      parkRide: this.player.riding
+        ? (this.rides.ride?.kind === 'wheel' ? 'КОЛЕСО «ЛУЧ-22»' : 'КАРУСЕЛЬ «ЛУЧ»')
+        : '',
+      tirHits: this.tir.hitsTotal,
       cableAlt: (() => {
         const cab = this.cable?.riding as unknown as { d: number } | null | undefined
         if (!cab) return 0
@@ -3465,6 +3575,8 @@ export class Game {
     audio.stopNVHum() // v38 «СОВА»: гул ЭОП не должен пережить матч
     this.vehicles.dispose()
     this.cable.dispose()
+    // v45: павильон ТИРа (утки/прилавок/коллайдер прилавка)
+    this.tir.dispose()
     this.barrels.dispose(this.scene)
     this.bots.dispose()
     this.effects.dispose()

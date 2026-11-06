@@ -569,6 +569,32 @@ export const PARK = {
   balconyY: 5.76,           // служебный балкон южной опоры
   plazaZ: 498, plazaR: 8.5, // плаза-диск (центр дороги)
   hedgeR: 46,
+  // v45: фонтан в центре плазы (струя пульсирует — parkAnim.jet)
+  fountainR: 2.9,
+}
+
+// ------------------------------------------------------------
+// v45 «ПРОКАТ»: ТИР «МИШЕНЬ» — стрелковый павильон парка
+// (северо-западный газон; прилавок смотрит на юг, огонь по
+// уткам на 12–18 м). Геометрия — tir.ts (TirSystem), здесь —
+// константы (лут-точки мирового уровня + мишени для тестов).
+// Утки: цикл поднят upT / спрятана downT (вразнобой — фаза i·1.7);
+// сбитая отдыхает knockRest, затем встаёт. Приз — каждое
+// prizeEvery-е попадание (бинт/патроны/болты на прилавок)
+// ------------------------------------------------------------
+export const TIR = {
+  x: 100, z: 469.5,           // прилавок (навес + табличка)
+  duckY: 1.15,                // высота уток над землёй
+  ducks: [
+    { x: 93.0, z: 481.5 },
+    { x: 96.5, z: 486.5 },
+    { x: 100.0, z: 483.0 },
+    { x: 103.5, z: 487.5 },
+    { x: 107.0, z: 482.0 },
+  ] as { x: number; z: number }[],
+  upT: 4.0, downT: 2.6,       // цикл утки, с
+  knockRest: 3.0,             // сбитая лежит, с
+  prizeEvery: 3,              // приз каждое N-е попадание
 }
 
 // ------------------------------------------------------------
@@ -1444,6 +1470,9 @@ export interface WorldData {
     wheel: THREE.Group; gondolas: THREE.Group[]
     carousel: THREE.Group; horses: THREE.Group[]; horseBaseY: number[]
     wheelSpin: number; carouselSpin: number
+    /** v45: струя фонтана (пульс масштабом) и связка шаров
+     *  у портала (качание) — анимируются в game.ts */
+    jet: THREE.Mesh | null; balloons: THREE.Group | null
   }
 }
 
@@ -8158,10 +8187,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     wheel: THREE.Group; gondolas: THREE.Group[]
     carousel: THREE.Group; horses: THREE.Group[]; horseBaseY: number[]
     wheelSpin: number; carouselSpin: number
+    jet: THREE.Mesh | null; balloons: THREE.Group | null
   } = {
     wheel: new THREE.Group(), gondolas: [],
     carousel: new THREE.Group(), horses: [], horseBaseY: [],
     wheelSpin: PARK.wheelSpin, carouselSpin: PARK.carouselSpin,
+    jet: null, balloons: null,
   }
   {
     const pk = towns.find(t => t.kind === 'park')
@@ -8267,8 +8298,15 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           const seat = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.12, 0.7), woodMat)
           seat.position.y = -2.1
           g.add(seat)
-          // проёмы-окна (тёмные вставки)
-          const winMat = lam(0x1e262e)
+          // проёмы-окна: СТЕКЛО (как кабина канатки v28 — тонированное
+          // снаружи, прозрачное изнутри). v45 «ПРОКАТ»: раньше были
+          // тёмными НЕПРОЗРАЧНЫМИ панелями — с глазом райдера ВНУТРИ
+          // кабинки (стены бокса невидимы изнутри, backface culling)
+          // они перекрывали треть кадра «чёрным мешом» (поймал
+          // VLM-облёт колеса); теперь из кабинки видно мир
+          const winMat = new THREE.MeshLambertMaterial({
+            color: 0x9fc3d0, transparent: true, opacity: 0.42,
+          })
           for (const sgn of [-1, 1]) {
             const win = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.55, 0.75), winMat)
             win.position.set(sgn * 0.585, -1.8, 0)
@@ -8650,6 +8688,140 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gy, y1: gy + 0.55, hx: 1.15, hz: 0.3 })
         }
       }
+
+      // ---- v45 «ПРОКАТ»: ФОНТАН В ЦЕНТРЕ ПЛАЗЫ ----
+      // чаша-бассейн + тумба-пьедестал с чашей; струя — конус,
+      // ПУЛЬСИРУЕТ (parkAnim.jet в game.ts). Р-21 заканчивается
+      // у плазы (конец оси в (120,490), фонтан в (120,498)) —
+      // не на полотне; аллеи расходятся юго-запад/юго-восток
+      // в ≥7 м от чаши
+      {
+        const fx = PARK.x, fz = PARK.plazaZ
+        const fy = terrainHeight(fx, fz)
+        const stoneMat = whiteMat
+        const waterMat = new THREE.MeshLambertMaterial({
+          color: 0x5a94b8, transparent: true, opacity: 0.82,
+        })
+        // бассейн: толстое кольцо-стенка (наружный цилиндр + вода)
+        const basin = new THREE.Mesh(new THREE.CylinderGeometry(PARK.fountainR, PARK.fountainR + 0.2, 0.78, 20), stoneMat)
+        basin.position.set(fx, fy + 0.39, fz)
+        basin.castShadow = hi; basin.receiveShadow = hi
+        staticRoot.add(basin)
+        const water = new THREE.Mesh(new THREE.CylinderGeometry(PARK.fountainR - 0.28, PARK.fountainR - 0.28, 0.06, 20), waterMat)
+        water.position.set(fx, fy + 0.66, fz)
+        staticRoot.add(water)
+        // тумба + верхняя чаша
+        const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.44, 1.35, 12), stoneMat)
+        pedestal.position.set(fx, fy + 0.7, fz)
+        pedestal.castShadow = hi
+        staticRoot.add(pedestal)
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 0.78, 0.24, 14), stoneMat)
+        bowl.position.set(fx, fy + 1.42, fz)
+        bowl.castShadow = hi
+        staticRoot.add(bowl)
+        const bowlWater = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.88, 0.05, 14), waterMat)
+        bowlWater.position.set(fx, fy + 1.55, fz)
+        staticRoot.add(bowlWater)
+        // СТРУЯ: конус с началом в основании (геометрия поднята),
+        // пульс — scale.y в game.ts (0.85..1.18); НЕ в staticRoot —
+        // анимированная, в сцене напрямую
+        const jetGeo = new THREE.ConeGeometry(0.3, 1.75, 10)
+        jetGeo.translate(0, 0.875, 0)
+        const jet = new THREE.Mesh(jetGeo, waterMat)
+        jet.position.set(fx, fy + 1.58, fz)
+        scene.add(jet)
+        parkAnim.jet = jet
+        // струйки-капли по бортам чаши (статичные «язычки»)
+        for (let k = 0; k < 8; k++) {
+          const a = k * Math.PI / 4
+          const spout = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.5, 6), waterMat)
+          spout.position.set(fx + Math.cos(a) * 0.82, fy + 1.32, fz + Math.sin(a) * 0.82)
+          spout.rotation.x = Math.PI + 0.6 * Math.sin(a)
+          spout.rotation.z = 0.6 * Math.cos(a)
+          staticRoot.add(spout)
+        }
+        // чаша — сплошной барьер (не запрыгнуть, вода «настоящая»)
+        colliders.push({ kind: 'cylinder', cx: fx, cz: fz, y0: fy, y1: fy + 0.82, r: PARK.fountainR + 0.1 })
+        colliders.push({ kind: 'cylinder', cx: fx, cz: fz, y0: fy, y1: fy + 1.55, r: 0.55 })
+      }
+
+      // ---- v45: КЛУМБЫ у аллей (6 пятен; цветы на тёмной земле) ----
+      {
+        const soilMat = lam(0x4a3826)
+        const flowerCols = [0xd83838, 0xe8c832, 0xe87ab0, 0xf0f0e0, 0xd86820]
+        const spots: [number, number][] = [
+          [135, 504],   // южнее развилки к качелям (аллея на (128,500)→(147,502) — ≥3.2 м)
+          [109, 496],   // у аллеи к карусели
+          [124, 504],   // южный край плазы (у фонтана)
+          [97, 515],    // у ларьков
+          [146, 486],   // подход к качелям с востока
+          [85, 478],    // северо-запад, к ТИРу
+        ]
+        for (const [bx2, bz2] of spots) {
+          const by = terrainHeight(bx2, bz2)
+          const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.22, 0.28, 12), woodMat)
+          rim.position.set(bx2, by + 0.14, bz2)
+          rim.castShadow = hi; rim.receiveShadow = hi
+          staticRoot.add(rim)
+          const soil = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 0.08, 12), soilMat)
+          soil.position.set(bx2, by + 0.3, bz2)
+          staticRoot.add(soil)
+          // 10 цветов детерминированным узором (без rand)
+          for (let f = 0; f < 10; f++) {
+            const fa = f * Math.PI * 2 / 10 + (bx2 + bz2) * 0.13
+            const fr = 0.3 + (f % 3) * 0.28
+            const flower = new THREE.Mesh(
+              new THREE.SphereGeometry(0.1, 8, 6),
+              lam(flowerCols[(f + bx2) % flowerCols.length]))
+            flower.position.set(bx2 + Math.cos(fa) * fr, by + 0.42 + (f % 2) * 0.06, bz2 + Math.sin(fa) * fr)
+            staticRoot.add(flower)
+          }
+        }
+      }
+
+      // ---- v45: СВЯЗКА ВОЗДУШНЫХ ШАРОВ над порталом ----
+      // 6 шаров на нитках от перекладины (выс. 5.5) — качаются
+      // (parkAnim.balloons в game.ts); НЕ в staticRoot
+      {
+        const zh = TOWNS_LAYOUT[3]
+        const dx = zh.x - PARK.x, dz = zh.z - PARK.z
+        const len = Math.hypot(dx, dz)
+        const ux = dx / len, uz = dz / len
+        const px = PARK.x + ux * 28, pz = PARK.z + uz * 28
+        const py = terrainHeight(px, pz)
+        const rotY = Math.atan2(uz, ux)
+        const balloons = new THREE.Group()
+        balloons.position.set(px, py, pz)
+        balloons.rotation.y = rotY
+        const balloonCols = [0xd83838, 0x3878d8, 0xe8c832, 0x3fa050, 0xe87ab0, 0xf0f0f0]
+        const stringMat = new THREE.MeshBasicMaterial({ color: 0xd8d4c8 })
+        for (let b = 0; b < 6; b++) {
+          const bg = new THREE.Group()
+          const bx3 = (b % 3 - 1) * 0.95
+          const bz3 = (b < 3 ? -1 : 1) * 0.8
+          const bh = 6.6 + (b % 3) * 0.85
+          const balloon = new THREE.Mesh(
+            new THREE.SphereGeometry(0.42, 12, 10),
+            lam(balloonCols[b]))
+          balloon.scale.y = 1.18
+          balloon.position.set(bx3, bh, bz3)
+          bg.add(balloon)
+          // нитка к перекладине портала (верх 5.5)
+          const sLen = bh - 5.5
+          const str = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, sLen, 4), stringMat)
+          str.position.set(bx3, 5.5 + sLen / 2, bz3)
+          bg.add(str)
+          bg.userData.baseY = bh
+          balloons.add(bg)
+        }
+        scene.add(balloons)
+        parkAnim.balloons = balloons
+      }
+
+      // ---- v45: ЛУТ У ТИРА (2 точки на флангах павильона —
+      // не под столешницей: прилавок hx 1.75 закрывал бы меш) ----
+      lootSpots.push({ x: TIR.x - 2.4, z: TIR.z + 0.9, y: gy + 0.55, tier: 'common', inside: false })
+      lootSpots.push({ x: TIR.x + 2.4, z: TIR.z + 0.9, y: gy + 0.55, tier: 'common', inside: false })
     }
   }
 
@@ -10196,6 +10368,37 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Кусты ----------
   // ФИКС «ПРОСВЕЧИВАНИЯ»: кусты и трава больше не спавнятся
   // внутри зданий — раньше они прорастали сквозь пол и стены.
+  // v45 «ПРОКАТ»: реквизит парка чист от кустов/травы — плаза
+  // (гравий), аллеи, фонтан, клумбы, огневой рубеж ТИРа «МИШЕНЬ»
+  // (куст у столба утки в живом матче читался «проросшим сквозь
+  // мишень»; Math.random-жёлоб не сидит — вырезаем зону целиком)
+  const onParkProps = (x: number, z: number): boolean => {
+    // плаза-диск (гравий) + чаша фонтана
+    if (Math.hypot(x - PARK.x, z - PARK.plazaZ) < PARK.plazaR + 1.2) return true
+    // три аллеи (гравий ±2.5 м)
+    const strips: [number, number, number, number][] = [
+      [PARK.x, 506, PARK.wheelX, PARK.wheelZ - 5.5],
+      [112, PARK.plazaZ - 4, PARK.carouselX + 6.5, PARK.carouselZ],
+      [128, PARK.plazaZ + 2, PARK.swingX - 5, PARK.swingZ - 3],
+    ]
+    for (const [ax, az, bx, bz] of strips) {
+      const dx = bx - ax, dz = bz - az
+      const L2 = dx * dx + dz * dz
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2))
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < 2.5) return true
+    }
+    // ТИР: прилавок + утки на столбах
+    if (Math.hypot(x - TIR.x, z - TIR.z) < 5) return true
+    for (const d of TIR.ducks) {
+      if (Math.hypot(x - d.x, z - d.z) < 3) return true
+    }
+    // клумбы (6 пятен, синхронно с блоком геометрии выше)
+    for (const [bx, bz] of [[135, 504], [109, 496], [124, 504], [97, 515], [146, 486], [85, 478]] as [number, number][]) {
+      if (Math.hypot(x - bx, z - bz) < 2.5) return true
+    }
+    return false
+  }
+
   const bushCount = ultra ? 380 : hi ? 260 : 120
   const bushGeo = new THREE.SphereGeometry(1.05, 7, 5)
   const bushMat = new THREE.MeshLambertMaterial({ color: 0x3a5230 })
@@ -10235,6 +10438,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
       if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 4) continue outer_bush
     }
+    // v45: кусты не прорастают сквозь реквизит парка (ТИР/фонтан/
+    // клумбы/аллеи/плаза)
+    if (onParkProps(x, z)) continue
     const s = 0.7 + Math.random() * 0.9
     m4.makeScale(s, s * 0.65, s).setPosition(x, h + 0.55 * s, z)
     bushes.setMatrixAt(placedBush, m4)
@@ -10276,6 +10482,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       // v31 «ЗАСОВ»: внутри периметра тюрьмы трава выкошена (бетон
       // плаца + грунтовые дорожки между корпусами)
       if (Math.abs(x - PRISON.x) < PRISON.halfX + 3 && Math.abs(z - PRISON.z) < PRISON.halfZ + 3) continue
+      // v45: трава не сквозь гравий плазы/аллей и реквизит парка
+      if (onParkProps(x, z)) continue
       const s = 0.7 + Math.random() * 0.8
       m4.makeScale(s, s, s).setPosition(x, h + 0.25 * s, z)
       grass.setMatrixAt(placedGrass, m4)
@@ -10353,8 +10561,18 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
 
   // v42 «ПЕРЕСМОТР»: взрывчатые бочки — финальный фильтр «не на
   // полотне»: жёлоб 4480 не проверял дороги вообще, ручные пуши
-  // (мастерская Ветропарка) тоже; фильтр в одном месте ловит всех
-  const barrelSpotsFinal = barrelSpots.filter(s => !onAnyRoad(s.x, s.z, 4.3))
+  // (мастерская Ветропарка) тоже; фильтр в одном месте ловит всех.
+  // v45 «ПРОКАТ»: + огневой рубеж ТИРа «МИШЕНЬ» — бочка в 2.1 м
+  // от утки выглядел «слипшейся» с мишенью (поймал VLM-облёт);
+  // вырезаем 4-метровую зону вокруг прилавка и каждой утки
+  const barrelSpotsFinal = barrelSpots.filter(s => {
+    if (onAnyRoad(s.x, s.z, 4.3)) return false
+    if (Math.hypot(s.x - TIR.x, s.z - TIR.z) < 4.5) return false
+    for (const d of TIR.ducks) {
+      if (Math.hypot(s.x - d.x, s.z - d.z) < 4.5) return false
+    }
+    return true
+  })
 
   return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim }
 }
