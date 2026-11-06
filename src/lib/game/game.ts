@@ -1375,14 +1375,15 @@ export class Game {
         this.hitSeqVal++
         this.spawnParticles(hitPoint, 0x8a2020, 5, 0.7)
         if (res.killed) {
-          const label = hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : 'КАБАН'
-          const n = hitAnimal.kind === 'deer' ? 3 : 2
+          // v43: лейбл и дичь по виду зверя (заяц — 1 кусок)
+          const label = hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : hitAnimal.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+          const n = hitAnimal.kind === 'deer' ? 3 : hitAnimal.kind === 'boar' ? 2 : 1
           for (let i = 0; i < n; i++) {
             const ang = this.rand() * Math.PI * 2
             this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
-              hitAnimal.pos.x + Math.cos(ang) * 1.15,
+              hitAnimal.pos.x + Math.cos(ang) * (hitAnimal.kind === 'hare' ? 0.7 : 1.15),
               Math.max(hitAnimal.pos.y + 0.12, 0.35),
-              hitAnimal.pos.z + Math.sin(ang) * 1.15, 'common')
+              hitAnimal.pos.z + Math.sin(ang) * (hitAnimal.kind === 'hare' ? 0.7 : 1.15), 'common')
           }
           this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
         }
@@ -1436,7 +1437,9 @@ export class Game {
     // выстрела — шум распугивает стада на 130 м)
     for (const a of this.fauna.animals) {
       if (!a.alive) continue
-      const d = a.pos.clone().add(new THREE.Vector3(0, 0.9 * a.scale, 0)).sub(origin)
+      // v43: центр корпуса по виду (заяц приземистый)
+      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'boar' ? 0.55 * a.scale : 0.3 * a.scale
+      const d = a.pos.clone().add(new THREE.Vector3(0, bodyY, 0)).sub(origin)
       const dist = d.length()
       if (dist < w.range + 0.4) {
         const ang = d.normalize().angleTo(dir)
@@ -1452,14 +1455,14 @@ export class Game {
           this.hitKillFlag = res.killed
           this.hitSeqVal++
           if (res.killed) {
-            const label = a.kind === 'deer' ? 'ОЛЕНЬ' : 'КАБАН'
-            const n = a.kind === 'deer' ? 3 : 2
+            const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+            const n = a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
             for (let i = 0; i < n; i++) {
               const ang2 = this.rand() * Math.PI * 2
               this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
-                a.pos.x + Math.cos(ang2) * 1.15,
+                a.pos.x + Math.cos(ang2) * (a.kind === 'hare' ? 0.7 : 1.15),
                 Math.max(a.pos.y + 0.12, 0.35),
-                a.pos.z + Math.sin(ang2) * 1.15, 'common')
+                a.pos.z + Math.sin(ang2) * (a.kind === 'hare' ? 0.7 : 1.15), 'common')
             }
             this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
           }
@@ -1754,14 +1757,14 @@ export class Game {
           this.hitSeqVal++
           this.spawnParticles(hitP, 0x8a2020, 5, 0.7)
           if (res.killed) {
-            const label = fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : 'КАБАН'
-            const n = fa.animal.kind === 'deer' ? 3 : 2
+            const label = fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : fa.animal.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+            const n = fa.animal.kind === 'deer' ? 3 : fa.animal.kind === 'boar' ? 2 : 1
             for (let k = 0; k < n; k++) {
               const ang = this.rand() * Math.PI * 2
               this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
-                fa.animal.pos.x + Math.cos(ang) * 1.15,
+                fa.animal.pos.x + Math.cos(ang) * (fa.animal.kind === 'hare' ? 0.7 : 1.15),
                 Math.max(fa.animal.pos.y + 0.12, 0.35),
-                fa.animal.pos.z + Math.sin(ang) * 1.15, 'common')
+                fa.animal.pos.z + Math.sin(ang) * (fa.animal.kind === 'hare' ? 0.7 : 1.15), 'common')
             }
             this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
           }

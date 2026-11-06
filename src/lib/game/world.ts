@@ -119,6 +119,26 @@ export interface Building {
 // ------------------------------------------------------------
 const noise2D = createNoise2D(() => 999)
 
+/** v43 «ГАЗОН»: точная дистанция до ближайшей ОСИ асфальтового
+ *  полотна (прямые центр→центр по ROAD_LINKS). Нужно terrainHeight
+ *  для прямоугольного коридора w=1 — см. коммент в бленде дорог.
+ *  Вызывается ТОЛЬКО из полосы плеча (3.5–8.5 м от сэмпла), так
+ *  что стоимость (≤20 сегментов) не бьёт по ФПС. */
+function distToRoadAxis(x: number, z: number): number {
+  let best = Infinity
+  for (let k = 0; k < ROAD_LINKS.length; k++) {
+    const a = TOWNS_LAYOUT[ROAD_LINKS[k][0]], b = TOWNS_LAYOUT[ROAD_LINKS[k][1]]
+    const abx = b.x - a.x, abz = b.z - a.z
+    const L2 = abx * abx + abz * abz || 1e-9
+    const t = ((x - a.x) * abx + (z - a.z) * abz) / L2
+    const tt = t < 0 ? 0 : t > 1 ? 1 : t
+    const dx = x - (a.x + abx * tt), dz = z - (a.z + abz * tt)
+    const d2 = dx * dx + dz * dz
+    if (d2 < best) best = d2
+  }
+  return Math.sqrt(best)
+}
+
 export function terrainHeight(x: number, z: number): number {
   const dist = Math.sqrt(x * x + z * z)
   // падение к воде за границей острова
@@ -240,13 +260,55 @@ export function terrainHeight(x: number, z: number): number {
     }
     roadNear = Math.sqrt(bd2)
     if (bi >= 0) {
-      const dist = Math.sqrt(bd2)
+      let dist = Math.sqrt(bd2)
+      // v43 «ГАЗОН» БАГФИКС «трава поверх трассы» (1/2): вес w=1
+      // держался только в «сосиске» радиуса 3.5 м вокруг ТОЧЕК-сэмплов
+      // (шаг 3.5 м вдоль оси). На кромке полотна, между сэмплами,
+      // рельеф уже частично blends к natural — бугры ПОДНИМАЛИСЬ над
+      // асфальтом; и НАОБОРОТ, в насыпных участках углы плит ныряли
+      // в бленд, а центр полотна оставался ниже рельефа. Теперь в
+      // полосе плеча считаем ТОЧНУЮ дистанцию до ОСИ полотна —
+      // коридор w=1 прямоугольный по всей ширине асфальта (±3.5).
+      // УСЛОВИЕ: коридор включён при СРЕЗЕ (профиль ниже рельефа —
+      // режем бугор) ЛИБО на СУХОЙ земле (насыпь — поднимаем плечи
+      // к полотну; h > 0.6 не трогает берега/воду — мосты
+      // детектируются по-прежнему, поймано на Р-11 при «всегда
+      // включённом» коридоре: ФОРТОВЫЙ мост исчез)
+      if (dist > 3.5 && (ROAD_PTS[bi + 2] < h || h > 0.6)) {
+        const dAx = distToRoadAxis(x, z)
+        if (dAx < dist) dist = dAx
+      }
       const w = dist <= 3.5 ? 1 : 1 - ss01((dist - 3.5) / 5)
       // v27: Р-8 ПЕРЕСЕКАЕТ серпантин карьера (~φ0.81, уступ ~3 м):
       // дорога важнее — коридор режет ПЕРЕКРЁСТОК в полотне серпантина
       // (с natural-интерсекшн: заезд Р-8 на террасу пандусом ≤28%).
       // Уступ на самой Р-8 (было 82%) — тот же класс бага «лесенка»
-      if (w > 0) h = h * (1 - w) + ROAD_PTS[bi + 2] * w
+      if (w > 0) {
+        // v43 «ГАЗОН» БАГФИКС «трава поверх трассы» (2/2): профиль —
+        // ЛИНЕЙНАЯ РАМПА между соседними сэмплами. Раньше бралась
+        // высота БЛИЖАЙШЕГО сэмпла — «ступени» до 0.98 м на уклонах
+        // 24–28% (сэмплы шагом 3.5 м): вершины рельеф-меша сэмплируют
+        // ступени и ТОРЧАТ над плавными плитами полотна до 0.43 м
+        // (86 ячеек по карте — репорт игрока: «там ещё и трава
+        // поверх трассы»). Плиты асфальта строятся рампой по углам —
+        // теперь и рельеф, и плиты живут на ОДНОЙ рампе
+        let prof = ROAD_PTS[bi + 2]
+        const qx = x - ROAD_PTS[bi], qz = z - ROAD_PTS[bi + 1]
+        let bt = -1, bh = 0
+        for (const no of [bi - 3, bi + 3]) {
+          if (no < 0 || no >= ROAD_PTS.length) continue
+          const vx = ROAD_PTS[no] - ROAD_PTS[bi], vz = ROAD_PTS[no + 1] - ROAD_PTS[bi + 1]
+          const L2 = vx * vx + vz * vz
+          if (L2 < 4 || L2 > 81) continue   // не «сосед»: совпадающий (стык дорог) или далёкий (чужая дорога/дыра серпантина)
+          const t = (qx * vx + qz * vz) / L2
+          if (t <= 0.02 || t > 1) continue  // запрос не между bi и соседом
+          const per = Math.abs(qx * vz - qz * vx) / Math.sqrt(L2)
+          if (per > 4.5) continue           // слишком далеко в стороне от сегмента
+          if (t > bt) { bt = t; bh = ROAD_PTS[no + 2] }
+        }
+        if (bt > 0) prof += (bh - prof) * bt
+        h = h * (1 - w) + prof * w
+      }
     }
   }
   // v41 «УЛИЦЫ»: «пятна» хуторов — ровные площадки под домами.
@@ -1418,38 +1480,42 @@ export interface FenceSeg {
  * вдоль стороны (x для сторон 0/2, z для 1/3) + ширина */
 export interface FenceGate { side: 0 | 1 | 2 | 3; at: number; w: number }
 
-/** v40: пересечения ТРАСС (центр→центр по ROAD_LINKS) со сторонами
- * квадрата забора — там нужны ПРОЁМЫ, иначе забор перегородит дорогу
- * (старый забор фермы стоял поперёк Р-18 и трассы на Центральный,
- * база — поперёк своей трассы: асфальт упирался в стену) */
-export function roadGates(cx: number, cz: number, R: number, townIdx: number, w: number): FenceGate[] {
+/** v40: пересечения ТРАСС со сторонами квадрата забора — там нужны
+ * ПРОЁМЫ, иначе забор перегородит дорогу (старый забор фермы стоял
+ * поперёк Р-18 и трассы на Центральный, база — поперёк своей трассы:
+ * асфальт упирался в стену).
+ * v43 БАГФИКС «забор у моста»: раньше проверялись ТОЛЬКО дороги,
+ * у которых город — КОНЕЦ маршрута. Р-3 (Дубки→Центральный) идёт
+ * ТРАНЗИТОМ через юго-восточный угол базы — сразу за Дубковским
+ * мостом асфальт упирался в бетонную стену (репорт игрока: «ты
+ * перекрыл дорогу забором там где был мост»). Теперь пересечения
+ * ищутся для ВСЕХ ROAD_LINKS — любой транзит получает ворота. */
+export function roadGates(cx: number, cz: number, R: number, w: number): FenceGate[] {
   const gates: FenceGate[] = []
   for (const [ai, bi] of ROAD_LINKS) {
-    if (ai !== townIdx && bi !== townIdx) continue
-    const other = TOWNS_LAYOUT[ai === townIdx ? bi : ai]
-    const dx = other.x - cx, dz = other.z - cz
-    // точка на линии: (cx + s·dx, cz + s·dz), s ∈ (0,1)
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const dx = b.x - a.x, dz = b.z - a.z
     if (dz !== 0) {
-      const sN = -R / dz
+      const sN = (cz - R - a.z) / dz
       if (sN > 0.02 && sN < 0.98) {
-        const at = cx + sN * dx
+        const at = a.x + sN * dx
         if (Math.abs(at - cx) <= R) gates.push({ side: 0, at, w })
       }
-      const sS = R / dz
+      const sS = (cz + R - a.z) / dz
       if (sS > 0.02 && sS < 0.98) {
-        const at = cx + sS * dx
+        const at = a.x + sS * dx
         if (Math.abs(at - cx) <= R) gates.push({ side: 2, at, w })
       }
     }
     if (dx !== 0) {
-      const sE = R / dx
+      const sE = (cx + R - a.x) / dx
       if (sE > 0.02 && sE < 0.98) {
-        const at = cz + sE * dz
+        const at = a.z + sE * dz
         if (Math.abs(at - cz) <= R) gates.push({ side: 1, at, w })
       }
-      const sW = -R / dx
+      const sW = (cx - R - a.x) / dx
       if (sW > 0.02 && sW < 0.98) {
-        const at = cz + sW * dz
+        const at = a.z + sW * dz
         if (Math.abs(at - cz) <= R) gates.push({ side: 3, at, w })
       }
     }
@@ -2340,8 +2406,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const bx = x0 + px * HW, bz = z0 + pz * HW
     const cx = x1 + px * HW, cz = z1 + pz * HW
     const ex = x1 - px * HW, ez = z1 - pz * HW
-    const yA = roadYAt(ax, az), yB = roadYAt(bx, bz)
-    const yC = roadYAt(cx, cz), yE = roadYAt(ex, ez)
+    // v43 «ГАЗОН»: высоты углов = высоты ОСИ на концах плиты (плита
+    // плоская ПОПЕРЁК). Коридор v43 держит рельеф на профиле полотна
+    // по всей ширине ±3.5 — крен не нужен; а на ПЕРЕКРЁСТКАХ углы,
+    // сэмплённые с рельефа, «ныряли» в чужой коридор (Р-13×Р-4: угол
+    // 23.95 против оси 24.30) — плита кренилась, и ЦЕНТР полотна
+    // торчал из рельефа на 0.2 м
+    const yA = roadYAt(x0, z0), yB = yA
+    const yC = roadYAt(x1, z1), yE = yC
     const g = new THREE.BufferGeometry()
     const pos = new Float32Array([
       ax, yA, az, bx, yB, bz, cx, yC, cz,
@@ -2359,58 +2431,46 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const mid = new THREE.Mesh(g, alt ? roadMat2 : roadMat)
     mid.receiveShadow = hi
     staticRoot.add(mid)
-    // осевой пунктир: наклон — по продольному склону плиты,
-    // высота — поверхность в точке штриха
-    const rise = (yC + yE - yA - yB) / 2
-    const dashTilt = Math.atan2(rise, len)
-    for (const tt of [0.22, 0.72]) {
-      const dx2 = x0 + (x1 - x0) * tt
-      const dz2 = z0 + (z1 - z0) * tt
-      const dash = new THREE.Mesh(dashGeo, dashMat)
-      dash.position.set(dx2, roadYAt(dx2, dz2) + 0.03, dz2)
-      dash.rotation.set(0, -Math.atan2(z1 - z0, x1 - x0), dashTilt)
-      staticRoot.add(dash)
-    }
   }
-  // v21 «ПОД РЕЛЬЕФ» + v39: плита суши режется мельче там, где
-  // рельеф между углами «прыгает» (> 0.28 м у середины против
-  // билинейной поверхности) — асфальт не парит над буграми и не
-  // ныряет под них «ступенями». До 2 уровней → сегмент 3.5 м.
-  function addLandPlate(x0: number, z0: number, x1: number, z1: number, alt: boolean, depth: number) {
-    const len = Math.hypot(x1 - x0, z1 - z0)
-    if (depth < 2 && len > 4.2) {
-      const midX = (x0 + x1) / 2, midZ = (z0 + z1) / 2
-      const yA = roadYAt(x0, z0), yB = roadYAt(x1, z1), yM = roadYAt(midX, midZ)
-      if (Math.abs(yM - (yA + yB) / 2) > 0.28) {
-        addLandPlate(x0, z0, midX, midZ, alt, depth + 1)
-        addLandPlate(midX, midZ, x1, z1, alt, depth + 1)
-        return
-      }
-    }
-    addRoadPlate(x0, z0, x1, z1, alt)
-  }
+  // v43 «ГАЗОН» БАГФИКС «трава поверх трассы» (3/3): РАНЬШЕ плиты
+  // шли по сетке ceil(len/14) с подразбиением по отклонению >0.28 м —
+  // на рваных уклонах (0.49↔0.73 м на сэмпл) хорды плит торчали
+  // ИЗ рельефа до 0.36 м (рельеф-меш сэмплирует рампу между
+  // сэмплами карвинга). Теперь граница плит = СЕТКА СЭМПЛОВ
+  // карвинга (n = max(2, ceil(len/3.5)) — бит-в-бит как в
+  // carvePolyline): каждая плита накрывает РОВНО ОДИН интервал
+  // рампы → поверхность полотна и рельеф совпадают ПО ПОСТРОЕНИЮ,
+  // «трава поверх асфальта» невозможна. Пунктир вынесен в цикл
+  // звеньев (шаг ~7 м, как было)
   ROAD_LINKS.forEach(([ai, bi], linkIdx) => {
     roadLift = 0.06 + (linkIdx % 6) * 0.005 // v39: свой микро-уровень — перекрёстки не мерцают
     const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
-    const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 14)
-    for (let i = 0; i < steps; i++) {
-      const t0 = i / steps, t1 = (i + 1) / steps
-      const x0 = a.x + (b.x - a.x) * t0, z0 = a.z + (b.z - a.z) * t0
-      const x1 = a.x + (b.x - a.x) * t1, z1 = a.z + (b.z - a.z) * t1
-      // v10: сегмент на мосту? — режем на 4 плиты по 3.5 м (как ячейки
-      // палубы), чтобы асфальт лёг на палубу точно, без ступеней
-      const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
-      if (bridgeAt(x0, z0) || bridgeAt(x1, z1) || bridgeAt(mx, mz)) {
-        for (let sub = 0; sub < 4; sub++) {
-          const st0 = (i + sub / 4) / steps
-          const st1 = (i + (sub + 1) / 4) / steps
-          const sx0 = a.x + (b.x - a.x) * st0, sz0 = a.z + (b.z - a.z) * st0
-          const sx1 = a.x + (b.x - a.x) * st1, sz1 = a.z + (b.z - a.z) * st1
-          addRoadPlate(sx0, sz0, sx1, sz1, i % 2 === 0)
-        }
-        continue
-      }
-      addLandPlate(x0, z0, x1, z1, i % 2 === 0, 0)
+    const len = Math.hypot(b.x - a.x, b.z - a.z)
+    const n = Math.max(2, Math.ceil(len / 3.5)) // = сетка сэмплов carvePolyline
+    const ux = (b.x - a.x) / n, uz = (b.z - a.z) / n
+    for (let i = 0; i < n; i++) {
+      const x0 = a.x + ux * i, z0 = a.z + uz * i
+      const x1 = a.x + ux * (i + 1), z1 = a.z + uz * (i + 1)
+      // v10/v43: сегмент на мосту — плита 3.5 м ложится на палубу
+      // точно (ячейки палубы те же 3.5 м), отдельное разрезание не нужно
+      addRoadPlate(x0, z0, x1, z1, i % 2 === 0)
+    }
+    // осевой пунктир: штрих 2.6 м каждые ~7 м; наклон — по местному
+    // продольному уклону полотна, высота — поверхность в точке штриха
+    const nd = Math.max(1, Math.round(len / 7))
+    const dirYaw = -Math.atan2(b.z - a.z, b.x - a.x)
+    const pAt = (ss: number): [number, number] => [a.x + (b.x - a.x) * (ss / len), a.z + (b.z - a.z) * (ss / len)]
+    for (let i = 0; i < nd; i++) {
+      const s = (i + 0.5) * (len / nd)
+      const sA = Math.max(0, s - 3.5), sB = Math.min(len, s + 3.5)
+      const [axp, azp] = pAt(sA), [bxp, bzp] = pAt(sB)
+      const yA = roadYAt(axp, azp), yB = roadYAt(bxp, bzp)
+      const dashTilt = Math.atan2(yB - yA, sB - sA)
+      const [dx2, dz2] = pAt(s)
+      const dash = new THREE.Mesh(dashGeo, dashMat)
+      dash.position.set(dx2, roadYAt(dx2, dz2) + 0.03, dz2)
+      dash.rotation.set(0, dirYaw, dashTilt)
+      staticRoot.add(dash)
     }
   })
   scene.add(roads)
@@ -5011,7 +5071,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     addTerrainFence(mil.x, mil.z, 95, 'concrete', [
       { side: 0, at: mil.x, w: 12 },                                  // север, пешая
       { side: 2, at: mil.x, w: 12 },                                  // юг, пешая
-      ...roadGates(mil.x, mil.z, 95, 6, 12),                          // трасса на Центральный (юг, x≈19.3)
+      ...roadGates(mil.x, mil.z, 95, 12),                             // v43: ВСЕ трассы — Р-6 (юг, x≈19.3) + транзит Р-3 через угол (восток z≈−155, юг x≈45)
     ])
     // контейнеры на базе
     const rand = mulberry32(4242)
@@ -7370,7 +7430,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // Р-18 и трассы на Центральный)
     addTerrainFence(farm.x, farm.z, 52, 'wood', [
       { side: 2, at: farm.x, w: 4 },                                  // юг, калитка
-      ...roadGates(farm.x, farm.z, 52, 5, 10),                        // Р-18 с востока (z≈179) + на Центральный (север, x≈28.4)
+      ...roadGates(farm.x, farm.z, 52, 10),                           // Р-18 с востока (z≈179) + на Центральный (север, x≈28.4)
     ])
     // пшеничное поле
     addField(farm.x + 30, farm.z + 46, 34, 26)

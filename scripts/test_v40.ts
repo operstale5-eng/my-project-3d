@@ -28,11 +28,11 @@ const FARM = { x: 40, z: 180, R: 52 }
 const MIL_GATES: FenceGate[] = [
   { side: 0, at: MIL.x, w: 12 },
   { side: 2, at: MIL.x, w: 12 },
-  ...roadGates(MIL.x, MIL.z, MIL.R, 6, 12),
+  ...roadGates(MIL.x, MIL.z, MIL.R, 12),   // v43: без townIdx — все трассы, вкл. транзит Р-3
 ]
 const FARM_GATES: FenceGate[] = [
   { side: 2, at: FARM.x, w: 4 },
-  ...roadGates(FARM.x, FARM.z, FARM.R, 5, 10),
+  ...roadGates(FARM.x, FARM.z, FARM.R, 10),
 ]
 
 // ---------- 1. БЕТОН ----------
@@ -163,32 +163,37 @@ function sideCoverage(segs: ReturnType<typeof planFence>, cx: number, cz: number
 // ---------- 4. ВОРОТА НА ТРАССАХ ----------
 {
   // (a) пересечения вычислены верно: Р-18 → восток фермы 179.0,
-  //     ферма→Центральный → север 28.4, база→Центральный → юг 19.3
-  const farmRG = roadGates(FARM.x, FARM.z, FARM.R, 5, 10)
-  const milRG = roadGates(MIL.x, MIL.z, MIL.R, 6, 12)
+  //     ферма→Центральный → север 28.4, база→Центральный → юг 19.3,
+  //     v43: транзит Р-3 через угол базы — восток z≈−155 и юг x≈45
+  const farmRG = roadGates(FARM.x, FARM.z, FARM.R, 10)
+  const milRG = roadGates(MIL.x, MIL.z, MIL.R, 12)
   const east = farmRG.find(g => g.side === 1)
   const north = farmRG.find(g => g.side === 0)
-  const south = milRG.find(g => g.side === 2)
+  const south = milRG.filter(g => g.side === 2).find(g => Math.abs(g.at - 19.3) < 1)
   check('трассы: Р-18 входит в ферму с ВОСТОКА (z≈179)', !!east && Math.abs(east.at - 179.0) < 0.3, east ? `z=${east.at.toFixed(1)}` : 'нет')
   check('трассы: Центральный — через СЕВЕР фермы (x≈28.4)', !!north && Math.abs(north.at - 28.4) < 0.3, north ? `x=${north.at.toFixed(1)}` : 'нет')
   check('трассы: Центральный — через ЮГ базы (x≈19.3)', !!south && Math.abs(south.at - 19.3) < 0.3, south ? `x=${south.at.toFixed(1)}` : 'нет')
+  // v43: Р-3 (Дубки→Центральный) — ТРАНЗИТ через угол базы: два воротa
+  const r3e = milRG.find(g => g.side === 1 && Math.abs(g.at - -155) < 1)
+  const r3s = milRG.filter(g => g.side === 2).find(g => Math.abs(g.at - 45) < 1)
+  check('трассы v43: транзит Р-3 — восток базы (z≈−155, у Дубковского моста)', !!r3e, r3e ? `z=${r3e.at.toFixed(1)}` : 'нет')
+  check('трассы v43: транзит Р-3 — юг базы (x≈45)', !!r3s, r3s ? `x=${r3s.at.toFixed(1)}` : 'нет')
   // (b) проём на оси дороги: расстояние от центра проёма до прямой
-  //     центр-города ↔ центр-фермы/базы < 0.3 м
-  for (const [name, rg, town, me] of [
-    ['ферма', farmRG, 5, FARM], ['база', milRG, 6, MIL],
-  ] as [string, FenceGate[], number, { x: number; z: number; R: number }][]) {
+  //     ЛЮБОЙ трассы (v43: вкл. транзитные) < 0.3 м
+  for (const [name, rg, me] of [
+    ['ферма', farmRG, FARM], ['база', milRG, MIL],
+  ] as [string, FenceGate[], { x: number; z: number; R: number }][]) {
     let worst = 0
     for (const g of rg) {
-      const links = ROAD_LINKS.filter(([ai, bi]) => ai === town || bi === town)
       let best = Infinity
-      for (const [ai, bi] of links) {
-        const o = TOWNS_LAYOUT[ai === town ? bi : ai]
-        const ux = o.x - me.x, uz = o.z - me.z
+      for (const [ai, bi] of ROAD_LINKS) {
+        const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+        const ux = b.x - a.x, uz = b.z - a.z
         const L = Math.hypot(ux, uz)
         const pt = g.side === 0 || g.side === 2
           ? { x: g.at, z: me.z + (g.side === 0 ? -1 : 1) * me.R }
           : { x: me.x + (g.side === 1 ? 1 : -1) * me.R, z: g.at }
-        const d = Math.abs(-uz * (pt.x - me.x) + ux * (pt.z - me.z)) / L
+        const d = Math.abs(-uz * (pt.x - a.x) + ux * (pt.z - a.z)) / L
         best = Math.min(best, d)
       }
       worst = Math.max(worst, best)
