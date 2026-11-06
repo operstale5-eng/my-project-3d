@@ -181,6 +181,26 @@ export function terrainHeight(x: number, z: number): number {
       h = h * (1 - w) + S.shelfH * w
     }
   }
+  // v41 «УЛИЦЫ»: пляж-апарель под пирсом санатория. Было: полка 3.2
+  // обрывалась в воду почти одним срезом за ~7 м (кромка x≈210..218)
+  // — со воды/с пирса читалось как «дыра в ландшафте» (репорт:
+  // «возле канатной дороги у берега там где лодка — не знаю, что
+  // у тебя там за текстуры»). Теперь: полка → короткий песчаный
+  // спуск (5 м) → БЕНЧ 1.25 м (пляж под настилом пирса, настил
+  // 1.9 м держит просвет) → плавный вход в воду к x=224.
+  // Крышка-променад расширена до x=225 — грубая сетка 9 м этот
+  // спуск «растягивала» полосами
+  {
+    const dz = Math.abs(z - 195)
+    if (x >= 210 && x < 224 && dz < 11) {
+      let target: number
+      if (x <= 215) target = 3.2 + (1.25 - 3.2) * (x - 210) / 5
+      else if (x <= 220) target = 1.25
+      else target = 1.25 + (h - 1.25) * Math.min(1, (x - 220) / 4)
+      const w = dz <= 7 ? 1 : Math.max(0, 1 - (dz - 7) / 4)
+      h = h * (1 - w) + target * w
+    }
+  }
   // v28 «ВЫСОТА»: площадки станций канатной дороги. Диск padR
   // + кольцо бленда 16 м: у нижней станции склон холма крутой
   // (северо-восток —natural 12..16 м), узкое кольцо давало
@@ -204,6 +224,7 @@ export function terrainHeight(x: number, z: number): number {
   // бага, что мост Р-15 до v22). Профиль каждой трассы пересчитан
   // заранее (ROAD_PTS, grade-cap 28%: только СРЕЗКА вершин, впадины
   // остаются — дорога идёт по дну), коридор 3.5 м + бленд 5 м
+  let roadNear = 8.5   // v41: дистанция до ближайшего полотна (для «пятен» хуторов)
   if (ROAD_PTS) {
     const gcx = Math.floor(x / ROAD_CELL) + 20, gcz = Math.floor(z / ROAD_CELL) + 20
     let bd2 = 72.25, bi = -1   // 8.5² — радиус коридора с блендом
@@ -217,6 +238,7 @@ export function terrainHeight(x: number, z: number): number {
         if (d2 < bd2) { bd2 = d2; bi = pi }
       }
     }
+    roadNear = Math.sqrt(bd2)
     if (bi >= 0) {
       const dist = Math.sqrt(bd2)
       const w = dist <= 3.5 ? 1 : 1 - ss01((dist - 3.5) / 5)
@@ -225,6 +247,27 @@ export function terrainHeight(x: number, z: number): number {
       // (с natural-интерсекшн: заезд Р-8 на террасу пандусом ≤28%).
       // Уступ на самой Р-8 (было 82%) — тот же класс бага «лесенка»
       if (w > 0) h = h * (1 - w) + ROAD_PTS[bi + 2] * w
+    }
+  }
+  // v41 «УЛИЦЫ»: «пятна» хуторов — ровные площадки под домами.
+  // Репорт игрока: «дом вообще провален» — хутора ставились только
+  // по «уклону ≤ 1.1 м / 4 м» у ЦЕНТРА, а след дома шире: стены
+  // уходили в склон. Пятно сглаживается ПОСЛЕ дорожного карвинга
+  // и НЕ наступает на дорожный коридор (полотно+бленд 8.5 м):
+  // внутри 4.5 м от оси вес пятна гасится до нуля — асфальт и
+  // обочина не «вспухают» над насыпью
+  if (HAMLET_PADS.length) {
+    for (const p of HAMLET_PADS) {
+      const adx = Math.abs(x - p.x), adz = Math.abs(z - p.z)
+      if (adx < p.hw + 4 && adz < p.hd + 4) {
+        let w = (adx <= p.hw ? 1 : Math.max(0, 1 - (adx - p.hw) / 4)) *
+                (adz <= p.hd ? 1 : Math.max(0, 1 - (adz - p.hd) / 4))
+        // гашение у дорожного коридора: ноль от кромки полотна 3.8 м,
+        // полное влияние с 6 м — асфальт (±3.5) не «вспухает»,
+        // а хутор в 6 м от оси стоит на целиком ровном пятне
+        if (w > 0 && roadNear < 6) w *= Math.max(0, (roadNear - 3.8) / 2.2)
+        if (w > 0) h = h * (1 - w) + p.h * w
+      }
     }
   }
   return h // отрицательные значения = глубина под водой
@@ -783,6 +826,70 @@ export function isWater(x: number, z: number): boolean {
 }
 
 // ------------------------------------------------------------
+// v41 «УЛИЦЫ»: геометрия ПОЛОТЕН для запрета застройки.
+// Репорт игрока: «трассы некоторые идут через здание» — до v41
+// здания проверялись только друг против друга, и 15 домов стояли
+// прямо на асфальте (Луговое ×2, Порт ×2, Руины, Центральный ×3,
+// Пилорама ×2, Дубки, Приморск, база «Щит», ангар карьера).
+// Асфальт — прямые «центр→центр» (полотно ±3.5 м), грунтовка
+// карьера — лента 8.5 м по сглаженному сплайну, тропа к башне —
+// без полотна, для неё только «пятачок» 1.6 м
+// ------------------------------------------------------------
+export const ROAD_AXES: { ax: number; az: number; bx: number; bz: number; hw: number }[] = [
+  ...ROAD_LINKS.map(([ai, bi]) => ({
+    ax: TOWNS_LAYOUT[ai].x, az: TOWNS_LAYOUT[ai].z,
+    bx: TOWNS_LAYOUT[bi].x, bz: TOWNS_LAYOUT[bi].z, hw: 3.5,
+  })),
+  ...DIRT_ROAD_PTS.slice(0, -1).map((p, i) => ({
+    ax: p[0], az: p[1], bx: DIRT_ROAD_PTS[i + 1][0], bz: DIRT_ROAD_PTS[i + 1][1], hw: 4.25,
+  })),
+  ...ARTESIAN_PATH.slice(0, -1).map((p, i) => ({
+    ax: p[0], az: p[1], bx: ARTESIAN_PATH[i + 1][0], bz: ARTESIAN_PATH[i + 1][1], hw: 1.6,
+  })),
+]
+
+/** расстояние точка→отрезок в плане */
+function distToSeg2D(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const abx = bx - ax, abz = bz - az
+  const L2 = abx * abx + abz * abz || 1e-9
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / L2))
+  return Math.hypot(px - (ax + abx * t), pz - (az + abz * t))
+}
+
+/** v41: пересекает ли СЛЕД здания (AABB, rot=0) коридор полотна
+ *  с запасом margin (быстрый отсев по центру + точная проверка
+ *  периметра следа — диагональные дороги у углов) */
+export function buildingOnRoad(cx: number, cz: number, w: number, d: number, margin: number): boolean {
+  const hw = w / 2, hd = d / 2
+  // отсев по центру: точка следа не дальше полудиагонали от центра
+  // (не max(w,d)/2 — диагональная дорога у угла давала пропуск)
+  const halfDiag = Math.hypot(hw, hd)
+  for (const r of ROAD_AXES) {
+    if (distToSeg2D(cx, cz, r.ax, r.az, r.bx, r.bz) >= r.hw + halfDiag + margin) continue
+    const edges: [number, number, number, number][] = [
+      [cx - hw, cz - hd, cx + hw, cz - hd], [cx - hw, cz + hd, cx + hw, cz + hd],
+      [cx - hw, cz - hd, cx - hw, cz + hd], [cx + hw, cz - hd, cx + hw, cz + hd],
+    ]
+    for (const [x0, z0, x1, z1] of edges) {
+      const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 1.5))
+      for (let i = 0; i <= n; i++) {
+        const px = x0 + (x1 - x0) * i / n, pz = z0 + (z1 - z0) * i / n
+        if (distToSeg2D(px, pz, r.ax, r.az, r.bx, r.bz) < r.hw + margin) return true
+      }
+    }
+  }
+  return false
+}
+
+/** v41: «пятна» хуторов — ровные площадки под дворами хуторов.
+ *  Объявлена ЗДЕСЬ (до инициализации ROAD_PTS, которая зовёт
+ *  terrainHeight, а та читает этот массив) — заполняется ниже,
+ *  ПОСЛЕ ROAD_PTS (позиции хуторов считаются по рельефу с уже
+ *  вырезанными дорогами; во время расчёта массив пуст — ни
+ *  рекурсии, ни TDZ) */
+export const HAMLET_PADS: { x: number; z: number; hw: number; hd: number; h: number }[] = []
+
+// ------------------------------------------------------------
 // v27 «СЕРПАНТИН»: инициализация профилей трасс (выемки/насыпи).
 // Для каждой связи ROAD_LINKS: сэмплы рельефа вдоль оси каждые
 // 3.5 м, каппинг уклона 28% (итеративные проходы вперёд/назад —
@@ -888,6 +995,95 @@ function mulberry32(seed: number) {
   }
 }
 
+// ------------------------------------------------------------
+// v41 «УЛИЦЫ»: придорожные хутора. Блок жил в buildWorld — вынесен
+// на уровень модуля, чтобы (1) при инициализации модуля собрать
+// «пятна»-площадки для terrainHeight (дом больше не «проваливается»
+// в склон: репорт игрока «дом вообще провален» — на хуторах у
+// (−110,−549) стены уходили в землю на 1+ м), (2) buildWorld
+// строил дома по ТОМУ ЖЕ детерминированному списку. Проверка
+// «не на полотне» — по СЛЕДУ дома (прежней «центр < 7 м» было
+// мало: край дома ложился на асфальт)
+// ------------------------------------------------------------
+export interface HamletSpot {
+  x: number; z: number; w: number; d: number; h: number
+  type: BuildingType; doorSide: 0 | 1 | 2 | 3; shed: boolean
+}
+/** точная реплика onRoadOrTown(x, z, 0) из buildWorld (там она в
+ *  скоупе функции — здесь те же данные на уровне модуля) */
+function hamletOnRoadOrTown(x: number, z: number): boolean {
+  for (const t of TOWNS_LAYOUT) {
+    if (Math.hypot(x - t.x, z - t.z) < t.radius) return true
+  }
+  if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 4) return true
+  if (x > 176 && x < 226 && z > 176 && z < 214) return true
+  {
+    const rx = x - CABLECAR.ax, rz = z - CABLECAR.az
+    const s = rx * CABLE_UX + rz * CABLE_UZ
+    if (s > -10 && s < CABLE_LEN + 10 && Math.abs(-rx * CABLE_UZ + rz * CABLE_UX) < 9) return true
+    if (Math.hypot(rx, rz) < CABLECAR.aPadR + 14) return true
+    if (Math.hypot(x - CABLECAR.bx, z - CABLECAR.bz) < CABLECAR.bPadR + 14) return true
+  }
+  for (const r of ROAD_AXES) {
+    if (r.hw > 2 && distToSeg2D(x, z, r.ax, r.az, r.bx, r.bz) < 7) return true
+  }
+  if (Math.abs(x - 655) < 24 && Math.abs(z + 80) < 98) return true // ВПП (onRunwayPad)
+  for (let s = 0; s < ARTESIAN_PATH.length - 1; s++) {
+    if (distToSeg2D(x, z, ARTESIAN_PATH[s][0], ARTESIAN_PATH[s][1], ARTESIAN_PATH[s + 1][0], ARTESIAN_PATH[s + 1][1]) < 5) return true
+  }
+  return false
+}
+function hamletSpots(): HamletSpot[] {
+  const rand3 = mulberry32(9090)
+  const out: HamletSpot[] = []
+  let placedLone = 0
+  let guardLone = 0
+  while (placedLone < 10 && guardLone < 400) {
+    guardLone++
+    const [ai, bi] = ROAD_LINKS[Math.floor(rand3() * ROAD_LINKS.length)]
+    const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+    const t = 0.15 + rand3() * 0.7
+    const x = a.x + (b.x - a.x) * t + (rand3() - 0.5) * 26
+    const z = a.z + (b.z - a.z) * t + (rand3() - 0.5) * 26
+    let nearTown = false
+    for (const tt of TOWNS_LAYOUT) {
+      if (Math.hypot(x - tt.x, z - tt.z) < tt.radius + 35) { nearTown = true; break }
+    }
+    if (nearTown) continue
+    const y0 = terrainHeight(x, z)
+    if (y0 < 2.5) continue
+    if (hamletOnRoadOrTown(x, z)) continue
+    const slope = Math.max(
+      Math.abs(terrainHeight(x + 4, z) - y0), Math.abs(terrainHeight(x - 4, z) - y0),
+      Math.abs(terrainHeight(x, z + 4) - y0), Math.abs(terrainHeight(x, z - 4) - y0),
+    )
+    if (slope > 1.1) continue
+    const type: BuildingType = rand3() < 0.55 ? 'shed' : rand3() < 0.75 ? 'house' : 'barn'
+    const w = type === 'house' ? 6.5 + rand3() * 2 : type === 'barn' ? 8 + rand3() * 2 : 3.8 + rand3()
+    const d = type === 'house' ? 5.5 + rand3() * 1.5 : type === 'barn' ? 6.5 : 3.2 + rand3()
+    // v41: СЛЕД дома не заходит в зону гашения «пятна» у дороги
+    // (край следа ≥6.1 м от оси — под домом пятно гасится полностью,
+    // дом стоит на ровной площадке; хутор остаётся «при дороге»)
+    if (buildingOnRoad(x, z, w, d, 2.6)) continue
+    const h = type === 'house' ? 3.4 : type === 'barn' ? 4.6 : 2.6
+    const doorSide = Math.floor(rand3() * 4) as 0 | 1 | 2 | 3
+    const shed = type === 'house' && rand3() < 0.6
+    out.push({ x, z, w, d, h, type, doorSide, shed })
+    placedLone++
+  }
+  return out
+}
+/** «пятна» хуторов: заполнение (см. объявление выше) — после
+ *  инициализации ROAD_PTS */
+for (const hm of hamletSpots()) {
+  HAMLET_PADS.push({
+    x: hm.x, z: hm.z,
+    hw: Math.max(hm.w / 2 + 2.5, hm.shed ? 11.5 : 0),
+    hd: Math.max(hm.d / 2 + 2.5, hm.shed ? 9.2 : 0),
+    h: terrainHeight(hm.x, hm.z),
+  })
+}
+
 // детерминированный 0..1 от координат (для мелких деталей зданий)
 function rand01(x: number, z: number): number {
   const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453
@@ -931,9 +1127,6 @@ export function generateTowns(): Town[] {
     while (buildings.length < layout.buildingCount && attempts < 400) {
       attempts++
       const ang = rand() * Math.PI * 2
-      const dist = 18 + rand() * (layout.radius - 20)
-      const bx = layout.x + Math.cos(ang) * dist
-      const bz = layout.z + Math.sin(ang) * dist
       const type = pickType(layout.kind, rand)
       let w: number, d: number, h: number
       switch (type) {
@@ -945,16 +1138,46 @@ export function generateTowns(): Town[] {
         case 'ruin': w = 6 + rand() * 2; d = 6 + rand() * 2; h = 2.2; break
         default: w = 7 + rand() * 5; d = 6 + rand() * 3; h = 3.4 + rand() * 0.4
       }
+      // v41 «УЛИЦЫ»: след здания ЦЕЛИКОМ в полностью плоском круге
+      // города (радиус) — раньше вылетал за кромку на бленд-склон:
+      // склад Пилорамы «парил» нижним краем на 1.4 м (репорт:
+      // «дом вообще провален» — тот же класс дефекта наоборот)
+      const halfDiag = Math.hypot(w, d) / 2
+      const dist = 18 + rand() * Math.max(6, layout.radius - 22 - halfDiag)
+      const bx = layout.x + Math.cos(ang) * dist
+      const bz = layout.z + Math.sin(ang) * dist
       // не пересекается ли
       let ok = true
       for (const p of placed) {
         if (Math.hypot(p.x - bx, p.z - bz) < p.r + Math.max(w, d) + 4) { ok = false; break }
       }
       if (!ok) continue
-      placed.push({ x: bx, z: bz, r: Math.max(w, d) })
       // разнообразие застройки: часть зданий «поворачиваем» (транспонируем
       // габариты — конёк крыши и дверь оказываются на другой стороне)
       const transpose = rand() < 0.45
+      // v41 «УЛИЦЫ» БАГФИКС «трасса сквозь дом»: след здания не
+      // заходит на полотно (асфальт ±3.5 + запас 0.8; грунтовка
+      // ±4.25). До v41 проверялось только дом-дом — 15 домов
+      // стояли прямо на асфальте: Луговое ×2, Порт ×2, Руины,
+      // Центральный ×3, Пилорама ×2, Дубки, Приморск, база «Щит»
+      // (репорт игрока: «трассы некоторые идут через здание»)
+      if (buildingOnRoad(bx, bz, transpose ? d : w, transpose ? w : d, 0.8)) continue
+      // v41: посадка только на локально ровном месте. Круги городов
+      // конфликтуют (юг Порта накрывает плато Аэродрома 12 м при
+      // базовой 6 м) — склады на стыке «висели»/«проваливались»
+      // на 1.6–4.3 м. Кольцо следа+3 м не должно отходить от baseY
+      // больше 0.8 м (заодно не строим у кромок дорожных выемок)
+      {
+        const rr = Math.hypot(w, d) / 2 + 3
+        const yb = terrainHeight(bx, bz)
+        let dev = 0
+        for (let q = 0; q < 12; q++) {
+          const aa = (q / 12) * Math.PI * 2
+          dev = Math.max(dev, Math.abs(terrainHeight(bx + Math.cos(aa) * rr, bz + Math.sin(aa) * rr) - yb))
+        }
+        if (dev > 0.8) continue
+      }
+      placed.push({ x: bx, z: bz, r: Math.max(w, d) })
       buildings.push({
         cx: bx, cz: bz,
         w: transpose ? d : w,
@@ -1001,9 +1224,11 @@ export function generateTowns(): Town[] {
         q.buildings.push({ cx: QUARRY.x + dx, cz: QUARRY.z + dz, w, d, h, rot: 0, doorSide, type })
       }
       // всё на верхней берме (r≈105..110, сектор φ≈-0.5..-0.9 — рядом со съездом,
-      // но вне спирального серпантина)
+      // но вне спирального серпантина). v41: ангар сдвинут с (67,−84.4) на
+      // (67,−90.4) — Р-15 Маяк→Луговое проходила вплотную к старому следу
+      // (край в 3.5 м от оси); теперь клиренс следа 9.5 м, всё на берме 13.5
       addB(95.5, -52.7, 7.5, 6, 3.4, 'house', 1)      // бытовка-контора
-      addB(67, -84.4, 13, 9.5, 5.6, 'warehouse', 1)  // ангар-ремонтник
+      addB(67, -90.4, 13, 9.5, 5.6, 'warehouse', 1)  // ангар-ремонтник
       addB(89.6, -67.4, 4, 3.4, 2.6, 'shed', 2)      // склад ГСМ
     }
   }
@@ -1033,7 +1258,11 @@ export function generateTowns(): Town[] {
         s.buildings.push({ cx: s.x + dx, cz: s.z + dz, w, d, h, rot: 0, doorSide, type })
       }
       addB(15, -34, 8, 7, 3.4, 'house', 1)     // дача «Северная» (дверь к корпусу; вне трассы Р-4!)
-      addB(-35, 13, 8, 7, 3.4, 'house', 1)     // дача «Западная» (дверь к двору)
+      // v41: дача «Западная» с (−35,13) → (−33,12): старая позиция
+      // кольцом следа выходила за плоский круг площадки (западная
+      // стена врастала в склон на 2 м); новая — внутри круга, вне
+      // зоны служебной лестницы (x≥116) и в 11 м от оси Р-18
+      addB(-33, 12, 8, 7, 3.4, 'house', 1)     // дача «Западная» (дверь к двору)
       addB(-25, -24, 7.5, 6.5, 3.4, 'house', 1)// дача «Лесная» (дверь к корпусу)
       addB(21, 17, 4.5, 3.5, 2.6, 'shed', 2)   // гардероб-кладовая (юго-восток площадки, дверь к югу)
     }
@@ -1505,7 +1734,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v26 «СОСНА»: под крышкой-променада санатория — РОВНО зона
     // крышки (урок первого подхода: sink был шире крышки на 4 м →
     // вдоль кромки рылся 6-метровый ров, видный сквозь воду)
-    if (x > 188 && x < 218 && z > 183 && z < 207) { h -= 6; sunk = true }
+    // v41: зона расширена до x=225 — под пляж-апарель (спуск к пирсу)
+    if (x > 188 && x < 225 && z > 183 && z < 207) { h -= 6; sunk = true }
     pos.setY(i, h)
     const hPaint = sunk ? h + 6 : h // истинная высота — для окраски
     let c: THREE.Color
@@ -1559,8 +1789,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // (точный диск +0.13 м), грубая сетка утоплена — берём функцию
     const dq = Math.hypot(x - QUARRY.x, z - QUARRY.z)
     if (dq < QUARRY.rimR + 28) return terrainHeight(x, z) + 0.13
-    // v26 «СОСНА»: в зоне променада — своя крышка (+0.13 м)
-    if (x > 188 && x < 218 && z > 183 && z < 207) return terrainHeight(x, z) + 0.13
+    // v41: в зоне променада — своя крышка (+0.13 м), до x=225 (апарель)
+    if (x > 188 && x < 225 && z > 183 && z < 207) return terrainHeight(x, z) + 0.13
     const cf = Math.max(0, Math.min(gridN - 1.001, (x + MAP_SIZE / 2) / gridStep))
     const rf = Math.max(0, Math.min(gridN - 1.001, (z + MAP_SIZE / 2) / gridStep))
     const c0 = Math.floor(cf), r0 = Math.floor(rf)
@@ -1674,7 +1904,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // герметизация, грубая сетка под ним утоплена на 6 м (цикл выше)
   // ============================================================
   {
-    const X0 = 188, X1 = 218, Z0 = 183, Z1 = 207
+    const X0 = 188, X1 = 225, Z0 = 183, Z1 = 207
     const ST = 2.5
     const NC = Math.round((X1 - X0) / ST), NR = Math.round((Z1 - Z0) / ST)
     const CAP_LIFT = 0.13
@@ -4630,47 +4860,23 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
-  // одинокие придорожные хуторы (детализация окраин)
+  // одинокие придорожные хуторы (детализация окраин).
+  // v41 «УЛИЦЫ»: позиции и «пятна»-площадки считает hamletSpots()
+  // на уровне модуля (там же — проверка «след не на полотне»):
+  // terrainHeight выравнивает под каждым двором ровную площадку,
+  // дом больше не «проваливается» в склон (репорт: «дом вообще
+  // провален» — на хуторах стены уходили в землю на 1+ м)
   {
-    const rand3 = mulberry32(9090)
-    let placedLone = 0
-    let guardLone = 0
-    while (placedLone < 10 && guardLone < 140) {
-      guardLone++
-      const [ai, bi] = ROAD_LINKS[Math.floor(rand3() * ROAD_LINKS.length)]
-      const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
-      const t = 0.15 + rand3() * 0.7
-      const x = a.x + (b.x - a.x) * t + (rand3() - 0.5) * 26
-      const z = a.z + (b.z - a.z) * t + (rand3() - 0.5) * 26
-      let nearTown = false
-      for (const tt of TOWNS_LAYOUT) {
-        if (Math.hypot(x - tt.x, z - tt.z) < tt.radius + 35) { nearTown = true; break }
-      }
-      if (nearTown) continue
-      const y0 = terrainHeight(x, z)
-      if (y0 < 2.5) continue
-      // v21 БАГФИКС «хутор на асфальте»: случайный разброс ±13 м мог
-      // посадить дом прямо на полотно трассы (примерно 2 из 10 хуторов
-      // стояли НА дороге). Хутор должен быть ПРИ дороге, а не НА ней
-      if (onRoadOrTown(x, z, 0)) continue
-      const slope = Math.max(
-        Math.abs(terrainHeight(x + 4, z) - y0), Math.abs(terrainHeight(x - 4, z) - y0),
-        Math.abs(terrainHeight(x, z + 4) - y0), Math.abs(terrainHeight(x, z - 4) - y0),
-      )
-      if (slope > 1.1) continue
-      const type: BuildingType = rand3() < 0.55 ? 'shed' : rand3() < 0.75 ? 'house' : 'barn'
-      const w = type === 'house' ? 6.5 + rand3() * 2 : type === 'barn' ? 8 + rand3() * 2 : 3.8 + rand3()
-      const d = type === 'house' ? 5.5 + rand3() * 1.5 : type === 'barn' ? 6.5 : 3.2 + rand3()
-      const h = type === 'house' ? 3.4 : type === 'barn' ? 4.6 : 2.6
-      buildHouse({ cx: x, cz: z, w, d, h, rot: 0, doorSide: Math.floor(rand3() * 4) as 0 | 1 | 2 | 3, type }, y0, 'common')
+    for (const hm of hamletSpots()) {
+      const y0 = terrainHeight(hm.x, hm.z)
+      buildHouse({ cx: hm.x, cz: hm.z, w: hm.w, d: hm.d, h: hm.h, rot: 0, doorSide: hm.doorSide, type: hm.type }, y0, 'common')
       // хутор тоже учитываем при проверке «не сажать кусты/траву в дом»
-      allBuildings.push({ cx: x, cz: z, w, d, h, rot: 0, doorSide: 0, type })
-      if (type === 'house' && rand3() < 0.6) {
-        buildHouse({ cx: x + 8, cz: z + 6, w: 3.8, d: 3.2, h: 2.6, rot: 0, doorSide: 1, type: 'shed' }, terrainHeight(x + 8, z + 6), 'common')
-        allBuildings.push({ cx: x + 8, cz: z + 6, w: 3.8, d: 3.2, h: 2.6, rot: 0, doorSide: 1, type: 'shed' })
+      allBuildings.push({ cx: hm.x, cz: hm.z, w: hm.w, d: hm.d, h: hm.h, rot: 0, doorSide: hm.doorSide, type: hm.type })
+      if (hm.shed) {
+        buildHouse({ cx: hm.x + 8, cz: hm.z + 6, w: 3.8, d: 3.2, h: 2.6, rot: 0, doorSide: 1, type: 'shed' }, terrainHeight(hm.x + 8, hm.z + 6), 'common')
+        allBuildings.push({ cx: hm.x + 8, cz: hm.z + 6, w: 3.8, d: 3.2, h: 2.6, rot: 0, doorSide: 1, type: 'shed' })
       }
-      lootSpots.push({ x: x + w / 2 + 2, z, y: terrainHeight(x + w / 2 + 2, z) + 0.25, tier: 'common', inside: false })
-      placedLone++
+      lootSpots.push({ x: hm.x + hm.w / 2 + 2, z: hm.z, y: terrainHeight(hm.x + hm.w / 2 + 2, hm.z) + 0.25, tier: 'common', inside: false })
     }
   }
 
@@ -7222,32 +7428,66 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // 8.5 м вправо от оси (обочина за кюветом, как в жизни)
     const perpX = -(b.z - a.z) / len, perpZ = (b.x - a.x) / len
     const off = 8.5
-    const tops: THREE.Vector3[] = []
+    const poles: { x: number; z: number; y: number; top: number }[] = []
     for (let i = 0; i <= count; i++) {
       const t = i / count
       const x = a.x + (b.x - a.x) * t + perpX * off
       const z = a.z + (b.z - a.z) * t + perpZ * off
       const y = terrainHeight(x, z)
       if (y < 2) continue
+      poles.push({ x, z, y, top: y + 8.4 })
+    }
+    // v41 «УЛИЦЫ» БАГФИКС «провода сквозь холм»: провода шли
+    // ПРЯМЫМИ отрезками между верхушками — на спуске Р-4 у (122,119)
+    // провод нырял в рельеф на 3.84 м (репорт игрока: «не знаю, что
+    // там за текстуры»; VLM-дефектовка: «провода проходят сквозь
+    // холм»). Теперь: (1) провод — цепочка с провисом 1.6% пролёта
+    // (≤2.2 м), (2) клиренс ≥1.3 м над рельефом — пролёты
+    // сэмплируются, при нехватке верхушки ОБОИХ столбов пролёта
+    // поднимаются (низкий провод приподнимается вместе с опорой)
+    const wireSag = (span: number) => Math.min(2.2, span * 0.016)
+    for (let iter = 0; iter < 3; iter++) {
+      for (let i = 0; i < poles.length - 1; i++) {
+        const A = poles[i], B = poles[i + 1]
+        const sag = wireSag(Math.hypot(B.x - A.x, B.z - A.z))
+        let need = 0
+        for (let s = 1; s < 8; s++) {
+          const t = s / 8
+          const wx = A.x + (B.x - A.x) * t, wz = A.z + (B.z - A.z) * t
+          const wy = A.top + (B.top - A.top) * t - sag * 4 * t * (1 - t)
+          need = Math.max(need, terrainHeight(wx, wz) + 1.3 - wy)
+        }
+        if (need > 0) { A.top += need + 0.1; B.top += need + 0.1 }
+      }
+    }
+    for (const p of poles) {
+      const poleH = p.top - p.y + 0.55   // 0.55 м столба «в земле»
       const pole = new THREE.Mesh(powerPoleGeo, powerPoleMat)
-      pole.position.set(x, y + 4.5, z)
+      pole.scale.y = poleH / 9
+      pole.position.set(p.x, p.y + poleH / 2 - 0.55, p.z)
       pole.castShadow = hi
       staticRoot.add(pole)
-      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 9, r: 0.28 })
+      colliders.push({ kind: 'cylinder', cx: p.x, cz: p.z, y0: p.y, y1: p.top, r: 0.28 })
       const cross = new THREE.Mesh(boxGeo, powerPoleMat)
       cross.scale.set(2.6, 0.18, 0.18)
-      cross.position.set(x, y + 8.4, z)
+      cross.position.set(p.x, p.top, p.z)
       staticRoot.add(cross)
-      tops.push(new THREE.Vector3(x, y + 8.4, z))
     }
-    // провиса (2 линии — единым LineSegments: 1 draw call вместо ~120)
+    // провода: 2 линии с провисом, 8 сегментов на пролёт
+    // (единым LineSegments — 1 draw call на всю линию)
     const wirePts: number[] = []
-    for (let i = 0; i < tops.length - 1; i++) {
-      for (const off of [-1.1, 1.1]) {
-        wirePts.push(
-          tops[i].x + off, tops[i].y, tops[i].z,
-          tops[i + 1].x + off, tops[i + 1].y, tops[i + 1].z,
-        )
+    for (let i = 0; i < poles.length - 1; i++) {
+      const A = poles[i], B = poles[i + 1]
+      const sag = wireSag(Math.hypot(B.x - A.x, B.z - A.z))
+      for (const wo of [-1.1, 1.1]) {
+        for (let s = 0; s < 8; s++) {
+          const t0 = s / 8, t1 = (s + 1) / 8
+          const x0 = A.x + (B.x - A.x) * t0, z0 = A.z + (B.z - A.z) * t0
+          const x1 = A.x + (B.x - A.x) * t1, z1 = A.z + (B.z - A.z) * t1
+          const y0 = A.top + (B.top - A.top) * t0 - sag * 4 * t0 * (1 - t0)
+          const y1 = A.top + (B.top - A.top) * t1 - sag * 4 * t1 * (1 - t1)
+          wirePts.push(x0 + wo, y0, z0, x1 + wo, y1, z1)
+        }
       }
     }
     if (wirePts.length) {
@@ -9182,6 +9422,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const h = terrainHeight(x, z)
       if (h < 3 || h > 34) continue
       if (onRoadOrTown(x, z, 12)) continue
+      // v41 «УЛИЦЫ»: ёлки не на «пятнах» хуторов — ровный двор без
+      // деревьев сквозь дом/сарай (пятно накрывает и двор с сараем)
+      let onHamletPad = false
+      for (const p of HAMLET_PADS) {
+        if (Math.abs(x - p.x) < p.hw + 2 && Math.abs(z - p.z) < p.hd + 2) { onHamletPad = true; break }
+      }
+      if (onHamletPad) continue
       const s = 0.8 + Math.random() * 0.6
       m4.makeScale(s, s, s).setPosition(x, h + trunkH * s / 2, z)
       trunks.setMatrixAt(placed, m4)
@@ -9228,8 +9475,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     if (onCableRoute(x, z, 6)) continue
     // v39: кусты не растут на АСФАЛЬТЕ трасс (прорастали сквозь
     // полотно — читалось как «разрыв дороги с травой») и на
-    // ГРУНТОВКЕ карьера
-    if (onAnyRoad(x, z, 5)) continue
+    // ГРУНТОВКЕ карьера. v41 «УЛИЦЫ»: паддинг 5 → 8.5 — в выемках
+    // Р-3/Р-4 бугры кромки выше полотна до 1.7 м: кусты на них
+    // нависали над асфальтом (репорт: «трава над асфальтом»)
+    if (onAnyRoad(x, z, 8.5)) continue
     // v30 «ВЕТЕР»: плато ветропарка выкошено (обслуживание ВЭУ —
     // кустарник под лопастями не растёт)
     if (Math.hypot(x - WINDFARM.x, z - WINDFARM.z) < 95) continue
@@ -9270,8 +9519,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       if (overlapsBuilding(x, z, 1.8)) continue
       if (onRunwayPad(x, z)) continue   // v17: трава не растёт на ВПП
       // v39: трава не растёт на ДОРОГАХ (асфальт + грунтовка) —
-      // прорастала сквозь полотно, «разрывая» его
-      if (onAnyRoad(x, z, 4.5)) continue
+      // прорастала сквозь полотно, «разрывая» его. v41 «УЛИЦЫ»:
+      // паддинг 4.5 → 8.5 (за границу дорожного бленда): в выемках
+      // Р-3/Р-4 бугры кромки выше полотна до 1.7 м — трава у
+      // обочины торчала НАД асфальтом (репорт: «трава над асфальтом»)
+      if (onAnyRoad(x, z, 8.5)) continue
       // v24: в котловане травы нет
       if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 12) continue
       // v30 «ВЕТЕР»: трава не сквозь плиту мастерской/подстанции
