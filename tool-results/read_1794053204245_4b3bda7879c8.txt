@@ -1,0 +1,752 @@
+     1→     1→// ============================================================
+     2→     2→// Боты: 29 ИИ-противников. Лутают, перемещаются, воюют,
+     3→     3→// бегут в зону, умирают от яда и друг от друга.
+     4→     4→// ============================================================
+     5→     5→
+     6→     6→import * as THREE from 'three'
+     7→     7→import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
+     8→     8→import type { DifficultyDef } from './constants'
+     9→     9→import type { ZoneManager } from './zone'
+    10→    10→import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid } from './world'
+    11→    11→import type { Collider } from './world'
+    12→    12→import { raycastVehicle } from './vehicles'
+    13→    13→import type { Vehicle, VehicleManager } from './vehicles'
+    14→    14→import type { ExplosiveBarrel } from './barrels'
+    15→    15→import type { GameAudio } from './audio'
+    16→    16→import type { EffectsSystem } from './effects'
+    17→    17→import { buildWeaponModel } from './weapons3d'
+    18→    18→import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+    19→    19→
+    20→    20→export type BotState = 'inplane' | 'freefall' | 'parachute' | 'loot' | 'roam' | 'tozone' | 'combat' | 'camp' | 'redflee'
+    21→    21→
+    22→    22→export interface Bot {
+    23→    23→  id: number
+    24→    24→  name: string
+    25→    25→  alive: boolean
+    26→    26→  hp: number
+    27→    27→  vestLevel: number     // 0..3
+    28→    28→  helmetLevel: number   // 0..3
+    29→    29→  weaponId: string
+    30→    30→  ammoLeft: number      // патронов «в запасе» абстрактно
+    31→    31→  pos: THREE.Vector3
+    32→    32→  yaw: number
+    33→    33→  state: BotState
+    34→    34→  stateTimer: number
+    35→    35→  target: number | 'player' | null   // id бота или 'player'
+    36→    36→  lastSeenPlayer: number
+    37→    37→  aimTimer: number       // время до следующего выстрела
+    38→    38→  burstLeft: number
+    39→    39→  waypoint: THREE.Vector3 | null
+    40→    40→  reactTimer: number
+    41→    41→  searchT: number      // кулдаун поиска цели
+    42→    42→  mesh: THREE.Group
+    43→    43→  legsPhase: number
+    44→    44→  speedNow: number
+    45→    45→  landingSpot: THREE.Vector3
+    46→    46→  lootTimer: number
+    47→    47→  kills: number
+    48→    48→  deathTime: number
+    49→    49→  flashT: number            // таймер вспышки на дуле
+    50→    50→  flashMesh: THREE.Mesh | null
+    51→    51→  jumpDist: number           // дистанция до точки, когда бот прыгает
+    52→    52→  doorCheckT: number         // кулдаун автооткрытия дверей
+    53→    53→  lastSeenPos: THREE.Vector3 // где цель виделась в последний раз
+    54→    54→  noLosT: number             // сек с момента потери линии огня
+    55→    55→  healT: number              // лечение аптечкой (сек); >0 — стоит на месте
+    56→    56→  stepDist: number           // пройдено с последнего шага (для звука)
+    57→    57→  blindT: number             // v13 «ЗАРЯ»: ослеплён — не видит и не стреляет
+    58→    58→  grenades: number           // v13: гранаты в кармане (1-2 у части ботов)
+    59→    59→  grenadeCd: number          // v13: кулдаун броска гранаты
+    60→    60→  failSearch: number         // v15: подряд НЕудачных поисков цели (после 3 — выход из боя)
+    61→    61→  deathFallV: number         // v16: скорость падения трупа (убитый в воздухе падает на землю)
+    62→    62→  drivingVehicle: Vehicle | null  // v19 «ПЕРЕКАТ»: машина, за рулём которой бот
+    63→    63→  driveStuckT: number        // v19: суммарное время буксовки — после 6 с выходим пешком
+    64→    64→}
+    65→    65→
+    66→    66→export interface BotHitEvent {
+    67→    67→  bot: Bot
+    68→    68→  target: Bot | 'player'
+    69→    69→  damage: number
+    70→    70→  headshot: boolean
+    71→    71→}
+    72→    72→
+    73→    73→// Видимость: луч по сетке коллайдеров (стены, закрытые двери,
+    74→    74→// стволы деревьев, скалы) + рельеф. Сквозь стены не видно
+    75→    75→// и не летят пули — «вольхакинг» у ботов отключён.
+    76→    76→export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, _colliders: Collider[]): boolean {
+    77→    77→  void _colliders
+    78→    78→  const dir = b.clone().sub(a)
+    79→    79→  const len = dir.length()
+    80→    80→  if (len < 0.5) return true
+    81→    81→  dir.divideScalar(len)
+    82→    82→  const wall = raycastColliders(a, dir, len)
+    83→    83→  if (wall && wall.dist < len - 0.6) return false
+    84→    84→  // рельеф: холмы перекрывают линию взгляда
+    85→    85→  // v34 «ПОДКОП»: луч внутри пустоты подземного хода не считает
+    86→    86→  // рельеф над головой преградой — вдоль тоннеля видно (стены
+    87→    87→  // по-прежнему ловит raycastColliders выше)
+    88→    88→  const steps = Math.min(20, Math.ceil(len / 14))
+    89→    89→  for (let i = 1; i < steps; i++) {
+    90→    90→    const t = (i / steps) * len
+    91→    91→    const px = a.x + dir.x * t, py = a.y + dir.y * t, pz = a.z + dir.z * t
+    92→    92→    if (py < terrainHeight(px, pz) + 0.12 && !inTunnelVoid(px, py, pz)) return false
+    93→    93→  }
+    94→    94→  return true
+    95→    95→}
+    96→    96→
+    97→    97→// отрезок a-b проходит сквозь дымовую завесу?
+    98→    98→function smokeBlocked(a: THREE.Vector3, b: THREE.Vector3, smokes: { x: number; y: number; z: number; r: number }[]): boolean {
+    99→    99→  for (const s of smokes) {
+   100→   100→    // расстояние от центра дыма до отрезка (проекция)
+   101→   101→    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z
+   102→   102→    const apx = s.x - a.x, apy = s.y - a.y, apz = s.z - a.z
+   103→   103→    const len2 = abx * abx + aby * aby + abz * abz
+   104→   104→    let t = len2 > 0 ? (apx * abx + apy * aby + apz * abz) / len2 : 0
+   105→   105→    t = Math.max(0, Math.min(1, t))
+   106→   106→    const dx = apx - abx * t
+   107→   107→    const dy = apy - aby * t
+   108→   108→    const dz = apz - abz * t
+   109→   109→    if (dx * dx + dy * dy + dz * dz < s.r * s.r) return true
+   110→   110→  }
+   111→   111→  return false
+   112→   112→}
+   113→   113→
+   114→   114→// ------------------------------------------------------------
+   115→   115→// Модель бойца (суставный low-poly персонаж ~1.85 м).
+   116→   116→// ОПТИМИЗАЦИЯ: статичные части тела склеены в ОДИН меш,
+   117→   117→// конечности — по одному мешу на сустав, цвет через vertex
+   118→   118→// colors (один материал на всех ботов — нет переключений
+   119→   119→// материалов при отрисовке). Ориентация: смотрит в локальный +Z
+   120→   120→// ------------------------------------------------------------
+   121→   121→
+   122→   122→// ЕДИНСТВЕННЫЙ материал тел всех ботов
+   123→   123→const BOT_BODY_MAT = new THREE.MeshLambertMaterial({ vertexColors: true })
+   124→   124→
+   125→   125→// геометрия с запечённым трансформом + vertex color
+   126→   126→function coloredPart(
+   127→   127→  geo: THREE.BufferGeometry, color: THREE.Color,
+   128→   128→  x = 0, y = 0, z = 0, rot?: [number, number, number],
+   129→   129→): THREE.BufferGeometry {
+   130→   130→  const m = new THREE.Matrix4()
+   131→   131→  if (rot) m.makeRotationFromEuler(new THREE.Euler(rot[0], rot[1], rot[2]))
+   132→   132→  m.setPosition(x, y, z)
+   133→   133→  geo.applyMatrix4(m)
+   134→   134→  const n = geo.attributes.position.count
+   135→   135→  const col = new Float32Array(n * 3)
+   136→   136→  for (let i = 0; i < n; i++) {
+   137→   137→    col[i * 3] = color.r; col[i * 3 + 1] = color.g; col[i * 3 + 2] = color.b
+   138→   138→  }
+   139→   139→  geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+   140→   140→  return geo
+   141→   141→}
+   142→   142→
+   143→   143→const _c = new THREE.Color()
+   144→   144→const pBox = (w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, rot?: [number, number, number]) =>
+   145→   145→  coloredPart(new THREE.BoxGeometry(w, h, d), _c.set(color).clone(), x, y, z, rot)
+   146→   146→const pSph = (r: number, color: number, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, half = false) => {
+   147→   147→  const g = new THREE.SphereGeometry(r, 12, 10, 0, Math.PI * 2, 0, half ? Math.PI / 1.8 : Math.PI)
+   148→   148→  g.scale(sx, sy, sz)
+   149→   149→  return coloredPart(g, _c.set(color).clone(), x, y, z)
+   150→   150→}
+   151→   151→const pCyl = (r: number, len: number, color: number, x = 0, y = 0, z = 0, axis: 'x' | 'z' = 'z') => {
+   152→   152→  const g = new THREE.CylinderGeometry(r, r, len, 8)
+   153→   153→  g.rotateX(axis === 'z' ? Math.PI / 2 : 0)
+   154→   154→  if (axis === 'x') g.rotateZ(Math.PI / 2)
+   155→   155→  return coloredPart(g, _c.set(color).clone(), x, y, z)
+   156→   156→}
+   157→   157→
+   158→   158→function mergedMesh(geos: THREE.BufferGeometry[]): THREE.Mesh {
+   159→   159→  const g = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)!
+   160→   160→  const mesh = new THREE.Mesh(g, BOT_BODY_MAT)
+   161→   161→  mesh.castShadow = true
+   162→   162→  return mesh
+   163→   163→}
+   164→   164→
+   165→   165→function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string): THREE.Group {
+   166→   166→  const g = new THREE.Group()
+   167→   167→
+   168→   168→  // ---- цвета (случайный камуфляж — запекается в vertex colors) ----
+   169→   169→  const camoColors = [0x5a6b48, 0x6b6b52, 0x54604a, 0x7d7050, 0x4f5a44, 0x6a5f47]
+   170→   170→  const camo = camoColors[Math.floor(Math.random() * camoColors.length)]
+   171→   171→  const cBody = new THREE.Color(camo)
+   172→   172→  const cPants = new THREE.Color(camo).offsetHSL(0, -0.06, -0.07)
+   173→   173→  const cSkin = new THREE.Color(0xc9a184)
+   174→   174→  const cBoot = 0x2b2723, cSole = 0x1a1714, cDark = 0x33372e
+   175→   175→  const cGlove = 0x3a3d33, cPad = 0x2e3128
+   176→   176→  const cPack = 0x4d4a36, cPack2 = 0x5d5942, cStrap = 0x26241e
+   177→   177→
+   178→   178→  // ================= СТАТИЧНОЕ ТЕЛО (всё в 1 меш) =================
+   179→   179→  const body: THREE.BufferGeometry[] = []
+   180→   180→  // торс: грудь + живот + таз + пояс + воротник
+   181→   181→  body.push(pBox(0.46, 0.35, 0.27, camo, 0, 1.36, 0))
+   182→   182→  body.push(pBox(0.42, 0.24, 0.25, camo, 0, 1.08, 0))
+   183→   183→  body.push(pBox(0.44, 0.2, 0.26, cPants.getHex(), 0, 0.94, 0))
+   184→   184→  body.push(pBox(0.47, 0.07, 0.28, cStrap, 0, 0.86, 0))
+   185→   185→  // плечи + накладки
+   186→   186→  body.push(pBox(0.15, 0.17, 0.25, camo, -0.28, 1.47, 0))
+   187→   187→  body.push(pBox(0.15, 0.17, 0.25, camo, 0.28, 1.47, 0))
+   188→   188→  body.push(pBox(0.19, 0.05, 0.27, cPad, -0.28, 1.55, 0))
+   189→   189→  body.push(pBox(0.19, 0.05, 0.27, cPad, 0.28, 1.55, 0))
+   190→   190→  body.push(pBox(0.3, 0.09, 0.24, camo, 0, 1.56, 0))
+   191→   191→  // рюкзак со скаткой и флягой + лямки
+   192→   192→  body.push(pBox(0.36, 0.44, 0.2, cPack, 0, 1.22, -0.23))
+   193→   193→  body.push(pCyl(0.09, 0.34, cPack2, 0, 1.48, -0.23, 'x'))
+   194→   194→  body.push(pBox(0.12, 0.16, 0.1, cPack2, 0.2, 0.82, -0.16))
+   195→   195→  body.push(pBox(0.06, 0.34, 0.03, cStrap, -0.13, 1.3, 0.145))
+   196→   196→  body.push(pBox(0.06, 0.34, 0.03, cStrap, 0.13, 1.3, 0.145))
+   197→   197→  // голова: шея + череп + челюсть + глаза + брови + нос + уши
+   198→   198→  body.push(pBox(0.12, 0.1, 0.12, cSkin.getHex(), 0, 1.57, 0))
+   199→   199→  body.push(pSph(0.155, cSkin.getHex(), 0, 1.75, 0, 0.95, 1.05, 1.0))
+   200→   200→  body.push(pBox(0.16, 0.09, 0.13, cSkin.getHex(), 0, 1.65, 0.05))
+   201→   201→  body.push(pBox(0.245, 0.05, 0.09, cDark, 0, 1.77, 0.1))
+   202→   202→  body.push(pBox(0.25, 0.025, 0.05, cStrap, 0, 1.81, 0.09))
+   203→   203→  body.push(pBox(0.04, 0.06, 0.05, cSkin.getHex(), 0, 1.73, 0.14))
+   204→   204→  body.push(pBox(0.03, 0.07, 0.05, cSkin.getHex(), -0.15, 1.75, 0))
+   205→   205→  body.push(pBox(0.03, 0.07, 0.05, cSkin.getHex(), 0.15, 1.75, 0))
+   206→   206→  // головной убор по уровню шлема
+   207→   207→  if (helmetLevel > 0) {
+   208→   208→    const helmColors = [0, 0x6b6b6b, 0x55606a, 0x3a4550]
+   209→   209→    const hc = helmColors[helmetLevel]!
+   210→   210→    body.push(pSph(0.185, hc, 0, 1.84, 0, 1, 1, 1, true))
+   211→   211→    body.push(pBox(0.25, 0.05, 0.28, hc, 0, 1.77, 0.02))
+   212→   212→    if (helmetLevel >= 2) {
+   213→   213→      body.push(pBox(0.06, 0.12, 0.14, hc, -0.15, 1.76, 0))
+   214→   214→      body.push(pBox(0.06, 0.12, 0.14, hc, 0.15, 1.76, 0))
+   215→   215→      body.push(pBox(0.03, 0.03, 0.1, cStrap, 0.16, 1.82, 0.08))
+   216→   216→    }
+   217→   217→    if (helmetLevel === 3) body.push(pBox(0.22, 0.06, 0.06, 0x1a2620, 0, 1.79, 0.15))
+   218→   218→  } else {
+   219→   219→    body.push(pBox(0.28, 0.09, 0.28, 0x4a523c, 0, 1.9, 0))
+   220→   220→    body.push(pBox(0.24, 0.03, 0.13, 0x3a4230, 0, 1.87, 0.19))
+   221→   221→  }
+   222→   222→  // бронежилет по уровню + базовая разгрузка
+   223→   223→  if (vestLevel > 0) {
+   224→   224→    const vestColors = [0, 0x777766, 0x555f55, 0x3d4a3d]
+   225→   225→    const vc = vestColors[vestLevel]!
+   226→   226→    body.push(pBox(0.52, 0.4, 0.34, vc, 0, 1.3, 0))
+   227→   227→    body.push(pBox(0.13, 0.17, 0.06, vc, -0.13, 1.24, 0.19))
+   228→   228→    body.push(pBox(0.13, 0.17, 0.06, vc, 0.13, 1.24, 0.19))
+   229→   229→    if (vestLevel >= 2) {
+   230→   230→      body.push(pBox(0.1, 0.13, 0.05, vc, 0, 1.4, 0.19))
+   231→   231→      body.push(pBox(0.17, 0.1, 0.22, vc, -0.28, 1.51, 0))
+   232→   232→      body.push(pBox(0.17, 0.1, 0.22, vc, 0.28, 1.51, 0))
+   233→   233→    }
+   234→   234→    if (vestLevel === 3) body.push(pBox(0.08, 0.14, 0.05, vc, 0.24, 1.1, 0.18))
+   235→   235→  } else {
+   236→   236→    body.push(pBox(0.5, 0.2, 0.31, cDark, 0, 1.22, 0))
+   237→   237→    body.push(pBox(0.12, 0.14, 0.05, cDark, -0.12, 1.2, 0.17))
+   238→   238→    body.push(pBox(0.12, 0.14, 0.05, cDark, 0.12, 1.2, 0.17))
+   239→   239→  }
+   240→   240→  // кобура на бедре
+   241→   241→  body.push(pBox(0.09, 0.16, 0.07, cStrap, 0.26, 0.78, 0.02))
+   242→   242→  g.add(mergedMesh(body))
+   243→   243→
+   244→   244→  // ================= НОГИ (бедро+голень — по 1 мешу на сустав) =================
+   245→   245→  function makeLeg(side: number, name: string, shinName: string): THREE.Group {
+   246→   246→    const leg = new THREE.Group()
+   247→   247→    leg.position.set(side * 0.125, 0.92, 0)
+   248→   248→    leg.name = name
+   249→   249→    const thigh = mergedMesh([
+   250→   250→      pBox(0.17, 0.46, 0.2, cPants.getHex(), 0, -0.23, 0),
+   251→   251→      pBox(0.07, 0.12, 0.12, cStrap, side * 0.1, -0.2, 0.09),
+   252→   252→    ])
+   253→   253→    leg.add(thigh)
+   254→   254→    const shin = new THREE.Group()
+   255→   255→    shin.position.set(0, -0.46, 0)
+   256→   256→    shin.name = shinName
+   257→   257→    shin.add(mergedMesh([
+   258→   258→      pBox(0.15, 0.42, 0.17, cPants.getHex(), 0, -0.21, 0),
+   259→   259→      pBox(0.16, 0.12, 0.05, cPad, 0, -0.02, 0.1),
+   260→   260→      pBox(0.17, 0.12, 0.29, cBoot, 0, -0.4, 0.05),
+   261→   261→      pBox(0.18, 0.035, 0.31, cSole, 0, -0.465, 0.05),
+   262→   262→    ]))
+   263→   263→    leg.add(shin)
+   264→   264→    return leg
+   265→   265→  }
+   266→   266→  const legL = makeLeg(-1, 'legL', 'shinL')
+   267→   267→  const legR = makeLeg(1, 'legR', 'shinR')
+   268→   268→  g.add(legL, legR)
+   269→   269→
+   270→   270→  // ================= РУКИ (плечо+предплечье — по 1 мешу) =================
+   271→   271→  function makeArm(side: number, name: string, foreName: string): THREE.Group {
+   272→   272→    const arm = new THREE.Group()
+   273→   273→    arm.position.set(side * 0.3, 1.44, 0.02)
+   274→   274→    arm.name = name
+   275→   275→    arm.add(mergedMesh([pBox(0.13, 0.34, 0.16, camo, 0, -0.16, 0)]))
+   276→   276→    const fore = new THREE.Group()
+   277→   277→    fore.position.set(0, -0.33, 0)
+   278→   278→    fore.name = foreName
+   279→   279→    fore.add(mergedMesh([
+   280→   280→      pBox(0.11, 0.3, 0.13, camo, 0, -0.14, 0),
+   281→   281→      pBox(0.12, 0.1, 0.05, cPad, 0, -0.04, -0.075),
+   282→   282→      pBox(0.095, 0.1, 0.12, cGlove, 0, -0.3, 0.02),
+   283→   283→      pBox(0.105, 0.045, 0.13, cStrap, 0, -0.26, 0.02),
+   284→   284→    ]))
+   285→   285→    arm.add(fore)
+   286→   286→    return arm
+   287→   287→  }
+   288→   288→  const armL = makeArm(-1, 'armL', 'foreL')
+   289→   289→  const armR = makeArm(1, 'armR', 'foreR')
+   290→   290→  // статичная поза «у оружия» (левая поддерживает цевьё)
+   291→   291→  armL.rotation.set(-1.05, 0, 0.35)
+   292→   292→  armR.rotation.set(-0.75, 0, -0.25)
+   293→   293→  const foreL = armL.getObjectByName('foreL') as THREE.Group
+   294→   294→  const foreR = armR.getObjectByName('foreR') as THREE.Group
+   295→   295→  if (foreL) foreL.rotation.x = -0.6
+   296→   296→  if (foreR) foreR.rotation.x = -0.85
+   297→   297→  g.add(armL, armR)
+   298→   298→
+   299→   299→  // ---- оружие в руках (смотрит в +Z; модель уже слита в 1 меш) ----
+   300→   300→  const gun = buildWeaponModel(weaponId)
+   301→   301→  gun.scale.setScalar(0.95)
+   302→   302→  gun.rotation.y = Math.PI // модель смотрит в -Z → разворачиваем
+   303→   303→  gun.position.set(0.09, 1.26, 0.3)
+   304→   304→  gun.name = 'gun'
+   305→   305→  g.add(gun)
+   306→   306→
+   307→   307→  // ---- парашют (виден только в фазе спуска) ----
+   308→   308→  const chute = new THREE.Group()
+   309→   309→  chute.name = 'chute'
+   310→   310→  const chuteMat = new THREE.MeshLambertMaterial({ color: 0xc8bca0, side: THREE.DoubleSide })
+   311→   311→  const canopy = new THREE.Mesh(new THREE.SphereGeometry(2.6, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2.3), chuteMat)
+   312→   312→  canopy.position.y = 5.6
+   313→   313→  chute.add(canopy)
+   314→   314→  const lineMat = new THREE.LineBasicMaterial({ color: 0x2a2a2a })
+   315→   315→  for (const [lx, lz] of [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8]] as [number, number][]) {
+   316→   316→    const pts = [new THREE.Vector3(lx * 0.12, 1.5, lz * 0.12), new THREE.Vector3(lx, 5.0, lz)]
+   317→   317→    const lg = new THREE.BufferGeometry().setFromPoints(pts)
+   318→   318→    chute.add(new THREE.Line(lg, lineMat))
+   319→   319→  }
+   320→   320→  chute.visible = false
+   321→   321→  g.add(chute)
+   322→   322→
+   323→   323→  // кэш ссылок на части рига (без getObjectByName каждый кадр)
+   324→   324→  g.userData.rig = {
+   325→   325→    legL, legR,
+   326→   326→    shinL: legL.getObjectByName('shinL'), shinR: legR.getObjectByName('shinR'),
+   327→   327→    armL, armR, foreL, foreR, chute,
+   328→   328→  }
+   329→   329→  return g
+   330→   330→}
+   331→   331→
+   332→   332→export class BotManager {
+   333→   333→  bots: Bot[] = []
+   334→   334→  scene: THREE.Scene
+   335→   335→  zone: ZoneManager
+   336→   336→  colliders: Collider[]
+   337→   337→  audio: GameAudio
+   338→   338→  difficulty: DifficultyDef
+   339→   339→  playerPos: THREE.Vector3
+   340→   340→  playerAlive: boolean
+   341→   341→
+   342→   342→  onKillFeed?: (killer: string, victim: string, weapon: string) => void
+   343→   343→  onBotDeath?: (bot: Bot, killer: string) => void
+   344→   344→  onPlayerDamaged?: (damage: number, fromDir: number, attacker: string, weaponId: string, headshot: boolean) => void
+   345→   345→  /** v13: бот решился бросить гранату (в последнюю известную позицию цели) */
+   346→   346→  onBotGrenade?: (bot: Bot, targetPos: THREE.Vector3) => void
+   347→   347→  /** v13: пуля бота попала в машину — урон технике через менеджер */
+   348→   348→  damageVehicle?: (v: Vehicle, dmg: number) => void
+   349→   349→  /** v16 «ЗАПРАВКА»: пуля бота попала в бочку — урон/детонация */
+   350→   350→  damageBarrel?: (b: ExplosiveBarrel, dmg: number, byPlayer: boolean) => void
+   351→   351→  /** v13: список транспорта (укрытия для линии огня ботов) */
+   352→   352→  vehicles: Vehicle[] = []
+   353→   353→
+   354→   354→  /** Поза бота внутри самолёта (позиция+yaw), пока он не прыгнул */
+   355→   355→  inPlanePose: ((bot: Bot) => { pos: THREE.Vector3; yaw: number }) | null = null
+   356→   356→
+   357→   357→  private staggerIdx = 0
+   358→   358→  /** Общая система эффектов (трассеры, декали) — назначается игрой */
+   359→   359→  effects: EffectsSystem | null = null
+   360→   360→
+   361→   361→  /** Активные дымовые завесы: сквозь них боты не видят и не стреляют */
+   362→   362→  smokeZones: { x: number; y: number; z: number; r: number }[] = []
+   363→   363→
+   364→   364→  /** v14: дальность отсечения мешей ботов — привязана к туману
+   365→   365→   * (раньше жёсткие 480 м при тумане 950-1150: боты исчезали
+   366→   366→   * задолго до тумана, а стрелять по ним было можно) */
+   367→   367→  cullDist = 480
+   368→   368→
+   369→   369→  /** v15 «ШТУРМ»: множитель дальности обнаружения (в тумане — 0.45):
+   370→   370→   *  задают game.ts по погоде; влияет только на НАХОЖЕНИЕ цели */
+   371→   371→  detectMul = 1
+   372→   372→
+   373→   373→  /** v33 «НОЧНАЯ СМЕНА»: включённый ФОНАРИК игрока — демаскирует
+   374→   374→   *  (×1.55 к дальности обнаружения ИГРОКА, только в темноте;
+   375→   375→   *  на ботов-соперников не влияет — те без фонарей) */
+   376→   376→  playerVisMul = 1
+   377→   377→
+   378→   378→  /** v19 «ПЕРЕКАТ»: менеджер транспорта (прокидывает game.ts; сам
+   379→   379→   * список машин для укрытий — в vehicles выше) */
+   380→   380→  vehicleMgr: VehicleManager | null = null
+   381→   381→
+   382→   382→  constructor(
+   383→   383→    scene: THREE.Scene,
+   384→   384→    zone: ZoneManager,
+   385→   385→    colliders: Collider[],
+   386→   386→    audio: GameAudio,
+   387→   387→    difficultyId: string,
+   388→   388→    rand: () => number,
+   389→   389→    count: number,
+   390→   390→  ) {
+   391→   391→    this.scene = scene
+   392→   392→    this.zone = zone
+   393→   393→    this.colliders = colliders
+   394→   394→    this.audio = audio
+   395→   395→    this.playerPos = new THREE.Vector3()
+   396→   396→    this.playerAlive = true
+   397→   397→    this.difficulty = DIFFICULTIES.find(d => d.id === difficultyId) ?? DIFFICULTIES[1]
+   398→   398→
+   399→   399→    const names = [...BOT_NAMES]
+   400→   400→    for (let i = 0; i < count; i++) {
+   401→   401→      const nameIdx = Math.floor(rand() * names.length)
+   402→   402→      const name = names.splice(nameIdx, 1)[0] ?? `Бот_${i}`
+   403→   403→      const vestLevel = rand() < 0.5 ? 0 : rand() < 0.6 ? 1 : rand() < 0.8 ? 2 : 3
+   404→   404→      const helmetLevel = rand() < 0.5 ? 0 : rand() < 0.6 ? 1 : rand() < 0.85 ? 2 : 3
+   405→   405→      // v13: + С-1897 «ПОЛЕВОЙ» и «ВОРОН» .45
+   406→   406→      // v16: + ПП-19 «БИЗОН» в среднюю группу
+   407→   407→      // v22: + СВД-63 «ТАЙГА» в снайперскую группу (с КАР-98/СКС)
+   408→   408→      // v30: + САЙГА-12К «ВИХРЬ» в топ-группу (с РПК/ВСС)
+   409→   409→      const weaponPool = ['p92', 's686', 'uzi', 'voron', 'ump', 'akm', 'm416', 's1897', 'bizon', 'sks', 'kar98', 'svd', 'rpk', 'vss', 'saiga12']
+   410→   410→      const wq = rand()
+   411→   411→      const weaponId = wq < 0.25 ? weaponPool[Math.floor(rand() * 4)] :
+   412→   412→        wq < 0.72 ? weaponPool[4 + Math.floor(rand() * 5)] :
+   413→   413→          wq < 0.9 ? weaponPool[9 + Math.floor(rand() * 3)] :
+   414→   414→            weaponPool[12 + Math.floor(rand() * 3)]
+   415→   415→      const bot: Bot = {
+   416→   416→        id: i,
+   417→   417→        name,
+   418→   418→        alive: true,
+   419→   419→        hp: 100,
+   420→   420→        vestLevel,
+   421→   421→        helmetLevel,
+   422→   422→        weaponId,
+   423→   423→        ammoLeft: 90,
+   424→   424→        pos: new THREE.Vector3(0, 300, 0),
+   425→   425→        yaw: rand() * Math.PI * 2,
+   426→   426→        state: 'inplane',
+   427→   427→        stateTimer: 0,
+   428→   428→        target: null,
+   429→   429→        lastSeenPlayer: 0,
+   430→   430→        aimTimer: 0,
+   431→   431→        burstLeft: 0,
+   432→   432→        waypoint: null,
+   433→   433→        reactTimer: 0,
+   434→   434→        searchT: Math.random() * 0.5,
+   435→   435→        mesh: buildBotMesh(vestLevel, helmetLevel, weaponId),
+   436→   436→        legsPhase: rand() * Math.PI * 2,
+   437→   437→        speedNow: 0,
+   438→   438→        landingSpot: new THREE.Vector3(),
+   439→   439→        lootTimer: 0,
+   440→   440→        kills: 0,
+   441→   441→        deathTime: 0,
+   442→   442→        flashT: 0,
+   443→   443→        flashMesh: null,
+   444→   444→        jumpDist: 85 + rand() * 65,
+   445→   445→        doorCheckT: Math.random() * 0.5,
+   446→   446→        lastSeenPos: new THREE.Vector3(),
+   447→   447→        noLosT: 0,
+   448→   448→        healT: 0,
+   449→   449→        stepDist: 0,
+   450→   450→        blindT: 0,
+   451→   451→        grenades: rand() < 0.5 ? (rand() < 0.3 ? 2 : 1) : 0,
+   452→   452→        grenadeCd: 20 + rand() * 35,
+   453→   453→        failSearch: 0,
+   454→   454→        deathFallV: 0,
+   455→   455→        drivingVehicle: null,
+   456→   456→        driveStuckT: 0,
+   457→   457→      }
+   458→   458→      const gunObj = bot.mesh.getObjectByName('gun')
+   459→   459→      const fl = gunObj?.getObjectByName('flash')
+   460→   460→      bot.flashMesh = fl instanceof THREE.Mesh ? fl : null
+   461→   461→      bot.mesh.visible = false
+   462→   462→      scene.add(bot.mesh)
+   463→   463→      this.bots.push(bot)
+   464→   464→    }
+   465→   465→  }
+   466→   466→
+   467→   467→  aliveCount(): number {
+   468→   468→    let n = 0
+   469→   469→    for (const b of this.bots) if (b.alive) n++
+   470→   470→    return n
+   471→   471→  }
+   472→   472→
+   473→   473→  // Назначить точки приземления: 60% по городам, 40% поодиночке по острову
+   474→   474→  assignDrops(towns: { x: number; z: number; radius: number }[], rand: () => number) {
+   475→   475→    for (const b of this.bots) {
+   476→   476→      if (rand() < 0.6) {
+   477→   477→        const t = towns[Math.floor(rand() * towns.length)]
+   478→   478→        const ang = rand() * Math.PI * 2
+   479→   479→        const off = rand() * t.radius
+   480→   480→        let x = t.x + Math.cos(ang) * off
+   481→   481→        let z = t.z + Math.sin(ang) * off
+   482→   482→        // v14 БАГФИКС «боты ходят по дну»: городская точка не
+   483→   483→        // проверялась на сушу — часть ботов приземлялась в воду
+   484→   484→        // и «ходила» по дну залива.
+   485→   485→        // v25 БАГФИКС «карьер топит ботов»: старая цепочка фолбэков
+   486→   486→        // (25% радиуса → центр) упиралась в ЗАТОПЛЕННЫЙ центр карьера
+   487→   487→        // «ГЛУБИНЫЙ» (v24, вода на r<50 при радиусе локации 55) — боты
+   488→   488→        // падали в озеро. Теперь: несколько случайных проб в городе,
+   489→   489→        // затем радиальный поиск суши от центра наружу (для карьера
+   490→   490→        // находит берег/уступ, для прибрежных городов — сушу рядом)
+   491→   491→        if (terrainHeight(x, z) < 2) {
+   492→   492→          let dry = false
+   493→   493→          for (let i = 0; i < 8 && !dry; i++) {
+   494→   494→            const a2 = rand() * Math.PI * 2
+   495→   495→            const o2 = t.radius * (0.45 + rand() * 0.55)
+   496→   496→            x = t.x + Math.cos(a2) * o2
+   497→   497→            z = t.z + Math.sin(a2) * o2
+   498→   498→            dry = terrainHeight(x, z) >= 2
+   499→   499→          }
+   500→   500→          if (!dry) {
+   501→   501→            search: for (let r = 6; r <= 220; r += 6) {
+   502→   502→              for (let a = 0; a < Math.PI * 2; a += Math.PI / 10) {
+   503→   503→                const x2 = t.x + Math.cos(a) * r
+   504→   504→                const z2 = t.z + Math.sin(a) * r
+   505→   505→                if (terrainHeight(x2, z2) >= 2) { x = x2; z = z2; break search }
+   506→   506→              }
+   507→   507→            }
+   508→   508→          }
+   509→   509→        }
+   510→   510→        b.landingSpot.set(x, terrainHeight(x, z), z)
+   511→   511→      } else {
+   512→   512→        // одиночный дроп в случайной точке суши
+   513→   513→        let x = 0, z = 0, tries = 0
+   514→   514→        do {
+   515→   515→          const ang = rand() * Math.PI * 2
+   516→   516→          const off = Math.sqrt(rand()) * 600
+   517→   517→          x = Math.cos(ang) * off
+   518→   518→          z = Math.sin(ang) * off
+   519→   519→          tries++
+   520→   520→        } while (terrainHeight(x, z) < 2 && tries < 20)
+   521→   521→        // v17 БАГФИКС: после 20 неудачных попыток точка оставалась ВОДЯНОЙ
+   522→   522→        // (бот падал в океан и «ходил» по дну) — фолбэк на центр случайного
+   523→   523→        // города: суша гарантирована towns-layout «плашками».
+   524→   524→        // v25: центр города тоже проверяем на воду (карьер «ГЛУБИНЫЙ» —
+   525→   525→        // центр в затопленном котловане): мокро → радиальный поиск суши
+   526→   526→        if (terrainHeight(x, z) < 2 && towns.length) {
+   527→   527→          const t = towns[Math.floor(rand() * towns.length)]
+   528→   528→          x = t.x + (rand() - 0.5) * t.radius * 0.3
+   529→   529→          z = t.z + (rand() - 0.5) * t.radius * 0.3
+   530→   530→          if (terrainHeight(x, z) < 2) {
+   531→   531→            search: for (let r = 6; r <= 220; r += 6) {
+   532→   532→              for (let a = 0; a < Math.PI * 2; a += Math.PI / 10) {
+   533→   533→                const x2 = t.x + Math.cos(a) * r
+   534→   534→                const z2 = t.z + Math.sin(a) * r
+   535→   535→                if (terrainHeight(x2, z2) >= 2) { x = x2; z = z2; break search }
+   536→   536→              }
+   537→   537→            }
+   538→   538→          }
+   539→   539→        }
+   540→   540→        b.landingSpot.set(x, terrainHeight(x, z), z)
+   541→   541→      }
+   542→   542→    }
+   543→   543→  }
+   544→   544→
+   545→   545→  // Прыжок из самолёта (когда самолёт ближе к точке) — с задней рампы
+   546→   546→  jumpIfClose(bot: Bot, planeX: number, planeZ: number, exit: THREE.Vector3, planeT: number) {
+   547→   547→    if (bot.state !== 'inplane') return
+   548→   548→    const d = Math.hypot(planeX - bot.landingSpot.x, planeZ - bot.landingSpot.z)
+   549→   549→    if (d < bot.jumpDist || planeT > 0.82) {
+   550→   550→      bot.state = 'freefall'
+   551→   551→      // вылетаем с рампы с небольшим разбросом по ширине
+   552→   552→      bot.pos.set(
+   553→   553→        exit.x + (Math.random() - 0.5) * 2.2,
+   554→   554→        exit.y + 0.4,
+   555→   555→        exit.z + (Math.random() - 0.5) * 2.2,
+   556→   556→      )
+   557→   557→      bot.mesh.visible = true
+   558→   558→      bot.stateTimer = 0
+   559→   559→    }
+   560→   560→  }
+   561→   561→
+   562→   562→  // ------------------------------------------------------------
+   563→   563→  // Обновление
+   564→   564→  // ------------------------------------------------------------
+   565→   565→  update(
+   566→   566→    dt: number,
+   567→   567→    playerPos: THREE.Vector3,
+   568→   568→    playerAlive: boolean,
+   569→   569→    playerDamageFn: (dmg: number, dir: number, attacker: string, weaponId: string, headshot: boolean) => void,
+   570→   570→  ) {
+   571→   571→    this.playerPos.copy(playerPos)
+   572→   572→    this.playerAlive = playerAlive
+   573→   573→
+   574→   574→    // ОПТИМИЗАЦИЯ: дальних ботов не рисуем (туман всё равно скрывает,
+   575→   575→    // а вот draw calls и тени экономим). v14: порог привязан к дальности
+   576→   576→    // тумана (cullDist задаёт game.ts по качеству); в самолёте/при
+   577→   577→    // десанте все рядом.
+   578→   578→    const cullDistSq = this.cullDist * this.cullDist
+   579→   579→    for (const bot of this.bots) {
+   580→   580→      if (!bot.alive) {
+   581→   581→        const dx0 = bot.pos.x - playerPos.x
+   582→   582→        const dz0 = bot.pos.z - playerPos.z
+   583→   583→        bot.mesh.visible = bot.deathTime > 0 && dx0 * dx0 + dz0 * dz0 < cullDistSq
+   584→   584→        this.updateDeathAnim(bot, dt)
+   585→   585→        continue
+   586→   586→      }
+   587→   587→      // v19 «ПЕРЕКАТ»: бот за рулём — позицией владеет машина.
+   588→   588→      // Проверяем выход: доехал до зоны / машина дымит / застрял —
+   589→   589→      // дальше пешком (движение/бой для водителя пропускаем)
+   590→   590→      if (bot.drivingVehicle) {
+   591→   591→        const v = bot.drivingVehicle
+   592→   592→        if (v.destroyed) {
+   593→   593→          this.vehicleMgr?.exitBot(v, bot)
+   594→   594→        } else {
+   595→   595→          const safe = this.zone.safePoint(bot.pos.x, bot.pos.z)
+   596→   596→          const d = Math.hypot(safe.x - bot.pos.x, safe.y - bot.pos.z)
+   597→   597→          // буксовка: копим общее время — 6 с и выходим
+   598→   598→          if (Math.abs(v.speed) < 0.6) bot.driveStuckT += dt
+   599→   599→          else bot.driveStuckT = 0
+   600→   600→          if (d < 140 || v.hp < 30 || bot.driveStuckT > 6) {
+   601→   601→            this.vehicleMgr?.exitBot(v, bot)
+   602→   602→          } else {
+   603→   603→            v.botTarget.set(safe.x, 0, safe.y)
+   604→   604→          }
+   605→   605→        }
+   606→   606→        bot.mesh.visible = false
+   607→   607→        continue
+   608→   608→      }
+   609→   609→      const dx = bot.pos.x - playerPos.x
+   610→   610→      const dz = bot.pos.z - playerPos.z
+   611→   611→      const near = bot.state === 'inplane' || dx * dx + dz * dz < cullDistSq
+   612→   612→      bot.mesh.visible = near
+   613→   613→      switch (bot.state) {
+   614→   614→        case 'inplane': {
+   615→   615→          // бот сидит/стоит в грузовом отсеке самолёта
+   616→   616→          if (this.inPlanePose) {
+   617→   617→            const p = this.inPlanePose(bot)
+   618→   618→            bot.pos.copy(p.pos)
+   619→   619→            bot.yaw = p.yaw
+   620→   620→            bot.mesh.visible = true
+   621→   621→          }
+   622→   622→          break
+   623→   623→        }
+   624→   624→        case 'freefall': this.updateFreefall(bot, dt); break
+   625→   625→        case 'parachute': this.updateParachute(bot, dt); break
+   626→   626→        default: this.updateGround(bot, dt, playerDamageFn); break
+   627→   627→      }
+   628→   628→      this.syncMesh(bot, dt)
+   629→   629→    }
+   630→   630→  }
+   631→   631→
+   632→   632→  private updateDeathAnim(bot: Bot, dt: number) {
+   633→   633→    // v16 БАГФИКС «трупы висят в воздухе»: убитый в свободном
+   634→   634→    // падении/на парашюте замирал НА ВЫСОТЕ (позицию мёртвые не
+   635→   635→    // обновляют) — над картой висели «плавающие» тела. Теперь
+   636→   636→    // труп падает с гравитацией до опоры (палуба/рельеф)
+   637→   637→    const floorY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+   638→   638→    if (bot.pos.y > floorY + 0.02) {
+   639→   639→      bot.deathFallV -= 16 * dt
+   640→   640→      bot.pos.y = Math.max(floorY, bot.pos.y + bot.deathFallV * dt)
+   641→   641→      // мёртвым syncMesh не зовётся — двигаем меш вручную
+   642→   642→      bot.mesh.position.copy(bot.pos)
+   643→   643→      // лёгкий крен при падении
+   644→   644→      bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 1.2)
+   645→   645→      return
+   646→   646→    }
+   647→   647→    bot.deathFallV = 0
+   648→   648→    // падение замертво (пивот в ногах — корпус ложится наземь)
+   649→   649→    if (bot.mesh.rotation.x > -Math.PI / 2) {
+   650→   650→      bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 3)
+   651→   651→    }
+   652→   652→  }
+   653→   653→
+   654→   654→  private updateFreefall(bot: Bot, dt: number) {
+   655→   655→    const dx = bot.landingSpot.x - bot.pos.x
+   656→   656→    const dz = bot.landingSpot.z - bot.pos.z
+   657→   657→    const d = Math.hypot(dx, dz)
+   658→   658→    const speed = 38
+   659→   659→    if (d > 1) {
+   660→   660→      const move = Math.min(d, speed * dt)
+   661→   661→      bot.pos.x += dx / d * move
+   662→   662→      bot.pos.z += dz / d * move
+   663→   663→      bot.yaw = Math.atan2(dx, dz)
+   664→   664→    }
+   665→   665→    bot.pos.y -= 52 * dt
+   666→   666→    // v10: приземление и на палубу моста; v12 — с учётом высоты бота
+   667→   667→    const groundY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+   668→   668→    if (bot.pos.y < groundY + 90) {
+   669→   669→      bot.state = 'parachute'
+   670→   670→      bot.stateTimer = 0
+   671→   671→    }
+   672→   672→  }
+   673→   673→
+   674→   674→  private updateParachute(bot: Bot, dt: number) {
+   675→   675→    const dx = bot.landingSpot.x - bot.pos.x
+   676→   676→    const dz = bot.landingSpot.z - bot.pos.z
+   677→   677→    const d = Math.hypot(dx, dz)
+   678→   678→    if (d > 1) {
+   679→   679→      const move = Math.min(d, 7 * dt)
+   680→   680→      bot.pos.x += dx / d * move
+   681→   681→      bot.pos.z += dz / d * move
+   682→   682→      bot.yaw = Math.atan2(dx, dz)
+   683→   683→    }
+   684→   684→    bot.pos.y -= 6.5 * dt
+   685→   685→    // v10: приземление и на палубу моста; v12 — с учётом высоты бота
+   686→   686→    const groundY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+   687→   687→    if (bot.pos.y <= groundY) {
+   688→   688→      bot.pos.y = groundY
+   689→   689→      bot.state = 'loot'
+   690→   690→      bot.stateTimer = 20 + Math.random() * 30 // «лутает» без агрессии
+   691→   691→      bot.waypoint = null
+   692→   692→    }
+   693→   693→  }
+   694→   694→
+   695→   695→  private updateGround(
+   696→   696→    bot: Bot,
+   697→   697→    dt: number,
+   698→   698→    playerDamageFn: (dmg: number, dir: number, attacker: string, weaponId: string, headshot: boolean) => void,
+   699→   699→  ) {
+   700→   700→    // --- v15 БАГФИКС: урон от зоны — ДО ветки ослепления (раньше
+   701→   701→    // «зажмуренный» бот до 5 с был НЕУЯЗВИМ для синей зоны, хотя
+   702→   702→    // стоял за кругом; лечение и так идёт после — порядок честный) ---
+   703→   703→    if (this.zone.outside(bot.pos.x, bot.pos.z)) {
+   704→   704→      bot.hp -= this.zone.dps * dt
+   705→   705→      if (bot.hp <= 0) { this.killBot(bot, 'СИНЯЯ ЗОНА', 'зона'); return }
+   706→   706→    }
+   707→   707→
+   708→   708→    // v13 «ЗАРЯ»: ослеплённый бот «жмурится» — не воюет и мечется
+   709→   709→    if (bot.blindT > 0) {
+   710→   710→      bot.blindT -= dt
+   711→   711→      bot.speedNow = 0
+   712→   712→      // крутится на месте, «трёт глаза»
+   713→   713→      bot.yaw += dt * 1.6 * (bot.legsPhase > 3 ? 1 : -1)
+   714→   714→      if (bot.blindT <= 0) {
+   715→   715→        // отошёл — цель потеряна, идём проверять последнюю точку
+   716→   716→        bot.target = null
+   717→   717→        if (bot.state === 'combat') { bot.state = 'roam'; bot.stateTimer = 10 }
+   718→   718→      }
+   719→   719→      return
+   720→   720→    }
+   721→   721→    bot.grenadeCd -= dt
+   722→   722→    // боты сами открывают двери на пути
+   723→   723→    bot.doorCheckT -= dt
+   724→   724→    if (bot.doorCheckT <= 0) {
+   725→   725→      bot.doorCheckT = 0.45
+   726→   726→      autoOpenDoorsNear(bot.pos.x, bot.pos.z, 2.6)
+   727→   727→    }
+   728→   728→
+   729→   729→    // --- лечение: раненый бот перевязывается, если его не атакуют ---
+   730→   730→    if (bot.healT > 0) {
+   731→   731→      bot.healT -= dt
+   732→   732→      bot.speedNow = 0
+   733→   733→      if (bot.healT <= 0) bot.hp = Math.min(100, bot.hp + 45)
+   734→   734→      return // во время перевязки бот пассивен и стоит на месте
+   735→   735→    }
+   736→   736→    if (bot.hp < 45 && bot.target === null && bot.state !== 'combat' && Math.random() < dt * 0.22) {
+   737→   737→      bot.healT = 3.5
+   738→   738→      return
+   739→   739→    }
+   740→   740→
+   741→   741→    // --- стрельба по игроку и другим ботам (стаггер) ---
+   742→   742→    bot.aimTimer -= dt
+   743→   743→    bot.reactTimer -= dt
+   744→   744→    // v14 БАГФИКС «вечная погоня»: таймер потери линии огня рос
+   745→   745→    // только в моменты ПОПЫТОК выстрела (реже реального времени —
+   746→   746→    // паузы между очередями не считались). Теперь — реальным временем
+   747→   747→    if (bot.target !== null) bot.noLosT += dt
+   748→   748→    this.combatLogic(bot, dt, playerDamageFn)
+   749→   749→
+   750→   750→    // --- смена состояний ---
+
+[showing lines 1-750 of 1465; use offset=751 with limit to continue reading]

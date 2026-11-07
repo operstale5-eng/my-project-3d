@@ -1,0 +1,662 @@
+     1→     1→// ============================================================
+     2→     2→// BATTLEGROUND STALNOY: Offline Battle Royale — Game Constants
+     3→     3→// Оригинальная игра в жанре battle royale (офлайн, с ботами)
+     4→     4→// ============================================================
+     5→     5→
+     6→     6→export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket' | 'bolt'
+     7→     7→export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular' | 'crossbow'
+     8→     8→export type FireMode = 'single' | 'auto' | 'bolt'
+     9→     9→export type LootTier = 'common' | 'mid' | 'military'
+    10→    10→export type ThrowableKind = 'grenade' | 'smoke' | 'molotov' | 'flash'
+    11→    11→
+    12→    12→export interface WeaponDef {
+    13→    13→  id: string
+    14→    14→  name: string
+    15→    15→  cls: WeaponClass
+    16→    16→  ammo: AmmoType | null
+    17→    17→  damage: number          // урон в тело (без брони)
+    18→    18→  headMul: number         // множитель хедшота
+    19→    19→  rof: number             // сек между выстрелами
+    20→    20→  magSize: number
+    21→    21→  reloadTime: number      // сек
+    22→    22→  bulletSpeed: number     // м/с (визуальная скорость трассера)
+    23→    23→  pellets?: number        // для дробовика
+    24→    24→  adsZoom: number         // множитель FOV при прицеливании
+    25→    25→  spread: number          // базовый разброс (рад)
+    26→    26→  recoil: number          // вертикальный подброс (рад)
+    27→    27→  range: number           // эффективная дальность урона (м)
+    28→    28→  tier: LootTier
+    29→    29→  scoped?: boolean        // снайперская сетка при ADS
+    30→    30→  silenced?: boolean      // интегрированный глушитель (ВСС)
+    31→    31→}
+    32→    32→
+    33→    33→// Оружие — оригинальные названия, баланс близок к жанру
+    34→    34→export const WEAPONS: Record<string, WeaponDef> = {
+    35→    35→  fists: {
+    36→    36→    id: 'fists', name: 'КУЛАКИ', cls: 'melee', ammo: null,
+    37→    37→    damage: 18, headMul: 1.5, rof: 0.45, magSize: 0, reloadTime: 0,
+    38→    38→    bulletSpeed: 0, adsZoom: 1, spread: 0, recoil: 0, range: 2.2, tier: 'common',
+    39→    39→  },
+    40→    40→  p92: {
+    41→    41→    id: 'p92', name: 'П-92', cls: 'pistol', ammo: '9mm',
+    42→    42→    damage: 33, headMul: 2.2, rof: 0.16, magSize: 15, reloadTime: 2.2,
+    43→    43→    bulletSpeed: 380, adsZoom: 1.35, spread: 0.012, recoil: 0.012, range: 50, tier: 'common',
+    44→    44→  },
+    45→    45→  uzi: {
+    46→    46→    id: 'uzi', name: 'УЗИ-9', cls: 'smg', ammo: '9mm',
+    47→    47→    damage: 24, headMul: 2.0, rof: 0.048, magSize: 25, reloadTime: 3.0,
+    48→    48→    bulletSpeed: 350, adsZoom: 1.35, spread: 0.03, recoil: 0.008, range: 65, tier: 'common',
+    49→    49→  },
+    50→    50→  ump: {
+    51→    51→    id: 'ump', name: 'УМП-45', cls: 'smg', ammo: '45acp',
+    52→    52→    damage: 37, headMul: 2.0, rof: 0.092, magSize: 25, reloadTime: 3.1,
+    53→    53→    bulletSpeed: 400, adsZoom: 1.5, spread: 0.02, recoil: 0.009, range: 90, tier: 'mid',
+    54→    54→  },
+    55→    55→  s686: {
+    56→    56→    id: 's686', name: 'С-686', cls: 'shotgun', ammo: '12g',
+    57→    57→    damage: 14, headMul: 1.5, rof: 0.28, magSize: 2, reloadTime: 3.4,
+    58→    58→    bulletSpeed: 320, pellets: 9, adsZoom: 1.2, spread: 0.045, recoil: 0.03, range: 45, tier: 'common',
+    59→    59→  },
+    60→    60→  s1897: {
+    61→    61→    id: 's1897', name: 'С-1897 «ПОЛЕВОЙ»', cls: 'shotgun', ammo: '12g',
+    62→    62→    damage: 15, headMul: 1.5, rof: 0.95, magSize: 5, reloadTime: 3.6,
+    63→    63→    bulletSpeed: 330, pellets: 9, adsZoom: 1.25, spread: 0.042, recoil: 0.05, range: 42, tier: 'common',
+    64→    64→  },
+    65→    65→  voron: {
+    66→    66→    id: 'voron', name: '«ВОРОН» .45', cls: 'pistol', ammo: '45acp',
+    67→    67→    damage: 55, headMul: 2.2, rof: 0.42, magSize: 7, reloadTime: 2.4,
+    68→    68→    bulletSpeed: 360, adsZoom: 1.4, spread: 0.014, recoil: 0.028, range: 62, tier: 'mid',
+    69→    69→  },
+    70→    70→  // v16 «ЗАПРАВКА»: револьвер «НАГАД» — тяжёлый пистолет .45,
+    71→    71→  // боль в каждом выстреле, но очередь не выдать
+    72→    72→  nagant: {
+    73→    73→    id: 'nagant', name: 'Р-317 «НАГАД»', cls: 'pistol', ammo: '45acp',
+    74→    74→    damage: 62, headMul: 2.4, rof: 0.5, magSize: 7, reloadTime: 3.4,
+    75→    75→    bulletSpeed: 380, adsZoom: 1.45, spread: 0.010, recoil: 0.034, range: 78, tier: 'common',
+    76→    76→  },
+    77→    77→  // v16 «ЗАПРАВКА»: ПП-19 «БИЗОН» — магазин-барабан на 64 патрона,
+    78→    78→  // шквал огня 9мм почти без отдачи
+    79→    79→  bizon: {
+    80→    80→    id: 'bizon', name: 'ПП-19 «БИЗОН»', cls: 'smg', ammo: '9mm',
+    81→    81→    damage: 31, headMul: 2.0, rof: 0.066, magSize: 64, reloadTime: 3.9,
+    82→    82→    bulletSpeed: 420, adsZoom: 1.5, spread: 0.015, recoil: 0.006, range: 115, tier: 'mid',
+    83→    83→  },
+    84→    84→  m416: {
+    85→    85→    id: 'm416', name: 'М-416', cls: 'ar', ammo: '556',
+    86→    86→    damage: 40, headMul: 2.3, rof: 0.088, magSize: 30, reloadTime: 2.1,
+    87→    87→    bulletSpeed: 880, adsZoom: 1.55, spread: 0.011, recoil: 0.011, range: 250, tier: 'mid',
+    88→    88→  },
+    89→    89→  akm: {
+    90→    90→    id: 'akm', name: 'АК-М', cls: 'ar', ammo: '762',
+    91→    91→    damage: 47, headMul: 2.3, rof: 0.1, magSize: 30, reloadTime: 2.5,
+    92→    92→    bulletSpeed: 715, adsZoom: 1.55, spread: 0.016, recoil: 0.017, range: 250, tier: 'mid',
+    93→    93→  },
+    94→    94→  sks: {
+    95→    95→    id: 'sks', name: 'СКС-10', cls: 'dmr', ammo: '762',
+    96→    96→    damage: 55, headMul: 2.3, rof: 0.35, magSize: 10, reloadTime: 3.5,
+    97→    97→    bulletSpeed: 800, adsZoom: 2.6, spread: 0.006, recoil: 0.02, range: 350, tier: 'military',
+    98→    98→  },
+    99→    99→  kar98: {
+   100→   100→    id: 'kar98', name: 'КАР-98', cls: 'sniper', ammo: '762',
+   101→   101→    damage: 79, headMul: 2.5, rof: 1.9, magSize: 5, reloadTime: 4.0,
+   102→   102→    bulletSpeed: 760, adsZoom: 4.5, spread: 0.001, recoil: 0.03, range: 500, tier: 'military', scoped: true,
+   103→   103→  },
+   104→   104→  awm: {
+   105→   105→    id: 'awm', name: 'АВМ-М «АРКТИКА»', cls: 'sniper', ammo: '300mag',
+   106→   106→    damage: 108, headMul: 2.5, rof: 1.85, magSize: 5, reloadTime: 4.6,
+   107→   107→    bulletSpeed: 910, adsZoom: 6, spread: 0.0009, recoil: 0.034, range: 600, tier: 'military', scoped: true,
+   108→   108→  },
+   109→   109→  rpk: {
+   110→   110→    id: 'rpk', name: 'РПК-16', cls: 'lmg', ammo: '762',
+   111→   111→    damage: 46, headMul: 2.3, rof: 0.092, magSize: 75, reloadTime: 5.4,
+   112→   112→    bulletSpeed: 720, adsZoom: 1.6, spread: 0.019, recoil: 0.016, range: 280, tier: 'military',
+   113→   113→  },
+   114→   114→  vss: {
+   115→   115→    id: 'vss', name: 'ВСС «ВИНТОРЕЗ»', cls: 'dmr', ammo: '939',
+   116→   116→    damage: 44, headMul: 2.4, rof: 0.14, magSize: 10, reloadTime: 3.2,
+   117→   117→    bulletSpeed: 330, adsZoom: 4, spread: 0.005, recoil: 0.008, range: 320, tier: 'military', scoped: true, silenced: true,
+   118→   118→  },
+   119→   119→  // v22 «ПОЛДЕНЬ»: СВД-63 «ТАЙГА» — самозарядная снайперская винтовка.
+   120→   120→  // Ниша между СКС (55, медленный) и КАР-98 (79, болт): урон 66,
+   121→   121→  // темп 0.42 с — быстрые повторные выстрелы без перезарядки затвора,
+   122→   122→  // магазин 10. ПСО-1 в комплекте. Тир military
+   123→   123→  svd: {
+   124→   124→    id: 'svd', name: 'СВД-63 «ТАЙГА»', cls: 'sniper', ammo: '762',
+   125→   125→    damage: 66, headMul: 2.5, rof: 0.42, magSize: 10, reloadTime: 3.3,
+   126→   126→    bulletSpeed: 830, adsZoom: 4.5, spread: 0.0016, recoil: 0.022, range: 460, tier: 'military', scoped: true,
+   127→   127→  },
+   128→   128→  // v23 «ГОРН»: РПГ-7 — ручной противотанковый гранатомёт.
+   129→   129→  // ТОЛЬКО из аирдропа (в лут-таблицах его нет). Настоящая ракета
+   130→   130→  // ПГ-7В: 42 м/с, дымный след, взрыв 10 м / 135 урона — сносит
+   131→   131→  // укрытия, машины и кэмперов. Перезарядка 3.8 с, шум слышен за 320 м
+   132→   132→  rpg7: {
+   133→   133→    id: 'rpg7', name: 'РПГ-7 «ГОРН»', cls: 'launcher', ammo: 'rocket',
+   134→   134→    damage: 135, headMul: 1, rof: 2.2, magSize: 1, reloadTime: 3.8,
+   135→   135→    bulletSpeed: 42, adsZoom: 2.2, spread: 0.006, recoil: 0.055, range: 320, tier: 'military',
+   136→   136→  },
+   137→   137→  // v24 «ГЛУБИНА»: АС «ВАЛ» — автомат под спецпатрон 9х39.
+   138→   138→  // Брат «Винтореза» (DMR 44 урона, темп 0.14): тут темп 0.092 и
+   139→   139→  // урон 40 — тихий шквал в ближнем бою. Интегрированный глушитель:
+   140→   140→  // выстрел слышен за ~24 м. Магазин 20, стойка под коллиматор/4x
+   141→   141→  val: {
+   142→   142→    id: 'val', name: 'АС «ВАЛ»', cls: 'ar', ammo: '939',
+   143→   143→    damage: 40, headMul: 2.3, rof: 0.092, magSize: 20, reloadTime: 3.0,
+   144→   144→    bulletSpeed: 310, adsZoom: 3.2, spread: 0.007, recoil: 0.009, range: 300, tier: 'military', silenced: true,
+   145→   145→  },
+   146→   146→  // v25 «ЗЕНИТ»: АКС-74У «КСЮХА» — укороченный автомат под 5.45.
+   147→   147→  // Компакт: урон 39 (минус от короткого ствола), темп 0.1, но
+   148→   148→  // скорость пули/дальность ниже полноразмерных AR (715/200).
+   149→   149→  // Разброс чуть выше — газы бьют из короткого ствола. Тир mid:
+   150→   150→  // классика «нашёл рано — держишь долго». Складной приклад
+   151→   151→  aks74u: {
+   152→   152→    id: 'aks74u', name: 'АКС-74У «КСЮХА»', cls: 'ar', ammo: '545',
+   153→   153→    damage: 39, headMul: 2.3, rof: 0.1, magSize: 30, reloadTime: 2.4,
+   154→   154→    bulletSpeed: 715, adsZoom: 1.5, spread: 0.014, recoil: 0.013, range: 200, tier: 'mid',
+   155→   155→  },
+   156→   156→  // v26 «СОСНА»: МАЧЕТЕ «ЛЕСНИК» — холодное оружие в слот 4:
+   157→   157→  // находитесь без патронов — не беззащитны. Замах медленнее
+   158→   158→  // кулаков, но урон 42 и дистанция 3 м (кулаки: 18 / 2.2 м)
+   159→   159→  machete: {
+   160→   160→    id: 'machete', name: 'МАЧЕТЕ «ЛЕСНИК»', cls: 'melee', ammo: null,
+   161→   161→    damage: 42, headMul: 2.0, rof: 0.62, magSize: 0, reloadTime: 0,
+   162→   162→    bulletSpeed: 0, adsZoom: 1, spread: 0, recoil: 0, range: 3.0, tier: 'common',
+   163→   163→  },
+   164→   164→  // v30 «ВЕТЕР»: САЙГА-12К «ВИХРЬ» — полуавтоматический дробовик.
+   165→   165→  // Единственный самозарядный дробовик острова: 8 патронов в
+   166→   166→  // коробчатом магазине, темп 0.32 с — шквал картечи на ближней
+   167→   167→  // дистанции без «переколдовки» помпы. Урон за pellet ниже
+   168→   168→  // двустволки (13×9 против 14×9), но темп решает. Тир military.
+   169→   169→  // Фирменный лут мастерской ветропарка (верстак, гарантированно)
+   170→   170→  saiga12: {
+   171→   171→    id: 'saiga12', name: 'САЙГА-12К «ВИХРЬ»', cls: 'shotgun', ammo: '12g',
+   172→   172→    damage: 13, headMul: 1.5, rof: 0.32, magSize: 8, reloadTime: 3.8,
+   173→   173→    bulletSpeed: 340, pellets: 9, adsZoom: 1.3, spread: 0.048, recoil: 0.036, range: 48, tier: 'military',
+   174→   174→  },
+   175→   175→  // v31 «ЗАСОВ»: АРБАЛЕТ «ЕГЕРЬ» — тихое охотничье оружие тюрьмы.
+   176→   176→  // Один болт в направляющей, перезарядка 2.4 с, урон 72 (хедшот
+   177→   177→  // ×2.2 = 158 — валит без шлема). Скорость 62 м/с + гравитация:
+   178→   178→  // на 60 м болт опускается на ~4.5 м — стрелять с опережением
+   179→   179→  // по высоте. Бесшумный (слышно за 24 м), болты ЗАЛИПАЮТ в
+   180→   180→  // стенах/рельефе и ПОДБИРАЮТСЯ обратно — уникальная экономия
+   181→   181→  // боезапаса. Тир military (арсенал тюрьмы, редко в военных)
+   182→   182→  crossbow: {
+   183→   183→    id: 'crossbow', name: 'АРБАЛЕТ «ЕГЕРЬ»', cls: 'crossbow', ammo: 'bolt',
+   184→   184→    damage: 72, headMul: 2.2, rof: 1.15, magSize: 1, reloadTime: 2.4,
+   185→   185→    bulletSpeed: 62, adsZoom: 1.8, spread: 0.006, recoil: 0.018, range: 120, tier: 'military',
+   186→   186→  },
+   187→   187→  // v25 «ЗЕНИТ»: БИНОКЛЬ «ЗЕНИТ-10» — оптика наблюдателя.
+   188→   188→  // НЕ стреляет: оружие-«предмет». ПКМ — 9-кратное приближение
+   189→   189→  // со «стеклянной» сеткой (как снайперская, но с дальномерной
+   190→   190→  // шкалой). Фирменный лут обсерватории «ЗЕНИТ» (гарантированно)
+   191→   191→  binoc: {
+   192→   192→    id: 'binoc', name: 'БИНОКЛЬ «ЗЕНИТ-10»', cls: 'binocular', ammo: null,
+   193→   193→    damage: 0, headMul: 1, rof: 0.5, magSize: 0, reloadTime: 0,
+   194→   194→    bulletSpeed: 0, adsZoom: 9, spread: 0, recoil: 0, range: 0, tier: 'mid', scoped: true,
+   195→   195→  },
+   196→   196→}
+   197→   197→
+   198→   198→export const AMMO_NAMES: Record<AmmoType, string> = {
+   199→   199→  '9mm': 'Патроны 9мм', '45acp': 'Патроны .45', '556': 'Патроны 5.56',
+   200→   200→  '545': 'Патроны 5.45', '762': 'Патроны 7.62', '12g': 'Патроны 12к', '300mag': 'Патроны .300',
+   201→   201→  '939': 'Патроны 9х39 СП-5', 'rocket': 'Ракеты ПГ-7В',
+   202→   202→  'bolt': 'Болты для арбалета', // v31 «ЗАСОВ»
+   203→   203→}
+   204→   204→
+   205→   205→export const AMMO_COLORS: Record<AmmoType, number> = {
+   206→   206→  '9mm': 0xd9c56a, '45acp': 0xb8a04a, '556': 0x7fb069, '545': 0x74a684, '762': 0xc98247, '12g': 0xa33d3d, '300mag': 0xd06060,
+   207→   207→  '939': 0x8a9ac0, 'rocket': 0xd85818,
+   208→   208→  'bolt': 0x9a7a4a, // v31 «ЗАСОВ»: болт — древко + сталь
+   209→   209→}
+   210→   210→
+   211→   211→// ------------------------------------------------------------
+   212→   212→// Модули оружия (обвесы): ставятся на совместимое оружие
+   213→   213→// ------------------------------------------------------------
+   214→   214→export type AttachId = 'reddot' | 'scope4x' | 'extmag' | 'suppressor' | 'compensator'
+   215→   215→
+   216→   216→export interface AttachDef {
+   217→   217→  id: AttachId
+   218→   218→  name: string
+   219→   219→  short: string        // метка в HUD
+   220→   220→  desc: string
+   221→   221→  tier: LootTier
+   222→   222→  classes: WeaponClass[]  // совместимые классы оружия
+   223→   223→}
+   224→   224→
+   225→   225→export const ATTACHMENTS: Record<AttachId, AttachDef> = {
+   226→   226→  reddot: {
+   227→   227→    id: 'reddot', name: 'Коллиматор «ПОЛЮС»', short: 'КОЛЛИМ',
+   228→   228→    desc: 'быстрое прицеливание, меньше разброса в ADS', tier: 'common',
+   229→   229→    classes: ['pistol', 'smg', 'ar', 'dmr', 'lmg'],
+   230→   230→  },
+   231→   231→  scope4x: {
+   232→   232→    id: 'scope4x', name: 'Оптика ПСО-4 (4x)', short: '4x',
+   233→   233→    desc: 'оптика с увеличением 4x', tier: 'military',
+   234→   234→    classes: ['smg', 'ar', 'dmr', 'lmg'],
+   235→   235→  },
+   236→   236→  extmag: {
+   237→   237→    id: 'extmag', name: 'Удлинённый магазин', short: 'МАГ+',
+   238→   238→    desc: '+50% ёмкости магазина', tier: 'mid',
+   239→   239→    classes: ['pistol', 'smg', 'ar', 'dmr', 'lmg', 'sniper'],
+   240→   240→  },
+   241→   241→  suppressor: {
+   242→   242→    id: 'suppressor', name: 'Глушитель «ТЕНЬ»', short: 'ГЛУШ',
+   243→   243→    desc: 'тихий выстрел: вас почти не слышно', tier: 'mid',
+   244→   244→    classes: ['pistol', 'smg', 'ar', 'dmr', 'lmg', 'sniper'],
+   245→   245→  },
+   246→   246→  compensator: {
+   247→   247→    id: 'compensator', name: 'Компенсатор', short: 'КОМП',
+   248→   248→    desc: '−35% отдачи', tier: 'common',
+   249→   249→    classes: ['smg', 'ar', 'dmr', 'lmg', 'sniper'],
+   250→   250→  },
+   251→   251→}
+   252→   252→
+   253→   253→// ------------------------------------------------------------
+   254→   254→// Звания (XP за матчи: убийства, места, выживание)
+   255→   255→// ------------------------------------------------------------
+   256→   256→export const RANKS: { name: string; xp: number }[] = [
+   257→   257→  { name: 'НОВОБРАНЕЦ', xp: 0 },
+   258→   258→  { name: 'РЯДОВОЙ', xp: 200 },
+   259→   259→  { name: 'ЕФРЕЙТОР', xp: 600 },
+   260→   260→  { name: 'МЛ. СЕРЖАНТ', xp: 1200 },
+   261→   261→  { name: 'СЕРЖАНТ', xp: 2000 },
+   262→   262→  { name: 'СТАРШИНА', xp: 3200 },
+   263→   263→  { name: 'ПРАПОРЩИК', xp: 4800 },
+   264→   264→  { name: 'ЛЕЙТЕНАНТ', xp: 7000 },
+   265→   265→  { name: 'КАПИТАН', xp: 10000 },
+   266→   266→  { name: 'МАЙОР', xp: 14000 },
+   267→   267→  { name: 'ПОДПОЛКОВНИК', xp: 20000 },
+   268→   268→  { name: 'ПОЛКОВНИК', xp: 28000 },
+   269→   269→  { name: 'ГЕНЕРАЛ', xp: 40000 },
+   270→   270→]
+   271→   271→
+   272→   272→export function rankFor(xp: number): { index: number; name: string; cur: number; next: number | null } {
+   273→   273→  let idx = 0
+   274→   274→  for (let i = 0; i < RANKS.length; i++) if (xp >= RANKS[i].xp) idx = i
+   275→   275→  const next = idx + 1 < RANKS.length ? RANKS[idx + 1].xp : null
+   276→   276→  return { index: idx, name: RANKS[idx].name, cur: RANKS[idx].xp, next }
+   277→   277→}
+   278→   278→
+   279→   279→// ------------------------------------------------------------
+   280→   280→// Броня и шлемы (уровни 1-3)
+   281→   281→// ------------------------------------------------------------
+   282→   282→export interface ArmorDef { id: string; name: string; level: 1 | 2 | 3; reduction: number; tier: LootTier }
+   283→   283→
+   284→   284→export const VESTS: ArmorDef[] = [
+   285→   285→  { id: 'vest1', name: 'Бронежилет ур.1', level: 1, reduction: 0.30, tier: 'common' },
+   286→   286→  { id: 'vest2', name: 'Бронежилет ур.2', level: 2, reduction: 0.40, tier: 'mid' },
+   287→   287→  { id: 'vest3', name: 'Бронежилет ур.3', level: 3, reduction: 0.55, tier: 'military' },
+   288→   288→]
+   289→   289→
+   290→   290→export const HELMETS: ArmorDef[] = [
+   291→   291→  { id: 'helm1', name: 'Шлем ур.1', level: 1, reduction: 0.30, tier: 'common' },
+   292→   292→  { id: 'helm2', name: 'Шлем ур.2', level: 2, reduction: 0.40, tier: 'mid' },
+   293→   293→  { id: 'helm3', name: 'Шлем ур.3', level: 3, reduction: 0.55, tier: 'military' },
+   294→   294→]
+   295→   295→
+   296→   296→// ------------------------------------------------------------
+   297→   297→// Лечение и буст (как принято в жанре)
+   298→   298→// ------------------------------------------------------------
+   299→   299→export interface HealDef {
+   300→   300→  id: string; name: string; useTime: number
+   301→   301→  kind: 'hp' | 'boost'; value: number; hpCap?: number; color: number
+   302→   302→}
+   303→   303→
+   304→   304→export const HEALS: Record<string, HealDef> = {
+   305→   305→  bandage: { id: 'bandage', name: 'Бинт', useTime: 4, kind: 'hp', value: 10, hpCap: 75, color: 0xe8e0d0 },
+   306→   306→  firstaid: { id: 'firstaid', name: 'Аптечка', useTime: 6, kind: 'hp', value: 75, hpCap: 75, color: 0xd05050 },
+   307→   307→  medkit: { id: 'medkit', name: 'Медпакет', useTime: 8, kind: 'hp', value: 100, hpCap: 100, color: 0xe04040 },
+   308→   308→  energy: { id: 'energy', name: 'Энергетик', useTime: 3, kind: 'boost', value: 40, color: 0xe8a030 },
+   309→   309→  painkiller: { id: 'painkiller', name: 'Обезболивающее', useTime: 5, kind: 'boost', value: 60, color: 0xd8b840 },
+   310→   310→  // v42 «ФАУНА»: добыча охотника — лечит 55, НЕ спавнится в луте
+   311→   311→  // рандомно (в таблицах её нет) — только с оленя/кабана
+   312→   312→  meat: { id: 'meat', name: 'Дичь жареная', useTime: 5, kind: 'hp', value: 55, hpCap: 100, color: 0xb05a30 },
+   313→   313→  // v46 «РЫБАЛКА»: улов рыбака — лечит 45; в таблицах лута её нет —
+   314→   314→  // только с удочки (пирс Каменки / понтоны карьера / пирс санатория)
+   315→   315→  fish: { id: 'fish', name: 'Рыба жареная', useTime: 4, kind: 'hp', value: 45, hpCap: 100, color: 0x8aa8b8 },
+   316→   316→  // v16: убрана мусорная запись «granate» (kind: boost, value: 0) —
+   317→   317→  // она не использовалась, но путала таблицу медикаментов
+   318→   318→}
+   319→   319→
+   320→   320→export type HealId = keyof typeof HEALS
+   321→   321→
+   322→   322→// ------------------------------------------------------------
+   323→   323→// Синяя зона: фазы (время указано в секундах, ускоренный темп)
+   324→   324→// ------------------------------------------------------------
+   325→   325→export interface ZonePhase {
+   326→   326→  wait: number        // ожидание до начала сжатия
+   327→   327→  shrink: number      // длительность сжатия
+   328→   328→  radiusMul: number   // во сколько раз уменьшится радиус
+   329→   329→  dps: number         // урон в секунду вне зоны
+   330→   330→}
+   331→   331→
+   332→   332→export const ZONE_PHASES: ZonePhase[] = [
+   333→   333→  { wait: 50, shrink: 45, radiusMul: 0.62, dps: 1 },
+   334→   334→  { wait: 35, shrink: 40, radiusMul: 0.60, dps: 2 },
+   335→   335→  { wait: 30, shrink: 35, radiusMul: 0.55, dps: 4 },
+   336→   336→  { wait: 25, shrink: 30, radiusMul: 0.55, dps: 7 },
+   337→   337→  { wait: 20, shrink: 25, radiusMul: 0.50, dps: 10 },
+   338→   338→  { wait: 15, shrink: 20, radiusMul: 0.50, dps: 14 },
+   339→   339→  { wait: 12, shrink: 15, radiusMul: 0.45, dps: 18 },
+   340→   340→  { wait: 10, shrink: 10, radiusMul: 0.001, dps: 24 },
+   341→   341→]
+   342→   342→
+   343→   343→export const MAP_SIZE = 1600          // мир 1600 x 1600 м
+   344→   344→export const ISLAND_RADIUS = 720      // радиус суши
+   345→   345→export const MATCH_BOTS = 29          // ботов в матче
+   346→   346→
+   347→   347→// ------------------------------------------------------------
+   348→   348→// Имена ботов (оригинальные ники)
+   349→   349→// ------------------------------------------------------------
+   350→   350→export const BOT_NAMES: string[] = [
+   351→   351→  'Волк_77', 'Тень', 'Кобра', 'Гроза_Урал', 'Барсук', 'Сталкер_58', 'Витязь', 'Феникс_9',
+   352→   352→  'Рысь', 'Тайга', 'Сокол_Брат', 'Прапор', 'Штурман_Омск', 'Клык', 'Буран', 'Кузьмич',
+   353→   353→  'Циклон', 'Скиф_1998', 'Гюрза', 'Альфа_Омега', 'Мамай', 'Ермак_Тобол', 'Полоз', 'Ирбис',
+   354→   354→  'Донской', 'Ворон_Мор', 'Тайфун_74', 'Резак', 'Сивуч', 'Хан_Кыл', 'Атаман', 'Вьюга_08',
+   355→   355→  'Курсант_303', 'Сормович', 'Пилигрим', 'Легион_Х', 'Мародёр_7', 'Пантера', 'Урал_Батя',
+   356→   356→]
+   357→   357→
+   358→   358→// ------------------------------------------------------------
+   359→   359→// Настройки сложности ботов
+   360→   360→// ------------------------------------------------------------
+   361→   361→export interface DifficultyDef {
+   362→   362→  id: string; name: string
+   363→   363→  aimError: number      // базовая ошибка прицеливания (м на 100м)
+   364→   364→  reaction: number      // время реакции (сек)
+   365→   365→  aggression: number    // вероятность вступить в бой / преследовать
+   366→   366→  fireBurst: number     // длина очереди
+   367→   367→}
+   368→   368→
+   369→   369→export const DIFFICULTIES: DifficultyDef[] = [
+   370→   370→  { id: 'easy', name: 'НОВОБРАНЕЦ', aimError: 3.2, reaction: 0.9, aggression: 0.45, fireBurst: 3 },
+   371→   371→  { id: 'normal', name: 'СОЛДАТ', aimError: 1.8, reaction: 0.55, aggression: 0.65, fireBurst: 5 },
+   372→   372→  { id: 'hard', name: 'ВЕТЕРАН', aimError: 0.9, reaction: 0.3, aggression: 0.85, fireBurst: 8 },
+   373→   373→]
+   374→   374→
+   375→   375→// ------------------------------------------------------------
+   376→   376→// Лут-таблицы по тиру
+   377→   377→// ------------------------------------------------------------
+   378→   378→export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach'; id?: string; weight: number }
+   379→   379→
+   380→   380→export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
+   381→   381→  common: [
+   382→   382→    { kind: 'weapon', id: 'p92', weight: 15 },
+   383→   383→    { kind: 'weapon', id: 's686', weight: 10 },
+   384→   384→    { kind: 'weapon', id: 's1897', weight: 7 },
+   385→   385→    { kind: 'weapon', id: 'uzi', weight: 7 },
+   386→   386→    { kind: 'weapon', id: 'nagant', weight: 6 },
+   387→   387→    { kind: 'weapon', id: 'ump', weight: 5 },
+   388→   388→    { kind: 'weapon', id: 'akm', weight: 3 },
+   389→   389→    { kind: 'weapon', id: 'm416', weight: 3 },
+   390→   390→    { kind: 'weapon', id: 'aks74u', weight: 4 }, // v25 «ЗЕНИТ»
+   391→   391→    { kind: 'weapon', id: 'machete', weight: 6 }, // v26 «СОСНА»: мачете — оружие отчаяния новичка
+   392→   392→    { kind: 'ammo', id: '9mm', weight: 22 },
+   393→   393→    { kind: 'ammo', id: '45acp', weight: 8 },
+   394→   394→    { kind: 'ammo', id: '12g', weight: 9 },
+   395→   395→    { kind: 'ammo', id: '556', weight: 6 },
+   396→   396→    { kind: 'ammo', id: '762', weight: 6 },
+   397→   397→    { kind: 'heal', id: 'bandage', weight: 18 },
+   398→   398→    { kind: 'heal', id: 'energy', weight: 6 },
+   399→   399→    { kind: 'heal', id: 'firstaid', weight: 4 },
+   400→   400→    { kind: 'vest', id: 'vest1', weight: 5 },
+   401→   401→    { kind: 'helmet', id: 'helm1', weight: 5 },
+   402→   402→    { kind: 'grenade', id: 'grenade', weight: 4 },
+   403→   403→    { kind: 'smoke', id: 'smoke', weight: 6 },
+   404→   404→    { kind: 'molotov', id: 'molotov', weight: 5 },
+   405→   405→    { kind: 'flash', id: 'flash', weight: 6 },
+   406→   406→    { kind: 'attach', id: 'reddot', weight: 5 },
+   407→   407→    { kind: 'attach', id: 'compensator', weight: 5 },
+   408→   408→    { kind: 'attach', id: 'extmag', weight: 3 },
+   409→   409→    { kind: 'attach', id: 'suppressor', weight: 2 },
+   410→   410→  ],
+   411→   411→  mid: [
+   412→   412→    { kind: 'weapon', id: 'ump', weight: 11 },
+   413→   413→    { kind: 'weapon', id: 'm416', weight: 11 },
+   414→   414→    { kind: 'weapon', id: 'akm', weight: 11 },
+   415→   415→    { kind: 'weapon', id: 'bizon', weight: 7 },
+   416→   416→    { kind: 'weapon', id: 's686', weight: 5 },
+   417→   417→    { kind: 'weapon', id: 's1897', weight: 5 },
+   418→   418→    { kind: 'weapon', id: 'voron', weight: 5 },
+   419→   419→    { kind: 'weapon', id: 'nagant', weight: 4 },
+   420→   420→    { kind: 'weapon', id: 'sks', weight: 4 },
+   421→   421→    { kind: 'weapon', id: 'kar98', weight: 2 },
+   422→   422→    { kind: 'weapon', id: 'vss', weight: 3 },
+   423→   423→    { kind: 'weapon', id: 'aks74u', weight: 8 }, // v25 «ЗЕНИТ»
+   424→   424→    { kind: 'weapon', id: 'binoc', weight: 4 },  // v25 «ЗЕНИТ»
+   425→   425→    { kind: 'weapon', id: 'machete', weight: 3 }, // v26 «СОСНА»
+   426→   426→    { kind: 'ammo', id: '9mm', weight: 10 },
+   427→   427→    { kind: 'ammo', id: '45acp', weight: 8 },
+   428→   428→    { kind: 'ammo', id: '556', weight: 16 },
+   429→   429→    { kind: 'ammo', id: '545', weight: 14 }, // v25 «ЗЕНИТ»
+   430→   430→    { kind: 'ammo', id: '762', weight: 16 },
+   431→   431→    { kind: 'ammo', id: '12g', weight: 4 },
+   432→   432→    { kind: 'heal', id: 'bandage', weight: 12 },
+   433→   433→    { kind: 'heal', id: 'firstaid', weight: 10 },
+   434→   434→    { kind: 'heal', id: 'energy', weight: 10 },
+   435→   435→    { kind: 'heal', id: 'painkiller', weight: 6 },
+   436→   436→    { kind: 'vest', id: 'vest1', weight: 5 },
+   437→   437→    { kind: 'vest', id: 'vest2', weight: 6 },
+   438→   438→    { kind: 'helmet', id: 'helm1', weight: 5 },
+   439→   439→    { kind: 'helmet', id: 'helm2', weight: 6 },
+   440→   440→    { kind: 'grenade', id: 'grenade', weight: 8 },
+   441→   441→    { kind: 'smoke', id: 'smoke', weight: 8 },
+   442→   442→    { kind: 'molotov', id: 'molotov', weight: 6 },
+   443→   443→    { kind: 'flash', id: 'flash', weight: 7 },
+   444→   444→    { kind: 'ammo', id: '939', weight: 6 },
+   445→   445→    { kind: 'attach', id: 'reddot', weight: 8 },
+   446→   446→    { kind: 'attach', id: 'compensator', weight: 6 },
+   447→   447→    { kind: 'attach', id: 'extmag', weight: 8 },
+   448→   448→    { kind: 'attach', id: 'suppressor', weight: 6 },
+   449→   449→    { kind: 'attach', id: 'scope4x', weight: 4 },
+   450→   450→  ],
+   451→   451→  military: [
+   452→   452→    { kind: 'weapon', id: 'm416', weight: 16 },
+   453→   453→    { kind: 'weapon', id: 'akm', weight: 14 },
+   454→   454→    { kind: 'weapon', id: 'bizon', weight: 9 },
+   455→   455→    { kind: 'weapon', id: 'sks', weight: 10 },
+   456→   456→    { kind: 'weapon', id: 'kar98', weight: 9 },
+   457→   457→    { kind: 'weapon', id: 'svd', weight: 8 },
+   458→   458→    { kind: 'weapon', id: 'awm', weight: 3 },
+   459→   459→    { kind: 'weapon', id: 'rpk', weight: 5 },
+   460→   460→    { kind: 'weapon', id: 'vss', weight: 6 },
+   461→   461→    { kind: 'weapon', id: 'val', weight: 7 }, // v24 «ГЛУБИНА»
+   462→   462→    { kind: 'weapon', id: 'ump', weight: 6 },
+   463→   463→    { kind: 'weapon', id: 'saiga12', weight: 5 }, // v30 «ВЕТЕР»: полуавто-дробовик
+   464→   464→    { kind: 'weapon', id: 'crossbow', weight: 3 }, // v31 «ЗАСОВ»: арбалет — редкость военного тира
+   465→   465→    { kind: 'ammo', id: '556', weight: 22 },
+   466→   466→    { kind: 'ammo', id: '545', weight: 12 }, // v25 «ЗЕНИТ»
+   467→   467→    { kind: 'ammo', id: '762', weight: 22 },
+   468→   468→    { kind: 'ammo', id: '45acp', weight: 6 },
+   469→   469→    { kind: 'ammo', id: '300mag', weight: 6 },
+   470→   470→    { kind: 'ammo', id: '939', weight: 10 },
+   471→   471→    { kind: 'ammo', id: '12g', weight: 10 }, // v30 «ВЕТЕР»: картечь в военном тиру
+   472→   472→    { kind: 'ammo', id: 'bolt', weight: 6 }, // v31 «ЗАСОВ»: болты (подбираются из стен)
+   473→   473→    { kind: 'heal', id: 'firstaid', weight: 14 },
+   474→   474→    { kind: 'heal', id: 'medkit', weight: 6 },
+   475→   475→    { kind: 'heal', id: 'painkiller', weight: 10 },
+   476→   476→    { kind: 'heal', id: 'energy', weight: 10 },
+   477→   477→    { kind: 'vest', id: 'vest2', weight: 10 },
+   478→   478→    { kind: 'vest', id: 'vest3', weight: 7 },
+   479→   479→    { kind: 'helmet', id: 'helm2', weight: 10 },
+   480→   480→    { kind: 'helmet', id: 'helm3', weight: 7 },
+   481→   481→    { kind: 'grenade', id: 'grenade', weight: 10 },
+   482→   482→    { kind: 'smoke', id: 'smoke', weight: 8 },
+   483→   483→    { kind: 'molotov', id: 'molotov', weight: 5 },
+   484→   484→    { kind: 'flash', id: 'flash', weight: 8 },
+   485→   485→    { kind: 'mine', id: 'mine', weight: 6 }, // v37 «ЗАПАДНЯ»: ловушка — только военный тир
+   486→   486→    { kind: 'pnv', id: 'pnv', weight: 2 },  // v38 «СОВА»: ночная оптика — редкость военного тира
+   487→   487→    { kind: 'attach', id: 'scope4x', weight: 10 },
+   488→   488→    { kind: 'attach', id: 'extmag', weight: 10 },
+   489→   489→    { kind: 'attach', id: 'suppressor', weight: 8 },
+   490→   490→    { kind: 'attach', id: 'compensator', weight: 6 },
+   491→   491→    { kind: 'attach', id: 'reddot', weight: 6 },
+   492→   492→  ],
+   493→   493→}
+   494→   494→
+   495→   495→export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
+   496→   496→  '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '545': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10], '939': [10, 20], 'rocket': [1, 2],
+   497→   497→  'bolt': [3, 8], // v31 «ЗАСОВ»
+   498→   498→}
+   499→   499→
+   500→   500→// Цвета предметов для миникарты лута
+   501→   501→export const WEAPON_COLORS: Record<string, number> = {
+   502→   502→  p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
+   503→   503→  s1897: 0x7a5a3a, voron: 0x5a5f6a, nagant: 0x6a6a72, bizon: 0x4a5560,
+   504→   504→  m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
+   505→   505→  awm: 0x9aa88c, rpk: 0x6a5a5a, vss: 0x4a5a5a,
+   506→   506→  svd: 0x6a6448, // v22 «ПОЛДЕНЬ»
+   507→   507→  val: 0x3c4a44, // v24 «ГЛУБИНА»
+   508→   508→  aks74u: 0x5a4a3a, // v25 «ЗЕНИТ»
+   509→   509→  binoc: 0x3a4a5a, // v25 «ЗЕНИТ»
+   510→   510→  crossbow: 0x5a4a3a, // v31 «ЗАСОВ»
+   511→   511→}
+   512→   512→
+   513→   513→export const RARITY_COLORS: Record<LootTier, string> = {
+   514→   514→  common: '#c8c8c8', mid: '#4da6ff', military: '#c9a227',
+   515→   515→}
+   516→   516→
+   517→   517→// ------------------------------------------------------------
+   518→   518→// v36 «КАРАУЛ»: СТАНЦИОНАРНЫЙ ПУЛЕМЁТ НСВ-12,7 «УТЁС»
+   519→   519→// (4 вышки ИТК-9 + 2 гнезда базы «ЩИТ»). Не носится с собой:
+   520→   520→// садишься за него по F. 12.7×108 мм рвёт укрытия и технику,
+   521→   521→// но лента кончается, ствол раскаляется, а очередь слышна
+   522→   522→// за 900 м — позиция становится центром внимания всего юга.
+   523→   523→// ------------------------------------------------------------
+   524→   524→export const TURRET = {
+   525→   525→  /** урон в тело (×2.0 голова): 2 пули — труп без жилета ур.3 */
+   526→   526→  damage: 95, headMul: 2.0,
+   527→   527→  /** 0.115 с ≈ 520 выстр/мин — давит очередь, но не лазер */
+   528→   528→  rof: 0.115,
+   529→   529→  /** лента: 50 патронов, смена 6 с (короб вниз-вверх) */
+   530→   530→  belt: 50, beltReload: 6.0,
+   531→   531→  /** нагрев: +1/38 за выстрел (38 подряд = раскалён) */
+   532→   532→  heatPerShot: 1 / 38,
+   533→   533→  /** остывание на ходу 0.16/с (холодный цикл ~6.3 с) */
+   534→   534→  coolIdle: 0.16,
+   535→   535→  /** в вентиляции после перегрева — быстрее (0.30/с) */
+   536→   536→  coolLocked: 0.30,
+   537→   537→  /** перегрев при 1.0 → блок до 0.45 (стравливание ~1.8 с) */
+   538→   538→  lockAt: 1.0, unlockAt: 0.45,
+   539→   539→  /** разброс: холодный ствол почти точен, раскалённый «ведёт» */
+   540→   540→  spreadBase: 0.009, spreadHeat: 0.016,
+   541→   541→  /** подброс камеры за выстрел — компенсируется мышью */
+   542→   542→  recoilPitch: 0.0075,
+   543→   543→  /** тряска камеры очередью (эффект мощности) */
+   544→   544→  shakeAmp: 0.05,
+   545→   545→  /** эффективная дальность (фаллоф от 800 м) */
+   546→   546→  range: 800,
+   547→   547→  /** ОЧЕРЕДЬ СЛЫШНА ЗА 900 М — всё живое идёт проверять */
+   548→   548→  hearRadius: 900,
+   549→   549→  /** радиус, откуда можно сесть за пулемёт */
+   550→   550→  mountR: 1.75,
+   551→   551→  /** вспышка 12.7 мм демаскирует: ×1.6 к заметности на 3 с */
+   552→   552→  visMul: 1.6, visT: 3.0,
+   553→   553→}
+   554→   554→
+   555→   555→/** v36: «УТЁС» как WeaponDef — для fireHitscan (килл-фид/урон).
+   556→   556→ *  НЕ входит в WEAPONS: не попадает в лут/слоты/рукам ботов */
+   557→   557→export const TURRET_WPN: WeaponDef = {
+   558→   558→  id: 'turret_utyes', name: 'НСВ-12,7 «УТЁС»', cls: 'lmg', ammo: null,
+   559→   559→  damage: TURRET.damage, headMul: TURRET.headMul, rof: TURRET.rof,
+   560→   560→  magSize: TURRET.belt, reloadTime: TURRET.beltReload,
+   561→   561→  bulletSpeed: 890, adsZoom: 1.15, spread: TURRET.spreadBase,
+   562→   562→  recoil: TURRET.recoilPitch, range: TURRET.range, tier: 'military',
+   563→   563→}
+   564→   564→
+   565→   565→// ------------------------------------------------------------
+   566→   566→// v37 «ЗАПАДНЯ»: ОСКОЛОЧНАЯ МИНА «ЛЕПЕСТОК» — первое СТАЦИОНАРНОЕ
+   567→   567→// СРЕДСТВО игрока. Не бросок, а ПОСТАНОВКА (B): диск с «усами»-
+   568→   568→// датчиками ставится под ноги впереди. Взвод 1.2 с (пищит —
+   569→   569→// можно успеть отойти), дальше ЛЮБОЙ, кто пройдёт в 1.15 м —
+   570→   570→// бот, машина, сам поставивший — подрыв 118 урона. Мины можно
+   571→   571→// расстреливать (детонируют), на миникарте свои мины — красные
+   572→   572→// треугольники. Лут: военный тир + ящики смерти + аирдроп.
+   573→   573→// Лимит 4 активных: минное поле не развернуть на весь остров.
+   574→   574→// Взрыв слышен за 520 м (как колокол) — выжившие идут смотреть.
+   575→   575→// ------------------------------------------------------------
+   576→   576→export const MINE = {
+   577→   577→  /** урон в эпицентре (фаллоф до 0 на радиусе): убивает бота 100 ХП
+   578→   578→   *  даже с бронёй ур.2 (граната 105, РПГ 135 — мина между ними) */
+   579→   579→  damage: 118,
+   580→   580→  /** радиус урона взрыва */
+   581→   581→  radius: 7,
+   582→   582→  /** взвод: 1.2 с пищалки — честный шанс отойти ставившему */
+   583→   583→  armTime: 1.2,
+   584→   584→  /** срабатывание от пешего (бот/игрок) */
+   585→   585→  triggerR: 1.15,
+   586→   586→  /** срабатывание от колеса машины (чуть шире — контрит технику) */
+   587→   587→  triggerVehR: 1.5,
+   588→   588→  /** урон технике (как у пули ×1.6: джип 160 ХП за 2 подрыва) */
+   589→   589→  vehDamage: 190,
+   590→   590→  /** лимит активных мин одного игрока */
+   591→   591→  maxActive: 4,
+   592→   592→  /** кулдаун постановки (наклон поставить) */
+   593→   593→  placeCd: 0.8,
+   594→   594→  /** подрыв слышен за 520 м — как колокол: окрестность настораживается */
+   595→   595→  hearRadius: 520,
+   596→   596→  /** дальность постановки от игрока */
+   597→   597→  placeDist: 1.4,
+   598→   598→  /** мина НЕ ставится в воду (тонет) */
+   599→   599→  minDepth: 0.15,
+   600→   600→}
+   601→   601→
+   602→   602→// ------------------------------------------------------------
+   603→   603→// v38 «СОВА»: ПНВ — прибор ночного видения. ПАССИВНАЯ оптика:
+   604→   604→// усиливает уже приходящий свет (экспозиция рендера), НЕ демаскирует
+   605→   605→// (в отличие от фонарика ×1.55). Плата — батарея и уязвимость к
+   606→   606→// вспышкам («ЗАРЯ» бьёт сильнее, молния слепит на миг).
+   607→   607→// ------------------------------------------------------------
+   608→   608→export const NV = {
+   609→   609→  /** заряд батареи, с — одной ночи хватает с запасом, двух нет */
+   610→   610→  batterySec: 90,
+   611→   611→  /** усиление экспозиции в полной темноте: base × (1 + boost·darkK)
+   612→   612→   *  1.55 → ×2.55 в глухую ночь (как «прокачанное зрение», не «солнце»)
+   613→   613→   */
+   614→   614→  boost: 1.55,
+   615→   615→  /** «ЗАРЯ» через ЭОП бьёт сильнее (усилитель честно усиливает вспышку) */
+   616→   616→  flashMul: 1.6,
+   617→   617→  /** молния при включённом ПНВ: пелена на столько секунд */
+   618→   618→  boltFlashT: 1.1,
+   619→   619→  /** тьма подземного хода для ПНВ — почти как ночь (там нет луны) */
+   620→   620→  tunnelDark: 0.85,
+   621→   621→  /** заряд ниже которого пикнет батарея (с) */
+   622→   622→  lowBeep: 15,
+   623→   623→}
+   624→   624→
+   625→   625→/** v38: «сколько сейчас темноты» для ПНВ — ночь на улице или тьма хода */
+   626→   626→export function nvDarkK(nightK: number, tunnelIn: boolean): number {
+   627→   627→  return tunnelIn ? Math.max(nightK, NV.tunnelDark) : nightK
+   628→   628→}
+   629→   629→
+   630→   630→/** v38: множитель экспозиции рендера при включённом ПНВ */
+   631→   631→export function nvExposureMul(darkK: number): number {
+   632→   632→  return 1 + NV.boost * darkK
+   633→   633→}
+   634→   634→
+   635→   635→// Управление (для экрана «Управление»)
+   636→   636→export const CONTROLS_LIST: [string, string][] = [
+   637→   637→  ['W A S D', 'Передвижение / вождение'],
+   638→   638→  ['SHIFT', 'Спринт (тратит выносливость — полоса под HP)'],
+   639→   639→  ['SPACE', 'Прыжок · тормоз в машине'],
+   640→   640→  ['C', 'Присесть'],
+   641→   641→  ['Z', 'Лечь (меньше разброс, дальше не видно)'],
+   642→   642→  ['ЛКМ', 'Огонь'],
+   643→   643→  ['ПКМ', 'Прицеливание (ADS)'],
+   644→   644→  ['R', 'Перезарядка'],
+   645→   645→  ['F', 'Прыжок с самолёта / подбор / двери / машина / пулемёт «УТЁС» / дрезина «МУРАВЕЙ» / рыбалка'],   // v46
+   646→   646→  ['1 2 3 4', 'Оружие (винтовка ×2 / пистолет / ближний бой)'],
+   647→   647→  ['ALT (удерж.)', 'Свободный обзор — осмотреться без поворота стрельбы'],
+   648→   648→  ['TAB', 'Инвентарь'],
+   649→   649→  ['M', 'Карта'],
+   650→   650→  ['G', 'Осколочная граната'],
+   651→   651→  ['H', 'Дымовая граната (дым-завеса)'],
+   652→   652→  ['J', 'Коктейль Молотова (огненная зона)'],
+   653→   653→  ['K', 'Светошумовая «ЗАРЯ» (ослепляет врагов)'],
+   654→   654→  ['B', 'Мина «ЛЕПЕСТОК» — поставить у ног (взвод 1.2 с, 4 шт.)'],
+   655→   655→  ['L', 'Фонарик (ночью видит дальше — но демаскирует!)'],
+   656→   656→  ['N', 'ПНВ «СОВА» — ночное зрение без демаскировки (батарея 90 с, вспышки бьют сильнее)'], // v38
+   657→   657→  ['7 8 9 0', 'Бинт / Аптечка / Энергетик / Обезболивающее'],
+   658→   658→  ['6', 'Рыба жареная (улов с рыбалки)'],   // v46
+   659→   659→  ['5', 'Медпакет (полное лечение)'],
+   660→   660→  ['ESC', 'Пауза / настройки'],
+   661→   661→]
+   662→   662→
