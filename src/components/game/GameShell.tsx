@@ -169,7 +169,12 @@ export default function GameShell() {
     const onKeyDown = (e: KeyboardEvent) => {
       const g = gameRef.current
       if (!g) return
+      // v49 БАГФИКС «клавиатура за экраном победы»: anyUi в keyDown не
+      // учитывал result — победитель мог кидать гранаты/садиться за
+      // пулемёт «сквозь» итоговый экран (в RAF-цикле и кликах гейт
+      // был). Синхронизировано с loop/onMouseDown
       const anyUi = useGameStore.getState().inventoryOpen || useGameStore.getState().mapOpen || useGameStore.getState().paused
+        || (useGameStore.getState().result !== null && !useGameStore.getState().spectating)
       if (e.code === 'Tab') {
         e.preventDefault()
         const cur = useGameStore.getState().inventoryOpen
@@ -276,6 +281,9 @@ export default function GameShell() {
       // v12 БАГФИКС: медпакет был без хоткея — предмет нельзя было применить
       if (e.code === 'Digit5') g.player.useHeal('medkit')
       if (e.code === 'Digit6') g.player.useHeal('fish')   // v46: улов с рыбалки
+      // v49: дичь с охоты — Т (трапеза); раньше предмет подбирался, но
+      // НЕ имел ни хоткея, ни строчки в инвентаре — «мёртвый лут»
+      if (e.code === 'KeyT') g.player.useHeal('meat')
       if (e.code === 'Digit7') g.player.useHeal('bandage')
       if (e.code === 'Digit8') g.player.useHeal('firstaid')
       if (e.code === 'Digit9') g.player.useHeal('energy')

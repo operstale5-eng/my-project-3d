@@ -180,7 +180,13 @@ export class FishingSystem {
   nearSpot(pos: THREE.Vector3): FishingSpot | null {
     for (const sp of FISHING_SPOTS) {
       const d2 = (sp.x - pos.x) ** 2 + (sp.z - pos.z) ** 2
-      if (d2 < FISH.boardR * FISH.boardR && Math.abs(sp.y - pos.y) < 2.4) return sp
+      // v49 БАГФИКС «телепорт с воды на понтон»: допуск по высоте был
+      // 2.4 м — плывущий у понтонов карьера (y −1.25) «дотягивался»
+      // до снастей, и F переносил его из ГЛУБОКОЙ ВОДЫ на настил
+      // (бесплатные 2 м вверх + блокировка в мини-игру). Теперь
+      // порог 1.2 м — как у подбора лута: рыбачить можно только
+      // СТОЯ на сооружении
+      if (d2 < FISH.boardR * FISH.boardR && Math.abs(sp.y - pos.y) < 1.2) return sp
     }
     return null
   }

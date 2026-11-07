@@ -131,12 +131,16 @@ export class BarrelManager {
     if (b.hp <= 0) this.explode(b)
   }
 
-  /** Взрыв рядом: бочки в радиусе детонируют с короткой задержкой — цепочка */
-  chainFrom(at: THREE.Vector3, radius: number) {
+  /** Взрыв рядом: бочки в радиусе детонируют с короткой задержкой — цепочка.
+   *  v49: byPlayer — авторство инициатора наследуется по всей цепочке
+   *  (раньше подожжённая игроком бочка детонировала соседей уже
+   *  «ничьими»: килл-фид «ВЗРЫВ БОЧКИ» без фрага/статвы) */
+  chainFrom(at: THREE.Vector3, radius: number, byPlayer = false) {
     for (const b of this.barrels) {
       if (b.destroyed || b.chainT >= 0) continue
       const d = Math.hypot(b.x - at.x, b.z - at.z)
       if (d < radius && Math.abs((b.y + 0.55) - at.y) < radius) {
+        if (byPlayer) b.hitByPlayer = true
         // чем дальше — тем позже рванёт (красивая волна)
         b.chainT = 0.12 + (d / radius) * 0.3 + Math.random() * 0.08
       }

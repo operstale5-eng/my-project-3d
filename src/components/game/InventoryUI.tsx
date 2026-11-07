@@ -12,7 +12,11 @@ import type { AmmoType } from '@/lib/game/constants'
 import type { Game } from '@/lib/game/game'
 
 const AMMO_ORDER: AmmoType[] = ['9mm', '45acp', '556', '545', '762', '12g', '300mag', '939', 'rocket', 'bolt'] // v25: + '545' · v31: + 'bolt'
-const HEAL_ORDER = ['bandage', 'firstaid', 'medkit', 'energy', 'painkiller']
+// v49 БАГФИКС «мёртвый предмет»: «Дичь жареная» (охота) и «Рыба жареная»
+// (рыбалка) подбирались в heals, но НЕ отображались в TAB и не имели
+// хоткея — весь цикл охоты/ужения давал «мёртвый» лут. Теперь видны
+// и применяются (дичь — Т, рыба — 6)
+const HEAL_ORDER = ['bandage', 'firstaid', 'medkit', 'energy', 'painkiller', 'meat', 'fish']
 
 interface InvSnapshot {
   slots: { weaponId: string | null; mag: number; att: string[] }[]
@@ -147,7 +151,7 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
               {HEAL_ORDER.map(h => {
                 const def = HEALS[h]
                 const cnt = inv.heals[h] ?? 0
-                const keyMap: Record<string, string> = { bandage: '7', firstaid: '8', medkit: '5', energy: '9', painkiller: '0' }
+                const keyMap: Record<string, string> = { bandage: '7', firstaid: '8', medkit: '5', energy: '9', painkiller: '0', meat: 'T', fish: '6' }
                 return (
                   <div key={h} className={`flex justify-between items-center text-sm px-2 py-1 rounded ${cnt > 0 ? 'bg-white/5' : 'opacity-30'}`}>
                     <span>{def.name}{keyMap[h] ? <span className="text-white/40 text-[10px] ml-2">[{keyMap[h]}]</span> : null}</span>

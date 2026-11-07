@@ -609,6 +609,9 @@ export class Game {
   private shakeT = 0
   private shakeAmp = 0
   shakeCount = 0 // для тестов: сколько взрывов трясли камеру
+  // v49 «ВЕЕР»: «направление ветра» для флюгера метеостанции —
+  // медленно блуждает (два синуса с разными периодами)
+  private meteoWindDir = 0.7
   private disposed = false
   private planeJumped = false
   private lastHudSent = 0
@@ -847,7 +850,12 @@ export class Game {
         this.player.vel.x += dirX * 6.5
         this.player.vel.z += dirZ * 6.5
         this.shakeT = 0.4; this.shakeAmp = 0.35
-        this.damageDirs.push({ dir: Math.atan2(dirX, dirZ), t: 1 })
+        // v49 БАГФИКС «индикатор тарана в мировых осях»: угол писался
+        // из ВЕКТОРА ТОЛЧКА (от зверя СКВОЗЬ игрока — «от атакующего»)
+        // и без поворота в экранные оси — удар с севера при взгляде на
+        // восток рисовался дугой «в спину». Теперь — на АТАКУЮЩЕГО и в
+        // экранной системе (та же формула, что у звука выстрелов ботов)
+        this.damageDirs.push({ dir: this.player.viewYaw() + Math.PI - Math.atan2(-dirX, -dirZ), t: 1 })
         this.callbacks.onHUD?.(this.hudState())
         if (this.player.state === 'dead') {
           this.playerKiller = attacker
@@ -975,6 +983,36 @@ export class Game {
         if (this.player.state === 'dead' && this.phase !== 'over') {
           this.playerKiller = 'АВАРИЯ'
           this.endMatch(false)
+        }
+      },
+      // v49 «ФОРМА»: машина задевает зверя на скорости — олень/кабан/
+      // заяц получают урон от тарана (как боты), тушу сносит с курса;
+      // с туши, как при охоте, падает «Дичь жареная»
+      onFaunaHit: (x, z, y, speed, fwdX, fwdZ, byPlayer) => {
+        for (const a of this.fauna.animals) {
+          if (!a.alive) continue
+          if (Math.abs(a.pos.y - y) > 2.2) continue
+          const dx = a.pos.x - x, dz = a.pos.z - z
+          if (dx * dx + dz * dz > 3.2) continue
+          const dmg = 55 + Math.abs(speed) * 8
+          const res = this.fauna.damage(a, dmg)
+          if (res.actual > 0) {
+            // тушу сносит с траектории машины
+            a.pos.x += fwdX * 2.0
+            a.pos.z += fwdZ * 2.0
+            if (byPlayer) this.player.stats.damage += res.actual
+            if (res.killed) {
+              const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+              const n = a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
+              for (let i = 0; i < n; i++) {
+                const ang = this.rand() * Math.PI * 2
+                this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
+                  a.pos.x + Math.cos(ang) * 1.15, Math.max(a.pos.y + 0.12, 0.35),
+                  a.pos.z + Math.sin(ang) * 1.15, 'common')
+              }
+              this.callbacks.onKillFeed?.({ killer: byPlayer ? this.pn() : 'МАШИНА', victim: label, weapon: 'АВТОМОБИЛЬ', t: performance.now() })
+            }
+          }
         }
       },
     }
@@ -1287,6 +1325,13 @@ export class Game {
   // ------------------------------------------------------------
   private fireHitscan(w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3, fromPlayer: boolean, eff?: EffStats) {
     const pellets = w.pellets ?? 1
+    // v49 БАГФИКС «точность 500%»: попадания/хедшоты считались ВНУТРИ
+    // цикла дробин — один выстрел дробовика давал до 9 shotsHit при
+    // ОДНОМ shotsFired (итоговый экран: «точность 300–800%», медали
+    // «СНАЙПЕР»/«ХЕДШОТЕР» — одной очередью). Считаем не чаще одного
+    // попадания/хедшота на нажатие спуска
+    let pullHit = false
+    let pullHead = false
     for (let i = 0; i < pellets; i++) {
       const d = dir.clone()
       if (pellets > 1) {
@@ -1446,7 +1491,7 @@ export class Game {
         this.detonateMine(hitMineIdx)
       } else if (hitTirIdx >= 0) {
         // v45: утка сбита — щепки, счёт, приз на прилавок
-        this.player.stats.shotsHit++
+        pullHit = true
         this.effects.impact(hitPoint, d.clone().negate(), 'ground')
         this.spawnParticles(hitPoint, 0xd8b830, 5, 1.2)
         audio.hitmarker()
@@ -1470,7 +1515,7 @@ export class Game {
         audio.metalHit()
       } else if (hitAnimal && fromPlayer) {
         // v42 «ФАУНА»: охота — хитмаркер, урон, с туши падает «Дичь»
-        this.player.stats.shotsHit++
+        pullHit = true
         const dmgFalloff = Math.max(0.45, 1 - hitDist / (w.range * 1.6))
         const dmg = w.damage * (animalHead ? 1.7 : 1) * dmgFalloff
         const res = this.fauna.damage(hitAnimal, dmg)
@@ -1496,7 +1541,7 @@ export class Game {
         }
       } else if (hitBird && fromPlayer) {
         // v47 «СТАЯ»: птица — перья, падение кувырком, килл-фид
-        this.player.stats.shotsHit++
+        pullHit = true
         const res = this.birds.damage(hitBird, w.damage)
         this.player.stats.damage += res.actual
         audio.hitmarker()
@@ -1512,8 +1557,8 @@ export class Game {
       } else if (hitBot) {
         if (fromPlayer) {
           // точность: попадание засчитано (по любому фрагу очереди)
-          this.player.stats.shotsHit++
-          if (head) this.player.stats.headshots++
+          pullHit = true
+          if (head) pullHead = true
           const dmgFalloff = Math.max(0.45, 1 - hitDist / (w.range * 1.6))
           const dmg = w.damage * (head ? w.headMul : 1) * dmgFalloff
           const res = this.bots.damageBot(hitBot, dmg, head, this.pn(), w.name)
@@ -1544,6 +1589,11 @@ export class Game {
         // пыль от попадания в землю
         this.effects.impact(hitPoint, UP_NORMAL, 'ground')
       }
+    }
+    // v49: статы — строго один раз за нажатие (см. шапку метода)
+    if (fromPlayer && pullHit) {
+      this.player.stats.shotsHit++
+      if (pullHead) this.player.stats.headshots++
     }
   }
 
@@ -1621,6 +1671,10 @@ export class Game {
     }
     for (const b of this.bots.bots) {
       if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+      // v49 БАГФИКС «мачете сквозь броню машины»: ближний бой не
+      // проверял вождение — водитель джипа получал 42 урона ЧЕРЕЗ
+      // дверь/капот, хотя пули честно стопорятся об OBB кузова
+      if (b.drivingVehicle) continue
       const d = b.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(origin)
       const dist = d.length()
       if (dist < w.range + 0.2) {
@@ -1642,6 +1696,28 @@ export class Game {
         }
       }
     }
+  }
+
+  // ------------------------------------------------------------
+  // v49: безопасная дистанция спавна снаряда. Ракета/болт/граната
+  // рождались на 0.6–0.9 м ПЕРЕД глазом — вплотную к тонкой
+  // перегородке они материализовались уже ЗА ней (взрыв «сквозь
+  // стену», болт в соседней комнате). Клампим вылет лучом от глаза
+  // ------------------------------------------------------------
+  private safeSpawnDist(origin: THREE.Vector3, dir: THREE.Vector3, want: number): number {
+    let d = want
+    const wall = raycastColliders(origin, dir, want + 0.05)
+    if (wall && wall.dist < d) d = Math.max(0.12, wall.dist - 0.05)
+    const terr = raycastTerrain(origin, dir, want + 0.05)
+    if (terr && terr.dist < d) d = Math.max(0.12, terr.dist - 0.05)
+    return d
+  }
+
+  /** v49: экранный угол на мировую точку (0 = впереди, +π/2 = справа)
+   * — для стерео-панорамы взрывов/мин/молотова; та же формула, что у
+   * звуковой подсветки ботов (soundDir) */
+  private sndDirAt(p: THREE.Vector3): number {
+    return this.player.viewYaw() + Math.PI - Math.atan2(p.x - this.player.pos.x, p.z - this.player.pos.z)
   }
 
   // ------------------------------------------------------------
@@ -1676,7 +1752,7 @@ export class Game {
     flame.name = 'flame'
     g.add(flame)
     // ориентация по курсу (нос модели в -Z, как у оружия)
-    g.position.copy(origin).addScaledVector(dir, 0.9)
+    g.position.copy(origin).addScaledVector(dir, this.safeSpawnDist(origin, dir, 0.9))
     g.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0, 'YXZ')
     g.rotation.x = Math.asin(Math.max(-1, Math.min(1, dir.y)))
     this.scene.add(g)
@@ -1827,7 +1903,7 @@ export class Game {
       g.add(fle)
     }
     // ориентация по курсу (наконечник в -Z)
-    g.position.copy(origin).addScaledVector(dir, 0.75)
+    g.position.copy(origin).addScaledVector(dir, this.safeSpawnDist(origin, dir, 0.75))
     g.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0, 'YXZ')
     g.rotation.x = Math.asin(Math.max(-1, Math.min(1, dir.y)))
     this.scene.add(g)
@@ -2034,7 +2110,10 @@ export class Game {
   }
 
   private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА', killerName?: string) {
-    audio.explosion(at.distanceTo(this.player.eyePos()))
+    // v49: стерео-панорама — взрыв СЗАДИ/СПРАВА больше не гремит
+    // «в центре головы»: самый смертоносный сигнал наконец
+    // указывает направление (как выстрелы ботов уже давно)
+    audio.explosion(at.distanceTo(this.player.eyePos()), this.sndDirAt(at))
     // v18 «БАРРАЖ»: тряска камеры от близких взрывов (гранаты/бочки/
     // бомбардировка) — амплитуда до 0.4 м, затухает за 0.45 с
     const shakeD = at.distanceTo(this.player.eyePos())
@@ -2095,7 +2174,11 @@ export class Game {
     }
     // v16 «ЗАПРАВКА»: цепная реакция — бочки в радиусе детонируют
     // с короткой задержкой (красивая волна взрывов, как в кино)
-    this.barrels.chainFrom(at, radius + 3.5)
+    // v49 БАГФИКС «безымянная цепочка»: подожжённая ИГРОКОМ бочка
+    // детонировала соседей уже БЕЗ авторства — килл-фид писал
+    // «ВЗРЫВ БОЧКИ», статы/фраги не росли. Инициатор теперь
+    // наследуется по всей цепочке
+    this.barrels.chainFrom(at, radius + 3.5, fromPlayer)
   }
 
   // ------------------------------------------------------------
@@ -2106,7 +2189,7 @@ export class Game {
     if (this.player.freeLook || this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
     this.player.inv.grenades--
     const dir = this.player.lookDir()
-    const origin = this.player.eyePos().addScaledVector(dir, 0.6)
+    const origin = this.player.eyePos().addScaledVector(dir, this.safeSpawnDist(this.player.eyePos(), dir, 0.6))
     const geo = new THREE.SphereGeometry(0.12, 8, 6)
     const mat = new THREE.MeshLambertMaterial({ color: 0x4a5d3a })
     const m = new THREE.Mesh(geo, mat)
@@ -2125,7 +2208,7 @@ export class Game {
     if (this.player.freeLook || this.player.inv.smokes <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
     this.player.inv.smokes--
     const dir = this.player.lookDir()
-    const origin = this.player.eyePos().addScaledVector(dir, 0.6)
+    const origin = this.player.eyePos().addScaledVector(dir, this.safeSpawnDist(this.player.eyePos(), dir, 0.6))
     const geo = new THREE.CylinderGeometry(0.06, 0.06, 0.24, 8)
     const mat = new THREE.MeshLambertMaterial({ color: 0x8a97a5 })
     const m = new THREE.Mesh(geo, mat)
@@ -2145,7 +2228,7 @@ export class Game {
     if (this.player.freeLook || this.player.inv.molotovs <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
     this.player.inv.molotovs--
     const dir = this.player.lookDir()
-    const origin = this.player.eyePos().addScaledVector(dir, 0.6)
+    const origin = this.player.eyePos().addScaledVector(dir, this.safeSpawnDist(this.player.eyePos(), dir, 0.6))
     // бутылка: стеклянный корпус + горящая тряпка
     const g = new THREE.Group()
     const bottle = new THREE.Mesh(
@@ -2182,7 +2265,7 @@ export class Game {
     if (this.player.freeLook || this.player.inv.flashes <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
     this.player.inv.flashes--
     const dir = this.player.lookDir()
-    const origin = this.player.eyePos().addScaledVector(dir, 0.6)
+    const origin = this.player.eyePos().addScaledVector(dir, this.safeSpawnDist(this.player.eyePos(), dir, 0.6))
     // жестяная банка с жёлтой маркировкой
     const g = new THREE.Group()
     const can = new THREE.Mesh(
@@ -2253,7 +2336,7 @@ export class Game {
     const dur = 9.5
     this.effects.fireZone(pos, dur, r)
     this.spawnParticles(pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xff9030, 8, 3.5)
-    audio.molotovBreak(pos.distanceTo(this.player.eyePos()))
+    audio.molotovBreak(pos.distanceTo(this.player.eyePos()), this.sndDirAt(pos))
     this.fireZones.push({ pos, r, t: 0, dur, crackleT: 0 })
     return true
   }
@@ -2495,11 +2578,11 @@ export class Game {
         m.beepT -= dt
         if (m.beepT <= 0) {
           m.beepT = 0.15
-          audio.mineBeep(m.pos.distanceTo(this.player.eyePos()))
+          audio.mineBeep(m.pos.distanceTo(this.player.eyePos()), this.sndDirAt(m.pos))
         }
         if (m.armT <= 0) {
           // взведена — контрольный «двойной» писк
-          audio.mineBeep(m.pos.distanceTo(this.player.eyePos()))
+          audio.mineBeep(m.pos.distanceTo(this.player.eyePos()), this.sndDirAt(m.pos))
         }
       }
       // LED: взвод — частая пульсация (10 Гц), взведена — «точка» 1.2 Гц;
@@ -3066,6 +3149,23 @@ export class Game {
           const baseY = (c.userData as { baseY: number }).baseY
           c.position.y = baseY + Math.sin(this.matchTime * 0.85 + i * 1.3) * 0.22
         }
+      }
+      // v49 «ВЕЕР»: погода на острове ЖИВАЯ — приборы метеостанции
+      // дышат: анемометр крутится тем быстрее, чем злее расклад
+      // (дождь/гроза — втрое), с порывами-дыханием; флюгер держит
+      // «направление ветра» (медленно блуждающий угол, как реальный
+      // бриз) и поворачивается с инерцией, как настоящий подшипник
+      {
+        const ma = this.world.meteoAnim
+        this.meteoWindDir += (Math.sin(this.matchTime * 0.061) * 0.6
+          + Math.sin(this.matchTime * 0.017 + 2.4) * 0.4) * dt * 0.5
+        const gust = 1 + Math.sin(this.matchTime * 0.9) * 0.25 + Math.sin(this.matchTime * 2.3 + 1.7) * 0.15
+        const spin = (this.weather.active ? 7.5 : 2.6) * gust
+        ma.anemometer.rotation.y += spin * dt
+        let diff = this.meteoWindDir - ma.vane.rotation.y
+        while (diff > Math.PI) diff -= Math.PI * 2
+        while (diff < -Math.PI) diff += Math.PI * 2
+        ma.vane.rotation.y += diff * Math.min(1, dt * 2.2)
       }
       // v45 «ПРОКАТ»: пассажир колеса/карусели едет с кабинкой
       this.rides.update(this.player)

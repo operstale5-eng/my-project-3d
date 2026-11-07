@@ -297,7 +297,10 @@ export class PlayerController {
   toggleProne() {
     // v48: + riding — на колесе обозрения «лечь» нельзя (глаз
     // проваливался в кабинку, HUD врал prone)
-    if (this.state !== 'ground' || this.driving || this.riding) return
+    // v49: + manning — за «УТЁСОМ» тоже нельзя: камера тонула в
+    // настиле вышки (0.45 м), а стелс-множитель 0.55 работал даже
+    // с очередями 12,7 мм — турель + «невидимка» одновременно
+    if (this.state !== 'ground' || this.driving || this.riding || this.manning) return
     this.prone = !this.prone
     if (this.prone) this.crouched = false
     this.audio.click()
@@ -581,6 +584,17 @@ export class PlayerController {
     }
     const dive = this.pitch < -0.6 ? 1.6 : 1
     this.pos.y -= 48 * dive * dt
+    // v49 БАГФИКС «приводнение на дно»: свободное падение над глубокой
+    // водой «приземлялось» по ДНУ (terrainHeight −5..−8): под куполом
+    // камера погружалась на 1–2 с. Теперь встреча с зеркалом воды —
+    // уже посадка в режим плавания (глаза у поверхности)
+    const thW = terrainHeight(this.pos.x, this.pos.z)
+    if (thW < 0.2 && this.pos.y <= 0.02) {
+      this.pos.y = Math.max(thW, -1.25)
+      this.vel.set(0, 0, 0)
+      this.land()
+      return
+    }
     // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия;
     // v12 — с учётом высоты (падаем именно на палубу, не «подсасываемся»)
     const th = groundHeight(this.pos.x, this.pos.z, this.pos.y)
@@ -614,6 +628,14 @@ export class PlayerController {
     this.pos.x += vx * dt
     this.pos.z += vz * dt
     this.pos.y -= 6.2 * dt
+    // v49 БАГФИКС: купол над глубокой водой опускался ПОД поверхность
+    // до самого дна — теперь приводнение = посадка в плавание
+    const thW = terrainHeight(this.pos.x, this.pos.z)
+    if (thW < 0.2 && this.pos.y <= 0.02) {
+      this.pos.y = Math.max(thW, -1.25)
+      this.land()
+      return
+    }
     // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия
     const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
     if (this.pos.y <= floorY) {
@@ -680,11 +702,23 @@ export class PlayerController {
     // а подброс камеры влияет на СЛЕДУЮЩИЙ выстрел (как в жанре:
     // очередь «лестницей», одиночный — точный)
     const dir = this.lookDir()
-    const spread = w.spread * eff.spreadMul * eff.stanceMul * (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1)
-    dir.x += (Math.random() - 0.5) * spread * 2
-    dir.y += (Math.random() - 0.5) * spread * 2
-    dir.z += (Math.random() - 0.5) * spread * 2
-    dir.normalize()
+    // v49 БАГФИКС «прицел врал игроку»: полоса движения (moveBlend)
+    // раздувала ДИНАМИЧЕСКОЕ ПЕРЕКРЕСТИЕ до +90% (game.ts spreadNow),
+    // но в реальный разброс не входила — бег-и-стрельба была лазерной,
+    // а честно остановившийся игрок зря «страдал» визуально. Теперь
+    // HUD и пуля считают по ОДНОЙ формуле (движение + спринт + стойка)
+    const spread = w.spread * eff.spreadMul * eff.stanceMul * (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1) * (1 + this.moveBlend * 0.9)
+    // v49 БАГФИКС «двойной конус дробовика»: базовый джиттер применялся
+    // и к дробовикам, а fireHitscan ДОБАВЛЯЛ per-pellet ×2.5 — конус
+    // размазывался вдвое, и все 9 дробин несли ОДИН общий сдвиг от
+    // точки прицеливания. Для pellets>1 джиттер живёт ТОЛЬКО в
+    // fireHitscan — девять НЕЗАВИСИМЫХ дробин
+    if ((w.pellets ?? 1) <= 1) {
+      dir.x += (Math.random() - 0.5) * spread * 2
+      dir.y += (Math.random() - 0.5) * spread * 2
+      dir.z += (Math.random() - 0.5) * spread * 2
+      dir.normalize()
+    }
     // подброс камеры (компенсатор гасит отдачу) — уже ПОСЛЕ выстрела
     this.pitch += w.recoil * eff.recoilMul * (0.7 + Math.random() * 0.6)
     this.yaw += (Math.random() - 0.5) * w.recoil * eff.recoilMul * 0.4
@@ -845,7 +879,16 @@ export class PlayerController {
         // v15: подбираем СВОЙ магазин (сколько было в стволе),
         // свежий с земли — полный (mag не задан)
         this.inv.slots[slotIdx] = { weaponId: item.id, mag: Math.max(0, Math.min(w.magSize, item.mag ?? w.magSize)), att: [] }
-        if (this.inv.activeSlot === 3 || (this.inv.activeSlot <= 1 && slotIdx <= 1)) this.inv.activeSlot = slotIdx
+        if (this.inv.activeSlot === 3 || (this.inv.activeSlot <= 1 && slotIdx <= 1)) {
+          this.inv.activeSlot = slotIdx
+          // v49 БАГФИКС «перезарядка из прошлого ствола»: смена слота
+          // ПОДХВАТОМ не сбрасывала reloadTimer — недоигранный цикл
+          // РПК (остаток ~0.3 с) доигрывал уже на КАРА-98: мгновенный
+          // полный магазин без своих 4 с. Плюс задержка экипировки,
+          // как у обычной смены оружия (switchSlot)
+          this.reloadTimer = 0
+          this.switchTimer = 0.45
+        }
         return w.name
       }
       case 'ammo': {

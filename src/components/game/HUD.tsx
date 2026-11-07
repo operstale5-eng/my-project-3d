@@ -847,6 +847,9 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">5 медпакет</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">9 энергетик</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">0 обезбол.</span>
+          {/* v49: улов/добыча — видны в панели (раньше «мёртвый» лут без хоткея) */}
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">6 рыба</span>
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">T дичь</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">G граната</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">J молотов</span>

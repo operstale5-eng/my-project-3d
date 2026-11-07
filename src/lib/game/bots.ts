@@ -61,6 +61,7 @@ export interface Bot {
   deathFallV: number         // v16: скорость падения трупа (убитый в воздухе падает на землю)
   drivingVehicle: Vehicle | null  // v19 «ПЕРЕКАТ»: машина, за рулём которой бот
   driveStuckT: number        // v19: суммарное время буксовки — после 6 с выходим пешком
+  tozoneRefD: number         // v49: опорная дистанция до зоны (детектор застревания в tozone)
 }
 
 export interface BotHitEvent {
@@ -457,6 +458,7 @@ export class BotManager {
         failSearch: 0,
         deathFallV: 0,
         drivingVehicle: null,
+        tozoneRefD: -1,
         driveStuckT: 0,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
@@ -699,7 +701,12 @@ export class BotManager {
     }
     bot.pos.y -= 6.5 * dt
     // v10: приземление и на палубу моста; v12 — с учётом высоты бота
-    const groundY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+    // v49 БАГФИКС «боты проваливаются сквозь крыши»: посадка бота
+    // считалась по groundHeight (террен + мосты) — дом под траекторией
+    // не считался препятствием: парашютист проходил СКВОЗЬ крышу
+    // и материализовался на первом этаже (у игрока с v11 floorHeight).
+    // Теперь и боты садятся на перекрытия/крыши
+    const groundY = floorHeight(bot.pos.x, bot.pos.z, bot.pos.y)
     if (bot.pos.y <= groundY) {
       bot.pos.y = groundY
       bot.state = 'loot'
@@ -768,7 +775,14 @@ export class BotManager {
 
     // вне зоны — беги в зону с приоритетом
     if (this.zone.outside(bot.pos.x, bot.pos.z)) {
-      bot.state = 'tozone'
+      // v49: таймер — только на ПЕРЕХОДЕ в tozone (раньше оставался
+      // ≤0 от прошлого состояния — детектор застревания срабатывал
+      // мгновенно у каждого вышедшего из зоны)
+      if (bot.state !== 'tozone') {
+        bot.state = 'tozone'
+        bot.stateTimer = 18
+        bot.tozoneRefD = -1
+      }
     }
     // v18 «БАРРАЖ»: сирена красной зоны — боты БЕГАТ из круга
     // обстрела (приоритет ниже синей зоны и боя: под огнём всё
@@ -819,12 +833,51 @@ export class BotManager {
           }
         }
         const safe = this.zone.safePoint(bot.pos.x, bot.pos.z)
-        const wp = new THREE.Vector3(safe.x, 0, safe.y)
-        this.moveTowards(bot, wp, dt, 7.2)
-        if (!this.zone.outside(bot.pos.x, bot.pos.z) && bot.pos.distanceTo(wp) < 12) {
+        // v49 БАГФИКС «вечное к зоне»: у tozone не было ни тайм-аута,
+        // ни детектора застревания — прямой путь, перекрытый длинной
+        // стеной/бухтой, бот «протирал» до смерти в зоне (у водителей
+        // был driveStuckT, у пеших — ничего). Теперь: раз в окно —
+        // сверка прогресса к safePoint; меньше 4 м за окно → «крюк»
+        // через боковую обходную точку, из неё — снова напрямую
+        let tx = safe.x, tz = safe.y
+        if (bot.waypoint) {
+          // идём обходным «крюком»
+          tx = bot.waypoint.x; tz = bot.waypoint.z
+          if (bot.pos.distanceTo(bot.waypoint) < 4 || bot.stateTimer <= 0) {
+            bot.waypoint = null
+            bot.stateTimer = 18
+            bot.tozoneRefD = -1
+          }
+        } else if (bot.stateTimer <= 0) {
+          const dSafe = Math.hypot(safe.x - bot.pos.x, safe.y - bot.pos.z)
+          const progressed = bot.tozoneRefD < 0 || bot.tozoneRefD - dSafe > 4
+          if (!progressed) {
+            // боковая точка: 26 м к зоне + 30 м вбок (сторона случайна)
+            const sx = safe.x - bot.pos.x, sz = safe.y - bot.pos.z
+            const sl = Math.hypot(sx, sz) || 1
+            const side = Math.random() < 0.5 ? 1 : -1
+            let wx = bot.pos.x + sx / sl * 26 - sz / sl * side * 30
+            let wz = bot.pos.z + sz / sl * 26 + sx / sl * side * 30
+            if (terrainHeight(wx, wz) < 1.5) {
+              // тот бок — вода: пробуем противоположный
+              wx = bot.pos.x + sx / sl * 26 + sz / sl * side * 30
+              wz = bot.pos.z + sz / sl * 26 - sx / sl * side * 30
+              if (terrainHeight(wx, wz) < 1.5) { wx = safe.x; wz = safe.y }
+            }
+            bot.waypoint = new THREE.Vector3(wx, 0, wz)
+            bot.stateTimer = 9
+            tx = wx; tz = wz
+          } else {
+            bot.stateTimer = 12
+          }
+          bot.tozoneRefD = Math.hypot(safe.x - bot.pos.x, safe.y - bot.pos.z)
+        }
+        this.moveTowards(bot, new THREE.Vector3(tx, 0, tz), dt, 7.2)
+        if (!this.zone.outside(bot.pos.x, bot.pos.z) && Math.hypot(safe.x - bot.pos.x, safe.y - bot.pos.z) < 12) {
           bot.state = Math.random() < 0.4 ? 'camp' : 'roam'
           bot.stateTimer = 12 + Math.random() * 20
           bot.waypoint = this.pickWaypoint(bot)
+          bot.tozoneRefD = -1
         }
         break
       }
@@ -884,9 +937,22 @@ export class BotManager {
       // v10: по мосту можно идти (палуба над водой), воду обходим берегом
       if (terrainHeight(tx, tz) < 0.3 && !bridgeAt(tx, tz)) {
         // прём вдоль берега
-        const perp = Math.atan2(dz, dx) + Math.PI / 2
-        tx = bot.pos.x + Math.cos(perp) * dist / steps
-        tz = bot.pos.z + Math.sin(perp) * dist / steps
+        // v49 БАГФИКС «однобокий обход воды»: шаг ВСЕГДА был в +90° от
+        // курса — у круглых водоёмов/затопленного карьера бот кружил
+        // по одному и тому же берегу до смерти в зоне. Пробуем ОБЕ
+        // стороны; если обе «мокрые» — подшаг пропускаем (стоим)
+        const base = Math.atan2(dz, dx)
+        let perp = base + Math.PI / 2
+        let px = bot.pos.x + Math.cos(perp) * dist / steps
+        let pz = bot.pos.z + Math.sin(perp) * dist / steps
+        if (terrainHeight(px, pz) < 0.3 && !bridgeAt(px, pz)) {
+          perp = base - Math.PI / 2
+          px = bot.pos.x + Math.cos(perp) * dist / steps
+          pz = bot.pos.z + Math.sin(perp) * dist / steps
+          if (terrainHeight(px, pz) < 0.3 && !bridgeAt(px, pz)) continue
+        }
+        tx = px
+        tz = pz
       }
       bot.pos.x = tx
       bot.pos.z = tz

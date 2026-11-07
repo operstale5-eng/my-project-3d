@@ -207,12 +207,17 @@ export class TirSystem {
     }
   }
 
-  /** луч против поднятых уток (r 0.34) — попадание пули */
+  /** луч против поднятых уток (r 0.34) — попадание пули.
+   *  v49 БАГФИКС «неуязвимая на спуске»: флаг d.up переключался
+   *  МГНОВЕННО на границе цикла, а анимация наклона шла ещё 0.28–0.43 с
+   *  (3.4–5.2 рад/с) — в это время ЗАМЕТНО торчащая утка была уже
+   *  «неуязвимой», пуля регистрировалась как промах в берму. Теперь
+   *  поражаемость следует за АНИМАЦИЕЙ (наклонена > ~30° — уже нет) */
   raycastHit(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): { idx: number; dist: number } | null {
     let best: { idx: number; dist: number } | null = null
     for (let i = 0; i < this.ducks.length; i++) {
       const d = this.ducks[i]
-      if (!d.up || d.knocked) continue
+      if (d.knocked || d.group.rotation.x < -0.55) continue
       const t = raySphereT(origin, dir, d.center, 0.34)
       if (t >= 0 && t < maxDist && (!best || t < best.dist)) {
         best = { idx: i, dist: t }

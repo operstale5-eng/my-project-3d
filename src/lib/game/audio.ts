@@ -528,10 +528,12 @@ export class GameAudio {
     osc.start(t); osc.stop(t + 0.87)
   }
 
-  explosion(dist = 0) {
+  // v49: + dir — стерео-панорама (взрыв слева гремит слева, а не «в центре черепа»);
+  // формула угла та же, что у выстрелов ботов (game.sndDirAt)
+  explosion(dist = 0, dir = 0) {
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
-    const { gain } = this.panFromDir(0, dist)
+    const { pan, gain } = this.panFromDir(dir, dist)
     const src = ctx.createBufferSource()
     src.buffer = this.noiseBuffer(1.1)
     if (!src.buffer) return
@@ -542,8 +544,6 @@ export class GameAudio {
     const g = ctx.createGain()
     g.gain.setValueAtTime(0.9 * gain, t)
     g.gain.exponentialRampToValueAtTime(0.001, t + 1.0)
-    src.connect(lp); lp.connect(g); g.connect(this.master)
-    src.start(t)
     const osc = ctx.createOscillator()
     osc.type = 'sine'
     osc.frequency.setValueAtTime(70, t)
@@ -551,7 +551,13 @@ export class GameAudio {
     const og = ctx.createGain()
     og.gain.setValueAtTime(0.8 * gain, t)
     og.gain.exponentialRampToValueAtTime(0.001, t + 0.8)
-    osc.connect(og); og.connect(this.master)
+    const panner = ctx.createStereoPanner()
+    panner.pan.value = pan * 0.8
+    src.connect(lp); lp.connect(g)
+    osc.connect(og)
+    g.connect(panner); og.connect(panner)
+    panner.connect(this.master)
+    src.start(t)
     osc.start(t); osc.stop(t + 0.9)
   }
 
@@ -607,10 +613,11 @@ export class GameAudio {
   }
 
   /** писк взвода/тревоги: крошечный «цифровой» чирп 2.2 кГц.
-   *  Слышишь близко — значит мина уже под чьими-то ногами */
-  mineBeep(dist = 0) {
+   *  Слышишь близко — значит мина уже под чьими-то ногами.
+   *  v49: + dir — писк со стерео-направлением (слева/справа) */
+  mineBeep(dist = 0, dir = 0) {
     if (!this.ctx || !this.master) return
-    const { gain } = this.panFromDir(0, dist)
+    const { pan, gain } = this.panFromDir(dir, dist)
     if (gain <= 0.001) return
     const ctx = this.ctx, t = ctx.currentTime
     const osc = ctx.createOscillator()
@@ -619,15 +626,19 @@ export class GameAudio {
     const g = ctx.createGain()
     g.gain.setValueAtTime(0.085 * gain, t)
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09)
-    osc.connect(g); g.connect(this.master)
+    const panner = ctx.createStereoPanner()
+    panner.pan.value = pan * 0.8
+    osc.connect(g); g.connect(panner); panner.connect(this.master)
     osc.start(t); osc.stop(t + 0.1)
   }
 
-  // разбитие бутылки + вспышка огня
-  molotovBreak(dist = 0) {
+  // разбитие бутылки + вспышка огня; v49: + dir — стерео-направление
+  molotovBreak(dist = 0, dir = 0) {
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
-    const { gain } = this.panFromDir(0, dist)
+    const { pan, gain } = this.panFromDir(dir, dist)
+    const panner = ctx.createStereoPanner()
+    panner.pan.value = pan * 0.8
     // звон стекла — короткий шум с высоким фильтром
     const src = ctx.createBufferSource()
     src.buffer = this.noiseBuffer(0.22)
@@ -637,8 +648,7 @@ export class GameAudio {
     const g = ctx.createGain()
     g.gain.setValueAtTime(0.34 * gain, t)
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.2)
-    src.connect(hp); hp.connect(g); g.connect(this.master)
-    src.start(t)
+    src.connect(hp); hp.connect(g)
     // «фух» возгорания — низкий гул
     const osc = ctx.createOscillator()
     osc.type = 'triangle'
@@ -647,7 +657,10 @@ export class GameAudio {
     const og = ctx.createGain()
     og.gain.setValueAtTime(0.4 * gain, t + 0.03)
     og.gain.exponentialRampToValueAtTime(0.001, t + 0.45)
-    osc.connect(og); og.connect(this.master)
+    osc.connect(og)
+    g.connect(panner); og.connect(panner)
+    panner.connect(this.master)
+    src.start(t)
     osc.start(t + 0.03); osc.stop(t + 0.5)
   }
 

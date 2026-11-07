@@ -186,7 +186,7 @@ const towns = generateTowns()
   const fauna = new FaunaSystem(scene, rand)
   const deer = fauna.animals.filter(a => a.kind === 'deer')
   const boars = fauna.animals.filter(a => a.kind === 'boar')
-  check('4a. фауна: 12 оленей + 5 кабанов', deer.length === 12 && boars.length === 5, `${deer.length}+${boars.length}`)
+  check('4a. фауна: 16 оленей + 6 кабанов (v49: 4 стада у вышек + кабан у вышки 1)', deer.length === 16 && boars.length === 6, `${deer.length}+${boars.length}`)
   check('4b. фауна: все на суше (h≥2)', fauna.animals.every(a => terrainHeight(a.pos.x, a.pos.z) >= 2))
   check('4c. фауна: все вне городов (r+25)', fauna.animals.every(a => {
     return TOWNS_LAYOUT.every(t => Math.hypot(a.pos.x - t.x, a.pos.z - t.z) > t.radius + 25)

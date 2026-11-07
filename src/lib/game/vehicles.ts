@@ -59,6 +59,10 @@ export interface VehicleHooks {
   /** v20 «РАЗБЕГ»: машина сбила игрока (в т.ч. за рулём бот) —
    * урон, отброс, тряска; dirX/dirZ — курс машины в момент удара */
   onPlayerRunOver?: (dmg: number, killer: string, dirX: number, dirZ: number) => void
+  /** v49 «ФОРМА»: машина на скорости задевает зверя — game.ts ищет
+   *  животное, наносит урон (скоростной) и отбрасывает тушу.
+   *  byPlayer — за рулём игрок (килл-фид/фраг) */
+  onFaunaHit?: (x: number, z: number, y: number, speed: number, fwdX: number, fwdZ: number, byPlayer: boolean) => void
   onPlayerCrash: (dmg: number) => void
 }
 
@@ -863,8 +867,14 @@ function buildPickup(hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[
 // ------------------------------------------------------------
 export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vector3): number | null {
   const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+  // v49 БАГФИКС «пули навылет через грузовик»: OBB сводился к габаритам
+  // джипа (hx 0.88 / hz 1.7) — 6,6-метровый «БЕГЕМОТ» пробивался
+  // сквозь кабину и борт; лодка была выше своего коллайдера. Теперь
+  // каждый класс — по своим размерам (центр/полувысота согласованы
+  // с коллайдером спавна)
+  const cy = v.kind === 'moto' ? 0.7 : v.kind === 'boat' ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : 0.95
   const ox = origin.x - v.pos.x
-  const oy = origin.y - (v.pos.y + (v.kind === 'moto' ? 0.7 : 0.95))
+  const oy = origin.y - (v.pos.y + cy)
   const oz = origin.z - v.pos.z
   const lx = ox * cosY - oz * sinY
   const lz = ox * sinY + oz * cosY
@@ -872,9 +882,9 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   const dx = dir.x * cosY - dir.z * sinY
   const dz = dir.x * sinY + dir.z * cosY
   const dy = dir.y
-  const hx = v.kind === 'jeep' ? 1.0 : v.kind === 'moto' ? 0.45 : v.kind === 'pickup' ? 1.1 : 0.88
-  const hz = v.kind === 'jeep' ? 2.25 : v.kind === 'moto' ? 1.15 : v.kind === 'pickup' ? 2.6 : 1.7
-  const hy = v.kind === 'moto' ? 0.65 : 0.85
+  const hx = v.kind === 'jeep' ? 1.0 : v.kind === 'moto' ? 0.45 : v.kind === 'pickup' ? 1.1 : v.kind === 'truck' ? 1.3 : v.kind === 'boat' ? 1.05 : 0.88
+  const hz = v.kind === 'jeep' ? 2.25 : v.kind === 'moto' ? 1.15 : v.kind === 'pickup' ? 2.6 : v.kind === 'truck' ? 3.15 : v.kind === 'boat' ? 2.45 : 1.7
+  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : v.kind === 'boat' ? 0.55 : 0.85
   let tmin = 0, tmax = Infinity
   const axes: [number, number, number][] = [[lx, dx, hx], [ly, dy, hy], [lz, dz, hz]]
   for (const [o, d, h] of axes) {
@@ -1327,7 +1337,11 @@ export class VehicleManager {
       // ---- сбиваем ботов ----
       if (Math.abs(v.speed) > 5) {
         if (v.runHitCd > 0) v.runHitCd -= dt
-        for (const b of bots) {
+        // v49 БАГФИКС «мясорубка» : урон боту начислялся КАЖДЫЙ КАДР
+        // касания (≥95/кадр — никто не выживал даже касание), а толчок
+        // без резолвера коллизий проталкивал бота СКВОЗЬ стену дома.
+        // Теперь как у игрока: один удар за 0.9 с + выталкивание
+        if (v.runHitCd <= 0) for (const b of bots) {
           if (!b.alive) continue
           // v19: ботов за рулЁм своих/чужих машин не переезжаем
           if (b.drivingVehicle) continue
@@ -1340,16 +1354,23 @@ export class VehicleManager {
           const dx = b.pos.x - v.pos.x
           const dz = b.pos.z - v.pos.z
           if (dx * dx + dz * dz < 3.8) {
+            v.runHitCd = 0.9
             const dmg = 55 + Math.abs(v.speed) * 8
             // v20: у машины с ботом — честный водитель в килл-фиде;
             // пустая катящаяся — «МАШИНА» (game.ts решает)
             this.hooks?.onRunOver(b, dmg, v.occupied, v.botDriver ? v.botDriver.name : null)
             b.pos.x += fwd.x * 1.5
             b.pos.z += fwd.z * 1.5
+            // v49: после толчка — из стен (см. шапку блока)
+            resolveCollisions(b.pos, 0.4, 1.8, b.pos.y)
             v.speed *= 0.82
             this.audio.crash(Math.abs(v.speed))
           }
         }
+        // v49 «ФОРМА»: наезд на зверя (олень/кабан/заяц) — урон/толчок/
+        // килл-фид решает game.ts по позиции (кадр повреждения не
+        // «поедает» кулдаун наезда на ботов/игрока)
+        this.hooks?.onFaunaHit?.(v.pos.x, v.pos.z, v.pos.y, v.speed, fwd.x, fwd.z, v.occupied)
       } else {
         v.runHitCd = Math.max(0, v.runHitCd - dt)
       }
@@ -1475,10 +1496,17 @@ export class VehicleManager {
       c.y0 = v.pos.y
       const isBoat = v.kind === 'boat'
       const isMoto = v.kind === 'moto'
-      c.y1 = v.pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : 1.9)
+      // v49 БАГФИКС «габариты схлопывались на 1-м кадре»: спавн ставил
+      // грузовику y1 2.75 / hx 1.3 / hz 3.15, а ежекадровый апдейт
+      // пересчитывал их под ДЖИП (1.9 / 1.0 / 2.2) — пули шли навылет
+      // сквозь капот, пешеходы входили в кузов. Синхронизировано
+      // со значениями спавна
+      const isTruck = v.kind === 'truck'
+      const isPickup = v.kind === 'pickup'
+      c.y1 = v.pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : 1.9)
       const ac = Math.abs(cosY), as = Math.abs(sinY)
-      const bx = isBoat ? 1.05 : isMoto ? 0.55 : 1.0
-      const bz = isBoat ? 2.45 : isMoto ? 1.25 : 2.2
+      const bx = isBoat ? 1.05 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : 1.0
+      const bz = isBoat ? 2.45 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : 2.2
       c.hx = bx * ac + bz * as
       c.hz = bz * ac + bx * as
 
@@ -1576,15 +1604,21 @@ export class VehicleManager {
       if (distC < look || blockedP || blockedM) {
         // центр перекрыт: рулим к свободному боку (или к цели, если
         // оба бока свободны); газ — по запасу дистанции
+        // v49 БАГФИКС «руль в стену»: знаки были ИНВЕРТИРОВАННЫМИ —
+        // минус-бок занят → steer = −0.95 ЗАВОДИЛ нос в занятый бок
+        // (плюс-руль ведёт к yaw+0.55, см. шапку). Бот-водитель
+        // «пропахивал» угол дома, терял ХП от касаний и сдавал назад
         if (distC < look) {
-          if (!blockedP && blockedM) steer = -0.95
-          else if (!blockedM && blockedP) steer = 0.95
+          if (!blockedP && blockedM) steer = 0.95
+          else if (!blockedM && blockedP) steer = -0.95
           else steer = Math.sign(steer || 1) * 0.85
           throttle *= Math.max(0.12, Math.min(1, distC / look))
         } else {
           // боковой луч зацепил стену углом — не даём рулю уводить туда
-          if (blockedP) steer = Math.max(steer, -0.2)
-          if (blockedM) steer = Math.min(steer, 0.2)
+          // v49: клампы тоже стояли «наоборот» — плюс-бок занят давал
+          // max(steer, −0.2), РАЗРЕШАВШИЙ руль до +1 в стену
+          if (blockedP) steer = Math.min(steer, -0.2)
+          if (blockedM) steer = Math.max(steer, 0.2)
         }
       }
     }

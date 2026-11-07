@@ -95,7 +95,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'meteo'
 
 export interface Town {
   name: string
@@ -355,6 +355,21 @@ const ROAD_CELL = 40
 let ROAD_PTS: Float32Array | null = null
 const ROAD_GRID = new Map<number, number[]>()
 
+// ------------------------------------------------------------
+// v49 «ВЕЕР»: МЕТЕОСТАНЦИЯ — на ВЫСШЕЙ точке острова (холм 29 м
+// между Приморском и Луговым). Мачта 12 м с живыми приборами:
+// анемометр крутится тем быстрее, чем злее погода; флюгер держит
+// «ветер». Плато 26.5 (флаттен 30: band 14 → полностью ровный
+// круг 16 м = radius, бленд 16→30). До оси Р-3 46 м (диск не
+// задевает полотно), до флаттена Приморска запас 5 м (прецедент
+// АРТЕЗИАН: 3–4 м). Вся станция — в блоке ниже (kind 'meteo',
+// skip в циклах пропсов/бочек)
+// ------------------------------------------------------------
+export const METEO = {
+  x: -265, z: -296, baseH: 26.5,
+  mastH: 12,
+}
+
 export interface TownLayout {
   name: string; x: number; z: number; flat: number; baseH: number
   tier: LootTier; buildingCount: number; radius: number; kind: TownKind
@@ -431,6 +446,11 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // Трасса Р-21 от Железногорска (259 м по суше, без воды — мост
   // не нужен). Весь реквизит вручную (колесо/карусель/будки)
   { name: 'ПАРК «ЛУЧ»', x: 120, z: 490, flat: 62, baseH: 9.2, tier: 'mid', buildingCount: 0, radius: 55, kind: 'park' },
+  // v49 «ВЕЕР»: 23-я локация — метеостанция на высшей точке острова
+  // (холм 29 м). Анемометр/флюгер ЖИВЫЕ (анимация в game.ts по
+  // meteoAnim): чашки крутятся быстрее в дождь, флюгер держит ветер.
+  // Лут: домик наблюдателя (mid/common) + щит АКБ (mid)
+  { name: 'МЕТЕОСТАНЦИЯ «ВЕЕР»', x: METEO.x, z: METEO.z, flat: 30, baseH: METEO.baseH, tier: 'mid', buildingCount: 0, radius: 16, kind: 'meteo' },
 ]
 
 // ------------------------------------------------------------
@@ -1555,6 +1575,13 @@ export interface WorldData {
     /** v45: струя фонтана (пульс масштабом) и связка шаров
      *  у портала (качание) — анимируются в game.ts */
     jet: THREE.Mesh | null; balloons: THREE.Group | null
+  }
+  /** v49 «ВЕЕР»: приборы метеостанции — анемометр (чашки крутятся
+   *  по ветру, быстрее в дождь) и флюгер (держит направление);
+   *  анимация в game.ts, как beacons/turbines */
+  meteoAnim: {
+    anemometer: THREE.Object3D
+    vane: THREE.Object3D
   }
 }
 
@@ -4134,6 +4161,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v44 «ЛУЧ»: парк — зона аттракционов, случайные бочки/разбитые
     // машины не в духе места: колесо/карусель/будки ставим вручную
     if (t.kind === 'park') continue
+    // v49 «ВЕЕР»: метеостанция — научный пост: весь реквизит вручную
+    // (мачта/будка/домик/щит — блок ниже), случайные бочки не в духе
+    if (t.kind === 'meteo') continue
     const rand2 = mulberry32(Math.floor((t.x + 1000) * 31 + t.z))
     const propsN = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 10 : 6
     for (let i = 0; i < propsN; i++) {
@@ -4764,6 +4794,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     for (const t of towns) {
       // v32 «БЛАГОВЕСТ»: у церкви бочек нет (см. skip пропсов)
       if (t.kind === 'watertower') continue
+      // v49 «ВЕЕР»: у метеостанции бочек нет — приборный пост, не склад
+      if (t.kind === 'meteo') continue
       // сколько бочек даёт локация
       const n = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 5
         : t.kind === 'sawmill' ? 4
@@ -8470,6 +8502,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     wheelSpin: PARK.wheelSpin, carouselSpin: PARK.carouselSpin,
     jet: null, balloons: null,
   }
+  // v49 «ВЕЕР»: живые приборы метеостанции (заполняет блок ниже)
+  const meteoAnim: {
+    anemometer: THREE.Object3D
+    vane: THREE.Object3D
+  } = {
+    anemometer: new THREE.Group(),
+    vane: new THREE.Group(),
+  }
   {
     const pk = towns.find(t => t.kind === 'park')
     if (pk) {
@@ -10761,6 +10801,325 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
+  // ============================================================
+  // v49 «ВЕЕР»: МЕТЕОСТАНЦИЯ «ВЕЕР» — 23-я локация, высшая точка
+  // острова. Решётчатая мачта 12 м с ЖИВЫМИ приборами (анимация
+  // в game.ts по meteoAnim): анемометр — 3 чашки, крутятся тем
+  // быстрее, чем злее погода; флюгер — стрелка, держит «ветер»
+  // (медленно блуждающее направление с порывами). Будка-психрометр
+  // Слосская (белая, жалюзи, двойная крышка), осадкомер, щит АКБ,
+  // домик наблюдателя (вход, окно, печная труба) с лутом.
+  // Табличка у южного края плато. Всё вручную (kind 'meteo' —
+  // skip в циклах пропсов/бочек, деревья чистит onRoadOrTown
+  // radius 16 + 12).
+  // ============================================================
+  {
+    const mt = towns.find(t => t.kind === 'meteo')
+    if (mt) {
+      const gy = METEO.baseH
+      const P = (dx: number, dz: number) => [METEO.x + dx, METEO.z + dz] as [number, number]
+      const steelMat = lam(0x9aa0a6)
+      const steel2Mat = lam(0x61666e)
+      const whiteMat = lam(0xe8e6de)
+      const woodMat = lam(0x6e5236)
+      const wood2Mat = lam(0x7d5838)
+      const roofMat = lam(0x51554f)
+      const darkMat = new THREE.MeshBasicMaterial({ color: 0x241f1a })
+      const concMat = lam(0x8f8b84)
+      const redMat = lam(0xb03028)
+
+      // ---- МАЧТА: 3 телескопических сегмента + муфты + оттяжки ----
+      const [mx, mz] = P(0, 0)
+      {
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 0.3, 12), concMat)
+        base.position.set(mx, gy + 0.15, mz)
+        base.castShadow = hi; base.receiveShadow = hi
+        staticRoot.add(base)
+        const segs: [number, number, number][] = [
+          [0.19, 4.0, gy + 2.0],
+          [0.14, 4.0, gy + 6.0],
+          [0.09, 4.0, gy + 10.0],
+        ]
+        for (const [r, h, y] of segs) {
+          const seg = new THREE.Mesh(new THREE.CylinderGeometry(r, r + 0.015, h, 8), steelMat)
+          seg.position.set(mx, y, mz)
+          seg.castShadow = hi
+          staticRoot.add(seg)
+        }
+        for (const [r, y] of [[0.24, gy + 4.0], [0.19, gy + 8.0]] as [number, number][]) {
+          const muff = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.34, 8), steel2Mat)
+          muff.position.set(mx, y, mz)
+          staticRoot.add(muff)
+        }
+        colliders.push({ kind: 'cylinder', cx: mx, cz: mz, y0: gy, y1: gy + METEO.mastH, r: 0.3 })
+        // оттяжки: 3 троса от верхушки к анкерам (визуал, тонкие)
+        const topY = gy + METEO.mastH
+        for (const a of [Math.PI / 2, Math.PI / 2 + 2.094, Math.PI / 2 + 4.189]) {
+          const ax = mx + Math.cos(a) * 4.6, az = mz + Math.sin(a) * 4.6
+          const dx = ax - mx, dy = gy - topY, dz = az - mz
+          const len = Math.hypot(dx, dy, dz)
+          const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, len, 4), steel2Mat)
+          wire.position.set((mx + ax) / 2, (topY + gy) / 2, (mz + az) / 2)
+          wire.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3(dx / len, dy / len, dz / len),
+          )
+          staticRoot.add(wire)
+          const anchor = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 6), steel2Mat)
+          anchor.position.set(ax, gy + 0.25, az)
+          staticRoot.add(anchor)
+        }
+        // шапка-громоотвод
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), redMat)
+        cap.position.set(mx, topY + 0.5, mz)
+        staticRoot.add(cap)
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.55, 4), steelMat)
+        rod.position.set(mx, topY + 0.24, mz)
+        staticRoot.add(rod)
+      }
+
+      // ---- АНЕМОМЕТР: 3 чашки на крестовине (meteoAnim.anemometer) ----
+      {
+        const g = new THREE.Group()
+        g.position.set(mx, gy + METEO.mastH + 0.62, mz)
+        const axis = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.55, 6), steelMat)
+        g.add(axis)
+        for (let i = 0; i < 3; i++) {
+          const a = i / 3 * Math.PI * 2
+          const spoke = new THREE.Mesh(boxGeo, steelMat)
+          spoke.scale.set(0.4, 0.022, 0.022)
+          spoke.rotation.y = a
+          spoke.position.set(Math.cos(a) * 0.2, 0.1, -Math.sin(a) * 0.2)
+          g.add(spoke)
+          const cup = new THREE.Mesh(new THREE.SphereGeometry(0.085, 7, 5), redMat)
+          cup.position.set(Math.cos(a) * 0.4, 0.1, -Math.sin(a) * 0.4)
+          g.add(cup)
+        }
+        staticRoot.add(g)
+        meteoAnim.anemometer = g
+      }
+
+      // ---- ФЛЮГЕР: стрелка-плавник (meteoAnim.vane) ----
+      {
+        const g = new THREE.Group()
+        g.position.set(mx, gy + METEO.mastH - 1.15, mz)
+        // ось-втулка
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.34, 6), steel2Mat)
+        g.add(hub)
+        // «нос» — конус навстречу ветру (локальный +X)
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.26, 6), steelMat)
+        nose.rotation.z = -Math.PI / 2
+        nose.position.set(0.32, 0, 0)
+        g.add(nose)
+        // хвост — два расходящихся плавника
+        for (const s of [-1, 1]) {
+          const fin = new THREE.Mesh(boxGeo, redMat)
+          fin.scale.set(0.42, 0.2, 0.025)
+          fin.position.set(-0.34, 0, s * 0.09)
+          fin.rotation.y = s * 0.28
+          g.add(fin)
+        }
+        staticRoot.add(g)
+        meteoAnim.vane = g
+      }
+
+      // ---- ДОМИК НАБЛЮДАТЕЛЯ: 4.2×3.4, дверь с юга, окно восток ----
+      {
+        const [hx, hz] = P(6.5, 4)
+        const W2 = 4.2, D2 = 3.4, H2 = 2.5, T2 = 0.15
+        const dW = 0.95, dH = 2.05
+        const sides: [number, number, number, number, boolean][] = [
+          [0, -D2 / 2, W2, T2, false],   // север
+          [W2 / 2, 0, T2, D2, false],    // восток
+          [0, D2 / 2, W2, T2, true],     // юг — дверь
+          [-W2 / 2, 0, T2, D2, false],   // запад
+        ]
+        for (const [dx, dz, sx, sz, door] of sides) {
+          const wx = hx + dx, wz = hz + dz
+          if (door) {
+            const segW = (W2 - dW) / 2
+            addWall(wx - (dW / 2 + segW / 2), gy + H2 / 2, wz, segW, H2, T2, 0, woodMat)
+            addWall(wx + (dW / 2 + segW / 2), gy + H2 / 2, wz, segW, H2, T2, 0, woodMat)
+            addWall(wx, gy + (dH + H2) / 2, wz, dW, H2 - dH, T2, 0, woodMat)
+            // наличники
+            addTrim(wx - (dW / 2 + 0.08), gy + dH / 2, wz, 0.16, dH, T2 + 0.12)
+            addTrim(wx + (dW / 2 + 0.08), gy + dH / 2, wz, 0.16, dH, T2 + 0.12)
+            addTrim(wx, gy + dH + 0.08, wz, dW + 0.32, 0.16, T2 + 0.12)
+            // тёмная глубина проёма
+            const back = new THREE.Mesh(boxGeo, darkMat)
+            back.scale.set(dW - 0.04, dH - 0.04, 0.05)
+            back.position.set(wx, gy + dH / 2, wz)
+            staticRoot.add(back)
+          } else {
+            addWall(wx, gy + H2 / 2, wz, sx, H2, sz, 0, woodMat)
+          }
+        }
+        // окно на восточной стене (тёмное, с рамой)
+        {
+          const wnd = new THREE.Mesh(boxGeo, darkMat)
+          wnd.scale.set(0.06, 0.75, 0.95)
+          wnd.position.set(hx + W2 / 2 + 0.02, gy + 1.45, hz)
+          staticRoot.add(wnd)
+          const frame = new THREE.Mesh(boxGeo, wood2Mat)
+          frame.scale.set(0.05, 0.87, 1.07)
+          frame.position.set(hx + W2 / 2 - 0.01, gy + 1.45, hz)
+          staticRoot.add(frame)
+        }
+        // пол
+        const fl = new THREE.Mesh(boxGeo, wood2Mat)
+        fl.scale.set(W2 - 2 * T2 + 0.08, 0.08, D2 - 2 * T2 + 0.08)
+        fl.position.set(hx, gy + 0.04, hz)
+        fl.receiveShadow = hi
+        staticRoot.add(fl)
+        // двускатная крыша + конёк + труба
+        for (const s of [-1, 1]) {
+          const slope = new THREE.Mesh(boxGeo, roofMat)
+          slope.scale.set(W2 + 0.5, 0.1, 2.15)
+          slope.position.set(hx, gy + H2 + 0.62, hz + s * 0.83)
+          slope.rotation.x = s * 0.42
+          slope.castShadow = hi
+          staticRoot.add(slope)
+        }
+        const ridge = new THREE.Mesh(boxGeo, wood2Mat)
+        ridge.scale.set(W2 + 0.56, 0.14, 0.24)
+        ridge.position.set(hx, gy + H2 + 1.05, hz)
+        ridge.castShadow = hi
+        staticRoot.add(ridge)
+        const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.75, 8), concMat)
+        chimney.position.set(hx + 1.35, gy + H2 + 1.0, hz - 0.6)
+        chimney.castShadow = hi
+        staticRoot.add(chimney)
+        // коллайдер кровли (плоский AABB по следу — парашютист садится)
+        colliders.push({ kind: 'box', cx: hx, cz: hz, y0: gy + H2, y1: gy + H2 + 0.14, hx: W2 / 2 + 0.25, hz: D2 / 2 + 0.25 })
+        // крыльцо-ступень у двери
+        const step = new THREE.Mesh(boxGeo, concMat)
+        step.scale.set(dW + 0.5, 0.16, 0.7)
+        step.position.set(hx, gy + 0.08, hz + D2 / 2 + 0.3)
+        step.receiveShadow = hi
+        staticRoot.add(step)
+        colliders.push({ kind: 'box', cx: hx, cz: hz + D2 / 2 + 0.3, y0: gy, y1: gy + 0.16, hx: (dW + 0.5) / 2, hz: 0.35 })
+        // лут внутри домика (v49: гарантированный — фирменная точка
+        // локации, как шхеры v48: экспедиция на высшую точку не
+        // должна остаться пустой из-за 22%-пропуска)
+        lootSpots.push({ x: hx - 1.2, z: hz - 0.7, y: gy + 0.3, tier: 'mid', inside: true, guaranteed: true })
+        lootSpots.push({ x: hx + 1.1, z: hz + 0.5, y: gy + 0.3, tier: 'common', inside: true, guaranteed: true })
+      }
+
+      // ---- БУДКА-ПСИХРОМЕТР СЛОССКАЯ: жалюзи + двойная крышка ----
+      {
+        const [bx, bz] = P(-5.5, 4.5)
+        for (const [ox, oz] of [[-0.48, -0.48], [0.48, -0.48], [-0.48, 0.48], [0.48, 0.48]] as [number, number][]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.25, 6), wood2Mat)
+          leg.position.set(bx + ox, gy + 0.62, bz + oz)
+          leg.castShadow = hi
+          staticRoot.add(leg)
+        }
+        const body = new THREE.Mesh(boxGeo, whiteMat)
+        body.scale.set(1.15, 0.95, 1.15)
+        body.position.set(bx, gy + 1.72, bz)
+        body.castShadow = hi; body.receiveShadow = hi
+        staticRoot.add(body)
+        // жалюзи-планки по 4 сторонам (вентилируемая будка)
+        for (const [dx, dz, sx, sz] of [[0, -0.61, 1.0, 0.05], [0, 0.61, 1.0, 0.05], [-0.61, 0, 0.05, 1.0], [0.61, 0, 0.05, 1.0]] as [number, number, number, number][]) {
+          for (let i = 0; i < 4; i++) {
+            const slat = new THREE.Mesh(boxGeo, whiteMat)
+            slat.scale.set(sx, 0.13, sz)
+            slat.position.set(bx + dx, gy + 1.38 + i * 0.21, bz + dz)
+            slat.rotation.x = dz !== 0 ? 0.35 : 0
+            slat.rotation.z = dx !== 0 ? 0.35 : 0
+            staticRoot.add(slat)
+          }
+        }
+        // двойная крышка (воздушная прослойка)
+        const lid1 = new THREE.Mesh(boxGeo, whiteMat)
+        lid1.scale.set(1.35, 0.07, 1.35)
+        lid1.position.set(bx, gy + 2.24, bz)
+        lid1.castShadow = hi
+        staticRoot.add(lid1)
+        const lid2 = new THREE.Mesh(boxGeo, whiteMat)
+        lid2.scale.set(1.5, 0.09, 1.5)
+        lid2.position.set(bx, gy + 2.38, bz)
+        lid2.castShadow = hi
+        staticRoot.add(lid2)
+        colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gy, y1: gy + 2.4, hx: 0.75, hz: 0.75 })
+      }
+
+      // ---- ОСАДКОМЕР: столбик + ведро-воронка ----
+      {
+        const [px2, pz2] = P(-3, -6.5)
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.95, 6), wood2Mat)
+        post.position.set(px2, gy + 0.48, pz2)
+        post.castShadow = hi
+        staticRoot.add(post)
+        const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.14, 0.4, 10), steelMat)
+        bucket.position.set(px2, gy + 1.12, pz2)
+        bucket.castShadow = hi
+        staticRoot.add(bucket)
+        const funnel = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.16, 10, 1, true), steel2Mat)
+        funnel.position.set(px2, gy + 1.38, pz2)
+        staticRoot.add(funnel)
+        colliders.push({ kind: 'cylinder', cx: px2, cz: pz2, y0: gy, y1: gy + 1.2, r: 0.16 })
+      }
+
+      // ---- ЩИТ АКБ: металлический ящик с лутом ----
+      {
+        const [cx2, cz2] = P(5, -5.5)
+        const box = new THREE.Mesh(boxGeo, steel2Mat)
+        box.scale.set(0.95, 1.05, 0.6)
+        box.position.set(cx2, gy + 0.55, cz2)
+        box.castShadow = hi; box.receiveShadow = hi
+        staticRoot.add(box)
+        const lid = new THREE.Mesh(boxGeo, steelMat)
+        lid.scale.set(1.02, 0.09, 0.68)
+        lid.position.set(cx2, gy + 1.12, cz2)
+        lid.castShadow = hi
+        staticRoot.add(lid)
+        // молниеобразующая наклейка-табличка
+        const mark = new THREE.Mesh(boxGeo, redMat)
+        mark.scale.set(0.22, 0.22, 0.05)
+        mark.position.set(cx2, gy + 0.8, cz2 + 0.31)
+        staticRoot.add(mark)
+        colliders.push({ kind: 'box', cx: cx2, cz: cz2, y0: gy, y1: gy + 1.15, hx: 0.51, hz: 0.34 })
+        lootSpots.push({ x: cx2, z: cz2 + 0.9, y: gy + 0.3, tier: 'mid', inside: false, guaranteed: true })
+      }
+
+      // ---- ТАБЛИЧКА у южного края плато (атлас знаков) ----
+      {
+        const [sx, sz] = P(1.5, 13.5)
+        const g = new THREE.Group()
+        g.position.set(sx, gy + 0.1, sz)
+        g.rotation.y = 0.1
+        for (const px of [-0.95, 0.95]) {
+          const pole = new THREE.Mesh(signPoleGeo, signPoleMat)
+          pole.position.set(px, 1.3, 0)
+          pole.castShadow = hi
+          g.add(pole)
+        }
+        const panel = textPanel(2.1, 1.25, (gc, w, h) => {
+          gc.fillStyle = '#0e4a3a'
+          gc.fillRect(0, 0, w, h)
+          gc.strokeStyle = '#ffe066'
+          gc.lineWidth = 6
+          gc.strokeRect(8, 8, w - 16, h - 16)
+          gc.fillStyle = '#ffffff'
+          gc.font = 'bold 22px Arial'
+          gc.textAlign = 'center'
+          gc.fillText('МЕТЕОСТАНЦИЯ «ВЕЕР»', w / 2, 38)
+          gc.font = 'bold 16px Arial'
+          gc.fillStyle = '#ffe066'
+          gc.fillText('ВЫСОТА 27 М · ОСН. 1949', w / 2, 66)
+          gc.fillStyle = '#dfe8df'
+          gc.font = '12px Arial'
+          gc.fillText('МАЧТА 12 М · АНЕМОМЕТР', w / 2, h - 20)
+        })
+        panel.position.set(0, 1.95, 0.05)
+        g.add(panel)
+        staticRoot.add(g)
+        colliders.push({ kind: 'cylinder', cx: sx, cz: sz, y0: gy, y1: gy + 2.6, r: 0.13 })
+      }
+    }
+  }
+
   // ---------- Деревья (инстансинг: ели + лиственные) ----------
   const coniferCount = ultra ? 1050 : hi ? 850 : 480
   const decidCount = ultra ? 470 : hi ? 380 : 200
@@ -11072,7 +11431,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return true
   })
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim }
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim }
 }
 
 // ------------------------------------------------------------

@@ -105,8 +105,9 @@ function check(name: string, ok: boolean, extra = '') {
   const com545 = LOOT_TABLES.common.find(e => e.kind === 'ammo' && e.id === '545')
   const mid545 = LOOT_TABLES.mid.find(e => e.kind === 'ammo' && e.id === '545')
   const mil545 = LOOT_TABLES.military.find(e => e.kind === 'ammo' && e.id === '545')
-  check('патроны 545: common НЕТ / mid w14 / military w12',
-    !com545 && mid545?.weight === 14 && mil545?.weight === 12)
+  check('патроны 545: common w6 (v49: «холостой» АКС-74У подкормлен) / mid w14 / military w12',
+    com545?.weight === 6 && mid545?.weight === 14 && mil545?.weight === 12,
+    `common w=${com545?.weight ?? '—'}`)
   check('545: AMMO_NAMES + AMMO_PACKS [10,30] + AMMO_COLORS',
     !!AMMO_NAMES['545'] && AMMO_PACKS['545']?.[0] === 10 && AMMO_PACKS['545']?.[1] === 30 && !!AMMO_COLORS['545'])
   // 3D-модель
