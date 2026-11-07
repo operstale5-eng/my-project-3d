@@ -7,6 +7,7 @@ import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, W
 import type { AmmoType, LootTier, LootEntry } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel } from './weapons3d'
+import { resolveCollisions } from './physics'
 
 export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach'
 
@@ -269,7 +270,13 @@ export class LootManager {
     const ring = new THREE.Mesh(lootRingGeo, this.ringMat(tier))
     ring.position.y = 0.03
     mesh.add(ring)
-    mesh.position.set(x, y + 0.18, z)
+    // v48 БАГФИКС «ЛУТ В СТЕНЕ»: точка спавна не проверялась против
+    // коллайдеров — ящик смерти у стены/в углу раскладывал предметы
+    // ВНУТРЬ геометрии, выброс оружия у стены — в стену. Выталкиваем
+    // горизонтально (радиус 0.3) тем же резолвером, что и игрока
+    const p = new THREE.Vector3(x, y, z)
+    resolveCollisions(p, 0.3, 0.35, y)
+    mesh.position.set(p.x, y + 0.18, p.z)
     this.scene.add(mesh)
     const e: LootEntity = { item, pos: mesh.position.clone(), mesh, alive: true, tier }
     this.entities.push(e)
@@ -398,11 +405,24 @@ export class LootManager {
       if (!e.alive) continue
       const dx = e.pos.x - x, dz = e.pos.z - z
       const dy = Math.abs(e.pos.y - y)
-      if (dy > 3.5) continue
+      // v48 БАГФИКС «ЛУТ СКВОЗЬ ПОТОЛОК»: порог 3.5 м пропускал
+      // подбор предмета с этажа выше (высота перекрытия ~3 м —
+      // dy≈2.2 < 3.5): стоя внизу, лутал чужой ящик через бетон.
+      // Теперь — только свой этаж
+      if (dy > 1.2) continue
       const d = dx * dx + dz * dz
       if (d < bestD) { bestD = d; best = e }
     }
     return best
+  }
+
+  /** v48: материалы лута — dispose при смене матча (по образцу
+   * Airdrop; геометрию снимает общий traverse в game.dispose) */
+  dispose() {
+    for (const m of this.mats.values()) m.dispose()
+    this.mats.clear()
+    for (const m of this.ringMats.values()) m.dispose()
+    this.ringMats.clear()
   }
 }
 

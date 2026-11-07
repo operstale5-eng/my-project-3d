@@ -85,7 +85,11 @@ export function lineOfSight(a: THREE.Vector3, b: THREE.Vector3, _colliders: Coll
   // v34 «ПОДКОП»: луч внутри пустоты подземного хода не считает
   // рельеф над головой преградой — вдоль тоннеля видно (стены
   // по-прежнему ловит raycastColliders выше)
-  const steps = Math.min(20, Math.ceil(len / 14))
+  // v48 БАГФИКС «СНАЙПЕР СКВОЗЬ ГРЯДУ»: 20 сэмплов на дистанции
+  // обнаружения снайпера 340 м = шаг 17 м — узкий холм/бруствер
+  // не попадал в сэмплы, бот «видел» игрока за гребнем. Шаг ≤5 м
+  // (кап 64 сэмпла — ближние дистанции не дорожают)
+  const steps = Math.min(64, Math.max(2, Math.ceil(len / 5)))
   for (let i = 1; i < steps; i++) {
     const t = (i / steps) * len
     const px = a.x + dir.x * t, py = a.y + dir.y * t, pz = a.z + dir.z * t
@@ -580,7 +584,10 @@ export class BotManager {
       if (!bot.alive) {
         const dx0 = bot.pos.x - playerPos.x
         const dz0 = bot.pos.z - playerPos.z
-        bot.mesh.visible = bot.deathTime > 0 && dx0 * dx0 + dz0 * dz0 < cullDistSq
+        // v48: TTL трупов 40 с — раньше «deathTime > 0» всегда истинно
+        // и до 29 покойников с castShadow рендерились весь матч
+        bot.mesh.visible = performance.now() - bot.deathTime < 40_000
+          && dx0 * dx0 + dz0 * dz0 < cullDistSq
         this.updateDeathAnim(bot, dt)
         continue
       }
@@ -589,6 +596,15 @@ export class BotManager {
       // дальше пешком (движение/бой для водителя пропускаем)
       if (bot.drivingVehicle) {
         const v = bot.drivingVehicle
+        // v48 БАГФИКС «ИММУНИТЕТ ЗА РУЛЁМ»: ветка водителя делала
+        // continue ДО updateGround с уроном зоны — бот в машине
+        // пересекал всю ядовитую зону без единого очка HP, тогда
+        // как пеший умирал. Яд и в салоне достаёт (кабины без
+        // фильтров — грузовики/джипы открыты)
+        if (this.zone.outside(bot.pos.x, bot.pos.z)) {
+          bot.hp -= this.zone.dps * dt
+          if (bot.hp <= 0) { this.killBot(bot, 'СИНЯЯ ЗОНА', 'зона'); continue }
+        }
         if (v.destroyed) {
           this.vehicleMgr?.exitBot(v, bot)
         } else {
@@ -997,6 +1013,11 @@ export class BotManager {
         bot.failSearch = 0
         if (bot.target !== bestTarget) {
           bot.reactTimer = this.difficulty.reaction * (0.6 + Math.random() * 0.8)
+          // v48 БАГФИКС «НАСЛЕДОВАННАЯ ПОТЕРЯ»: noLosT копился по МЁРТВОЙ
+          // цели (пока reactTimer не дошёл), и при захвате НОВОЙ цели за
+          // укрытием условие noLosT > 3.5 уже было выполнено — бот сразу
+          // бросал бой вместо 3.5-секундной осады
+          bot.noLosT = 0
         }
         bot.target = bestTarget
         if (bot.state !== 'combat') {
@@ -1301,6 +1322,13 @@ export class BotManager {
     bot.alive = false
     bot.hp = 0
     bot.target = null
+    // v48 БАГФИКС «ТРУП ЗА РУЛЁМ»: убитый водитель НЕ покидал машину —
+    // труп весь матч ездил (машина продолжала рулиться, слот водителя
+    // из лимита 3 занят навсегда, зайти нельзя). Теперь смерть = высадка
+    if (bot.drivingVehicle) {
+      this.vehicleMgr?.exitBot(bot.drivingVehicle, bot)
+      bot.drivingVehicle = null
+    }
     bot.deathTime = performance.now()
     const rig = bot.mesh.userData.rig as { chute?: THREE.Object3D } | undefined
     if (rig?.chute) rig.chute.visible = false

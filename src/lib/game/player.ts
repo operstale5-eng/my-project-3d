@@ -295,7 +295,9 @@ export class PlayerController {
   }
 
   toggleProne() {
-    if (this.state !== 'ground' || this.driving) return
+    // v48: + riding — на колесе обозрения «лечь» нельзя (глаз
+    // проваливался в кабинку, HUD врал prone)
+    if (this.state !== 'ground' || this.driving || this.riding) return
     this.prone = !this.prone
     if (this.prone) this.crouched = false
     this.audio.click()
@@ -595,12 +597,22 @@ export class PlayerController {
 
   private updateParachute(dt: number) {
     const dir = this.lookDir()
-    let mx = dir.x, mz = dir.z
-    if (this.keys['KeyW']) { mx += dir.x * 1.5; mz += dir.z * 1.5 }
-    const len = Math.hypot(mx, mz) || 1
-    const speed = 9
-    this.pos.x += mx / len * speed * dt
-    this.pos.z += mz / len * speed * dt
+    // v48 БАГФИКС «СНОС ПОД КУПОЛОМ»: раньше mx = dir.x (+ W: dir.x*1.5)
+    // нормализовался — с W и без W вектор ОДИНАКОВЫЙ, и игрока ВСЕГДА
+    // сносило 9 м/с по взгляду даже с отпущенными клавишами. Теперь:
+    // без клавиш — тихий дрейф 4 м/с, [W] — ход 10 м/с, [A]/[D] — бочовая
+    // тяга 4.5 м/с (управление куполом как в десанте).
+    const len = Math.hypot(dir.x, dir.z) || 1
+    const fwd = this.keys['KeyW'] === true ? 10 : 4
+    let vx = dir.x / len * fwd
+    let vz = dir.z / len * fwd
+    const side = (this.keys['KeyD'] === true ? 1 : 0) - (this.keys['KeyA'] === true ? 1 : 0)
+    if (side !== 0) {
+      vx += -dir.z / len * side * 4.5
+      vz += dir.x / len * side * 4.5
+    }
+    this.pos.x += vx * dt
+    this.pos.z += vz * dt
     this.pos.y -= 6.2 * dt
     // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия
     const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
@@ -736,7 +748,8 @@ export class PlayerController {
     if (h.kind === 'hp') {
       const cap = h.hpCap ?? 100
       if (this.hp >= cap) return false
-      if (this.hp >= 100 && id === 'medkit') return false
+      // v48: убрана недостижимая строка `hp>=100 && medkit` — cap
+      // медпакета и так 100, первая проверка уже отсекает
     } else {
       if (this.boost >= 100) return false
     }
@@ -814,7 +827,17 @@ export class PlayerController {
           // оружие теряло патроны в стволе, а подбираемое — всегда
           // давало ПОЛНЫЙ магазин: меняй-подбирай → бесконечные
           // патроны без тренчкота. Теперь магазин сохраняется в луте
-          loot.spawn({ kind: 'weapon', id: oldWeapon.weaponId, amount: 0, weaponDef: oldW, mag: oldWeapon.mag }, this.pos.x + 0.8, this.pos.y + 0.2, this.pos.z + 0.8)
+          // v48 БАГФИКС «ИСПАРИВШИЕСЯ ПАТРОНЫ»: с «Удлинённым магазином»
+          // ствол заряжался до 1.5×magSize, при выбросе лут нёс mag=45,
+          // а при обратном подборе клампился к 30 — 15 РЕАЛЬНО взятых
+          // из запаса патронов исчезали. Теперь излишек при выбросе
+          // возвращается в запас, лут несёт только базовую ёмкость.
+          let dropMag = oldWeapon.mag ?? 0
+          if (dropMag > oldW.magSize) {
+            if (oldW.ammo) this.inv.ammo[oldW.ammo] += dropMag - oldW.magSize
+            dropMag = oldW.magSize
+          }
+          loot.spawn({ kind: 'weapon', id: oldWeapon.weaponId, amount: 0, weaponDef: oldW, mag: dropMag }, this.pos.x + 0.8, this.pos.y + 0.2, this.pos.z + 0.8)
           for (const att of oldWeapon.att) {
             loot.spawn({ kind: 'attach', id: att, amount: 0 }, this.pos.x + 1.4, this.pos.y + 0.2, this.pos.z + (Math.random() - 0.5))
           }

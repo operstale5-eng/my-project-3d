@@ -197,7 +197,12 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
           const [plX, plY] = big ? toPx(game.player.pos.x, game.player.pos.z) : [size / 2, size / 2]
           g.save()
           g.translate(plX, plY)
-          g.rotate(-game.player.yaw + Math.PI)
+          // v48 БАГФИКС «СТРЕЛКА НАЗАД»: было rotate(-yaw + π) — формула
+          // осталась от старой конвенции forward=(sin,cos); с v12 forward
+          // = (−sin, −cos), и остриё смотрело РОВНО НАЗАД (бегу на север —
+          // стрелка вниз). Маркеры машин при этом были корректны —
+          // рассинхрон внутри одного канваса. Убираем π.
+          g.rotate(-game.player.yaw)
           g.fillStyle = '#ffffff'
           g.strokeStyle = '#222'
           g.lineWidth = 1

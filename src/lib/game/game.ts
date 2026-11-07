@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { FishingSystem } from './fishing'
@@ -574,7 +574,8 @@ export class Game {
   hitDmgVal = 0
   hitKillFlag = false
   damageDirs: { dir: number; t: number }[] = []
-  killFeedLocal: KillFeedEntry[] = []
+  // v48: поле killFeedLocal не использовалось ни разу (килл-фид
+  // живёт в сторе) — удалено
 
   // ---- v15 «ШТУРМ»: боевые тосты + ник игрока ----
   private playerNick = 'ВЫ'
@@ -1304,14 +1305,16 @@ export class Game {
       const groundHit = raycastTerrain(origin, d, maxDist)
       if (groundHit) { hitDist = groundHit.dist; hitPoint = groundHit.point }
       // с ботами (сферы)
+      // v48: мёртвая ветка fromPlayer=false удалена — все вызовы
+      // идут от игрока (турель/ствол), урон бот→игрок живёт СВОЕЙ
+      // логикой в bots.ts; а «bot: null как Bot» при попадании
+      // уводил обработку в ломаную ветку
       const targets: { pos: THREE.Vector3; bot: Bot }[] = []
       if (fromPlayer) {
         for (const b of this.bots.bots) {
           if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
           targets.push({ pos: b.pos, bot: b })
         }
-      } else {
-        targets.push({ pos: this.player.pos, bot: null as unknown as Bot })
       }
       for (const t of targets) {
         const bodyCenter = new THREE.Vector3(t.pos.x, t.pos.y + 1.1, t.pos.z)
@@ -2278,7 +2281,11 @@ export class Game {
         const d = Math.hypot(dx, dz)
         if (d < f.r + 0.4) {
           const edge = Math.max(0.35, 1 - d / (f.r + 0.4))
-          this.player.takeDamage(15 * edge * k * dt * (this.player.driving ? 0.35 : 1), false)
+          // v48: ×0.35 «защита машины» — только РЕАЛЬНО за рулём
+          // (флаг driving переиспользуется удочкой/дрезиной — рыбак
+          // в молотове получал урон как «в машине»)
+          const vShield = this.player.driving && this.vehicles.current() ? 0.35 : 1
+          this.player.takeDamage(15 * edge * k * dt * vShield, false)
           if (this.player.hp <= 0 && this.phase !== 'over') {
             this.playerKiller = 'ОГОНЬ (МОЛОТОВ)'
             // v14: смерть от огня — честная запись в килл-фид
@@ -2324,6 +2331,7 @@ export class Game {
       g.vel.y -= 12 * dt
       const next = g.mesh.position.clone().addScaledVector(g.vel, dt)
       // отскок от стен, закрытых дверей и машин
+      const preX = next.x, preZ = next.z
       const res = resolveCollisions(next, 0.13, 0.26, next.y)
       if (res.hit) {
         if (g.molotov) {
@@ -2333,8 +2341,20 @@ export class Game {
           this.grenades.splice(i, 1)
           continue
         }
-        g.vel.x = -g.vel.x * 0.38
-        g.vel.z = -g.vel.z * 0.38
+        // v48 БАГФИКС «ОТСКОК НАЗАД ВДОЛЬ СТЕНЫ»: инвертировались ОБЕ
+        // оси — граната, летевшая ВДОЛЬ стены под острым углом, после
+        // касания летела ОБРАТНО вдоль неё же (броски «за угол»
+        // обрывались). resolveCollisions выталкивает точку по нормали —
+        // ось выталкивания отражаем, вторую лишь гасим (трение)
+        const pushX = next.x - preX, pushZ = next.z - preZ
+        if (Math.abs(pushX) > Math.abs(pushZ) * 1.5) {
+          g.vel.x = -g.vel.x * 0.38; g.vel.z *= 0.72
+        } else if (Math.abs(pushZ) > Math.abs(pushX) * 1.5) {
+          g.vel.z = -g.vel.z * 0.38; g.vel.x *= 0.72
+        } else {
+          g.vel.x = -g.vel.x * 0.38
+          g.vel.z = -g.vel.z * 0.38
+        }
       }
       // v12 БАГФИКС «граната тонет сквозь палубу»: пол — с учётом
       // перекрытий 2 этажа и палуб мостов (floorHeight), а не голый
@@ -2399,7 +2419,9 @@ export class Game {
   // ------------------------------------------------------------
   placeMine(): string {
     // вождению/пулемёту/свободному обзору — нет; только пешком на земле
-    if (this.player.state !== 'ground' || this.player.driving || this.player.manning || this.player.freeLook) return ''
+    // v48: + riding — с колеса обозрения мина «с неба» ложилась
+    // на рельеф под аттракционом
+    if (this.player.state !== 'ground' || this.player.driving || this.player.manning || this.player.freeLook || this.player.riding) return ''
     if (this.player.inv.mines <= 0) return ''
     if (this.mineCd > 0) return ''
     if (this.mines.length >= MINE.maxActive) return 'МИНЫ: ЛИМИТ 4 АКТИВНЫХ'
@@ -2658,6 +2680,25 @@ export class Game {
       this.exitTurret()
       return 'СОШЛИ С ПУЛЕМЁТА'
     }
+
+    // v48 БАГФИКС «ДВА СИДЕНЬЯ ОДНОВРЕМЕННО»: посадочные ветки
+    // (турель/аттракционы/дрезина/канатка) стояли ДО проверки
+    // driving, а board()/enterTurret() не сбрасывают player.driving —
+    // подъехав машиной к наземному «УТЁСУ» или нижней кабинке колеса,
+    // игрок входил СРАЗУ в два состояния: машина оставалась занята
+    // (её апдейтер каждый кадр возвращал «тело» в салон), а турель
+    // наводилась и стреляла «из едущей машины». Теперь за рулём F =
+    // ТОЛЬКО выход (канатка/машина), все посадки — строго пешком
+    if (this.player.driving) {
+      if (this.cable.riding) return this.cable.exit(this.player)
+      const v = this.vehicles.current()
+      if (v) {
+        this.vehicles.exitPlayer(v, this.player)
+        return 'ВЫШЛИ ИЗ МАШИНЫ'
+      }
+      return null
+    }
+
     {
       const tr = this.turretNear()
       if (tr) {
@@ -2678,27 +2719,13 @@ export class Game {
       return this.drezina.board(this.player)
     }
 
-    // v28 «ВЫСОТА»: канатная дорога — посадка/высадка ПЕРЕД
-    // машинами (пока едем в кабинке, vehicles.current() = null,
-    // обычная ветка «выход из машины» нас не найдёт)
-    if (this.player.driving) {
-      if (this.cable.riding) return this.cable.exit(this.player)
-    } else {
+    // v28 «ВЫСОТА»: канатная дорога — посадка у кабинки
+    {
       const cab = this.cable.cabinNear(this.player.pos)
       if (cab) {
         this.cable.board(cab, this.player)
         return 'КАНАТКА «ЗАРЯ»: [F] — ВЫЙТИ У ПЛАТФОРМЫ'
       }
-    }
-
-    // выходим из машины
-    if (this.player.driving) {
-      const v = this.vehicles.current()
-      if (v) {
-        this.vehicles.exitPlayer(v, this.player)
-        return 'ВЫШЛИ ИЗ МАШИНЫ'
-      }
-      return null
     }
 
     // дверь
@@ -2793,7 +2820,9 @@ export class Game {
   private turretFire() {
     const t = this.mannedTurret
     if (!t) return
-    if (this.player.state !== 'ground' || this.player.freeLook) return
+    // v48: + driving — двойное состояние (руль+турель) стреляло
+    // 12,7 мм из салона едущей машины
+    if (this.player.state !== 'ground' || this.player.freeLook || this.player.driving) return
     if (t.cooldown > 0 || t.locked) return
     if (t.reloadT > 0) return
     if (t.belt <= 0) {
@@ -2842,8 +2871,9 @@ export class Game {
       t.inner.rotation.x = this.player.pitch
       // вертикаль станка: ниже парапета не вертится (−1.15..+0.35)
       this.player.pitch = Math.max(-1.15, Math.min(0.35, this.player.pitch))
-      // огонь зажатой ЛКМ (клик мгновенно — через onTurretFire)
-      if (this.player.firing && this.player.state === 'ground' && !this.player.freeLook) {
+      // огонь зажатой ЛКМ (клик мгновенный — через onTurretFire)
+      // v48: + driving — гейт синхронно с turretFire()
+      if (this.player.firing && this.player.state === 'ground' && !this.player.freeLook && !this.player.driving) {
         this.turretFire()
       }
     }
@@ -3604,13 +3634,21 @@ export class Game {
       * (this.player.ads ? 0.35 : 1)
       * (1 + this.player.moveBlend * 0.9)
       * (this.player.sprinting ? 1.8 : 1)
-    // v9 «НАВИГАТОР»: где сейчас игрок — мост, ближайшая локация и дистанция
+    // v9 «НАВИГАТОР»: где сейчас игрок — мост, шхера, ближайшая локация и дистанция
     let place = ''
     if (this.player.state !== 'plane') {
       // v10: на мосту — имя моста («КАМЕНСКИЙ МОСТ»)
       const br = bridgeAt(this.player.pos.x, this.player.pos.z)
+      // v48 «ВОЛНА»: на шхере — её имя (островки малы для TOWNS_LAYOUT,
+      // но игрок обязан видеть «ШХЕРА «БЕЛЯК»», а не «КАМЕНКА · 190 м»)
+      let isl = ''
+      for (const i of ISLETS) {
+        if (Math.hypot(this.player.pos.x - i.x, this.player.pos.z - i.z) < i.r + 10) { isl = i.name; break }
+      }
       if (br) {
         place = br.name
+      } else if (isl) {
+        place = isl
       } else {
         let bestD = Infinity
         let bestName = ''
@@ -3786,6 +3824,15 @@ export class Game {
       })
     }
     this.rockets.length = 0
+    // v48: материалы лута (геометрию снимает traverse ниже, а вот
+    // mats/ringMats LootManager'а никто не освобождал — GPU-утечка
+    // при каждой смене матча)
+    this.loot.dispose()
+    // v48: оставшиеся гранаты/болты — полный диспоуз (как мины),
+    // traverse ниже видел геометрию, но материалы оставались
+    for (const g of this.grenades) this.removeGrenade(g.mesh)
+    this.grenades.length = 0
+    while (this.bolts.length > 0) this.removeBolt(0)
     this.composer?.dispose()
     this.renderer.dispose()
     // очистка геометрий сцены

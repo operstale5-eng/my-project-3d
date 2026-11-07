@@ -150,6 +150,9 @@ export class GameAudio {
 
     src.start(t); src.stop(t + 0.4)
     osc.start(t); osc.stop(t + dur)
+    // v48: снятие цепочки выстрела (самый горячий звук матча)
+    this.release(src, hp, lp, g, panner)
+    osc.onended = () => { try { og.disconnect(); osc.disconnect() } catch { /* noop */ } }
   }
 
   // ---------------- v36 «КАРАУЛ»: станковый НСВ-12,7 «УТЁС» ----------------
@@ -240,6 +243,7 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.06)
     osc.connect(g); g.connect(this.master)
     osc.start(t); osc.stop(t + 0.07)
+    this.release(osc, g)
   }
 
   bodyHit() {
@@ -948,6 +952,21 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(0.001, t + dur)
     osc.connect(g); g.connect(this.master)
     osc.start(t); osc.stop(t + dur + 0.05)
+    // v48: цепочка снимается по окончании — транзиенты не копятся
+    osc.onended = () => { try { g.disconnect(); osc.disconnect() } catch { /* noop */ } }
+  }
+
+  /** v48: снятие one-shot цепочки по onended — раньше транзиенты
+   * (src→hp→lp→g→panner→master) оставались подключёнными до GC;
+   * в затяжных перестрелках голоса/ноды накапливались. Не критично,
+   * но на длинных сессиях с десятками ботов — заметно */
+  private release(main: AudioScheduledSourceNode, ...nodes: AudioNode[]) {
+    main.onended = () => {
+      try {
+        for (const n of nodes) n.disconnect()
+        main.disconnect()
+      } catch { /* уже сняты — ок */ }
+    }
   }
 }
 

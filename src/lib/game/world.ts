@@ -201,6 +201,17 @@ export function terrainHeight(x: number, z: number): number {
       h = h * (1 - w) + S.shelfH * w
     }
   }
+  // v48 «ВОЛНА»: ШХЕРЫ — островки в море. Выполняется ПОСЛЕ флаттенов
+  // городов (никого рядом нет — изоляция по v48_probe ≥72 м) и ПОСЛЕ
+  // пляж-правила: ядро r — строго h, кольцо 0.8r — плавный подводный
+  // склон к естественному дну (−3.6), без обрывов силумета
+  for (const isl of ISLETS) {
+    const d = Math.hypot(x - isl.x, z - isl.z)
+    if (d < isl.r * 1.8) {
+      const w = d <= isl.r ? 1 : 1 - ss01((d - isl.r) / (isl.r * 0.8))
+      h = h * (1 - w) + isl.h * w
+    }
+  }
   // v41 «УЛИЦЫ»: пляж-апарель под пирсом санатория. Было: полка 3.2
   // обрывалась в воду почти одним срезом за ~7 м (кромка x≈210..218)
   // — со воды/с пирса читалось как «дыра в ландшафте» (репорт:
@@ -436,6 +447,32 @@ export const QUARRY = {
   b2R: 74, b2H: 3.4,       // второй уступ — берег затопленного котлована
   poolR: 50, floorH: -9,   // кромка воды и дно озера
 }
+
+// ------------------------------------------------------------
+// v48 «ВОЛНА»: ШХЕРЫ — островки в открытом море западного берега.
+// Три каменные шапки над ровным дном (−3.6): юго-западнее пирса
+// Каменки (рыбацкий «схрон»), малый камень на полпути к маяку и
+// скала у фарватера маяка «РУМБ». Изоляция проверена скриптом
+// v48_probe: до чужих флаттенов ≥72 м, до осей дорог ≥124 м,
+// вся акватория вокруг — сплошная вода (−3.6). Достижимы КАТЕРОМ
+// «СТРИЖ»: у пирса Каменки появляется третья стоянка (BOAT_SPOTS,
+// носом на запад) — морская экспедиция «пирс → шхеры → маяк».
+// Бленд-кольцо 0.8r (подводный склон к дну без обрывов — как
+// полка санатория, «бленд гарантированно доходит до нуля»).
+// ------------------------------------------------------------
+export const ISLETS: { name: string; x: number; z: number; r: number; h: number; tier: LootTier }[] = [
+  // «Шхера Беляк» — самая большая: песчаная вершинка, пара сосен,
+  // перевёрнутая вельбот-развалюха, 2 точки лута (mid/common).
+  // x=−740: внутри меша рельефа (±800) И канваса миникарты
+  // (cx = −740·0.4+320 = 24 — точка и подпись видны целиком)
+  { name: 'ШХЕРА «БЕЛЯК»', x: -740, z: 570, r: 22, h: 5.2, tier: 'mid' },
+  // «Камень Губастый» — голый риф на полпути к маяку (только common)
+  { name: 'КАМЕНЬ «ГУБАСТЫЙ»', x: -740, z: 168, r: 13, h: 3.9, tier: 'common' },
+  // «Румбовская скала» — военный «схрон» (military). 128 м от маяка:
+  // плато маяка тянется до 55 м + наш бленд 30 м + 40 м воды —
+  // настоящая протока, а не сухая коса (проверено v48_probe)
+  { name: 'РУМБОВСКАЯ СКАЛА', x: -740, z: -260, r: 17, h: 4.4, tier: 'military' },
+]
 
 // v39 «ПРЯМОТА»: путевые точки ГРУНТОВКИ Р-7 → карьер (единый
 // источник для карвинга рельефа, ленты полотна, миникарты и
@@ -1890,6 +1927,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   V46_DEBUG.boothY = 0; V46_DEBUG.towerWx = 0; V46_DEBUG.towerWz = 0; V46_DEBUG.pierDeckY = 0
   // v47: стога сена
   HAYSTACKS.length = 0
+  // v48 БАГФИКС «КАТЕРЫ В СТОПКУ»: BOAT_SPOTS никто не сбрасывал —
+  // пуши порта/санатория (+v48 пирса Каменки) копились между
+  // матчами, и на 2-й партии в одной сессии катеры спавнились
+  // РОВНО ДРУГ НА ДРУГА. Первые 4 записи — статические из bridges.ts,
+  // всё поверх — наращено этим проходом buildWorld
+  if (BOAT_SPOTS.length > 4) BOAT_SPOTS.length = 4
 
   // v17 «БЕРЁЗА»: у аэродрома здания не «кольцом», а ФИКСИРОВАННО —
   // ангары вдоль ВПП (воротами на полосу), КПП-штаб у дороги Р-14,
@@ -9147,6 +9190,137 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // лут на пирсе + Точка ужения №1 (лицом на запад, в открытое море)
     lootSpots.push({ x: entX - 6, z: entZ + 0.6, y: deckY + 0.25, tier: 'common', inside: false })
     FISHING_SPOTS.push({ name: 'РЫБАЦКИЙ ПИРС «КАМЕНКА»', x: headX + 0.4, z: entZ, y: deckY + 0.01, yaw: -Math.PI / 2, pier: true })
+    // v48 «ВОЛНА»: третья стоянка КАТЕРА «СТРИЖ» — 7 м западнее
+    // головки (глубина −3.6, чистый зазор до коллайдера пирса —
+    // VLM-волна просила визуально развести нос и настил), носом на
+    // запад в открытое море: маршрут «пирс → ШХЕРЫ (−740,570 — 123 м)
+    // → маяк РУМБ». yaw −π/2: fwd=(sin,cos)=(−1,0) — на запад
+    BOAT_SPOTS.push({ x: -667, z: 477, yaw: -Math.PI / 2 })
+  }
+
+  // ============================================================
+  // v48 «ВОЛНА»: ШХЕРЫ — декор островков (рельеф уже поднят блоком
+  // в terrainHeight; сюда приходит КАТЕР «СТРИЖ» с пирса Каменки
+  // — третья стоянка плавсредств добавлена в блоке пирса выше).
+  // Каждая шхера: кольцо валунов по кромке + песчаная шапка +
+  // точка лута; на «Беляке» — пара кривых сосен и перевёрнутый
+  // вельбот (отсылка к старой лодке-декорации у пирса санатория),
+  // на «Румбовской» — военный зелёный «схрон»-ящик под сетью,
+  // на «Губастом» — тригонометрический маячок.
+  // Детерминизм: углы/размеры от индексов — снимки не «пляшут»
+  // между перегенерациями
+  // ============================================================
+  {
+    const sandMat = lam(0xd6c496)
+    const rockMat2 = lam(0x6f6a66)
+    const darkRock = lam(0x59544f)
+    const woodMat3 = lam(0x6e5236)
+    const netMat = lam(0x3c4a3c)
+    const rockGeo2 = new THREE.DodecahedronGeometry(1, 0)
+    const sandGeo = new THREE.CylinderGeometry(1, 1.15, 1, 12)
+    for (let ii = 0; ii < ISLETS.length; ii++) {
+      const isl = ISLETS[ii]
+      const topY = terrainHeight(isl.x, isl.z)
+      // песчаная шапка (плоская «пляжная» вершинка)
+      const cap = new THREE.Mesh(sandGeo, sandMat)
+      cap.scale.set(isl.r * 0.62, 0.5, isl.r * 0.62)
+      cap.position.set(isl.x, topY - 0.06, isl.z)
+      cap.receiveShadow = hi
+      staticRoot.add(cap)
+      // кольцо валунов по кромке (7..11 камней, детерминировано)
+      const nRocks = 7 + (ii * 2)
+      for (let ri = 0; ri < nRocks; ri++) {
+        const ang = (ri / nRocks) * Math.PI * 2 + ii * 0.7
+        const rr = isl.r * (0.72 + ((ri * 37 + ii * 11) % 23) / 23 * 0.26)
+        const rx = isl.x + Math.cos(ang) * rr
+        const rz = isl.z + Math.sin(ang) * rr
+        const rh = terrainHeight(rx, rz)
+        if (rh < 0.25) continue           // камень в воду не ставим
+        const s = 0.9 + ((ri * 53 + ii * 29) % 17) / 17 * 1.6
+        const rock = new THREE.Mesh(rockGeo2, ri % 3 === 0 ? darkRock : rockMat2)
+        rock.scale.set(s, s * 0.75, s)
+        rock.rotation.y = ang + ri
+        rock.position.set(rx, rh + 0.35 * s, rz)
+        rock.castShadow = hi; rock.receiveShadow = hi
+        staticRoot.add(rock)
+        if (s > 1.5) colliders.push({ kind: 'cylinder', cx: rx, cz: rz, y0: rh, y1: rh + s * 0.9, r: s * 0.85 })
+      }
+      // лут по центру (tier из ISLETS); «Румбовская» — сбоку от схрона
+      // (центр занимает ящик-коллайдер, v48 loot.spawn вытолкнул бы).
+      // guaranteed: шхеры — УДАЛЁННАЯ цель (катер/заплыв) — пустой
+      // остров после 123 м ходы обесценивает экспедицию; рандом-пропуск
+      // 22% сюда не распространяется
+      if (ii === 2) lootSpots.push({ x: isl.x + 1.5, z: isl.z - 0.9, y: topY + 0.25, tier: isl.tier, inside: false, guaranteed: true })
+      else lootSpots.push({ x: isl.x, z: isl.z, y: topY + 0.25, tier: isl.tier, inside: false, guaranteed: true })
+    }
+    // ---- «Беляк»: сосны + перевёрнутый вельбот ----
+    {
+      const isl = ISLETS[0]
+      const topY = terrainHeight(isl.x, isl.z)
+      const trunkMat3 = lam(0x5c4128)
+      const crownMat3 = lam(0x2e5230)
+      for (const [ox, oz, s, lean] of [[-6.5, 4.5, 1.15, 0.16], [7.5, -3.5, 0.9, -0.22]] as [number, number, number, number][]) {
+        const px = isl.x + ox, pz = isl.z + oz
+        const py = terrainHeight(px, pz)
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.34 * s, 3.4 * s, 6), trunkMat3)
+        trunk.position.set(px, py + 1.7 * s, pz)
+        trunk.rotation.z = lean
+        trunk.castShadow = hi
+        staticRoot.add(trunk)
+        const crown = new THREE.Mesh(new THREE.ConeGeometry(1.9 * s, 4.6 * s, 7), crownMat3)
+        crown.position.set(px + Math.sin(lean) * 1.2 * s, py + 3.4 * s + 1.9 * s, pz)
+        crown.rotation.z = lean * 0.6
+        crown.castShadow = hi
+        staticRoot.add(crown)
+        colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: py, y1: py + 4 * s, r: 0.4 })
+      }
+      // перевёрнутый вельбот (килем вверх) — старая «рыбацкая» история
+      const wx = isl.x + 2, wz = isl.z + 7.5
+      const wy = terrainHeight(wx, wz)
+      const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 3.4, 8, 1, false, 0, Math.PI), woodMat3)
+      hull.rotation.z = Math.PI / 2
+      hull.rotation.y = 0.6
+      hull.position.set(wx, wy + 0.52, wz)
+      hull.castShadow = hi
+      staticRoot.add(hull)
+      const keel = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.12, 0.14), woodMat3)
+      keel.rotation.y = 0.6 + Math.PI / 2
+      keel.position.set(wx, wy + 1.14, wz)
+      staticRoot.add(keel)
+      colliders.push({ kind: 'box', cx: wx, cz: wz, y0: wy, y1: wy + 1.15, hx: 1.7, hz: 0.75 })
+    }
+    // ---- «Румбовская»: военный схрон под маскировочной сетью ----
+    {
+      const isl = ISLETS[2]
+      const topY = terrainHeight(isl.x, isl.z)
+      const crate = new THREE.Mesh(boxGeo, lam(0x4a5340))
+      crate.scale.set(1.6, 0.9, 0.9)
+      crate.position.set(isl.x, topY + 0.45, isl.z)
+      crate.castShadow = hi
+      staticRoot.add(crate)
+      colliders.push({ kind: 'box', cx: isl.x, cz: isl.z, y0: topY, y1: topY + 0.9, hx: 0.8, hz: 0.45 })
+      // сеть на дугах над ящиком
+      const net = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 2.6, 10, 1, true, 0, Math.PI * 0.85), netMat)
+      net.rotation.z = Math.PI / 2
+      net.rotation.y = 0.3
+      net.position.set(isl.x, topY + 0.75, isl.z)
+      net.material = new THREE.MeshLambertMaterial({ color: 0x3c4a3c, transparent: true, opacity: 0.85 })
+      staticRoot.add(net)
+      lootSpots.push({ x: isl.x - 1.9, z: isl.z + 1.2, y: topY + 0.25, tier: 'mid', inside: false, guaranteed: true })
+    }
+    // ---- «Губастый»: только маячок-тригонометрический пункт ----
+    {
+      const isl = ISLETS[1]
+      const topY = terrainHeight(isl.x, isl.z)
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 3.1, 6), lam(0xb8b0a4))
+      mast.position.set(isl.x, topY + 1.55, isl.z)
+      mast.castShadow = hi
+      staticRoot.add(mast)
+      const mark = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.5, 6), lam(0xd04030))
+      mark.position.set(isl.x, topY + 3.3, isl.z)
+      staticRoot.add(mark)
+      colliders.push({ kind: 'cylinder', cx: isl.x, cz: isl.z, y0: topY, y1: topY + 3, r: 0.2 })
+    }
   }
 
   // ============================================================
@@ -11271,6 +11445,27 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillStyle = 'rgba(255,255,255,0.95)'
     g.textAlign = 'center'
     g.fillText(t.name, px, py - 7)
+  }
+  // v48 «ВОЛНА»: ШХЕРЫ — точка-«камешек» + короткая подпись
+  // (полные имена длинные — на карте только «ШХЕРЫ», «КАМЕНЬ»,
+  // «СКАЛА»; полные остаются навигатору HUD)
+  {
+    const short = ['ШХЕРЫ', 'КАМЕНЬ', 'СКАЛА']
+    for (let i = 0; i < ISLETS.length; i++) {
+      const px = toPx(ISLETS[i].x), py = toPx(ISLETS[i].z)
+      g.fillStyle = 'rgba(230,222,204,0.95)'
+      g.beginPath(); g.arc(px, py, 2.6, 0, Math.PI * 2); g.fill()
+      g.strokeStyle = 'rgba(60,60,55,0.9)'
+      g.lineWidth = 1
+      g.stroke()
+      g.font = `bold ${Math.max(7, size / 64)}px Arial`
+      g.textAlign = 'center'
+      g.lineWidth = 2
+      g.strokeStyle = 'rgba(30,26,22,0.85)'
+      g.strokeText(short[i], px, py + 6)
+      g.fillStyle = 'rgba(255,255,255,0.92)'
+      g.fillText(short[i], px, py + 6)
+    }
   }
   return cv
 }
