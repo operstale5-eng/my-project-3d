@@ -185,6 +185,9 @@ export class GameAudio {
     og.gain.exponentialRampToValueAtTime(0.001, t + 0.3)
     osc.connect(og); og.connect(this.master)
     osc.start(t); osc.stop(t + 0.32)
+    // v51: снятие цепочек (см. release) — транзиенты не копятся
+    this.release(src, lp, g)
+    osc.onended = () => { try { og.disconnect(); osc.disconnect() } catch { /* noop */ } }
     if (heat > 0.45) {
       const o2 = ctx.createOscillator()
       o2.type = 'sine'
@@ -194,6 +197,7 @@ export class GameAudio {
       g2.gain.exponentialRampToValueAtTime(0.001, t + 0.22)
       o2.connect(g2); g2.connect(this.master)
       o2.start(t); o2.stop(t + 0.24)
+      o2.onended = () => { try { g2.disconnect(); o2.disconnect() } catch { /* noop */ } }
     }
   }
 
@@ -227,7 +231,8 @@ export class GameAudio {
     g.gain.setValueAtTime(0.3, t)
     g.gain.exponentialRampToValueAtTime(0.001, t + 1.5)
     src.connect(bp); bp.connect(g); g.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 1.6)
+    this.release(src, bp, g) // v51
   }
 
   // ---------------- Попадания ----------------
@@ -258,7 +263,8 @@ export class GameAudio {
     g.gain.setValueAtTime(0.3, t)
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.08)
     src.connect(lp); lp.connect(g); g.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 0.08)
+    this.release(src, lp, g) // v51
   }
 
   // ---------------- Разное ----------------
@@ -284,6 +290,7 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.2)
     src.connect(bp); bp.connect(g); g.connect(this.master)
     src.start(t); src.stop(t + 0.22)
+    this.release(src, bp, g) // v51
   }
 
   /** v23 «ГОРН»: запуск РПГ-7 — глубокий «бах» раструба + нисходящий
@@ -328,6 +335,10 @@ export class GameAudio {
     jg.gain.exponentialRampToValueAtTime(0.001, t + 1.05)
     j.connect(bp); bp.connect(jg); jg.connect(this.master)
     j.start(t); j.stop(t + 1.15)
+    // v51: три подцепочки — каждая по своему onended
+    this.release(src, lp, g)
+    osc.onended = () => { try { og.disconnect(); osc.disconnect() } catch { /* noop */ } }
+    this.release(j, bp, jg)
   }
 
   reload() {
@@ -375,6 +386,7 @@ export class GameAudio {
       g.gain.exponentialRampToValueAtTime(0.001, st + 0.15)
       osc.connect(g); g.connect(this.master)
       osc.start(st); osc.stop(st + 0.2)
+      osc.onended = () => { try { g.disconnect(); osc.disconnect() } catch { /* noop */ } } // v51
     }
   }
 
@@ -390,7 +402,8 @@ export class GameAudio {
     g.gain.setValueAtTime(sprint ? 0.16 : 0.09, t)
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.07)
     src.connect(lp); lp.connect(g); g.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 0.07)
+    this.release(src, lp, g) // v51: самый частый звук матча (~2/с при беге)
   }
 
   // чужие шаги — с панорамой и затуханием от дистанции
@@ -410,7 +423,8 @@ export class GameAudio {
     const panner = ctx.createStereoPanner()
     panner.pan.value = pan * 0.85
     src.connect(lp); lp.connect(g); g.connect(panner); panner.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 0.07)
+    this.release(src, lp, g, panner) // v51
   }
 
   // шипение дымовой гранаты
@@ -428,7 +442,8 @@ export class GameAudio {
     g.gain.setValueAtTime(0.2, t)
     g.gain.exponentialRampToValueAtTime(0.001, t + 2.3)
     src.connect(lp); lp.connect(g); g.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 2.3)
+    this.release(src, lp, g) // v51
   }
 
   // ---------------- Дождь и гром ----------------
@@ -477,7 +492,8 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(vol, t + 0.12)
     g.gain.exponentialRampToValueAtTime(0.001, t + 2.4)
     src.connect(lp); lp.connect(g); g.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 2.4)
+    this.release(src, lp, g) // v51
   }
 
   zoneWarning() {
@@ -506,6 +522,7 @@ export class GameAudio {
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8)
       osc.connect(g); g.connect(this.master)
       osc.start(t); osc.stop(t + 0.82)
+      osc.onended = () => { try { g.disconnect(); osc.disconnect() } catch { /* noop */ } } // v51
     }
   }
 
@@ -526,6 +543,7 @@ export class GameAudio {
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85)
     osc.connect(g); g.connect(this.master)
     osc.start(t); osc.stop(t + 0.87)
+    osc.onended = () => { try { g.disconnect(); osc.disconnect() } catch { /* noop */ } } // v51
   }
 
   // v49: + dir — стерео-панорама (взрыв слева гремит слева, а не «в центре черепа»);
@@ -557,8 +575,11 @@ export class GameAudio {
     osc.connect(og)
     g.connect(panner); og.connect(panner)
     panner.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 1.0)
     osc.start(t); osc.stop(t + 0.9)
+    // v51: цепочка снимается по концу ГОЛОВНОГО src (1.0 с), осц — сам
+    this.release(src, lp, g, panner)
+    osc.onended = () => { try { og.disconnect(); osc.disconnect() } catch { /* noop */ } }
   }
 
   parachute() { this.tone(240, 0.5, 0.2, 'sawtooth') }
@@ -579,7 +600,8 @@ export class GameAudio {
     g.gain.setValueAtTime(0.55 + 0.4 * near, t)
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.32)
     src.connect(bp); bp.connect(g); g.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 0.32)
+    this.release(src, bp, g) // v51
     // звон в ушах — высокие обертона, только если близко
     if (near > 0.15) {
       const osc = ctx.createOscillator()
@@ -590,6 +612,7 @@ export class GameAudio {
       og.gain.exponentialRampToValueAtTime(0.0008, t + 2.6)
       osc.connect(og); og.connect(this.master)
       osc.start(t + 0.05); osc.stop(t + 2.7)
+      osc.onended = () => { try { og.disconnect(); osc.disconnect() } catch { /* noop */ } } // v51
       const osc2 = ctx.createOscillator()
       osc2.type = 'sine'
       osc2.frequency.setValueAtTime(6200, t)
@@ -598,6 +621,7 @@ export class GameAudio {
       og2.gain.exponentialRampToValueAtTime(0.0006, t + 2.2)
       osc2.connect(og2); og2.connect(this.master)
       osc2.start(t + 0.05); osc2.stop(t + 2.3)
+      osc2.onended = () => { try { og2.disconnect(); osc2.disconnect() } catch { /* noop */ } } // v51
     }
   }
 
@@ -630,6 +654,7 @@ export class GameAudio {
     panner.pan.value = pan * 0.8
     osc.connect(g); g.connect(panner); panner.connect(this.master)
     osc.start(t); osc.stop(t + 0.1)
+    this.release(osc, g, panner) // v51
   }
 
   // разбитие бутылки + вспышка огня; v49: + dir — стерео-направление
@@ -660,8 +685,11 @@ export class GameAudio {
     osc.connect(og)
     g.connect(panner); og.connect(panner)
     panner.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 0.2)
     osc.start(t + 0.03); osc.stop(t + 0.5)
+    // v51: panner живёт до конца осц (0.5 с) — снимается его onended
+    this.release(src, hp, g)
+    osc.onended = () => { try { og.disconnect(); osc.disconnect(); panner.disconnect() } catch { /* noop */ } }
   }
 
   // потрескивание горящего пятна (вызывается периодически)
@@ -684,7 +712,8 @@ export class GameAudio {
       g.gain.setValueAtTime(0.1 * gain, st)
       g.gain.exponentialRampToValueAtTime(0.001, st + 0.05)
       src.connect(bp); bp.connect(g); g.connect(this.master)
-      src.start(st)
+      src.start(st); src.stop(st + 0.05)
+      this.release(src, bp, g) // v51
     }
   }
 
@@ -875,6 +904,7 @@ export class GameAudio {
     g.connect(this.master)
     osc.start(t)
     osc.stop(t + 0.14)
+    this.release(osc, g) // v51
   }
 
   crash(intensity: number) {
@@ -893,7 +923,8 @@ export class GameAudio {
     src.connect(lp)
     lp.connect(g)
     g.connect(this.master)
-    src.start(t)
+    src.start(t); src.stop(t + 0.32)
+    this.release(src, lp, g) // v51
   }
 
   planeHum() {

@@ -368,7 +368,11 @@ export class BirdSystem {
             b.nextT = b.stateT + 8 + this.rand() * 10
           }
         }
-      } else {
+      } else if (b.state !== 'ground') {
+        // v51 БАГФИКС «мёртвая качка»: эта ветка затирала rotation.z = 0
+        // ПОСЛЕ водной (строка выше ставила качку чайки в том же кадре)
+        // — сидящие на воде чайки никогда не покачивались. Для
+        // наземных птиц крен не трогаем (у вороны он всегда 0 и так)
         b.group.rotation.z = 0
       }
 
@@ -478,7 +482,12 @@ export class ButterflySystem {
       if (bf.scareT > 0) bf.scareT -= dt
 
       // цель: цветочная точка в радиусе 9 м от дома
-      if (bf.pos.distanceTo(bf.target) < 0.5 || bf.target.lengthSq() === 0) {
+      // v51 БАГФИКС «вечный цветок»: цель — 2D-точка (y=0), а бабочка
+      // летит на рельеф+0.9±0.35 — 3D-дистанция всегда ≥ 0.55 > 0.5,
+      // цель НЕ ПЕРЕВЫБИРАЛАСЬ никогда: каждая бабочка вечно порхала
+      // вокруг одного цветка (перевыбор — только от испуга). ВЕСЬ роум
+      // по лугу не работал. Сравнение — по XZ
+      if (Math.hypot(bf.pos.x - bf.target.x, bf.pos.z - bf.target.z) < 0.5 || bf.target.lengthSq() === 0) {
         const a = this.rand() * Math.PI * 2
         const r = 2 + this.rand() * 7
         bf.target.set(bf.home.x + Math.cos(a) * r, 0, bf.home.z + Math.sin(a) * r)

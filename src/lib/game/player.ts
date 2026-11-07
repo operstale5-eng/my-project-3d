@@ -722,6 +722,12 @@ export class PlayerController {
     // подброс камеры (компенсатор гасит отдачу) — уже ПОСЛЕ выстрела
     this.pitch += w.recoil * eff.recoilMul * (0.7 + Math.random() * 0.6)
     this.yaw += (Math.random() - 0.5) * w.recoil * eff.recoilMul * 0.4
+    // v51 БАГФИКС «пуля выше прицела в длинной очереди»: кламп ±1.45
+    // жил только в onMouseMove/viewPitch — мышь ре-клампит при ДВИЖЕНИИ,
+    // а в очереди без движения камеры pitch от отдачи уходил выше —
+    // камера замирала у «потолка», а lookDir() (пули!) продолжал
+    // задираться выше перекрестия. Клампим сразу после сложения
+    this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch))
     this.onShot?.(w, dir, this.eyePos(), eff)
     // v23 «ГОРН»: у РПГ свой звук запуска (в game.fireRocket) —
     // обычный выстрел не играем

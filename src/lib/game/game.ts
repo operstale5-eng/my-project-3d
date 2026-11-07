@@ -9,6 +9,7 @@ import type { WeaponDef } from './constants'
 import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
+import { TrikeSystem, TRIKE } from './ultralight'
 import { FishingSystem } from './fishing'
 import { FaunaSystem, type Animal } from './fauna'
 import { BirdSystem, ButterflySystem, type Bird } from './birds'
@@ -138,6 +139,8 @@ export interface HUDState {
   tirHits: number
   /** v46 «МУРАВЕЙ»: панель дрезины (null = не едем) */
   drezina: { speed: number; toEnd: number } | null
+  /** v51 «ИКАР»: панель пилота дельтаплана (null = не за ручкой) */
+  trike: { speed: number; alt: number; gas: number; airborne: boolean } | null
   /** v46 «РЫБАЛКА»: панель ужения (active=false = за удочку не взялись) */
   fishing: { active: boolean; phase: string; message: string; hint: string }
   // ---- v36 «КАРАУЛ»: панель станкового «УТЁСА» ----
@@ -550,6 +553,8 @@ export class Game {
   tir: TirSystem
   // v46 «МУРАВЕЙ»: катаемая дрезина на узкоколейке разъезда
   drezina: DrezinaSystem
+  /** v51 «ИКАР»: летающий мотодельтаплан на ВПП «БЕРЁЗА» */
+  trike: TrikeSystem
   // v46 «РЫБАЛКА»: ужение «на поплавок» (пирс Каменки/карьер/санаторий)
   fishing: FishingSystem
   // v42 «ФАУНА»: олени + кабаны (дикая природа острова)
@@ -613,6 +618,8 @@ export class Game {
   // медленно блуждает (два синуса с разными периодами)
   private meteoWindDir = 0.7
   private disposed = false
+  /** v51: render target IBL-окружения (PMREM) — диспозится в dispose() */
+  private envRT: THREE.WebGLRenderTarget | null = null
   private planeJumped = false
   private lastHudSent = 0
   private playerChute!: THREE.Group
@@ -767,7 +774,15 @@ export class Game {
     // IBL-окружение: металл оружия и оптика бликуют (PBR)
     if (hiQ) {
       const pmrem = new THREE.PMREMGenerator(this.renderer)
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+      // v51 БАГФИКС «утечка IBL»: PMREMGenerator.dispose() освобождает
+      // только ВНУТРЕННИЕ материалы/пинг-понг-таргет; render target,
+      // ВОЗВРАЩЁННЫЙ fromScene (его .texture висит в scene.environment),
+      // остаётся валидным и принадлежит вызывающему. На том же canvas
+      // (тот же WebGL-контекст) каждая смена матча на high/ultra
+      // оставляла в GPU ещё один HalfFloat-кубмап. Храним и диспозим
+      const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04)
+      this.envRT = envRT
+      this.scene.environment = envRT.texture
       this.scene.environmentIntensity = 0.5
       pmrem.dispose()
     }
@@ -905,6 +920,30 @@ export class Game {
 
     // v46 «МУРАВЕЙ»: катаемая дрезина на узкоколейке разъезда
     this.drezina = new DrezinaSystem(this.scene, settings.quality !== 'low')
+    // v51 «ИКАР»: летающий мотодельтаплан на ВПП аэродрома «БЕРЁЗА»
+    // (ВПП/ангары/вышка/конус построены v17 — локация 34 версии ждала
+    // авиацию). Разбег на север от Ан-2, отрыв [S] на 17 м/с
+    this.trike = new TrikeSystem(this.scene, settings.quality !== 'low', audio, {
+      onCrash: (pos, hadPilot) => {
+        // катастрофа: полноценный взрыв (игрок/боты/техника вокруг,
+        // с v51 — и осколки по машинам); фраги — пилоту, если он был
+        this.explosion(pos, 9, 95, hadPilot, 'ИКАР', hadPilot ? undefined : 'ВЗРЫВ «ИКАРА»')
+      },
+      onPilotHurt: (dmg, reason) => {
+        // жёсткая посадка без взрыва — урон и честная подпись
+        this.player.takeDamage(dmg, false)
+        if (this.player.hp <= 0 && this.phase !== 'over') {
+          this.playerKiller = reason
+          this.callbacks.onKillFeed?.({ killer: reason, victim: this.pn(), weapon: 'ИКАР', t: performance.now() })
+          this.endMatch(false)
+        }
+      },
+      onSplash: pos => {
+        this.spawnParticles(new THREE.Vector3(pos.x, 0.3, pos.z), 0xd6e8f2, 14, 6)
+        audio.explosion(pos.distanceTo(this.player.eyePos()), this.sndDirAt(pos))
+        this.callbacks.onKillFeed?.({ killer: 'ВОДА', victim: 'МОТОДЕЛЬТАПЛАН «ИКАР»', weapon: 'ВОДА', t: performance.now() })
+      },
+    })
     // v46 «РЫБАЛКА»: удочки на пирсе Каменки/понтонах карьера/пирсе санатория
     this.fishing = new FishingSystem(this.scene, settings.quality !== 'low', audio, this.loot, this.rand)
 
@@ -994,12 +1033,20 @@ export class Game {
           if (Math.abs(a.pos.y - y) > 2.2) continue
           const dx = a.pos.x - x, dz = a.pos.z - z
           if (dx * dx + dz * dz > 3.2) continue
+          // v51 БАГФИКС «мясорубка для фауны»: ботам v49 завёл кулдаун
+          // 0.9 с + резолвер после толчка, зверям — нет: медленная
+          // машина долбила выжившего кабана КАЖДЫЙ КАДР (задвоение
+          // stats.damage), а толчок 2 м без резолвера заносил тушу
+          // (и «Дичь» с неё) сквозь стену
+          if (a.hitCd > 0) continue
+          a.hitCd = 0.9
           const dmg = 55 + Math.abs(speed) * 8
           const res = this.fauna.damage(a, dmg)
           if (res.actual > 0) {
-            // тушу сносит с траектории машины
+            // тушу сносит с траектории машины + из стен
             a.pos.x += fwdX * 2.0
             a.pos.z += fwdZ * 2.0
+            resolveCollisions(a.pos, 0.4, 1.0, a.pos.y)
             if (byPlayer) this.player.stats.damage += res.actual
             if (res.killed) {
               const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
@@ -1221,6 +1268,8 @@ export class Game {
     // v46: дрезина/удочка — тоже освобождаем
     this.drezina.detachPlayer(this.player)
     this.fishing.detachPlayer(this.player)
+    // v51 «ИКАР»: без пилота машина планирует и разбивается сама
+    this.trike.detachPlayer(this.player)
     // v36 «КАРАУЛ»: за пулемётом — сходим (дальше камера наблюдателя
     // свободна, HUD не показывает панель «УТЁСА» после смерти)
     if (this.player.manning) this.exitTurret()
@@ -1821,6 +1870,13 @@ export class Game {
         const nextAbove = next.y - nextGroundY
         const t = prevAbove / Math.max(1e-6, prevAbove - nextAbove)
         const hitP = prev.clone().lerp(next, Math.max(0, Math.min(1, t)))
+        // v51: зачёт точности при разрыве о землю рядом с целью (≤1 за пуск)
+        if (r.fromPlayer) {
+          for (const b of this.bots.bots) {
+            if (!b.alive) continue
+            if (new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z).distanceTo(hitP) < 10) { this.player.stats.shotsHit++; break }
+          }
+        }
         this.explosion(hitP, 10, 135, r.fromPlayer, 'РПГ-7')
         this.removeRocket(i)
         continue
@@ -1831,6 +1887,11 @@ export class Game {
         if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
         const c = new THREE.Vector3(b.pos.x, b.pos.y + 1.0, b.pos.z)
         if (c.distanceTo(next) < 0.8) {
+          // v51 БАГФИКС «точность 0%»: ракета — единственное снарядное
+          // оружие, чьи попадания НЕ шли в shotsHit (болты арбалета
+          // считались): каждый выстрел РПГ обнулял вклад в accuracy.
+          // Прямое попадание — зачёт не позже взрыва
+          if (r.fromPlayer) this.player.stats.shotsHit++
           this.explosion(next.clone(), 10, 135, r.fromPlayer, 'РПГ-7')
           this.removeRocket(i)
           hitBot = true
@@ -1844,7 +1905,9 @@ export class Game {
         const t = raycastVehicle(v, prev, dirN)
         if (t !== null && t < segLen) {
           this.vehicles.damage(v, 160, r.fromPlayer)
-          this.explosion(prev.clone().addScaledVector(dirN, t), 10, 135, r.fromPlayer, 'РПГ-7')
+          // v51: splash новой формулы не должен дублировать прямые 160
+          // (skipVeh — только ЭТА машина, соседние получают осколки)
+          this.explosion(prev.clone().addScaledVector(dirN, t), 10, 135, r.fromPlayer, 'РПГ-7', undefined, { skipVeh: v })
           this.removeRocket(i)
           hitVeh = true
           break
@@ -1854,6 +1917,14 @@ export class Game {
       // вода — всплеск и подрыв у поверхности
       if (next.y < 0.05 && terrainHeight(next.x, next.z) < 0.2) {
         this.spawnParticles(new THREE.Vector3(next.x, 0.25, next.z), 0xd6e8f2, 8, 4)
+        // v51: разрыв у воды «накрывает» цель в радиусе — тот же зачёт
+        // точности, что и у прямого попадания (≤1 за пуск)
+        if (r.fromPlayer) {
+          for (const b of this.bots.bots) {
+            if (!b.alive) continue
+            if (new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z).distanceTo(next) < 10) { this.player.stats.shotsHit++; break }
+          }
+        }
         this.explosion(new THREE.Vector3(next.x, 0.3, next.z), 10, 135, r.fromPlayer, 'РПГ-7')
         this.removeRocket(i)
         continue
@@ -2109,7 +2180,7 @@ export class Game {
     }
   }
 
-  private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА', killerName?: string) {
+  private explosion(at: THREE.Vector3, radius: number, maxDmg: number, fromPlayer: boolean, weaponLabel = 'ГРАНАТА', killerName?: string, opts?: { vehDmg?: number; skipVeh?: Vehicle }) {
     // v49: стерео-панорама — взрыв СЗАДИ/СПРАВА больше не гремит
     // «в центре головы»: самый смертоносный сигнал наконец
     // указывает направление (как выстрелы ботов уже давно)
@@ -2150,8 +2221,8 @@ export class Game {
         // v13: честная подпись (граната бота → имя бота) + запись в килл-фид
         // v16: + бочка — свой суффикс у самоубийцы-«поджигателя»
         this.playerKiller = fromPlayer
-          ? (weaponLabel === 'ГРАНАТА' ? `${this.pn()} (граната)` : weaponLabel === 'БОЧКА' ? `${this.pn()} (бочка)` : weaponLabel === 'МИНА' ? `${this.pn()} (мина)` : `${this.pn()} (машина)`)
-          : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : weaponLabel === 'БОЧКА' ? 'ВЗРЫВ БОЧКИ' : weaponLabel === 'МИНА' ? 'ЗАПАДНЯ' : 'ВЗРЫВ МАШИНЫ'))
+          ? (weaponLabel === 'ГРАНАТА' ? `${this.pn()} (граната)` : weaponLabel === 'БОЧКА' ? `${this.pn()} (бочка)` : weaponLabel === 'МИНА' ? `${this.pn()} (мина)` : weaponLabel === 'РПГ-7' ? `${this.pn()} (РПГ)` : weaponLabel === 'ИКАР' ? `${this.pn()} (ИКАР)` : `${this.pn()} (машина)`)
+          : (killerName ?? (weaponLabel === 'ГРАНАТА' ? 'БОМБАРДИРОВКА' : weaponLabel === 'БОЧКА' ? 'ВЗРЫВ БОЧКИ' : weaponLabel === 'МИНА' ? 'ЗАПАДНЯ' : weaponLabel === 'ИКАР' ? 'КАТАСТРОФА «ИКАРА»' : 'ВЗРЫВ МАШИНЫ'))
         this.callbacks.onKillFeed?.({ killer: this.playerKiller, victim: this.pn(), weapon: weaponLabel, t: performance.now() })
         this.endMatch(false)
       }
@@ -2179,6 +2250,19 @@ export class Game {
     // «ВЗРЫВ БОЧКИ», статы/фраги не росли. Инициатор теперь
     // наследуется по всей цепочке
     this.barrels.chainFrom(at, radius + 3.5, fromPlayer)
+    // v51 БАГФИКС «взрывы не бьют технику»: единый explosion() (граната
+    // 105 / бочка 100 / машина 120 / бомбардировка) полностью обходил
+    // транспорт — граната под джипом давала 0, машина таранила бочки
+    // АЗС без риска для себя, цепная детонация не трогала припаркованные.
+    // При том что РПГ/мина/даже болт технику били. Теперь — как у мины:
+    // фаллоф от эпицентра, сила задаются вызывающим (мина — 190)
+    for (const v of this.vehicles.vehicles) {
+      if (v.destroyed || v === opts?.skipVeh) continue
+      const vd = Math.hypot(v.pos.x - at.x, v.pos.z - at.z, v.pos.y + 0.8 - at.y)
+      if (vd < radius) {
+        this.vehicles.damage(v, (opts?.vehDmg ?? maxDmg) * (1 - vd / radius), fromPlayer)
+      }
+    }
   }
 
   // ------------------------------------------------------------
@@ -2358,11 +2442,17 @@ export class Game {
       // игрок
       // v16: за рулём корпус машины защищает от огня (урон ×0.35) —
       // раньше Молотов одинаково жёг и пешехода, и водителя в джипе
+      // v51 БАГФИКС «огонь сквозь перекрытие»: зона огня проверялась
+      // только по XZ — игрок на 2-м этаже / на палубе моста / райдер
+      // колеса (29 м) горели от молотова, лежащего этажом/ярусом НИЖЕ
+      // (у взрыва — честная 3D-дистанция, у мины — dy<2.2). Теперь
+      // вертикальный фильтр и здесь: колонна огня не достаёт выше 2.2 м
       if (this.player.state === 'ground' && this.player.hp > 0) {
         const dx = this.player.pos.x - f.pos.x
         const dz = this.player.pos.z - f.pos.z
+        const dy = Math.abs(this.player.pos.y - f.pos.y)
         const d = Math.hypot(dx, dz)
-        if (d < f.r + 0.4) {
+        if (d < f.r + 0.4 && dy < 2.2) {
           const edge = Math.max(0.35, 1 - d / (f.r + 0.4))
           // v48: ×0.35 «защита машины» — только РЕАЛЬНО за рулём
           // (флаг driving переиспользуется удочкой/дрезиной — рыбак
@@ -2382,10 +2472,16 @@ export class Game {
         if (!b.alive) continue
         const dx = b.pos.x - f.pos.x
         const dz = b.pos.z - f.pos.z
+        const dy = Math.abs(b.pos.y - f.pos.y)
         const d = Math.hypot(dx, dz)
-        if (d < f.r + 0.4) {
+        if (d < f.r + 0.4 && dy < 2.2) {
           const edge = Math.max(0.35, 1 - d / (f.r + 0.4))
-          const res = this.bots.damageBot(b, 17 * edge * k * dt, false, this.pn(), 'ОГОНЬ')
+          // v51 БАГФИКС «асимметрия огня»: за рулём ИГРОК получал ×0.35
+          // («корпус машины защищает», v16), а бот-водитель — полные
+          // 17 dps — молотов был дешёвой противотехнической миной,
+          // работавшей только против ИИ. Симметрия с игроком:
+          const bv = b.drivingVehicle ? 0.35 : 1
+          const res = this.bots.damageBot(b, 17 * edge * k * dt * bv, false, this.pn(), 'ОГОНЬ')
           this.player.stats.damage += res.actual
           if (res.killed) this.notePlayerKill(b.name, false)
         }
@@ -2605,7 +2701,14 @@ export class Game {
         const dy = Math.abs(b.pos.y - m.pos.y)
         if (dy < 2.2 && dx * dx + dz * dz < r2) { boom = true; break }
       }
-      if (!boom && this.player.state === 'ground' && !this.player.driving && !this.player.manning) {
+      if (!boom && this.player.state === 'ground' && !this.vehicles.current() && !this.player.manning) {
+        // v51 БАГФИКС «мина не видит рыбака»: гейт !driving отсекал не
+        // только машины (честно — техника триггерит широкой веткой ниже),
+        // но и удочку/дрезину — флаг driving переиспользуется (v48, тот
+        // же корень что у «рыбак в молотове»). Рыбак В УПОР на взведённой
+        // мине не детонировал её никогда; дрезина вообще не входит в
+        // vehicles — мина на рельсах не взрывалась. Гейт — по факту
+        // нахождения в МАШИНЕ, пешие состояния (удочка/дрезина) триггерят
         const dx = this.player.pos.x - m.pos.x
         const dz = this.player.pos.z - m.pos.z
         const dy = Math.abs(this.player.pos.y - m.pos.y)
@@ -2633,14 +2736,10 @@ export class Game {
     this.mines.splice(idx, 1)
     this.removeGrenade(m.mesh) // трюк: диспоузит геометрию/материалы (v14)
     this.mineBoomCount++
-    this.explosion(m.pos.clone(), MINE.radius, MINE.damage, true, 'МИНА')
-    // техника: 190 в эпицентре (джип 160 ХП — один подрыв рвёт ход),
-    // фаллоф по дистанции — как осколочный поток в борт
-    for (const v of this.vehicles.vehicles) {
-      if (v.destroyed) continue
-      const d = Math.hypot(v.pos.x - m.pos.x, v.pos.z - m.pos.z)
-      if (d < MINE.radius) this.vehicles.damage(v, MINE.vehDamage * (1 - d / MINE.radius), true)
-    }
+    // v51: урон технике теперь — ВНУТРИ explosion() (v51 «взрывы бьют
+    // технику»): vehDmg 190 в эпицентре — как раньше отдельным циклом
+    // (двойного начисления нет — цикл ниже убран), фаллоф общий
+    this.explosion(m.pos.clone(), MINE.radius, MINE.damage, true, 'МИНА', undefined, { vehDmg: MINE.vehDamage })
     // выжившие в 520 м идут смотреть (как на колокол — без точной цели)
     this.bots.alertFromShot(m.pos, MINE.hearRadius)
   }
@@ -2748,6 +2847,11 @@ export class Game {
     if (this.drezina.riding) {
       return this.drezina.exit(this.player)
     }
+    // v51 «ИКАР»: за ручкой дельтаплана — F = высадка на земле /
+    // ПРЫЖОК С ПАРАШЮТОМ в полёте (ветка рано: игрок в воздухе)
+    if (this.trike.riding) {
+      return this.trike.exit(this.player)
+    }
     // v46 «РЫБАЛКА»: за удочкой — F = подсечка на поклёвке /
     // «достаточно» в ожидании
     if (this.fishing.active) {
@@ -2800,6 +2904,11 @@ export class Game {
     // v46 «МУРАВЕЙ»: дрезина на станции — сесть и качать
     if (this.drezina.boardable(this.player.pos)) {
       return this.drezina.board(this.player)
+    }
+
+    // v51 «ИКАР»: мотодельтаплан на стоянке у ВПП — сесть и лететь
+    if (!this.player.driving && this.trike.boardable(this.player.pos)) {
+      return this.trike.board(this.player)
     }
 
     // v28 «ВЫСОТА»: канатная дорога — посадка у кабинки
@@ -3002,6 +3111,14 @@ export class Game {
         ? `ДРЕЗИНА «МУРАВЕЙ» · ${(this.drezina.speed > 0 ? 'К ЛЕСОПОГРУЗКЕ' : 'К СТАНЦИИ')} ${Math.abs(this.drezina.speed).toFixed(1)} м/с · [S] ТОРМОЗ`
         : 'ДРЕЗИНА: [W] КАЧАТЬ ВПЕРЁД · [S] НАЗАД · [F] СЛЕЗТЬ'
     }
+    // v51 «ИКАР»: панель пилота (скорость/высота/газ)
+    if (this.trike.riding) {
+      return this.trike.isAirborne
+        ? `«ИКАР» · ${Math.round(this.trike.vSpeed * 3.6)} КМ/Ч · ВЫС ${Math.max(0, Math.round(this.trike.alt - terrainHeight(this.trike.pos.x, this.trike.pos.z)))} М · ГАЗ ${this.trike.gasPct}%`
+        : this.trike.vSpeed > 2
+          ? `РАЗБЕГ ${Math.round(this.trike.vSpeed * 3.6)} КМ/Ч · [S] — ОТРЫВ НА ${Math.round(TRIKE.vRotate * 3.6)} КМ/Ч`
+          : '«ИКАР»: [SHIFT] — ГАЗ · [S] — ОТРЫВ · [F] — ВЫХОД'
+    }
     // v46 «РЫБАЛКА»: панель ужения
     if (this.fishing.active) {
       const st = this.fishing.state()
@@ -3014,6 +3131,11 @@ export class Game {
         : 'ПОКАТАТЬСЯ НА КАРУСЕЛИ [F]'
     }
     if (!this.player.driving && this.drezina.boardable(this.player.pos)) return 'ПОКАТАТЬСЯ НА ДРЕЗИНЕ [F]'
+    // v51 «ИКАР»: стоянка у южного торца ВПП
+    if (!this.player.driving && !this.trike.destroyed && !this.trike.isAirborne
+      && Math.hypot(this.player.pos.x - this.trike.pos.x, this.player.pos.z - this.trike.pos.z) < TRIKE.boardR) {
+      return 'МОТОДЕЛЬТАПЛАН «ИКАР» [F]'
+    }
     if (!this.player.driving && this.turretNear()) return 'ЗАСТУПИТЬ ЗА «УТЁС» [F]'
     // v28 «ВЫСОТА»: в кабинке канатки — предлагаем выход
     if (this.player.driving && this.cable.riding) return 'ВЫЙТИ ИЗ КАБИНКИ [F]'
@@ -3049,6 +3171,12 @@ export class Game {
       case 'molotov': label = 'Коктейль Молотова'; break
       case 'flash': label = 'Светошумовая «ЗАРЯ»'; break
       case 'attach': label = ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'; break
+      // v51 БАГФИКС «пустой промпт»: у мины (v37) и ПНВ (v38) не было
+      // case — label оставался '' → плашка «[F] …» не рисовалась, хотя
+      // interact() стоя на предмете успешно подбирал его (тост — уже
+      // ПОСЛЕ нажатия). Игрок стоял на мине без подсказки
+      case 'mine': label = 'Мина «ЛЕПЕСТОК»'; break
+      case 'pnv': label = 'ПНВ «СОВА»'; break
     }
     return label
   }
@@ -3166,6 +3294,20 @@ export class Game {
         while (diff > Math.PI) diff -= Math.PI * 2
         while (diff < -Math.PI) diff += Math.PI * 2
         ma.vane.rotation.y += diff * Math.min(1, dt * 2.2)
+        // v51 «ИКАР»: ветровой конус ВПП «БЕРЁЗА» — тот же островной
+        // ветер (флюгер и конус согласованы — единая погода карты):
+        // шарнир доворачивается «по ветру», штиль — конус повисает,
+        // шквал (дождь/гроза) — натягивается горизонтально + флаттер
+        if (ma.windsock) {
+          let wd = this.meteoWindDir + Math.PI - ma.windsock.rotation.y
+          while (wd > Math.PI) wd -= Math.PI * 2
+          while (wd < -Math.PI) wd += Math.PI * 2
+          ma.windsock.rotation.y += wd * Math.min(1, dt * 1.5)
+          const strength = (this.weather.active ? 0.85 : 0.45)
+            + Math.sin(this.matchTime * 1.1) * 0.1 + Math.sin(this.matchTime * 2.7 + 0.6) * 0.06
+          const sag = Math.max(0.05, 1 - strength) * 0.6
+          ma.windsockCone.rotation.z = -Math.PI / 2 - sag
+        }
       }
       // v45 «ПРОКАТ»: пассажир колеса/карусели едет с кабинкой
       this.rides.update(this.player)
@@ -3201,6 +3343,8 @@ export class Game {
     this.cable.update(dt, this.player)
     // v46 «МУРАВЕЙ»: дрезина — ручной привод + синхронизация ездока
     this.drezina.update(dt, this.player)
+    // v51 «ИКАР»: физика разбега/полёта + синхронизация пилота
+    this.trike.update(dt, this.player)
     // v46 «РЫБАЛКА»: мини-игра ужения
     this.fishing.update(dt, this.player)
 
@@ -3855,6 +3999,15 @@ export class Game {
         return { active: st.active, phase: st.phase, message: st.message, hint: st.hint }
       })(),
       tirHits: this.tir.hitsTotal,
+      // v51 «ИКАР»: панель пилота дельтаплана
+      trike: this.trike.riding
+        ? {
+          speed: Math.round(this.trike.vSpeed * 3.6),
+          alt: Math.max(0, Math.round(this.trike.alt - terrainHeight(this.trike.pos.x, this.trike.pos.z))),
+          gas: this.trike.gasPct,
+          airborne: this.trike.isAirborne,
+        }
+        : null,
       cableAlt: (() => {
         const cab = this.cable?.riding as unknown as { d: number } | null | undefined
         if (!cab) return 0
@@ -3881,6 +4034,9 @@ export class Game {
   dispose() {
     this.disposed = true
     window.removeEventListener('resize', this.onResize)
+    // v51: IBL-кубмап — см. комментарий у PMREMGenerator (не плыл
+    // через pmrem.dispose())
+    if (this.envRT) { this.envRT.dispose(); this.envRT = null; this.scene.environment = null }
     audio.stopAmbient()
     audio.stopRain()
     // v14: отложенные звуки (победа/смерть/перезарядка) не играют в меню
@@ -3890,6 +4046,7 @@ export class Game {
     this.cable.dispose()
     // v46: дрезина + удочки
     this.drezina.dispose()
+    this.trike.dispose()
     this.fishing.dispose()
     // v45: павильон ТИРа (утки/прилавок/коллайдер прилавка)
     this.tir.dispose()

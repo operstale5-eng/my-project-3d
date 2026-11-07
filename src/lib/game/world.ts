@@ -1606,10 +1606,15 @@ export interface WorldData {
   }
   /** v49 «ВЕЕР»: приборы метеостанции — анемометр (чашки крутятся
    *  по ветру, быстрее в дождь) и флюгер (держит направление);
-   *  анимация в game.ts, как beacons/turbines */
+   *  анимация в game.ts, как beacons/turbines.
+   *  v51 «ИКАР»: + ветровой конус ВПП «БЕРЁЗА» — указывает ПО тому
+   *  же островному ветру (единая погода на всю карту), штиль —
+   *  повисает, шквал — натягивается горизонтально */
   meteoAnim: {
     anemometer: THREE.Object3D
     vane: THREE.Object3D
+    windsock: THREE.Group
+    windsockCone: THREE.Object3D
   }
 }
 
@@ -4654,6 +4659,19 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // обзорная площадка + навес), ветровой конус, рулёжная площадка.
   // Полоса — часть физики мира: плоская «плашка» towns-layout.
   // ============================================================
+  // v49 «ВЕЕР»: живые приборы (объявлены РАНЬШЕ своего блока —
+  // ветровой конус ВПП v51 заполняет их ещё в аэродромной секции)
+  const meteoAnim: {
+    anemometer: THREE.Object3D
+    vane: THREE.Object3D
+    windsock: THREE.Group
+    windsockCone: THREE.Object3D
+  } = {
+    anemometer: new THREE.Group(),
+    vane: new THREE.Group(),
+    windsock: new THREE.Group(),
+    windsockCone: new THREE.Group(),
+  }
   function onRunwayPad(x: number, z: number): boolean {
     return Math.abs(x - 655) < 24 && Math.abs(z + 80) < 98
   }
@@ -4956,6 +4974,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       }
 
       // ---- Ветровой конус (северо-западный угол ВПП) ----
+      // v51 «ИКАР»: конус ЖИВОЙ — поворачивается по «ветру» острова
+      // (тот же meteoWindDir, что у флюгера метеостанции), при штиле
+      // повисает, при шквале — натягивается горизонтально (game.ts)
       {
         const sx = 636, sz = -158
         const sy = terrainHeight(sx, sz)
@@ -4964,20 +4985,25 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         pole.castShadow = hi
         staticRoot.add(pole)
         colliders.push({ kind: 'cylinder', cx: sx, cz: sz, y0: sy, y1: sy + 4.2, r: 0.14 })
-        // полосатый конус — «дует на восток»
+        // полосатый конус на шарнире-пивоте (ось конуса локально +X)
         const sockMat = lam(0xd8642a)
         const sock = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.6, 8, 1, true), sockMat)
         sock.rotation.z = -Math.PI / 2
-        sock.rotation.y = 0
-        sock.position.set(sx + 1.6, sy + 3.9, sz)
-        staticRoot.add(sock)
-        // кольца-полосы
+        sock.position.set(1.6, 0, 0)
+        const windsock = new THREE.Group()
+        windsock.position.set(sx, sy + 3.9, sz)
+        windsock.rotation.y = 0.9
+        windsock.add(sock)
+        // кольца-полосы (едут вместе с конусом)
         for (const off of [-0.8, 0.3]) {
           const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.05, 6, 10), lam(0xe8e4da))
           ring.rotation.y = Math.PI / 2
-          ring.position.set(sx + 1.6 + off, sy + 3.9, sz)
-          staticRoot.add(ring)
+          ring.position.set(1.6 + off, 0, 0)
+          windsock.add(ring)
         }
+        staticRoot.add(windsock)
+        meteoAnim.windsock = windsock
+        meteoAnim.windsockCone = sock
       }
 
       // ---- плаш-щит «БЕРЁЗА · ВПП 36/18» у рулёжки ----
@@ -5015,6 +5041,66 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           staticRoot.add(back3)
           colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: py, y1: py + 3.4, r: 0.18 })
         }
+      }
+
+      // ---- v51 «ИКАР»: СТОЯНКА МОТОДЕЛЬТАПЛАНА (юг ВПП, севернее
+      // Ан-2): разметка-уголки «ящика» 7×6, щит «АЭРОКЛУБ» на двух
+      // столбиках, гарантированный лут (обыскать обломки Ан-2) ----
+      {
+        // уголки стоянки на полотне (как парковочный «ящик»)
+        const mk = Math.PI / 2
+        const corner = (cx: number, cz: number, ix: number, iz: number) => {
+          const m1 = new THREE.Mesh(boxGeo, paintMat)
+          m1.scale.set(0.32, 0.02, 1.6)
+          m1.position.set(cx + ix * 0.64, baseY + 0.16, cz + iz * 0.8)
+          staticRoot.add(m1)
+          const m2 = new THREE.Mesh(boxGeo, paintMat)
+          m2.scale.set(1.6, 0.02, 0.32)
+          m2.position.set(cx + ix * 0.8, baseY + 0.16, cz + iz * 0.64)
+          staticRoot.add(m2)
+        }
+        corner(651.5, -51, 1, 1); corner(658.5, -51, -1, 1)
+        corner(651.5, -45, 1, -1); corner(658.5, -45, -1, -1)
+        // щит «АЭРОКЛУБ» на двух столбиках — лицом на восток (к полосе)
+        const ax = 646.5, az = -58
+        const ay = terrainHeight(ax, az)
+        for (const ox of [-0.8, 0.8]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.9, 6), lam(0x8a9096))
+          post.position.set(ax + ox, ay + 0.95, az)
+          post.castShadow = hi
+          staticRoot.add(post)
+        }
+        const ap = textPanel(2.3, 1.35, (gc, w, h) => {
+          gc.fillStyle = '#1e2c3a'
+          gc.fillRect(0, 0, w, h)
+          gc.strokeStyle = '#7fd0e8'
+          gc.lineWidth = 4
+          gc.strokeRect(4, 4, w - 8, h - 8)
+          gc.fillStyle = '#7fd0e8'
+          gc.font = 'bold 26px Arial'
+          gc.textAlign = 'center'
+          gc.textBaseline = 'middle'
+          gc.fillText('АЭРОКЛУБ', w / 2, 24)
+          gc.fillStyle = '#ffffff'
+          gc.font = 'bold 17px Arial'
+          gc.fillText('«БЕРЁЗА»', w / 2, 50)
+          gc.fillStyle = '#cfe2d0'
+          gc.font = 'bold 13px Arial'
+          gc.fillText('МОТОДЕЛЬТАПЛАН «ИКАР»', w / 2, 72)
+          gc.fillStyle = '#ffe066'
+          gc.font = 'bold 13px Arial'
+          gc.fillText('[F] — ВЗЛЁТ · ОСН. 1951', w / 2, h - 18)
+        })
+        ap.position.set(ax, ay + 1.55, az + 0.05)
+        ap.rotation.y = mk
+        staticRoot.add(ap)
+        const ab = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.35), lam(0x9aa0a6))
+        ab.position.set(ax, ay + 1.55, az - 0.05)
+        ab.rotation.y = mk + Math.PI
+        staticRoot.add(ab)
+        // гарантированный лут: энергетик у щита + медпакет у обломков Ан-2
+        lootSpots.push({ x: ax + 1.2, z: az + 1.6, y: ay + 0.12, tier: 'mid', inside: false, guaranteed: true, forceId: 'energy' })
+        lootSpots.push({ x: 651, z: -30, y: terrainHeight(651, -30) + 0.12, tier: 'mid', inside: false, guaranteed: true, forceId: 'medkit' })
       }
     }
   }
@@ -8733,14 +8819,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     wheelSpin: PARK.wheelSpin, carouselSpin: PARK.carouselSpin,
     jet: null, balloons: null,
   }
-  // v49 «ВЕЕР»: живые приборы метеостанции (заполняет блок ниже)
-  const meteoAnim: {
-    anemometer: THREE.Object3D
-    vane: THREE.Object3D
-  } = {
-    anemometer: new THREE.Group(),
-    vane: new THREE.Group(),
-  }
+  // (meteoAnim объявлен выше — у блока аэродрома «БЕРЁЗА», см. v51:
+  //  ветровой конус ВПП заполняет его раньше метеостанции)
   {
     const pk = towns.find(t => t.kind === 'park')
     if (pk) {

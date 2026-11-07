@@ -1,0 +1,987 @@
+     1→// ============================================================
+     2→// Процедурный звук (WebAudio) — выстрелы, шаги, зона, эмбиент
+     3→// Все звуки синтезируются на лету, внешних ассетов нет
+     4→// ============================================================
+     5→
+     6→type Vec3ish = { x: number; y: number; z: number }
+     7→
+     8→export class GameAudio {
+     9→  ctx: AudioContext | null = null
+    10→  master: GainNode | null = null
+    11→  volume = 0.7
+    12→  private ambientNodes: AudioNode[] = []
+    13→  private engineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null = null
+    14→  // v20 «РАЗБЕГ»: мотор БЛИЖАЙШЕЙ чужой машины (бот за рулём) —
+    15→  // с панорамой: слышишь, откуда едет. Громкость — по дистанции
+    16→  private enemyEngineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode; pan: StereoPannerNode } | null = null
+    17→  private initialized = false
+    18→  /** v14: поколение матча — отложенные setTimeout-звуки не играют
+    19→   * в меню после выхода из матча (guard по generation) */
+    20→  private matchGen = 0
+    21→
+    22→  /** v14: матч закрыт — «хвосты» (победа/смерть/перезарядка/двери)
+    23→   * больше не звучат в меню */
+    24→  stopMatchSounds() {
+    25→    this.matchGen++
+    26→  }
+    27→
+    28→  /** v14: отложенный звук с проверкой, что матч ещё жив */
+    29→  private later(ms: number, fn: () => void) {
+    30→    const gen = this.matchGen
+    31→    setTimeout(() => { if (gen === this.matchGen) fn() }, ms)
+    32→  }
+    33→
+    34→  init() {
+    35→    if (this.initialized) return
+    36→    try {
+    37→      this.ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)()
+    38→      this.master = this.ctx.createGain()
+    39→      this.master.gain.value = this.volume
+    40→      this.master.connect(this.ctx.destination)
+    41→      this.initialized = true
+    42→    } catch {
+    43→      // аудио недоступно — играем без звука
+    44→    }
+    45→  }
+    46→
+    47→  resume() {
+    48→    this.ctx?.resume?.()
+    49→  }
+    50→
+    51→  setVolume(v: number) {
+    52→    this.volume = v
+    53→    if (this.master) this.master.gain.value = v
+    54→  }
+    55→
+    56→  // v15 ОПТИМИЗАЦИЯ «GC-давление»: раньше КАЖДЫЙ звуковой эффект
+    57→  // (выстрел, шаг, гром...) аллоцировал и заполнял случайными
+    58→  // числами НОВЫЙ буфер — в перестрелке это десятки аллокаций в
+    59→  // секунду и микрофризы от сборщика мусора. Теперь буферы шума
+    60→  // кэшируются по длительности (их конечный набор ~11 штук)
+    61→  private noiseBufs = new Map<number, AudioBuffer>()
+    62→
+    63→  private noiseBuffer(dur: number): AudioBuffer | null {
+    64→    if (!this.ctx) return null
+    65→    const key = Math.round(dur * 1000)
+    66→    const cached = this.noiseBufs.get(key)
+    67→    if (cached) return cached
+    68→    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur))
+    69→    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate)
+    70→    const data = buf.getChannelData(0)
+    71→    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1
+    72→    this.noiseBufs.set(key, buf)
+    73→    return buf
+    74→  }
+    75→
+    76→  private panFromDir(dir: number, dist: number): { pan: number; gain: number } {
+    77→    // dir: угол источника относительно взгляда (рад), dist — расстояние (м)
+    78→    const pan = Math.max(-1, Math.min(1, Math.sin(dir)))
+    79→    const gain = 1 / (1 + dist * dist * 0.0004)
+    80→    return { pan, gain }
+    81→  }
+    82→
+    83→  // ---------------- Выстрелы ----------------
+    84→  gunshot(cls: string, dist = 0, dir = 0, suppressed = false) {
+    85→    if (!this.ctx || !this.master) return
+    86→    const ctx = this.ctx
+    87→    const t = ctx.currentTime
+    88→    const { pan, gain } = this.panFromDir(dir, dist)
+    89→    const src = ctx.createBufferSource()
+    90→    src.buffer = this.noiseBuffer(0.35)
+    91→    if (!src.buffer) return
+    92→
+    93→    const lp = ctx.createBiquadFilter()
+    94→    lp.type = 'lowpass'
+    95→    const hp = ctx.createBiquadFilter()
+    96→    hp.type = 'highpass'
+    97→
+    98→    let dur = 0.18, vol = 0.5, lowFreq = 2400, highFreq = 180, body = 90
+    99→    switch (cls) {
+   100→      case 'pistol': dur = 0.12; vol = 0.42; lowFreq = 3200; highFreq = 350; body = 140; break
+   101→      case 'smg': dur = 0.1; vol = 0.36; lowFreq = 3600; highFreq = 420; body = 160; break
+   102→      case 'shotgun': dur = 0.3; vol = 0.65; lowFreq = 1500; highFreq = 90; body = 55; break
+   103→      case 'ar': dur = 0.16; vol = 0.5; lowFreq = 2600; highFreq = 240; body = 100; break
+   104→      case 'lmg': dur = 0.19; vol = 0.56; lowFreq = 2100; highFreq = 200; body = 82; break
+   105→      case 'dmr': dur = 0.22; vol = 0.58; lowFreq = 2000; highFreq = 160; body = 75; break
+   106→      case 'sniper': dur = 0.38; vol = 0.75; lowFreq = 1300; highFreq = 70; body = 48; break
+   107→      // v31 «ЗАСОВ»: арбалет — не выстрел, а «тук» тетивы:
+   108→      // короткий сухой щелчок без низкого тела и без крэка
+   109→      // (пороха нет — только релиз). Бесшумно для дальних ботов
+   110→      case 'crossbow': dur = 0.09; vol = 0.3; lowFreq = 2600; highFreq = 900; body = 0; break
+   111→      default: break
+   112→    }
+   113→
+   114→    // ГЛУШИТЕЛЬ: сухой короткий «пст» — без низкого тела и высоких гармоник
+   115→    if (suppressed) {
+   116→      vol *= 0.34
+   117→      lowFreq = Math.min(lowFreq, 1100)
+   118→      highFreq = Math.max(highFreq, 500)
+   119→      body *= 0.4
+   120→      dur *= 0.7
+   121→    }
+   122→
+   123→    // дальние выстрелы глушим и низкочастотим
+   124→    if (dist > 60) { lowFreq = Math.max(300, lowFreq * 0.25); vol *= 0.8 }
+   125→
+   126→    lp.frequency.setValueAtTime(lowFreq, t)
+   127→    lp.frequency.exponentialRampToValueAtTime(120, t + dur)
+   128→    hp.frequency.value = highFreq
+   129→
+   130→    const g = ctx.createGain()
+   131→    g.gain.setValueAtTime(vol * gain, t)
+   132→    g.gain.exponentialRampToValueAtTime(0.001, t + dur)
+   133→
+   134→    // низкочастотное "тело" выстрела
+   135→    const osc = ctx.createOscillator()
+   136→    osc.type = 'triangle'
+   137→    osc.frequency.setValueAtTime(body, t)
+   138→    osc.frequency.exponentialRampToValueAtTime(30, t + dur * 0.8)
+   139→    const og = ctx.createGain()
+   140→    og.gain.setValueAtTime(vol * 0.9 * gain, t)
+   141→    og.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.7)
+   142→
+   143→    const panner = ctx.createStereoPanner()
+   144→    panner.pan.value = pan * 0.8
+   145→
+   146→    src.connect(hp); hp.connect(lp); lp.connect(g)
+   147→    osc.connect(og)
+   148→    g.connect(panner); og.connect(panner)
+   149→    panner.connect(this.master)
+   150→
+   151→    src.start(t); src.stop(t + 0.4)
+   152→    osc.start(t); osc.stop(t + dur)
+   153→    // v48: снятие цепочки выстрела (самый горячий звук матча)
+   154→    this.release(src, hp, lp, g, panner)
+   155→    osc.onended = () => { try { og.disconnect(); osc.disconnect() } catch { /* noop */ } }
+   156→  }
+   157→
+   158→  // ---------------- v36 «КАРАУЛ»: станковый НСВ-12,7 «УТЁС» ----------------
+   159→
+   160→  /** очередь «УТЁСА»: двойной удар — раскатистое тело 46→24 Гц
+   161→   *  (тяжёлая птица) + жёсткий крэк сквозь lowpass 1100→90. Громче
+   162→   *  всего оружия игры (за спиной у стрелка). Нагрев > 0.45 — ствол
+   163→   *  «звенит» тонким обертоном (растёт с жарой) */
+   164→  turretShot(heat: number) {
+   165→    if (!this.ctx || !this.master) return
+   166→    const ctx = this.ctx, t = ctx.currentTime
+   167→    const src = ctx.createBufferSource()
+   168→    src.buffer = this.noiseBuffer(0.42)
+   169→    if (!src.buffer) return
+   170→    const lp = ctx.createBiquadFilter()
+   171→    lp.type = 'lowpass'
+   172→    lp.frequency.setValueAtTime(1100, t)
+   173→    lp.frequency.exponentialRampToValueAtTime(90, t + 0.34)
+   174→    const g = ctx.createGain()
+   175→    g.gain.setValueAtTime(0.85, t)
+   176→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.34)
+   177→    src.connect(lp); lp.connect(g); g.connect(this.master)
+   178→    src.start(t); src.stop(t + 0.45)
+   179→    const osc = ctx.createOscillator()
+   180→    osc.type = 'triangle'
+   181→    osc.frequency.setValueAtTime(46, t)
+   182→    osc.frequency.exponentialRampToValueAtTime(24, t + 0.3)
+   183→    const og = ctx.createGain()
+   184→    og.gain.setValueAtTime(0.8, t)
+   185→    og.gain.exponentialRampToValueAtTime(0.001, t + 0.3)
+   186→    osc.connect(og); og.connect(this.master)
+   187→    osc.start(t); osc.stop(t + 0.32)
+   188→    if (heat > 0.45) {
+   189→      const o2 = ctx.createOscillator()
+   190→      o2.type = 'sine'
+   191→      o2.frequency.setValueAtTime(2300 + heat * 900, t)
+   192→      const g2 = ctx.createGain()
+   193→      g2.gain.setValueAtTime(0.06 * heat, t)
+   194→      g2.gain.exponentialRampToValueAtTime(0.001, t + 0.22)
+   195→      o2.connect(g2); g2.connect(this.master)
+   196→      o2.start(t); o2.stop(t + 0.24)
+   197→    }
+   198→  }
+   199→
+   200→  /** заступили за пулемёт: лязг рукояток-«бабочки» (двойной щелчок) */
+   201→  turretMount() {
+   202→    this.tone(340, 0.05, 0.16, 'square')
+   203→    this.later(70, () => this.tone(240, 0.07, 0.14, 'square'))
+   204→  }
+   205→
+   206→  /** смена ленты: короб вниз (глухой стук) → пауза → короб вверх,
+   207→   *  передёрнутый затвор в конце 6-секундной смены */
+   208→  turretBelt() {
+   209→    this.tone(120, 0.12, 0.2, 'triangle')
+   210→    this.later(600, () => this.tone(90, 0.16, 0.22, 'triangle'))
+   211→    this.later(5200, () => this.tone(420, 0.05, 0.16, 'square'))
+   212→  }
+   213→
+   214→  /** перегрев: шипение пара из-под ствола (bandpass 2600→700, 1.6 с) */
+   215→  turretOverheat() {
+   216→    if (!this.ctx || !this.master) return
+   217→    const ctx = this.ctx, t = ctx.currentTime
+   218→    const src = ctx.createBufferSource()
+   219→    src.buffer = this.noiseBuffer(1.6)
+   220→    if (!src.buffer) return
+   221→    const bp = ctx.createBiquadFilter()
+   222→    bp.type = 'bandpass'
+   223→    bp.frequency.setValueAtTime(2600, t)
+   224→    bp.frequency.exponentialRampToValueAtTime(700, t + 1.5)
+   225→    bp.Q.value = 1.2
+   226→    const g = ctx.createGain()
+   227→    g.gain.setValueAtTime(0.3, t)
+   228→    g.gain.exponentialRampToValueAtTime(0.001, t + 1.5)
+   229→    src.connect(bp); bp.connect(g); g.connect(this.master)
+   230→    src.start(t)
+   231→  }
+   232→
+   233→  // ---------------- Попадания ----------------
+   234→  hitmarker() {
+   235→    if (!this.ctx || !this.master) return
+   236→    const ctx = this.ctx, t = ctx.currentTime
+   237→    const osc = ctx.createOscillator()
+   238→    osc.type = 'square'
+   239→    osc.frequency.setValueAtTime(1600, t)
+   240→    osc.frequency.exponentialRampToValueAtTime(900, t + 0.05)
+   241→    const g = ctx.createGain()
+   242→    g.gain.setValueAtTime(0.14, t)
+   243→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.06)
+   244→    osc.connect(g); g.connect(this.master)
+   245→    osc.start(t); osc.stop(t + 0.07)
+   246→    this.release(osc, g)
+   247→  }
+   248→
+   249→  bodyHit() {
+   250→    if (!this.ctx || !this.master) return
+   251→    const ctx = this.ctx, t = ctx.currentTime
+   252→    const src = ctx.createBufferSource()
+   253→    src.buffer = this.noiseBuffer(0.08)
+   254→    if (!src.buffer) return
+   255→    const lp = ctx.createBiquadFilter()
+   256→    lp.type = 'lowpass'; lp.frequency.value = 500
+   257→    const g = ctx.createGain()
+   258→    g.gain.setValueAtTime(0.3, t)
+   259→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.08)
+   260→    src.connect(lp); lp.connect(g); g.connect(this.master)
+   261→    src.start(t)
+   262→  }
+   263→
+   264→  // ---------------- Разное ----------------
+   265→  click() { this.tone(700, 0.04, 0.12, 'square') }
+   266→
+   267→  /** v26 «СОСНА»: замах ближнего боя — «вжух» рассекаемого воздуха.
+   268→   *  Шум через полосовой фильтр с НАСТУПАЮЩИМ переносом вверх (свист
+   269→   *  клинка): у мачете шире и ниже (тяжёлый тесак), у кулаков — тише */
+   270→  meleeSwing(heavy: boolean) {
+   271→    if (!this.ctx || !this.master) return
+   272→    const ctx = this.ctx, t = ctx.currentTime
+   273→    const src = ctx.createBufferSource()
+   274→    src.buffer = this.noiseBuffer(0.22)
+   275→    if (!src.buffer) return
+   276→    const bp = ctx.createBiquadFilter()
+   277→    bp.type = 'bandpass'; bp.Q.value = 1.4
+   278→    // свист: фильтр едет 900→2400 Гц (тяжёлый) / 700→1700 (кулак)
+   279→    bp.frequency.setValueAtTime(heavy ? 900 : 700, t)
+   280→    bp.frequency.exponentialRampToValueAtTime(heavy ? 2400 : 1700, t + 0.14)
+   281→    const g = ctx.createGain()
+   282→    g.gain.setValueAtTime(0.0001, t)
+   283→    g.gain.exponentialRampToValueAtTime(heavy ? 0.22 : 0.1, t + 0.08)
+   284→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2)
+   285→    src.connect(bp); bp.connect(g); g.connect(this.master)
+   286→    src.start(t); src.stop(t + 0.22)
+   287→  }
+   288→
+   289→  /** v23 «ГОРН»: запуск РПГ-7 — глубокий «бах» раструба + нисходящий
+   290→   *  вой реактивной струи (шум с падающим фильтром) */
+   291→  rocketLaunch() {
+   292→    if (!this.ctx || !this.master) return
+   293→    const ctx = this.ctx, t = ctx.currentTime
+   294→    // удар запуска (низкий, с телом)
+   295→    const src = ctx.createBufferSource()
+   296→    src.buffer = this.noiseBuffer(0.5)
+   297→    if (!src.buffer) return
+   298→    const lp = ctx.createBiquadFilter()
+   299→    lp.type = 'lowpass'
+   300→    lp.frequency.setValueAtTime(900, t)
+   301→    lp.frequency.exponentialRampToValueAtTime(90, t + 0.45)
+   302→    const g = ctx.createGain()
+   303→    g.gain.setValueAtTime(0.85, t)
+   304→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.5)
+   305→    const osc = ctx.createOscillator()
+   306→    osc.type = 'triangle'
+   307→    osc.frequency.setValueAtTime(70, t)
+   308→    osc.frequency.exponentialRampToValueAtTime(28, t + 0.4)
+   309→    const og = ctx.createGain()
+   310→    og.gain.setValueAtTime(0.7, t)
+   311→    og.gain.exponentialRampToValueAtTime(0.001, t + 0.45)
+   312→    src.connect(lp); lp.connect(g); g.connect(this.master)
+   313→    osc.connect(og); og.connect(this.master)
+   314→    src.start(t); src.stop(t + 0.55)
+   315→    osc.start(t); osc.stop(t + 0.5)
+   316→    // струя двигателя (свист со спадом — ракета уходит)
+   317→    const j = ctx.createBufferSource()
+   318→    j.buffer = this.noiseBuffer(1.1)
+   319→    if (!j.buffer) return
+   320→    const bp = ctx.createBiquadFilter()
+   321→    bp.type = 'bandpass'
+   322→    bp.frequency.setValueAtTime(1700, t + 0.05)
+   323→    bp.frequency.exponentialRampToValueAtTime(420, t + 1.0)
+   324→    bp.Q.value = 1.4
+   325→    const jg = ctx.createGain()
+   326→    jg.gain.setValueAtTime(0.0001, t)
+   327→    jg.gain.exponentialRampToValueAtTime(0.30, t + 0.08)
+   328→    jg.gain.exponentialRampToValueAtTime(0.001, t + 1.05)
+   329→    j.connect(bp); bp.connect(jg); jg.connect(this.master)
+   330→    j.start(t); j.stop(t + 1.15)
+   331→  }
+   332→
+   333→  reload() {
+   334→    this.tone(500, 0.05, 0.15, 'square')
+   335→    this.later(140, () => this.tone(350, 0.06, 0.15, 'square'))
+   336→    this.later(320, () => this.tone(650, 0.05, 0.18, 'square'))
+   337→  }
+   338→
+   339→  /** v46 «РЫБАЛКА»: cast — свист-заброс; bite — бульк-поклёвка;
+   340→   *  catch — всплеск с уловом; miss — тихий плеск («сошла») */
+   341→  fishing(kind: 'cast' | 'bite' | 'catch' | 'miss') {
+   342→    if (kind === 'cast') {
+   343→      this.tone(620, 0.22, 0.08, 'sine')
+   344→      this.later(180, () => this.tone(310, 0.16, 0.10, 'sine'))
+   345→    } else if (kind === 'bite') {
+   346→      this.tone(210, 0.08, 0.22, 'sine')
+   347→      this.later(90, () => this.tone(160, 0.09, 0.20, 'sine'))
+   348→      this.later(190, () => this.tone(1220, 0.06, 0.14, 'square'))
+   349→    } else if (kind === 'catch') {
+   350→      this.tone(180, 0.12, 0.2, 'sine')
+   351→      this.later(120, () => this.tone(240, 0.1, 0.18, 'sine'))
+   352→      this.later(260, () => this.tone(880, 0.05, 0.15, 'sine'))
+   353→      this.later(330, () => this.tone(1320, 0.07, 0.12, 'sine'))
+   354→    } else {
+   355→      this.tone(200, 0.1, 0.09, 'sine')
+   356→      this.later(140, () => this.tone(150, 0.12, 0.07, 'sine'))
+   357→    }
+   358→  }
+   359→
+   360→  pickup() {
+   361→    this.tone(880, 0.05, 0.15, 'sine')
+   362→    this.later(60, () => this.tone(1320, 0.07, 0.12, 'sine'))
+   363→  }
+   364→
+   365→  eat() {
+   366→    if (!this.ctx || !this.master) return
+   367→    const ctx = this.ctx, t = ctx.currentTime
+   368→    for (let i = 0; i < 3; i++) {
+   369→      const osc = ctx.createOscillator()
+   370→      osc.type = 'sine'
+   371→      osc.frequency.value = 300 + Math.random() * 200
+   372→      const g = ctx.createGain()
+   373→      const st = t + i * 0.25
+   374→      g.gain.setValueAtTime(0.12, st)
+   375→      g.gain.exponentialRampToValueAtTime(0.001, st + 0.15)
+   376→      osc.connect(g); g.connect(this.master)
+   377→      osc.start(st); osc.stop(st + 0.2)
+   378→    }
+   379→  }
+   380→
+   381→  footstep(sprint: boolean) {
+   382→    if (!this.ctx || !this.master) return
+   383→    const ctx = this.ctx, t = ctx.currentTime
+   384→    const src = ctx.createBufferSource()
+   385→    src.buffer = this.noiseBuffer(0.07)
+   386→    if (!src.buffer) return
+   387→    const lp = ctx.createBiquadFilter()
+   388→    lp.type = 'lowpass'; lp.frequency.value = sprint ? 900 : 600
+   389→    const g = ctx.createGain()
+   390→    g.gain.setValueAtTime(sprint ? 0.16 : 0.09, t)
+   391→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.07)
+   392→    src.connect(lp); lp.connect(g); g.connect(this.master)
+   393→    src.start(t)
+   394→  }
+   395→
+   396→  // чужие шаги — с панорамой и затуханием от дистанции
+   397→  footstepFar(dist: number, dir: number) {
+   398→    if (!this.ctx || !this.master || dist > 32) return
+   399→    const ctx = this.ctx, t = ctx.currentTime
+   400→    const src = ctx.createBufferSource()
+   401→    src.buffer = this.noiseBuffer(0.07)
+   402→    if (!src.buffer) return
+   403→    const { pan } = this.panFromDir(dir, dist)
+   404→    const lp = ctx.createBiquadFilter()
+   405→    lp.type = 'lowpass'; lp.frequency.value = 430
+   406→    const g = ctx.createGain()
+   407→    const vol = 0.22 * Math.max(0, 1 - dist / 32)
+   408→    g.gain.setValueAtTime(vol, t)
+   409→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.07)
+   410→    const panner = ctx.createStereoPanner()
+   411→    panner.pan.value = pan * 0.85
+   412→    src.connect(lp); lp.connect(g); g.connect(panner); panner.connect(this.master)
+   413→    src.start(t)
+   414→  }
+   415→
+   416→  // шипение дымовой гранаты
+   417→  smokeHiss() {
+   418→    if (!this.ctx || !this.master) return
+   419→    const ctx = this.ctx, t = ctx.currentTime
+   420→    const src = ctx.createBufferSource()
+   421→    src.buffer = this.noiseBuffer(2.4)
+   422→    if (!src.buffer) return
+   423→    const lp = ctx.createBiquadFilter()
+   424→    lp.type = 'lowpass'
+   425→    lp.frequency.setValueAtTime(2600, t)
+   426→    lp.frequency.exponentialRampToValueAtTime(500, t + 2.2)
+   427→    const g = ctx.createGain()
+   428→    g.gain.setValueAtTime(0.2, t)
+   429→    g.gain.exponentialRampToValueAtTime(0.001, t + 2.3)
+   430→    src.connect(lp); lp.connect(g); g.connect(this.master)
+   431→    src.start(t)
+   432→  }
+   433→
+   434→  // ---------------- Дождь и гром ----------------
+   435→  private rainNodes: { src: AudioBufferSourceNode; gain: GainNode } | null = null
+   436→
+   437→  startRain() {
+   438→    if (!this.ctx || !this.master || this.rainNodes) return
+   439→    const ctx = this.ctx
+   440→    const src = ctx.createBufferSource()
+   441→    src.buffer = this.noiseBuffer(3)
+   442→    if (!src.buffer) return
+   443→    src.loop = true
+   444→    const hp = ctx.createBiquadFilter()
+   445→    hp.type = 'highpass'; hp.frequency.value = 400
+   446→    const lp = ctx.createBiquadFilter()
+   447→    lp.type = 'lowpass'; lp.frequency.value = 1500
+   448→    const g = ctx.createGain()
+   449→    g.gain.value = 0
+   450→    g.gain.setTargetAtTime(0.085, ctx.currentTime, 0.9)
+   451→    src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(this.master)
+   452→    src.start()
+   453→    this.rainNodes = { src, gain: g }
+   454→  }
+   455→
+   456→  stopRain() {
+   457→    if (!this.rainNodes) return
+   458→    try { this.rainNodes.src.stop() } catch { /* noop */ }
+   459→    try { this.rainNodes.src.disconnect() } catch { /* noop */ }
+   460→    try { this.rainNodes.gain.disconnect() } catch { /* noop */ }
+   461→    this.rainNodes = null
+   462→  }
+   463→
+   464→  thunder(dist = 0) {
+   465→    if (!this.ctx || !this.master) return
+   466→    const ctx = this.ctx, t = ctx.currentTime
+   467→    const src = ctx.createBufferSource()
+   468→    src.buffer = this.noiseBuffer(2.6)
+   469→    if (!src.buffer) return
+   470→    const lp = ctx.createBiquadFilter()
+   471→    lp.type = 'lowpass'
+   472→    lp.frequency.setValueAtTime(dist < 300 ? 480 : 220, t)
+   473→    lp.frequency.exponentialRampToValueAtTime(35, t + 2.2)
+   474→    const g = ctx.createGain()
+   475→    const vol = 0.6 / (1 + dist * 0.002)
+   476→    g.gain.setValueAtTime(0.0001, t)
+   477→    g.gain.exponentialRampToValueAtTime(vol, t + 0.12)
+   478→    g.gain.exponentialRampToValueAtTime(0.001, t + 2.4)
+   479→    src.connect(lp); lp.connect(g); g.connect(this.master)
+   480→    src.start(t)
+   481→  }
+   482→
+   483→  zoneWarning() {
+   484→    this.tone(520, 0.25, 0.22, 'sine')
+   485→    this.later(300, () => this.tone(440, 0.35, 0.22, 'sine'))
+   486→  }
+   487→
+   488→  zoneTick() { this.tone(300, 0.12, 0.1, 'sawtooth') }
+   489→
+   490→  // v18 «БАРРАЖ»: сирена красной зоны — три нарастающих воя
+   491→  // (600→900 Гц), как воздушная тревога на объекте
+   492→  siren() {
+   493→    if (!this.ctx || !this.master) return
+   494→    const ctx = this.ctx
+   495→    for (let i = 0; i < 3; i++) {
+   496→      const t = ctx.currentTime + i * 0.85
+   497→      const osc = ctx.createOscillator()
+   498→      osc.type = 'sawtooth'
+   499→      osc.frequency.setValueAtTime(580, t)
+   500→      osc.frequency.linearRampToValueAtTime(920, t + 0.42)
+   501→      osc.frequency.linearRampToValueAtTime(580, t + 0.8)
+   502→      const g = ctx.createGain()
+   503→      g.gain.setValueAtTime(0.0001, t)
+   504→      g.gain.exponentialRampToValueAtTime(0.16, t + 0.1)
+   505→      g.gain.setValueAtTime(0.16, t + 0.62)
+   506→      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8)
+   507→      osc.connect(g); g.connect(this.master)
+   508→      osc.start(t); osc.stop(t + 0.82)
+   509→    }
+   510→  }
+   511→
+   512→  // v18 «БАРРАЖ»: свист падающего снаряда за ~0.9 с до разрыва —
+   513→  // нисходящий тон 1500→480 Гц, громкость по дистанции
+   514→  shellWhistle(dist = 0) {
+   515→    if (!this.ctx || !this.master) return
+   516→    const ctx = this.ctx, t = ctx.currentTime
+   517→    const vol = 0.3 / (1 + dist * 0.006)
+   518→    if (vol < 0.02) return
+   519→    const osc = ctx.createOscillator()
+   520→    osc.type = 'sine'
+   521→    osc.frequency.setValueAtTime(1500, t)
+   522→    osc.frequency.exponentialRampToValueAtTime(480, t + 0.85)
+   523→    const g = ctx.createGain()
+   524→    g.gain.setValueAtTime(0.0001, t)
+   525→    g.gain.exponentialRampToValueAtTime(vol, t + 0.18)
+   526→    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85)
+   527→    osc.connect(g); g.connect(this.master)
+   528→    osc.start(t); osc.stop(t + 0.87)
+   529→  }
+   530→
+   531→  // v49: + dir — стерео-панорама (взрыв слева гремит слева, а не «в центре черепа»);
+   532→  // формула угла та же, что у выстрелов ботов (game.sndDirAt)
+   533→  explosion(dist = 0, dir = 0) {
+   534→    if (!this.ctx || !this.master) return
+   535→    const ctx = this.ctx, t = ctx.currentTime
+   536→    const { pan, gain } = this.panFromDir(dir, dist)
+   537→    const src = ctx.createBufferSource()
+   538→    src.buffer = this.noiseBuffer(1.1)
+   539→    if (!src.buffer) return
+   540→    const lp = ctx.createBiquadFilter()
+   541→    lp.type = 'lowpass'
+   542→    lp.frequency.setValueAtTime(900, t)
+   543→    lp.frequency.exponentialRampToValueAtTime(60, t + 0.9)
+   544→    const g = ctx.createGain()
+   545→    g.gain.setValueAtTime(0.9 * gain, t)
+   546→    g.gain.exponentialRampToValueAtTime(0.001, t + 1.0)
+   547→    const osc = ctx.createOscillator()
+   548→    osc.type = 'sine'
+   549→    osc.frequency.setValueAtTime(70, t)
+   550→    osc.frequency.exponentialRampToValueAtTime(24, t + 0.7)
+   551→    const og = ctx.createGain()
+   552→    og.gain.setValueAtTime(0.8 * gain, t)
+   553→    og.gain.exponentialRampToValueAtTime(0.001, t + 0.8)
+   554→    const panner = ctx.createStereoPanner()
+   555→    panner.pan.value = pan * 0.8
+   556→    src.connect(lp); lp.connect(g)
+   557→    osc.connect(og)
+   558→    g.connect(panner); og.connect(panner)
+   559→    panner.connect(this.master)
+   560→    src.start(t)
+   561→    osc.start(t); osc.stop(t + 0.9)
+   562→  }
+   563→
+   564→  parachute() { this.tone(240, 0.5, 0.2, 'sawtooth') }
+   565→
+   566→  // ---------------- v13 «ЗАРЯ»: светошумовая ----------------
+   567→  // резкий хлопок + высокий звенящий «звук в ушах», глохнущий по дистанции
+   568→  flashBang(dist = 0) {
+   569→    if (!this.ctx || !this.master) return
+   570→    const ctx = this.ctx, t = ctx.currentTime
+   571→    const near = Math.max(0, 1 - dist / 22)
+   572→    // хлопок — короткий широкий шум
+   573→    const src = ctx.createBufferSource()
+   574→    src.buffer = this.noiseBuffer(0.35)
+   575→    if (!src.buffer) return
+   576→    const bp = ctx.createBiquadFilter()
+   577→    bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 0.6
+   578→    const g = ctx.createGain()
+   579→    g.gain.setValueAtTime(0.55 + 0.4 * near, t)
+   580→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.32)
+   581→    src.connect(bp); bp.connect(g); g.connect(this.master)
+   582→    src.start(t)
+   583→    // звон в ушах — высокие обертона, только если близко
+   584→    if (near > 0.15) {
+   585→      const osc = ctx.createOscillator()
+   586→      osc.type = 'sine'
+   587→      osc.frequency.setValueAtTime(4100, t)
+   588→      const og = ctx.createGain()
+   589→      og.gain.setValueAtTime(0.12 * near, t + 0.05)
+   590→      og.gain.exponentialRampToValueAtTime(0.0008, t + 2.6)
+   591→      osc.connect(og); og.connect(this.master)
+   592→      osc.start(t + 0.05); osc.stop(t + 2.7)
+   593→      const osc2 = ctx.createOscillator()
+   594→      osc2.type = 'sine'
+   595→      osc2.frequency.setValueAtTime(6200, t)
+   596→      const og2 = ctx.createGain()
+   597→      og2.gain.setValueAtTime(0.07 * near, t + 0.05)
+   598→      og2.gain.exponentialRampToValueAtTime(0.0006, t + 2.2)
+   599→      osc2.connect(og2); og2.connect(this.master)
+   600→      osc2.start(t + 0.05); osc2.stop(t + 2.3)
+   601→    }
+   602→  }
+   603→
+   604→  // ---------------- Молотов и огонь ----------------
+   605→  // бросок: свист бутылки
+   606→  molotovThrow() { this.tone(680, 0.28, 0.06, 'sine') }
+   607→
+   608→  // ---------------- v37 «ЗАПАДНЯ»: мина ----------------
+   609→  /** постановка: корпус стукнулся о землю + щелчок взведения */
+   610→  minePlant() {
+   611→    this.tone(180, 0.06, 0.20, 'triangle')
+   612→    this.later(90, () => this.tone(920, 0.04, 0.12, 'square'))
+   613→  }
+   614→
+   615→  /** писк взвода/тревоги: крошечный «цифровой» чирп 2.2 кГц.
+   616→   *  Слышишь близко — значит мина уже под чьими-то ногами.
+   617→   *  v49: + dir — писк со стерео-направлением (слева/справа) */
+   618→  mineBeep(dist = 0, dir = 0) {
+   619→    if (!this.ctx || !this.master) return
+   620→    const { pan, gain } = this.panFromDir(dir, dist)
+   621→    if (gain <= 0.001) return
+   622→    const ctx = this.ctx, t = ctx.currentTime
+   623→    const osc = ctx.createOscillator()
+   624→    osc.type = 'sine'
+   625→    osc.frequency.setValueAtTime(2200, t)
+   626→    const g = ctx.createGain()
+   627→    g.gain.setValueAtTime(0.085 * gain, t)
+   628→    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09)
+   629→    const panner = ctx.createStereoPanner()
+   630→    panner.pan.value = pan * 0.8
+   631→    osc.connect(g); g.connect(panner); panner.connect(this.master)
+   632→    osc.start(t); osc.stop(t + 0.1)
+   633→  }
+   634→
+   635→  // разбитие бутылки + вспышка огня; v49: + dir — стерео-направление
+   636→  molotovBreak(dist = 0, dir = 0) {
+   637→    if (!this.ctx || !this.master) return
+   638→    const ctx = this.ctx, t = ctx.currentTime
+   639→    const { pan, gain } = this.panFromDir(dir, dist)
+   640→    const panner = ctx.createStereoPanner()
+   641→    panner.pan.value = pan * 0.8
+   642→    // звон стекла — короткий шум с высоким фильтром
+   643→    const src = ctx.createBufferSource()
+   644→    src.buffer = this.noiseBuffer(0.22)
+   645→    if (!src.buffer) return
+   646→    const hp = ctx.createBiquadFilter()
+   647→    hp.type = 'highpass'; hp.frequency.value = 2600
+   648→    const g = ctx.createGain()
+   649→    g.gain.setValueAtTime(0.34 * gain, t)
+   650→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2)
+   651→    src.connect(hp); hp.connect(g)
+   652→    // «фух» возгорания — низкий гул
+   653→    const osc = ctx.createOscillator()
+   654→    osc.type = 'triangle'
+   655→    osc.frequency.setValueAtTime(160, t + 0.03)
+   656→    osc.frequency.exponentialRampToValueAtTime(46, t + 0.4)
+   657→    const og = ctx.createGain()
+   658→    og.gain.setValueAtTime(0.4 * gain, t + 0.03)
+   659→    og.gain.exponentialRampToValueAtTime(0.001, t + 0.45)
+   660→    osc.connect(og)
+   661→    g.connect(panner); og.connect(panner)
+   662→    panner.connect(this.master)
+   663→    src.start(t)
+   664→    osc.start(t + 0.03); osc.stop(t + 0.5)
+   665→  }
+   666→
+   667→  // потрескивание горящего пятна (вызывается периодически)
+   668→  fireCrackle(dist = 0) {
+   669→    if (!this.ctx || !this.master || dist > 55) return
+   670→    const ctx = this.ctx, t = ctx.currentTime
+   671→    const gain = 1 / (1 + dist * dist * 0.0012)
+   672→    for (let i = 0; i < 3; i++) {
+   673→      const src = ctx.createBufferSource()
+   674→      src.buffer = this.noiseBuffer(0.05)
+   675→      // v14 БАГФИКС: ранний return обрывал ВСЮ функцию (остальные
+   676→      // два потрескивания не играли) — теперь только итерация
+   677→      if (!src.buffer) break
+   678→      const bp = ctx.createBiquadFilter()
+   679→      bp.type = 'bandpass'
+   680→      bp.frequency.value = 1400 + Math.random() * 2200
+   681→      bp.Q.value = 6
+   682→      const g = ctx.createGain()
+   683→      const st = t + i * (0.05 + Math.random() * 0.08)
+   684→      g.gain.setValueAtTime(0.1 * gain, st)
+   685→      g.gain.exponentialRampToValueAtTime(0.001, st + 0.05)
+   686→      src.connect(bp); bp.connect(g); g.connect(this.master)
+   687→      src.start(st)
+   688→    }
+   689→  }
+   690→
+   691→  // ---------------- Двигатель машины ----------------
+   692→  engineStart() {
+   693→    if (!this.ctx || !this.master || this.engineNodes) return
+   694→    const ctx = this.ctx
+   695→    const osc = ctx.createOscillator()
+   696→    osc.type = 'sawtooth'
+   697→    osc.frequency.value = 52
+   698→    const osc2 = ctx.createOscillator()
+   699→    osc2.type = 'square'
+   700→    osc2.frequency.value = 26
+   701→    const lp = ctx.createBiquadFilter()
+   702→    lp.type = 'lowpass'
+   703→    lp.frequency.value = 420
+   704→    const g = ctx.createGain()
+   705→    g.gain.value = 0
+   706→    g.gain.setTargetAtTime(0.1, ctx.currentTime, 0.25)
+   707→    osc.connect(lp)
+   708→    osc2.connect(lp)
+   709→    lp.connect(g)
+   710→    g.connect(this.master)
+   711→    osc.start()
+   712→    osc2.start()
+   713→    this.engineNodes = { osc, osc2, gain: g }
+   714→  }
+   715→
+   716→  engineUpdate(speed: number, throttle: number) {
+   717→    if (!this.engineNodes || !this.ctx) return
+   718→    const t = this.ctx.currentTime
+   719→    const f = 42 + Math.abs(speed) * 3.1 + throttle * 16
+   720→    this.engineNodes.osc.frequency.setTargetAtTime(f, t, 0.09)
+   721→    this.engineNodes.osc2.frequency.setTargetAtTime(f * 0.5, t, 0.09)
+   722→    const vol = 0.05 + Math.min(0.1, Math.abs(speed) * 0.003 + throttle * 0.05)
+   723→    this.engineNodes.gain.gain.setTargetAtTime(vol, t, 0.12)
+   724→  }
+   725→
+   726→  engineStop() {
+   727→    if (!this.engineNodes || !this.ctx) return
+   728→    const { osc, osc2, gain } = this.engineNodes
+   729→    const t = this.ctx.currentTime
+   730→    gain.gain.setTargetAtTime(0, t, 0.18)
+   731→    try { osc.stop(t + 0.8); osc2.stop(t + 0.8) } catch { /* noop */ }
+   732→    this.engineNodes = null
+   733→  }
+   734→
+   735→  // ---------------- Мотор чужой машины (v20 «РАЗБЕГ») ----------------
+   736→  /** активна ли ближняя машина с водителем-ботом; speed — её
+   737→   * скорость, dist — дистанция до игрока, pan — [-1..1] слева/справа.
+   738→   * Ноды создаём лениво и живят до deactivate — как engineStart */
+   739→  enemyEngineUpdate(active: boolean, speed: number, dist: number, pan: number) {
+   740→    if (!this.ctx || !this.master) return
+   741→    if (!active) {
+   742→      if (this.enemyEngineNodes) {
+   743→        const { osc, osc2, gain } = this.enemyEngineNodes
+   744→        gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25)
+   745→        try { osc.stop(this.ctx.currentTime + 1); osc2.stop(this.ctx.currentTime + 1) } catch { /* noop */ }
+   746→        this.enemyEngineNodes = null
+   747→      }
+   748→      return
+   749→    }
+   750→    if (!this.enemyEngineNodes) {
+   751→      const ctx = this.ctx
+   752→      const osc = ctx.createOscillator()
+   753→      osc.type = 'sawtooth'
+   754→      osc.frequency.value = 46
+   755→      const osc2 = ctx.createOscillator()
+   756→      osc2.type = 'square'
+   757→      osc2.frequency.value = 23
+   758→      // чуть «грязнее» мотора игрока: фильтр пошире
+   759→      const lp = ctx.createBiquadFilter()
+   760→      lp.type = 'lowpass'
+   761→      lp.frequency.value = 520
+   762→      const g = ctx.createGain()
+   763→      g.gain.value = 0
+   764→      const pn = ctx.createStereoPanner()
+   765→      osc.connect(lp)
+   766→      osc2.connect(lp)
+   767→      lp.connect(g)
+   768→      g.connect(pn)
+   769→      pn.connect(this.master)
+   770→      osc.start()
+   771→      osc2.start()
+   772→      this.enemyEngineNodes = { osc, osc2, gain: g, pan: pn }
+   773→    }
+   774→    const t = this.ctx.currentTime
+   775→    const f = 38 + Math.abs(speed) * 3.3
+   776→    this.enemyEngineNodes.osc.frequency.setTargetAtTime(f, t, 0.11)
+   777→    this.enemyEngineNodes.osc2.frequency.setTargetAtTime(f * 0.5, t, 0.11)
+   778→    // слышно до 90 м: у самых колёс — вполголоса (не глушим всё)
+   779→    const vol = Math.max(0, (1 - dist / 90) * 0.085) * (0.6 + Math.min(0.4, Math.abs(speed) / 30))
+   780→    this.enemyEngineNodes.gain.gain.setTargetAtTime(vol, t, 0.15)
+   781→    this.enemyEngineNodes.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan * 0.85)), t, 0.18)
+   782→  }
+   783→
+   784→  enemyEngineStop() {
+   785→    if (!this.enemyEngineNodes || !this.ctx) return
+   786→    const { osc, osc2, gain } = this.enemyEngineNodes
+   787→    const t = this.ctx.currentTime
+   788→    gain.gain.setTargetAtTime(0, t, 0.18)
+   789→    try { osc.stop(t + 0.8); osc2.stop(t + 0.8) } catch { /* noop */ }
+   790→    this.enemyEngineNodes = null
+   791→  }
+   792→
+   793→  // ---------------- Двери / металл / аварии ----------------
+   794→  door() {
+   795→    this.tone(150, 0.26, 0.09, 'sawtooth')
+   796→    this.later(130, () => this.tone(98, 0.2, 0.07, 'sawtooth'))
+   797→  }
+   798→
+   799→  // v33 «НОЧНАЯ СМЕНА»: тумблер фонарика — сухой щелчок
+   800→  // (включение чуть выше тоном, выключение — ниже и глуше)
+   801→  clickFlashlight(on: boolean) {
+   802→    this.tone(on ? 2300 : 1600, 0.03, 0.12, 'square')
+   803→    this.later(70, () => this.tone(on ? 1150 : 850, 0.025, 0.06, 'square'))
+   804→  }
+   805→
+   806→  // ---------------- v38 «СОВА»: ПНВ ----------------
+   807→  private nvHumNodes: { osc: OscillatorNode; lfo: OscillatorNode; gain: GainNode } | null = null
+   808→
+   809→  /** тумблер ПНВ: включение — восходящий «писк ЭОП» (прибор ожил),
+   810→   *  выключение — нисходящий и глуше */
+   811→  clickNV(on: boolean) {
+   812→    this.tone(on ? 900 : 700, 0.05, 0.1, 'triangle')
+   813→    this.later(60, () => this.tone(on ? 1350 : 500, 0.05, 0.07, 'triangle'))
+   814→  }
+   815→
+   816→  /** ровный тихий гул высокого напряжения (питание ЭОП):
+   817→   *  треугольник 96 Гц + медленное «дыхание» LFO 0.5 Гц */
+   818→  startNVHum() {
+   819→    if (!this.ctx || !this.master || this.nvHumNodes) return
+   820→    const ctx = this.ctx
+   821→    const osc = ctx.createOscillator()
+   822→    osc.type = 'triangle'
+   823→    osc.frequency.value = 96
+   824→    const lfo = ctx.createOscillator()
+   825→    lfo.type = 'sine'
+   826→    lfo.frequency.value = 0.5
+   827→    const lfoGain = ctx.createGain()
+   828→    lfoGain.gain.value = 0.004
+   829→    const g = ctx.createGain()
+   830→    g.gain.value = 0
+   831→    g.gain.setTargetAtTime(0.016, ctx.currentTime, 0.4)
+   832→    lfo.connect(lfoGain)
+   833→    lfoGain.connect(g.gain)
+   834→    osc.connect(g)
+   835→    g.connect(this.master)
+   836→    osc.start()
+   837→    lfo.start()
+   838→    this.nvHumNodes = { osc, lfo, gain: g }
+   839→  }
+   840→
+   841→  stopNVHum() {
+   842→    if (!this.nvHumNodes) return
+   843→    try { this.nvHumNodes.osc.stop() } catch { /* noop */ }
+   844→    try { this.nvHumNodes.lfo.stop() } catch { /* noop */ }
+   845→    try { this.nvHumNodes.osc.disconnect() } catch { /* noop */ }
+   846→    try { this.nvHumNodes.lfo.disconnect() } catch { /* noop */ }
+   847→    try { this.nvHumNodes.gain.disconnect() } catch { /* noop */ }
+   848→    this.nvHumNodes = null
+   849→  }
+   850→
+   851→  /** батарея на исходе — двойной «пик-пик» (раз в 4 с, тихо) */
+   852→  nvLowBeep() {
+   853→    this.tone(1750, 0.05, 0.08, 'square')
+   854→    this.later(120, () => this.tone(1750, 0.05, 0.08, 'square'))
+   855→  }
+   856→
+   857→  /** батарея села: нисходящий «стон» прибора — и тишина */
+   858→  nvDead() {
+   859→    this.tone(1200, 0.4, 0.1, 'triangle')
+   860→    this.later(160, () => this.tone(700, 0.5, 0.08, 'triangle'))
+   861→  }
+   862→
+   863→  metalHit() {
+   864→    if (!this.ctx || !this.master) return
+   865→    const ctx = this.ctx
+   866→    const t = ctx.currentTime
+   867→    const osc = ctx.createOscillator()
+   868→    osc.type = 'square'
+   869→    osc.frequency.setValueAtTime(420 + Math.random() * 180, t)
+   870→    osc.frequency.exponentialRampToValueAtTime(130, t + 0.1)
+   871→    const g = ctx.createGain()
+   872→    g.gain.setValueAtTime(0.16, t)
+   873→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.12)
+   874→    osc.connect(g)
+   875→    g.connect(this.master)
+   876→    osc.start(t)
+   877→    osc.stop(t + 0.14)
+   878→  }
+   879→
+   880→  crash(intensity: number) {
+   881→    if (!this.ctx || !this.master) return
+   882→    const ctx = this.ctx
+   883→    const t = ctx.currentTime
+   884→    const src = ctx.createBufferSource()
+   885→    src.buffer = this.noiseBuffer(0.32)
+   886→    if (!src.buffer) return
+   887→    const lp = ctx.createBiquadFilter()
+   888→    lp.type = 'lowpass'
+   889→    lp.frequency.value = 420 + intensity * 28
+   890→    const g = ctx.createGain()
+   891→    g.gain.setValueAtTime(Math.min(0.5, 0.14 + intensity * 0.02), t)
+   892→    g.gain.exponentialRampToValueAtTime(0.001, t + 0.32)
+   893→    src.connect(lp)
+   894→    lp.connect(g)
+   895→    g.connect(this.master)
+   896→    src.start(t)
+   897→  }
+   898→
+   899→  planeHum() {
+   900→    if (!this.ctx || !this.master) return
+   901→    const ctx = this.ctx
+   902→    const osc = ctx.createOscillator()
+   903→    osc.type = 'sawtooth'
+   904→    osc.frequency.value = 55
+   905→    const osc2 = ctx.createOscillator()
+   906→    osc2.type = 'sawtooth'
+   907→    osc2.frequency.value = 57
+   908→    const g = ctx.createGain()
+   909→    g.gain.value = 0.12
+   910→    const lp = ctx.createBiquadFilter()
+   911→    lp.type = 'lowpass'; lp.frequency.value = 240
+   912→    osc.connect(lp); osc2.connect(lp); lp.connect(g); g.connect(this.master)
+   913→    osc.start(); osc2.start()
+   914→    this.ambientNodes.push(osc, osc2, g)
+   915→  }
+   916→
+   917→  wind() {
+   918→    if (!this.ctx || !this.master) return
+   919→    const ctx = this.ctx
+   920→    const src = ctx.createBufferSource()
+   921→    src.buffer = this.noiseBuffer(2)
+   922→    if (!src.buffer) return
+   923→    src.loop = true
+   924→    const lp = ctx.createBiquadFilter()
+   925→    lp.type = 'lowpass'; lp.frequency.value = 700
+   926→    const g = ctx.createGain()
+   927→    g.gain.value = 0.0
+   928→    g.gain.linearRampToValueAtTime(0.35, ctx.currentTime + 0.5)
+   929→    src.connect(lp); lp.connect(g); g.connect(this.master)
+   930→    src.start()
+   931→    this.ambientNodes.push(src, g)
+   932→  }
+   933→
+   934→  stopAmbient() {
+   935→    this.ambientNodes.forEach(n => {
+   936→      try { (n as OscillatorNode).stop?.() } catch { /* noop */ }
+   937→      try { n.disconnect() } catch { /* noop */ }
+   938→    })
+   939→    this.ambientNodes = []
+   940→  }
+   941→
+   942→  win() {
+   943→    const notes = [523, 659, 784, 1047]
+   944→    notes.forEach((f, i) => this.later(i * 220, () => this.tone(f, 0.3, 0.25, 'triangle')))
+   945→  }
+   946→
+   947→  death() {
+   948→    const notes = [392, 330, 262, 196]
+   949→    notes.forEach((f, i) => this.later(i * 260, () => this.tone(f, 0.4, 0.25, 'triangle')))
+   950→  }
+   951→
+   952→  killBeep() {
+   953→    this.tone(1100, 0.08, 0.2, 'sine')
+   954→    this.later(90, () => this.tone(1500, 0.12, 0.2, 'sine'))
+   955→  }
+   956→
+   957→  private tone(freq: number, dur: number, vol: number, type: OscillatorType) {
+   958→    if (!this.ctx || !this.master) return
+   959→    const ctx = this.ctx, t = ctx.currentTime
+   960→    const osc = ctx.createOscillator()
+   961→    osc.type = type
+   962→    osc.frequency.value = freq
+   963→    const g = ctx.createGain()
+   964→    g.gain.setValueAtTime(vol, t)
+   965→    g.gain.exponentialRampToValueAtTime(0.001, t + dur)
+   966→    osc.connect(g); g.connect(this.master)
+   967→    osc.start(t); osc.stop(t + dur + 0.05)
+   968→    // v48: цепочка снимается по окончании — транзиенты не копятся
+   969→    osc.onended = () => { try { g.disconnect(); osc.disconnect() } catch { /* noop */ } }
+   970→  }
+   971→
+   972→  /** v48: снятие one-shot цепочки по onended — раньше транзиенты
+   973→   * (src→hp→lp→g→panner→master) оставались подключёнными до GC;
+   974→   * в затяжных перестрелках голоса/ноды накапливались. Не критично,
+   975→   * но на длинных сессиях с десятками ботов — заметно */
+   976→  private release(main: AudioScheduledSourceNode, ...nodes: AudioNode[]) {
+   977→    main.onended = () => {
+   978→      try {
+   979→        for (const n of nodes) n.disconnect()
+   980→        main.disconnect()
+   981→      } catch { /* уже сняты — ок */ }
+   982→    }
+   983→  }
+   984→}
+   985→
+   986→export const audio = new GameAudio()
+   987→

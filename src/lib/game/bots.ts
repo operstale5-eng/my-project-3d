@@ -652,7 +652,12 @@ export class BotManager {
     // падении/на парашюте замирал НА ВЫСОТЕ (позицию мёртвые не
     // обновляют) — над картой висели «плавающие» тела. Теперь
     // труп падает с гравитацией до опоры (палуба/рельеф)
-    const floorY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+    // v51 БАГФИКС «труп сквозь крышу»: живые боты с v49 ходят по
+    // floorHeight (крыши/перекрытия), а смерть считала groundHeight
+    // (рельеф+мосты) — убитый на крыше/этаже опускался СКВОЗЬ плиту
+    // на землю. Лут при этом спавнился по bot.pos в момент смерти —
+    // наверху. Опора теперь та же, что у живых
+    const floorY = floorHeight(bot.pos.x, bot.pos.z, bot.pos.y)
     if (bot.pos.y > floorY + 0.02) {
       bot.deathFallV -= 16 * dt
       bot.pos.y = Math.max(floorY, bot.pos.y + bot.deathFallV * dt)
@@ -756,7 +761,16 @@ export class BotManager {
       if (bot.healT <= 0) bot.hp = Math.min(100, bot.hp + 45)
       return // во время перевязки бот пассивен и стоит на месте
     }
-    if (bot.hp < 45 && bot.target === null && bot.state !== 'combat' && Math.random() < dt * 0.22) {
+    // v51 БАГФИКС «перевязка в яде»: у старта лечения не было запрета
+    // «вне зоны» — догнанный ядом раненый беженец (target null, не combat)
+    // с вероятностью ~20%/с ОСТАНАВЛИВАЛСЯ на 3.5 с прямо в ядре зоны
+    // (return выше глушил свитч состояний — к зоне он не бежал) и
+    // гарантированно умирал. То же — в красной зоне под барражем.
+    // Перевязываться можно только В БЕЗОПАСНОСТИ (в круге и вне красной)
+    if (bot.hp < 45 && bot.target === null && bot.state !== 'combat'
+      && !this.zone.outside(bot.pos.x, bot.pos.z)
+      && !(this.zone.redActive && this.zone.inRed(bot.pos.x, bot.pos.z))
+      && Math.random() < dt * 0.22) {
       bot.healT = 3.5
       return
     }

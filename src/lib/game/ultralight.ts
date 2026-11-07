@@ -1,0 +1,596 @@
+// ============================================================
+// v51 «ИКАР»: МОТОДЕЛЬТАПЛАН — первый ЛЕТАЮЩИЙ транспорт острова.
+//
+// Базируется на ВПП военного аэродрома «БЕРЁЗА» (северо-восток,
+// построен v17: полоса 170×26, ангары, вышка, ветровой конус —
+// локация ждала авиацию 34 версии). Разбег по полосе на север
+// (167 м до торца «36»), отрыв на 17 м/с с тангажом [S].
+//
+// УПРАВЛЕНИЕ (руки заняты — driving=true, без стрельбы):
+//   [SHIFT]/[CTRL] — газ 0..100 % · [S]/[W] — тангаж (нос вверх/вниз)
+//   [A]/[D] — крен и разворот · [SPACE] — тормоз (на земле)
+//   [F] на земле — высадка · [F] в полёте — ПРЫЖОК С ПАРАШЮТОМ
+//     (freefall < 85 м — купол сам, как с колеса обозрения v45)
+//
+// Физика аркадная, но честная по энергии: тяга/лоб/склонение
+// по тангажу; лифт появляется выше скорости сваливания (13 м/с),
+// ниже — просадка и опускание носа. Разворот — банком (модель
+// кренится). Потолок 260 м. Посадка: |vy| < 7 м/с и без крена —
+// пробежка на колёсах; жёстче/боком/в воду — КАТАСТРОФА: взрыв,
+// остов обгорает, пилот выброшен с уроном. Без пилота машина
+// планирует и разбивается.
+// ============================================================
+
+import * as THREE from 'three'
+import { terrainHeight, floorHeight } from './world'
+import { dynamicColliders, resolveCollisions, type Collider } from './physics'
+import type { PlayerController } from './player'
+import { GameAudio } from './audio'
+
+export const TRIKE = {
+  /** стоянка: юг ВПП «БЕРЁЗА», СЕВЕРНЕЕ разбитого Ан-2 (тот — на
+   * оси полосы в z −40..−4): разбег на север к торцу «36», 117 м
+   * чистого полотна — отрыв на 17 м/с успевает за ~65 м */
+  spawnX: 655, spawnZ: -48, spawnYaw: Math.PI,
+  boardR: 3.0,          // радиус посадки
+  accel: 4.6,           // тяга на разбеге, м/с² (отрыв за ~60 м)
+  thrustAir: 3.2,       // тяга в полёте, м/с²
+  maxSpeed: 42,         // ~150 км/ч
+  drag: 0.0017,         // v²-лобовое
+  rollFric: 0.8,        // сопротивление качению (пробежка гасится)
+  brake: 8.0,           // [SPACE] на земле
+  vRotate: 18,          // отрыв: скорость + тангаж [S]
+  vStall: 13,           // ниже — просадка
+  pitchMax: 0.42,       // рад (~24°)
+  pitchRate: 1.15,      // рад/с отклик тангажа
+  bankMax: 0.62,        // рад (~35°)
+  bankRate: 1.5,
+  yawPerBank: 0.85,     // рад/с при полном крене
+  steerGround: 1.05,    // рад/с руления на земле (нужна скорость)
+  ceil: 260,            // м над уровнем моря
+  landVy: 7,            // мягкая посадка: вертикальная до 7 м/с
+  landBank: 0.45,       // ...и крен до ~26°
+  landSpeed: 30,        // ...и поступательная до 30 м/с
+  crashDmg: 85,         // пилоту при катастрофе (плюс взрыв вокруг)
+  hardDmgK: 4.5,        // жёсткая посадка: |vy|·K (без взрыва)
+  exitSide: 2.0,        // шаг вбок при высадке
+  seatH: 0.58,          // сиденье над декой тележки
+  eyeH: 1.15,           // глаз пилота над декой (низкая посадка)
+}
+
+export interface TrikeHooks {
+  /** взрыв при катастрофе (game.explosion) */
+  onCrash: (pos: THREE.Vector3, hadPilot: boolean) => void
+  /** урон пилоту (жёсткая посадка/катастрофа) */
+  onPilotHurt: (dmg: number, reason: string) => void
+  /** всплеск при приводнении */
+  onSplash: (pos: THREE.Vector3) => void
+}
+
+// ------------------------------------------------------------
+// модель: тележка (рама/три колеса/сиденье/мотор с толкающим
+// винтом) + мачта и дельта-крыло со стреловидностью
+// ------------------------------------------------------------
+function buildTrike(hi: boolean): { group: THREE.Group; prop: THREE.Group; wing: THREE.Group } {
+  const g = new THREE.Group()
+  const tube = new THREE.MeshLambertMaterial({ color: 0x9aa2a8 })
+  const dark = new THREE.MeshLambertMaterial({ color: 0x2c3136 })
+  const seatM = new THREE.MeshLambertMaterial({ color: 0x35404a })
+  const rubber = new THREE.MeshLambertMaterial({ color: 0x1d1f22 })
+  const cloth = new THREE.MeshLambertMaterial({ color: 0xd8641e, side: THREE.DoubleSide })  // оранжевое полотно
+  const cloth2 = new THREE.MeshLambertMaterial({ color: 0xe8e2d4, side: THREE.DoubleSide }) // светлые вставки
+  const box = new THREE.BoxGeometry(1, 1, 1)
+
+  // ---- киль-рама: центральная балка тележки (нос +Z) ----
+  const keel = new THREE.Mesh(box, tube)
+  keel.scale.set(0.09, 0.09, 2.5)
+  keel.position.set(0, 0.52, 0.1)
+  g.add(keel)
+  // nose strut (передняя стойка к рулевой вилке)
+  const nose = new THREE.Mesh(box, tube)
+  nose.scale.set(0.07, 0.07, 0.7)
+  nose.rotation.x = 0.5
+  nose.position.set(0, 0.36, 1.25)
+  g.add(nose)
+  // рулевая вилка + переднее колесо
+  const fork = new THREE.Mesh(box, dark)
+  fork.scale.set(0.06, 0.34, 0.06)
+  fork.position.set(0, 0.3, 1.5)
+  g.add(fork)
+  const fw = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.12, 10), rubber)
+  fw.rotation.z = Math.PI / 2
+  fw.position.set(0, 0.22, 1.5)
+  fw.castShadow = hi
+  g.add(fw)
+  // задняя телега: ось + два колеса
+  const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.9, 6), tube)
+  axle.rotation.z = Math.PI / 2
+  axle.position.set(0, 0.3, -0.75)
+  g.add(axle)
+  for (const x of [-0.95, 0.95]) {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.14, 10), rubber)
+    w.rotation.z = Math.PI / 2
+    w.position.set(x, 0.3, -0.75)
+    w.castShadow = hi
+    g.add(w)
+  }
+  // посадочная дуга-склиз
+  const skid = new THREE.Mesh(box, tube)
+  skid.scale.set(1.5, 0.05, 0.1)
+  skid.position.set(0, 0.14, -0.75)
+  g.add(skid)
+
+  // ---- сиденье пилота (подвесное, низкое) ----
+  const seat = new THREE.Mesh(box, seatM)
+  seat.scale.set(0.5, 0.1, 0.55)
+  seat.position.set(0, 0.62, 0.55)
+  seat.castShadow = hi
+  g.add(seat)
+  const back = new THREE.Mesh(box, seatM)
+  back.scale.set(0.5, 0.42, 0.08)
+  back.rotation.x = -0.25
+  back.position.set(0, 0.82, 0.3)
+  g.add(back)
+
+  // ---- силовая установка: мотор за спиной + ТОЛКАЮЩИЙ винт ----
+  const engine = new THREE.Mesh(box, dark)
+  engine.scale.set(0.34, 0.34, 0.4)
+  engine.position.set(0, 0.66, -0.35)
+  engine.castShadow = hi
+  g.add(engine)
+  const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.5, 8), tube)
+  muffler.rotation.x = Math.PI / 2
+  muffler.position.set(0.24, 0.5, -0.35)
+  g.add(muffler)
+  // топливный бак под балкой
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.5, 10), seatM)
+  tank.rotation.x = Math.PI / 2
+  tank.position.set(0, 0.5, 0.05)
+  g.add(tank)
+  // винт: две лопасти + диск-«ореол» на больших оборотах
+  const prop = new THREE.Group()
+  prop.position.set(0, 0.66, -0.72)
+  for (const a of [0, Math.PI]) {
+    const blade = new THREE.Mesh(box, dark)
+    blade.scale.set(0.09, 0.78, 0.03)
+    blade.rotation.z = a
+    blade.position.set(Math.sin(a) * 0.39, Math.cos(a) * 0.39, 0)
+    prop.add(blade)
+  }
+  const halo = new THREE.Mesh(new THREE.CircleGeometry(0.8, 20),
+    new THREE.MeshBasicMaterial({ color: 0xd8d4c8, transparent: true, opacity: 0, side: THREE.DoubleSide }))
+  halo.position.z = 0.01
+  prop.add(halo)
+  g.add(prop)
+
+  // ---- мачта + дельта-крыло ----
+  // VLM-уроки v51 (2 волны): (1) мачта ПЕРЕД сиденьем перекрывала
+  // обзор пилота «белым столбом» — теперь крепление крыла ЗА спиной,
+  // как у настоящей мотодельты; (2) два плоских прямоугольника
+  // читались «палками» — крыло теперь ЦЕЛЬНЫЙ экструдированный
+  // дельта-парус (нос → законцовки → килевой хвост), силуэт
+  // треугольника читается с любого ракурса
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 2.5, 8), tube)
+  mast.position.set(0, 1.5, -0.42)
+  mast.rotation.x = -0.3
+  mast.castShadow = hi
+  g.add(mast)
+  // подкос-распорка от рамы к верху мачты (треугольник жёсткости)
+  const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.55, 6), tube)
+  strut.position.set(0.55, 0.95, -0.55)
+  strut.rotation.z = -0.5
+  g.add(strut)
+  const strut2 = strut.clone()
+  strut2.position.x = -0.55
+  strut2.rotation.z = 0.5
+  g.add(strut2)
+
+  const wing = new THREE.Group()
+  wing.position.set(0, 2.78, -0.55)
+  {
+    // VLM-волна 3: плоский парус с земли ВСЁ РАВНО читался полосой
+    // (град- grazing-угол 10°) — делим на два полупаруса с ПОПЕРЕЧНЫМ
+    // V (законцовки выше на ~0.75 м): снизу видна нижняя поверхность
+    // + боковые тросы от топа мачты к законцовкам (силуэт дельты)
+    for (const s of [-1, 1]) {
+      const halfSail = new THREE.Shape()
+      halfSail.moveTo(0, 1.25)            // нос (общий с килем)
+      halfSail.lineTo(s * 4.75, -1.5)     // законцовка (стреловидность)
+      halfSail.lineTo(0, -2.35)           // килевой хвост
+      halfSail.closePath()
+      const hg = new THREE.ExtrudeGeometry(halfSail, { depth: 0.13, bevelEnabled: false })
+      const hm = new THREE.Mesh(hg, cloth)
+      hm.rotation.x = Math.PI / 2         // план XY → горизонт (нос +Z)
+      hm.position.set(s * 0.06, 0.07, 0)
+      hm.castShadow = hi
+      // поперечное V на ГРУППЕ (не смешиваем эйлеры на меше):
+      // законцовка поднимается на ~0.78 м — снизу видна «нижняя
+      // поверхность» паруса, силуэт читается с малых ракурсов
+      const halfG = new THREE.Group()
+      halfG.rotation.z = s * 0.165
+      halfG.add(hm)
+      wing.add(halfG)
+      // светлый «флаг» законцовки сверху (читаемость с земли)
+      const tip = new THREE.Mesh(box, cloth2)
+      tip.scale.set(1.35, 0.16, 0.85)
+      tip.position.set(s * 3.95, 0.62, -0.72)
+      wing.add(tip)
+      // передняя кромка-лонжерон вдоль стреловидной грани
+      const LE = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 5.55, 6), tube)
+      LE.rotation.z = Math.PI / 2
+      LE.rotation.y = s * -0.42
+      LE.position.set(s * 2.46, 0.18, -0.18)
+      wing.add(LE)
+      // боковой трос: топ мачты → законцовка (силуэт «дельты»)
+      const wireLen = Math.hypot(4.6, 0.75, 0.9)
+      const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, wireLen, 5), dark)
+      wire.position.set(s * 2.3, 0.42, -0.68)
+      wire.rotation.z = s * (Math.PI / 2 - 0.16)
+      wire.rotation.y = s * -0.085
+      wing.add(wire)
+    }
+    // поперечина-батан под парусом
+    const cross = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 9.6, 6), tube)
+    cross.rotation.z = Math.PI / 2
+    cross.position.set(0, -0.1, -1.15)
+    wing.add(cross)
+    // центральный «клюв»-киль к мачте
+    const king = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.0, 6), tube)
+    king.position.set(0, 0.3, -0.35)
+    wing.add(king)
+  }
+  g.add(wing)
+
+  return { group: g, prop, wing }
+}
+
+export class TrikeSystem {
+  private group: THREE.Group
+  private prop: THREE.Group
+  private wing: THREE.Group
+  private halo: THREE.Mesh
+  private collider: Collider
+  private audio: GameAudio
+  private hooks: TrikeHooks
+
+  private yaw = TRIKE.spawnYaw
+  private speed = 0            // поступательная, м/с (вдоль курса)
+  private vy = 0               // вертикальная, м/с
+  private throttle = 0         // 0..1
+  private pitch = 0            // тангаж (рад, + нос вверх)
+  private bank = 0             // крен (рад, + вправо)
+  private airborne = false
+  private propT = 0
+  private engineOn = false
+  riding = false
+  destroyed = false
+
+  constructor(scene: THREE.Scene, hi: boolean, audio: GameAudio, hooks: TrikeHooks) {
+    const b = buildTrike(hi)
+    this.group = b.group
+    this.prop = b.prop
+    this.wing = b.wing
+    const haloMesh = this.prop.children.find(c => (c as THREE.Mesh).geometry?.type === 'CircleGeometry') as THREE.Mesh
+    this.halo = haloMesh
+    // старт: на полотне ВПП (прithель +0.14 — толщина плиты)
+    this.group.position.set(TRIKE.spawnX, terrainHeight(TRIKE.spawnX, TRIKE.spawnZ) + 0.14, TRIKE.spawnZ)
+    scene.add(this.group)
+    this.audio = audio
+    this.hooks = hooks
+    this.collider = { kind: 'box', cx: 0, cz: 0, y0: 0, y1: 0, hx: 1.0, hz: 1.6 }
+    dynamicColliders.push(this.collider)
+    this.place()
+  }
+
+  get pos(): THREE.Vector3 { return this.group.position }
+  get vSpeed(): number { return this.speed }
+  get alt(): number { return this.group.position.y }
+  get isAirborne(): boolean { return this.airborne }
+  get gasPct(): number { return Math.round(this.throttle * 100) }
+
+  /** позиция сиденья (посадка/синхронизация игрока) */
+  seatPos(out: THREE.Vector3): THREE.Vector3 {
+    return out.set(this.group.position.x, this.group.position.y + TRIKE.seatH, this.group.position.z)
+  }
+
+  private place() {
+    this.group.rotation.set(0, this.yaw, 0, 'YXZ')
+    this.group.rotation.x = this.airborne ? -this.pitch : 0
+    this.group.rotation.z = this.bank
+    this.wing.rotation.z = -this.bank * 0.55 // крыло кренится чуть меньше тележки
+    // коллайдер следует за машиной
+    this.collider.cx = this.group.position.x
+    this.collider.cz = this.group.position.z
+    this.collider.y0 = this.group.position.y + 0.1
+    this.collider.y1 = this.group.position.y + 1.15
+  }
+
+  /** можно ли сесть: близко, цел, на земле, стоит */
+  boardable(pos: THREE.Vector3): boolean {
+    if (this.riding || this.destroyed || this.airborne) return false
+    const d2 = (this.group.position.x - pos.x) ** 2 + (this.group.position.z - pos.z) ** 2
+    if (d2 > TRIKE.boardR * TRIKE.boardR) return false
+    if (Math.abs(this.group.position.y - pos.y) > 2.4) return false
+    return Math.abs(this.speed) < 0.6
+  }
+
+  board(player: PlayerController): string {
+    this.riding = true
+    player.driving = true
+    player.cancelActions()
+    this.syncPlayer(player)
+    return 'МОТОДЕЛЬТАПЛАН «ИКАР»: [SHIFT]/[CTRL] — ГАЗ · [S] — ОТРЫВ · [F] — ВЫХОД/ПРЫЖОК'
+  }
+
+  /** F: высадка на земле / прыжок с парашютом в полёте */
+  exit(player: PlayerController): string {
+    if (!this.riding) return ''
+    if (this.airborne) {
+      // v45-паттерн: купол сам на < 85 м (player.update/freefall)
+      this.riding = false
+      player.driving = false
+      player.pos.set(this.group.position.x, this.group.position.y + 1.4, this.group.position.z)
+      player.setState('freefall')
+      player.vel.set(0, 0, 0)
+      this.stopEngine()
+      return 'ПРЫЖОК С «ИКАРА» — ПАРАШЮТ!'
+    }
+    if (Math.abs(this.speed) > 1.2) return '«ИКАР»: СНАЧАЛА ОСТАНОВИСЬ ([SPACE])'
+    this.riding = false
+    player.driving = false
+    const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
+    const ex = this.group.position.x + side.x * TRIKE.exitSide
+    const ez = this.group.position.z + side.z * TRIKE.exitSide
+    player.pos.set(ex, terrainHeight(ex, ez) + 0.02, ez)
+    player.setState('ground')
+    player.grounded = true
+    player.vel.set(0, 0, 0)
+    this.throttle = 0
+    this.stopEngine()
+    return 'СЛЕЗЛИ С «ИКАРА»'
+  }
+
+  /** смерть/конец матча: освободить (машина продолжает планировать) */
+  detachPlayer(player: PlayerController) {
+    if (!this.riding) return
+    this.riding = false
+    player.driving = false
+    this.stopEngine()
+  }
+
+  private startEngine() {
+    if (this.engineOn) return
+    this.engineOn = true
+    this.audio.engineStart()
+  }
+  private stopEngine() {
+    if (!this.engineOn) return
+    this.engineOn = false
+    this.audio.engineStop()
+  }
+
+  /** катастрофа: взрыв, обгоревший остов, пилот выброшен */
+  private crash(hadPilot: boolean, player: PlayerController | null, water: boolean) {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.airborne = false
+    this.speed = 0
+    this.vy = 0
+    this.throttle = 0
+    this.bank = 0
+    this.pitch = 0
+    this.stopEngine()
+    // на воду не рвём — всплеск; на землю — полноценный взрыв
+    if (water) {
+      this.hooks.onSplash(this.group.position.clone())
+      this.group.position.y = 0.25
+    } else {
+      this.hooks.onCrash(this.group.position.clone(), hadPilot)
+    }
+    this.group.traverse(o => {
+      const m = o as THREE.Mesh
+      if (m.material) {
+        const mats = Array.isArray(m.material) ? m.material : [m.material]
+        for (const mm of mats) {
+          if (mm instanceof THREE.MeshLambertMaterial) mm.color.multiplyScalar(0.28)
+        }
+      }
+    })
+    if (this.riding && player) {
+      this.riding = false
+      player.driving = false
+      // выброс: рядом с остовом (или над водой — плыть)
+      const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
+      const ex = this.group.position.x + side.x * 2.6
+      const ez = this.group.position.z + side.z * 2.6
+      player.pos.set(ex, Math.max(terrainHeight(ex, ez), 0) + 0.02, ez)
+      player.setState('ground')
+      player.grounded = true
+      player.vel.set(0, 0, 0)
+    }
+  }
+
+  /** каждый кадр: физика разбега/полёта + синхронизация пилота */
+  update(dt: number, player: PlayerController) {
+    if (this.destroyed) return
+
+    // ---- без пилота в воздухе: планер медленно снижается ----
+    if (!this.riding && this.airborne) {
+      this.throttle = 0
+      this.pitch += (-0.14 - this.pitch) * Math.min(1, dt * 0.8)
+      this.bank += (0 - this.bank) * Math.min(1, dt * 0.6)
+      this.speed += (-TRIKE.drag * this.speed * this.speed - 9.8 * Math.sin(this.pitch) * 0.55) * dt
+      this.speed = Math.max(7, this.speed)
+      // командная вертикаль глайдера (без мотора): пологий синус
+      this.vy = Math.sin(this.pitch) * (5.5 + this.speed * 0.1)
+        - (this.speed < TRIKE.vStall ? (TRIKE.vStall - this.speed) * 0.85 : 0)
+      this.step(dt)
+      this.checkGround(null)
+      this.place()
+      return
+    }
+    if (!this.riding) return
+
+    const k = player.keys
+    // газ
+    if (k['ShiftLeft'] || k['ShiftRight']) this.throttle = Math.min(1, this.throttle + dt * 0.55)
+    if (k['ControlLeft'] || k['ControlRight']) this.throttle = Math.max(0, this.throttle - dt * 0.75)
+    if (this.throttle > 0.02) this.startEngine(); else this.stopEngine()
+    if (this.engineOn) this.audio.engineUpdate(this.speed, this.throttle)
+
+    // тангаж: S — нос вверх, W — нос вниз
+    const pIn = (k['KeyS'] === true ? 1 : 0) + (k['KeyW'] === true ? -1 : 0)
+    // крен: A — влево, D — вправо
+    const bIn = (k['KeyD'] === true ? 1 : 0) + (k['KeyA'] === true ? -1 : 0)
+
+    if (!this.airborne) {
+      // ================= РАЗБЕГ / ПРОБЕЖКА =================
+      const thrust = this.throttle * TRIKE.accel * Math.max(0.2, 1 - this.speed / TRIKE.maxSpeed)
+      this.speed += (thrust - TRIKE.rollFric - TRIKE.drag * this.speed * this.speed) * dt
+      if (k['Space'] === true) this.speed = Math.max(0, this.speed - TRIKE.brake * dt)
+      this.speed = Math.max(0, Math.min(TRIKE.maxSpeed, this.speed))
+      // руление носовым колесом (нужна хоть какая-то скорость)
+      const steerA = bIn * TRIKE.steerGround * Math.min(1, this.speed / 5)
+      this.yaw -= steerA * dt
+      this.bank += (bIn * 0.08 - this.bank) * Math.min(1, dt * 3)
+      // отрыв: скорость отрыва + нос вверх
+      if (this.speed > TRIKE.vRotate && pIn > 0) {
+        this.airborne = true
+        this.vy = 1.8
+      }
+      this.step(dt)
+      this.checkGround(player)
+      this.place()
+      this.syncPlayer(player)
+      return
+    }
+
+    // ================= ПОЛЁТ =================
+    this.pitch += (pIn * TRIKE.pitchMax - this.pitch) * Math.min(1, dt * TRIKE.pitchRate * 1.6)
+    this.bank += (bIn * TRIKE.bankMax - this.bank) * Math.min(1, dt * TRIKE.bankRate)
+    // сваливание: нос сам опускается
+    if (this.speed < TRIKE.vStall) this.pitch += (-0.2 - this.pitch) * Math.min(1, dt * 0.9)
+
+    // энергия: тяга − лоб − проекция гравитации на курс (смягчена —
+    // аркадная управляемость, но пик вниз честно разгоняет машину)
+    const thrust = this.throttle * TRIKE.thrustAir
+    this.speed += (thrust - TRIKE.drag * this.speed * this.speed - 9.8 * Math.sin(this.pitch) * 0.55) * dt
+    this.speed = Math.max(0, Math.min(TRIKE.maxSpeed, this.speed))
+    // вертикаль: КОМАНДНАЯ от тангажа (нос задаёт траекторию, как
+    // на лёгком самолёте); ниже скорости сваливания — просадка,
+    // которую лечит только разгон с опущенным носом [W]
+    let vyT: number
+    if (this.speed < TRIKE.vStall) {
+      vyT = -(TRIKE.vStall - this.speed) * 0.85 + this.speed * Math.sin(this.pitch) * 0.3
+    } else {
+      vyT = Math.sin(this.pitch) * (6.5 + this.speed * 0.12)
+    }
+    // мягкий потолок: выше 260 м машина «выдыхается»
+    if (this.group.position.y > TRIKE.ceil) vyT = Math.min(vyT, 0.2)
+    this.vy += (vyT - this.vy) * Math.min(1, dt * 3)
+    // разворот банком
+    this.yaw -= Math.sin(this.bank) * TRIKE.yawPerBank * Math.min(1, 0.25 + this.speed / 30) * dt
+
+    this.step(dt)
+    this.checkGround(player)
+    this.place()
+    this.syncPlayer(player)
+  }
+
+  /** продвинуть машину по курсу */
+  private step(dt: number) {
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw)
+    this.group.position.x += fx * this.speed * dt
+    this.group.position.z += fz * this.speed * dt
+    if (this.airborne) this.group.position.y += this.vy * dt
+    // винт: обороты по газу (+ ореол-диск на полных)
+    this.propT += dt * (8 + this.throttle * 65)
+    this.prop.rotation.z = this.propT
+    if (this.halo) {
+      const hm = this.halo.material as THREE.MeshBasicMaterial
+      hm.opacity = this.throttle > 0.55 ? (this.throttle - 0.55) * 0.55 : 0
+    }
+  }
+
+  /** опора под колёсами: рельеф/мосты/крыши; на полотне ВПП и
+   * рулёжке — толщина асфальтовой плиты (+0.14) */
+  private groundYAt(x: number, z: number, feetY: number): number {
+    let fy = floorHeight(x, z, feetY)
+    if (Math.abs(x - 655) < 24 && Math.abs(z + 80) < 98) fy += 0.14       // ВПП
+    else if (Math.abs(x - 612) < 12 && Math.abs(z + 32) < 15) fy += 0.12  // рулёжная площадка
+    else if (Math.abs(x - 628) < 12 && Math.abs(z + 32) < 4) fy += 0.12    // соединение
+    return fy
+  }
+
+  /** контакт с землёй/водой/препятствием: посадка или катастрофа */
+  private checkGround(player: PlayerController | null) {
+    const p = this.group.position
+    // вода: приводнение = катастрофа (всплеск, без взрыва)
+    if (p.y < 1.0 && terrainHeight(p.x, p.z) < 0.2) {
+      this.crash(this.riding, player, true)
+      return
+    }
+    if (!this.airborne) {
+      // на земле: держим колёса на опоре (узкий порог — под мостом
+      // палуба сверху НЕ «подсасывает»); крыша/палуба — считаются
+      const fy = this.groundYAt(p.x, p.z, p.y + 0.15)
+      if (Math.abs(fy - p.y) > 1.2) {
+        // сорвались с обрыва: в полёт
+        this.airborne = true
+        this.vy = Math.min(0, this.vy)
+        return
+      }
+      p.y = fy
+      // столкновение со стеной/домом на разбеге (свой бокс — искл.)
+      const r = resolveCollisions(p, 1.0, 1.1, p.y, this.collider)
+      if (r.hit && this.speed > 14) { this.crash(this.riding, player, false); return }
+      if (r.hit) this.speed *= 0.5
+      return
+    }
+    // ---- в воздухе: рельеф сбоку (врезался в склон/холм) ----
+    if (terrainHeight(p.x, p.z) > p.y + 0.65) {
+      this.crash(this.riding, player, false)
+      return
+    }
+    // стены/вышки на курсе: выталкивание + жёсткий контакт = краш
+    {
+      const r = resolveCollisions(p, 1.1, 2.4, p.y, this.collider)
+      if (r.hit) {
+        if (this.speed > 12) { this.crash(this.riding, player, false); return }
+        this.speed *= 0.3
+      }
+    }
+    // касание опоры СНИЗУ ВВЕРХ (fy выше ног ≤ 0.65 — под мостом
+    // палуба сверху игнорируется, летим дальше под ней)
+    const fy = this.groundYAt(p.x, p.z, p.y)
+    if (fy <= p.y + 0.65 && p.y <= fy + 0.02) {
+      const hardVy = this.vy < -TRIKE.landVy
+      const badBank = Math.abs(this.bank) > TRIKE.landBank
+      const badSpeed = this.speed > TRIKE.landSpeed
+      if (hardVy || badBank || badSpeed) {
+        this.crash(this.riding, player, false)
+        return
+      }
+      // мягкая посадка: пробежка; жёсткая (но терпимая) — урон пилоту
+      if (this.vy < -3.5 && this.riding) {
+        this.hooks.onPilotHurt(Math.round(-this.vy * TRIKE.hardDmgK), 'ЖЁСТКАЯ ПОСАДКА')
+      }
+      this.airborne = false
+      this.vy = 0
+      this.pitch = 0
+      p.y = fy
+    }
+  }
+
+  private syncPlayer(player: PlayerController) {
+    player.pos.set(this.group.position.x, this.group.position.y + TRIKE.seatH, this.group.position.z)
+  }
+
+  dispose() {
+    this.stopEngine()
+    const i = dynamicColliders.indexOf(this.collider)
+    if (i >= 0) dynamicColliders.splice(i, 1)
+    this.group.parent?.remove(this.group)
+    this.group.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose?.() })
+  }
+}

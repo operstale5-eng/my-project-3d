@@ -625,6 +625,28 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
+      {/* ------- v51 «ИКАР»: авиаприборы мотодельтаплана (над
+          миникартой; газ — полосой, скорость/высота — крупно) ------- */}
+      {hud.trike && (
+        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+          <div className="text-xs text-sky-200/80 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
+            {hud.trike.airborne ? 'В ПОЛЁТЕ' : 'НА ЗЕМЛЕ'}
+            <span>МОТОДЕЛЬТАПЛАН «ИКАР»</span>
+          </div>
+          <div className="text-4xl font-bold leading-none">
+            {hud.trike.speed}<span className="text-base text-white/50"> км/ч</span>
+          </div>
+          <div className="text-[10px] text-white/60 mt-1">высота {hud.trike.alt} м</div>
+          <div className="h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border border-white/20">
+            <div className="h-full" style={{ width: `${hud.trike.gas}%`, background: '#e8963c' }} />
+          </div>
+          <div className="text-[10px] text-sky-200/70 mt-1">ГАЗ {hud.trike.gas}% · SHIFT/CTRL — РЕГУЛИРОВАТЬ</div>
+          <div className="text-[10px] text-amber-200/70 mt-0.5">
+            {hud.trike.airborne ? 'S/W — ТАНГАЖ · A/D — РАЗВОРОТ · F — ПРЫЖОК' : 'S — ОТРЫВ НА 61 КМ/Ч · SPACE — ТОРМОЗ · F — ВЫХОД'}
+          </div>
+        </div>
+      )}
+
       {/* ------- v46 «РЫБАЛКА»: панель ужения (центр, над ТИРом) ------- */}
       {hud.fishing?.active && (
         <div className="absolute bottom-28 left-1/2 -translate-x-1/2 z-10 text-center pointer-events-none">
@@ -639,7 +661,13 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       )}
 
       {/* ------- Спидометр в машине ------- */}
-      {hud.driving && !hud.riding && (
+      {/* v51 БАГФИКС «фантомный спидометр»: гейт !riding (только канатка)
+          пропускал удочку (fishing.start ставит driving=true) и дрезину —
+          всю рыбалку/поездку висела пустая панель «· 0 км/ч · HP 0% ·
+          F — ВЫЙТИ · SPACE — ТОРМОЗ», где подсказка F — прямая ложь
+          (F = подсечка). Гейт — по НАЛИЧИЮ машины (vehicleName пуст
+          для удочки/дрезины — у той своя панель «МУРАВЕЙ») */}
+      {hud.driving && !hud.riding && !!hud.vehicleName && (
         <div className="absolute bottom-5 right-5 z-10 text-right">
           <div className="text-xs text-white/70 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
             {/* v35 «ИСКАТЕЛЬ»: фара-прожектор «БАРСА» горит ночью */}
@@ -850,6 +878,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           {/* v49: улов/добыча — видны в панели (раньше «мёртвый» лут без хоткея) */}
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">6 рыба</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">T дичь</span>
+          {/* v51: тихая охота v50 — гриб тоже в панели (см. InventoryUI) */}
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Y грибы</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">G граната</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">J молотов</span>

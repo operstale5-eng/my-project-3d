@@ -346,7 +346,13 @@ export default function GameShell() {
     const onWheel = (e: WheelEvent) => {
       const g = gameRef.current
       if (!g) return
-      const anyUi = useGameStore.getState().inventoryOpen || useGameStore.getState().mapOpen
+      // v51 БАГФИКС «скролл за экраном победы»: anyUi в keyDown/кликах
+      // (v49) учитывал паузу и result — здесь НЕТ: скролл при открытом
+      // меню/итоге менял слот (щелчок + СБРОС идущей перезарядки —
+      // switchSlot обнуляет reloadTimer). Тот же гейт, что в keyDown
+      const st = useGameStore.getState()
+      const anyUi = st.inventoryOpen || st.mapOpen || st.paused
+        || (st.result !== null && !st.spectating)
       if (anyUi) return
       const dir = e.deltaY > 0 ? 1 : -1
       let slot = g.player.inv.activeSlot

@@ -63,6 +63,10 @@ export interface Animal {
   speed: number
   scale: number
   chargeCd: number
+  /** v51: кулдаун тарана машиной (мс «мясорубки» для фауны — как runHitCd
+   * у ботов, v49): без него медленная машина долбила выжившего кабана
+   * каждый кадр, а толчок без резолвера заносил тушу в стену */
+  hitCd: number
   /** v43: таймер смены состояния (детерминизм — rand только при смене) */
   nextT: number
   /** v43: фаза «голова поднята, осматривается» внутри пастьбы */
@@ -381,6 +385,7 @@ export class FaunaSystem {
       speed: 0,
       scale: s,
       chargeCd: 0,
+      hitCd: 0, // v51: кулдаун тарана (см. интерфейс)
       nextT: 2 + this.rand() * 6,
       alertT: 0,
       earT: 1 + this.rand() * 4,
@@ -507,6 +512,7 @@ export class FaunaSystem {
 
       a.stateT += dt
       if (a.chargeCd > 0) a.chargeCd -= dt
+      if (a.hitCd > 0) a.hitCd -= dt // v51: кулдаун тарана (см. интерфейс)
       if (a.earT > 0) a.earT -= dt
       else { a.earT = 1.5 + this.rand() * 4; a.earAmp = (this.rand() - 0.5) * 0.55 }
 
@@ -524,7 +530,12 @@ export class FaunaSystem {
           if (a.mother && a.mother.alive && a.pos.distanceTo(a.mother.pos) > 9) {
             tgt = a.mother.pos.clone().add(new THREE.Vector3(-Math.sin(a.mother.yaw) * 2.4, 0, -Math.cos(a.mother.yaw) * 2.4))
           }
-          if (a.pos.distanceTo(a.target) < 2 || a.stateT > a.nextT) {
+          // v51 БАГФИКС «вечный переход»: target — 2D-точка (y=0), а
+          // pos.y = рельеф (5–30 м) — 3D-дистанция всегда ≥ высоты,
+          // условие <2 ложно почти везде: зверь доходил до точки и
+          // СТОЯЛ в позе перехода (шея 0.18) до таймаута 12–26 с вместо
+          // пастьбы (шея 1.5). Сравнение — по XZ, как и движение
+          if (Math.hypot(a.pos.x - a.target.x, a.pos.z - a.target.z) < 2 || a.stateT > a.nextT) {
             a.state = 'graze'; a.stateT = 0
             a.nextT = a.kind === 'hare' ? 2 + this.rand() * 4 : 4 + this.rand() * 7
             a.alertT = a.kind === 'hare' ? 0 : (this.rand() < 0.4 ? 1.5 + this.rand() * 2 : 0)
