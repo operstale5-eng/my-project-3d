@@ -782,6 +782,47 @@ export const CABLECAR = {
 }
 export const CABLE_LEN = Math.hypot(CABLECAR.bx - CABLECAR.ax, CABLECAR.bz - CABLECAR.az)
 
+// ------------------------------------------------------------
+// v46 «МУРАВЕЙ»: УЗКОКОЛЕЙКА разъезда «ПОЛДЕНЬ» — данные пути
+// для КАТАЕМОЙ дрезины (drezina.ts) и юнит-тестов. Геометрия
+// рельсов в buildWorld использует те же формулы (rux/ruz/railY).
+// Путь: станция (-60,430) → лесопогрузка (92,283), ~211 м.
+// ------------------------------------------------------------
+const RAIL_ST = TOWNS_LAYOUT.find(t => t.kind === 'railway')!
+export const RAILWAY = { sx: RAIL_ST.x, sz: RAIL_ST.z, ex: 92, ez: 283 }
+export const RAIL_LEN = Math.hypot(RAILWAY.ex - RAILWAY.sx, RAILWAY.ez - RAILWAY.sz)
+export const RAIL_UX = (RAILWAY.ex - RAILWAY.sx) / RAIL_LEN
+export const RAIL_UZ = (RAILWAY.ez - RAILWAY.sz) / RAIL_LEN
+/** высота головки рельса на дистанции s от станции (как в buildWorld) */
+export function railYAt(s: number): number {
+  return Math.max(terrainHeight(RAILWAY.sx + RAIL_UX * s, RAILWAY.sz + RAIL_UZ * s), 0.4) + 0.09
+}
+/** точка пути на дистанции s (сторонa side — поперечный вынос) */
+export function railPoint(s: number, side = 0, out?: THREE.Vector3): THREE.Vector3 {
+  const px = -RAIL_UZ, pz = RAIL_UX
+  const x = RAILWAY.sx + RAIL_UX * s + px * side
+  const z = RAILWAY.sz + RAIL_UZ * s + pz * side
+  const y = railYAt(s)
+  if (out) return out.set(x, y, z)
+  return new THREE.Vector3(x, y, z)
+}
+
+// v46 «РЫБАЛКА»: точки ужения (наполняются в buildWorld: пирс
+// Каменки строится там же; карьер/санаторий — существующие
+// постройки). fishing.ts строит снасти и мини-игру.
+export interface FishingSpot {
+  name: string
+  x: number; z: number; y: number   // где стоит рыбак
+  yaw: number                        // куда забрасывает (в воду)
+  pier?: boolean                     // новый пирс Каменки
+}
+export const FISHING_SPOTS: FishingSpot[] = []
+
+/** v46: отладочные якоря построенных фиксов (для юнит-тестов) */
+export const V46_DEBUG: { boothY: number; towerWx: number; towerWz: number; pierDeckY: number } = {
+  boothY: 0, towerWx: 0, towerWz: 0, pierDeckY: 0,
+}
+
 // опоры: седло на topY (d — проекция на ось, считается по месту)
 export const CABLE_TOWERS: { x: number; z: number; topY: number; d: number }[] = [
   { x: 90.8, z: 202.3, topY: 33.5, d: 0 },
@@ -1840,6 +1881,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // иначе FIELDS/POWER_WIRE_PTS накапливаются дубликатами)
   FIELDS.length = 0
   POWER_WIRE_PTS.length = 0
+  // v46: точки рыбалки и якоря фиксов — тоже ре-инициализация
+  FISHING_SPOTS.length = 0
+  V46_DEBUG.boothY = 0; V46_DEBUG.towerWx = 0; V46_DEBUG.towerWz = 0; V46_DEBUG.pierDeckY = 0
 
   // v17 «БЕРЁЗА»: у аэродрома здания не «кольцом», а ФИКСИРОВАННО —
   // ангары вдоль ВПП (воротами на полосу), КПП-штаб у дороги Р-14,
@@ -3135,16 +3179,25 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // лестница-ступени (подъём шагами 0.32)
-  function addStairs(x: number, z: number, baseY: number, steps: number, dir: 'n' | 's') {
+  // v46: dir 'e'/'w' — марши вдоль оси X (пирс Каменки; run 0.5 по X,
+  // ширина 1.15 по Z — меш поворачивается на π/2, коллайдер меняет стороны)
+  function addStairs(x: number, z: number, baseY: number, steps: number, dir: 'n' | 's' | 'e' | 'w') {
     for (let i = 0; i < steps; i++) {
       const y1 = baseY + 0.32 * (i + 1)
       const m = new THREE.Mesh(boxGeo, wallMats.house2)
       m.scale.set(1.15, 0.32, 0.5)
-      const zoff = (dir === 'n' ? -1 : 1) * (0.25 + i * 0.5)
-      m.position.set(x, y1 - 0.16, z + zoff)
+      const off = 0.25 + i * 0.5
+      let px = x, pz = z
+      if (dir === 'n') pz = z - off
+      else if (dir === 's') pz = z + off
+      else if (dir === 'w') px = x - off
+      else px = x + off
+      m.position.set(px, y1 - 0.16, pz)
+      if (dir === 'e' || dir === 'w') m.rotation.y = Math.PI / 2
       m.castShadow = hi
       staticRoot.add(m)
-      colliders.push({ kind: 'box', cx: x, cz: z + zoff, y0: y1 - 0.32, y1, hx: 0.575, hz: 0.25 })
+      const ew = dir === 'e' || dir === 'w'
+      colliders.push({ kind: 'box', cx: px, cz: pz, y0: y1 - 0.32, y1, hx: ew ? 0.25 : 0.575, hz: ew ? 0.575 : 0.25 })
     }
   }
 
@@ -5836,9 +5889,18 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       lootSpots.push({ x: car2.x, z: car2.z + 0.6, y: car2.y - 0.03, tier: 'common', inside: false })
 
       // ---- ВОДОКАЧКА: 4 ноги + бак + коническая крыша + лестница ----
+      // v46 БАГФИКС «башня в колее»: башня стояла на (sx+16, sz-20)
+      // — северо-восточная нога в 0.27 м от ОСИ узкоколейки (в
+      // колее!), верх лестницы тоже заходил на путь (VLM-аудит:
+      // «ступени пересекают ж/д рельсы»; подтверждено геометрией:
+      // путь идёт на ЮВ, любая лестница «с юга» на срезает его).
+      // Перенос на 12 м север: все ноги ≥14 м от оси, лестница
+      // теперь приходит С СЕВЕРА (проверено: не пересекает ни
+      // путь, ни Р-16, ни здания вокзала, ни мост).
       {
-        const wx = sx + 16, wz = sz - 20
+        const wx = sx + 16, wz = sz - 32
         const wy = terrainHeight(wx, wz)
+        V46_DEBUG.towerWx = wx; V46_DEBUG.towerWz = wz
         const legMat = lam(0x4a4438)
         const tankMat = lam(0x7d8288)
         const roofMat = lam(0x5c3a2e)
@@ -5868,11 +5930,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         plat.castShadow = hi; plat.receiveShadow = hi
         staticRoot.add(plat)
         colliders.push({ kind: 'box', cx: wx, cz: wz, y0: platY - 0.11, y1: platY + 0.11, hx: 2.7, hz: 2.7 })
-        // перила по периметру: восток/запад/север — сплошные,
-        // ЮГ — с ПРОЁМОМ под приход лестницы (x_rel 0.925..2.075)
+        // перила по периметру: восток/запад/юг — сплошные,
+        // СЕВЕР — с ПРОЁМОМ под приход лестницы (x_rel 0.925..2.075)
         const railSides: [number, number, number, number][] = [
-          [-2.62, 0, 0.1, 5.4], [2.62, 0, 0.1, 5.4], [0, -2.62, 5.4, 0.1],
-          [-0.8875, 2.62, 3.625, 0.1], [2.3875, 2.62, 0.625, 0.1],
+          [-2.62, 0, 0.1, 5.4], [2.62, 0, 0.1, 5.4], [0, 2.62, 5.4, 0.1],
+          [-0.8875, -2.62, 3.625, 0.1], [2.3875, -2.62, 0.625, 0.1],
         ]
         for (const [px, pz, pw, pd] of railSides) {
           const rail = new THREE.Mesh(boxGeo, legMat)
@@ -5904,16 +5966,20 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.6, 6), rustMat)
         pipe.position.set(wx + 1.4, platY + 4.6, wz)
         staticRoot.add(pipe)
-        // ЛЕСТНИЦА на площадку: марш с юга на север, приходит в
-        // ЦЕНТР южной стороны (проём в перилах); якорь подобран так,
-        // чтобы верхняя ступень ЗАХОДИЛА на платформу (стык без щели)
-        addStairs(wx + 1.5, wz + 14.5, wy, 24, 'n')
+        // ЛЕСТНИЦА на площадку: марш с СЕВЕРА на юг, приходит в
+        // ЦЕНТР северной стороны (проём в перилах); якорь подобран так,
+        // чтобы верхняя ступень ЗАХОДИЛА на платформу (стык без щели).
+        // v46: с юга марш срезал путь (см. комментарий выше) — разворот
+        addStairs(wx + 1.5, wz - 14.5, wy, 24, 's')
         // лут наверху: снайперское гнездо с военным тиром
         lootSpots.push({ x: wx - 1.2, z: wz - 1.2, y: platY + 0.35, tier: 'military', inside: false })
         lootSpots.push({ x: wx + 1.4, z: wz + 1.0, y: platY + 0.35, tier: 'mid', inside: false })
       }
 
       // ---- СЕМАФОР у станции (мачта + крыло + линза) ----
+      // v46: крыло было в 1.0 м от мачты БЕЗ крепления — читалось
+      // «жёлтый шлагбаум висит в воздухе» (VLM-аудит у горловины).
+      // Теперь крыло у самой мачты (0.55 м) + шарнир-муфта соединяет
       {
         const mx = sx + rux * 16 + rpx * 3.2
         const mz = sz + ruz * 16 + rpz * 3.2
@@ -5927,10 +5993,16 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // уравновешенное крыло-семафор (наклонено — «стой»)
         const wing = new THREE.Mesh(boxGeo, lam(0xd8a020))
         wing.scale.set(0.12, 0.3, 2.6)
-        wing.position.set(mx, my + 4.6, mz + 1.0)
+        wing.position.set(mx, my + 4.6, mz + 0.55)
         wing.rotation.z = 0.5
         wing.rotation.y = Math.atan2(rux, ruz)
         staticRoot.add(wing)
+        // v46: шарнир-муфта от мачты к крылу (крепление видно)
+        const hinge = new THREE.Mesh(boxGeo, darkMat2)
+        hinge.scale.set(0.22, 0.22, 0.55)
+        hinge.position.set(mx, my + 4.6, mz + 0.3)
+        hinge.rotation.y = Math.atan2(rux, ruz)
+        staticRoot.add(hinge)
         // линза-огонь
         const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.1, 8), new THREE.MeshBasicMaterial({ color: 0xd83020 }))
         lens.rotation.x = Math.PI / 2
@@ -5942,38 +6014,15 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         staticRoot.add(counter)
       }
 
-      // ---- ДРЕЗИНА (ручная) на тупике ----
+      // ---- ДРЕЗИНА (ручная): v46 «МУРАВЕЙ» — КАТАЕМАЯ ----
+      // (статичный пропс на тупике убран — на главном пути стоит
+      // настоящая дрезина с посадкой по F: см. drezina.ts; тупик
+      // стрелочного перевода остаётся пустым декором пути)
       {
+        // лут у тупика (на место убранного пропса — «бросили ящик»)
         const dx2 = sx + rux * 30 + rpx * 2.2
         const dz2 = sz + ruz * 30 + rpz * 2.2
-        const dy = railY(30) + 0.12
-        const g = new THREE.Group()
-        g.position.set(dx2, 0, dz2)
-        g.rotation.y = Math.atan2(rux, ruz)
-        const plat = new THREE.Mesh(boxGeo, woodMat2)
-        plat.scale.set(1.1, 0.12, 2.0)
-        plat.position.set(0, dy + 0.3, 0)
-        plat.castShadow = hi
-        g.add(plat)
-        for (const wzs of [-0.7, 0.7]) {
-          for (const wxs of [-0.5, 0.5]) {
-            const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.07, 10), rustMat)
-            wheel.rotation.z = Math.PI / 2
-            wheel.position.set(wxs, dy + 0.05, wzs)
-            g.add(wheel)
-          }
-        }
-        // рычаг-качалка
-        for (const sx2 of [-0.3, 0.3]) {
-          const lever = new THREE.Mesh(boxGeo, darkMat2)
-          lever.scale.set(0.07, 0.9, 0.07)
-          lever.position.set(sx2, dy + 0.75, 0.2)
-          lever.rotation.x = -0.3
-          g.add(lever)
-        }
-        staticRoot.add(g)
-        colliders.push({ kind: 'box', cx: dx2, cz: dz2, y0: dy, y1: dy + 0.55, hx: 0.75, hz: 1.3 })
-        lootSpots.push({ x: dx2 + 1.2, z: dz2 + 0.4, y: dy + 0.3, tier: 'common', inside: false })
+        lootSpots.push({ x: dx2 + 1.2, z: dz2 + 0.4, y: railY(30) + 0.3, tier: 'common', inside: false })
       }
 
       // ---- ЛЕСОПОГРУЗКА в конце пути: аппарель + штабеля + укосина ----
@@ -6349,15 +6398,29 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       }
 
       // ---- 7. ПОНТОННЫЕ МОСТКИ: берег уступа 2 → земснаряд ----
+      // v46 БАГФИКС «мосток в берме»: прежний ЛИНЕЙНЫЙ профиль
+      // (3.4 → 0.79) нырял ПОД уступ-2 на первых ~8 сегментах —
+      // из песка торчали только сваи (VLM с уровня земли:
+      // «мосток утоплен/засыпан бермой»). Правильный профиль:
+      // по берме (рельеф+0.15) до кромки воды (z=-126, dq≈51),
+      // дальше 12-м спуск к земснаряду. Свыше этот дефект с
+      // aired-аудитов не ловился — вид сверху читался нормально.
       {
         const px = -451
-        const shoreZ = -146, deckY0 = terrainHeight(px, shoreZ)
+        const shoreZ = -146, deckY0 = terrainHeight(px, shoreZ) + 0.15
         const segs = 12
         const segLen = 2.667
+        const walkEnd = shoreZ + segs * segLen   // -114
+        const benchEnd = -126                    // кромка спуска (dq≈51)
+        const topAt = (cz: number) => {
+          if (cz >= benchEnd) return deckY0
+          const k = Math.max(0, Math.min(1, (benchEnd - cz) / (benchEnd - walkEnd)))
+          return deckY0 * (1 - k) + 0.79 * k
+        }
         const plankMat = lam(0x8a7452)
         for (let i = 0; i < segs; i++) {
           const cz = shoreZ + (i + 0.5) * segLen
-          const top = deckY0 - (i + 1) * (deckY0 - 0.79) / segs
+          const top = topAt(cz)
           const seg = new THREE.Mesh(boxGeo, plankMat)
           seg.scale.set(2.0, 0.14, segLen + 0.05)
           seg.position.set(px, top - 0.07, cz)
@@ -6374,6 +6437,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           }
         }
         lootSpots.push({ x: px + 1.6, z: shoreZ - 2, y: deckY0 + 0.25, tier: 'mid', inside: false })
+        // v46 «РЫБАЛКА»: точка ужения на СПУСКЕ сходни (z=-116,
+        // над подводным откосом) — заброс на запад в озеро котлована
+        FISHING_SPOTS.push({ name: 'ПОНТОНЫ КАРЬЕРА', x: px, z: -116, y: topAt(-116) + 0.01, yaw: -Math.PI / 2 })
       }
 
       // ---- 8. ЗЕМСНАРЯД-БАРЖА в центре котлована ----
@@ -7206,6 +7272,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         }
         lootSpots.push({ x: headX - 0.8, z: S.pierZ + 2, y: PY + 0.25, tier: 'mid', inside: false })
         lootSpots.push({ x: S.pierX + 6, z: S.pierZ - 1, y: PY + 0.25, tier: 'common', inside: false })
+        // v46 «РЫБАЛКА»: Т-головка пирса — ужение в бухту (на восток)
+        FISHING_SPOTS.push({ name: 'ПИРС САНАТОРИЯ', x: headX, z: S.pierZ, y: PY + 0.01, yaw: Math.PI / 2 })
         // лодка у головки пирса (носом на юг, в бухту)
         BOAT_SPOTS.push({ x: S.boatX, z: S.boatZ, yaw: 0 })
 
@@ -8497,26 +8565,34 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       // ---- БИЛЕТНАЯ БУДКА + ЛАРЬКИ ----
       {
         // будка: окошко к дороге (северо-запад), навес в полоску
+        // v46 БАГФИКС «будка в воздухе»: стояла на PARK.baseH (9.2),
+        // а земля у въезда (165,480) — 7.56: склон от портала к
+        // плато + КАРВ Р-21 (дорога подрезает меш). terrainHeight
+        // карва НЕ знает — берём meshHeight (билинейно по сетке
+        // ПОСЛЕ карвинга, как у знаков) → зазора под корпусом нет
+        // (VLM: «здание парит над землёй, виден просвет»)
         const bx = PARK.boothX, bz = PARK.boothZ
+        const gyB = meshHeight(bx, bz) - 0.05
+        V46_DEBUG.boothY = gyB
         const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.5, 2.4), lam(0xc9c2b2))
-        body.position.set(bx, gy + 1.25, bz)
+        body.position.set(bx, gyB + 1.25, bz)
         body.castShadow = hi; body.receiveShadow = hi
         staticRoot.add(body)
         const roofB = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.18, 2.9), redMat)
-        roofB.position.set(bx, gy + 2.6, bz)
+        roofB.position.set(bx, gyB + 2.6, bz)
         roofB.castShadow = hi
         staticRoot.add(roofB)
         const win = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 0.06), lam(0x1e262e))
-        win.position.set(bx - 0.72, gy + 1.5, bz)
+        win.position.set(bx - 0.72, gyB + 1.5, bz)
         win.rotation.y = Math.PI / 2
         staticRoot.add(win)
         // полосатый тент-навес над окошком
         const awn = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.1, 0.9), whiteMat)
-        awn.position.set(bx - 1.35, gy + 2.12, bz)
+        awn.position.set(bx - 1.35, gyB + 2.12, bz)
         awn.rotation.z = 0.3
         staticRoot.add(awn)
-        colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gy, y1: gy + 2.5, hx: 1.2, hz: 1.2 })
-        lootSpots.push({ x: bx, z: bz, y: gy + 0.55, tier: 'mid', inside: false })
+        colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gyB, y1: gyB + 2.5, hx: 1.2, hz: 1.2 })
+        lootSpots.push({ x: bx, z: bz, y: gyB + 0.55, tier: 'mid', inside: false })
 
         // ларьки ×2: прилавок открыт на юг, тент
         const kiosk = (kx: number, kz: number) => {
@@ -8532,6 +8608,16 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           awn2.rotation.x = -0.22
           awn2.castShadow = hi
           staticRoot.add(awn2)
+          // v46: стойки под ПЕРЕДНЕЙ кромкой тента (VLM дважды:
+          // «красная балка парит над ящиком без опоры» — передний
+          // край тента висел; теперь две стойки от земли до кромки)
+          for (const sx3 of [-1.55, 1.55]) {
+            const awnY = gy + 2.5 - 1.25 * Math.sin(0.22)
+            const post2 = new THREE.Mesh(boxGeo, woodMat)
+            post2.scale.set(0.07, awnY - gy, 0.07)
+            post2.position.set(kx + sx3, gy + (awnY - gy) / 2, kz + 1.22)
+            staticRoot.add(post2)
+          }
           colliders.push({ kind: 'box', cx: kx, cz: kz, y0: gy, y1: gy + 2.3, hx: 1.6, hz: 1.1 })
           lootSpots.push({ x: kx, z: kz + 0.5, y: gy + 0.55, tier: 'common', inside: false })
         }
@@ -8823,6 +8909,79 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       lootSpots.push({ x: TIR.x - 2.4, z: TIR.z + 0.9, y: gy + 0.55, tier: 'common', inside: false })
       lootSpots.push({ x: TIR.x + 2.4, z: TIR.z + 0.9, y: gy + 0.55, tier: 'common', inside: false })
     }
+  }
+
+  // ============================================================
+  // v46 «РЫБАЛКА»: РЫБАЦКИЙ ПИРС «КАМЕНКА» — новый объект карты
+  // (западный берег, 90 м от деревни). Настил 21 м на сваях над
+  // уходящим под воду пляжем: вход по ступеням с верха пляжа,
+  // головка 3.2×3.2 над глубиной ~2.5 м — Точка ужения №1.
+  // Дека 2.2 м над прибоем (урок пирса санатория: гребни +1.4).
+  // Мини-игра и снасти — fishing.ts, здесь геометрия + коллайдеры.
+  // ============================================================
+  {
+    const entX = -639, entZ = 477          // верх пляжа
+    // v46: meshHeight (видимый рельеф) — на склоне берега функция
+    // занижает до 2 м (знаки/столбы ставим по мешу — урок из
+    // комментариев buildWorld): terrainHeight здесь −0.8, а меш +1.15
+    const baseY = meshHeight(entX, entZ)
+    const STEPS = 3
+    const deckY = baseY + 0.32 * STEPS + 0.02
+    const headX = entX - 21                // -660: глубина ≈ 2.9 м
+    V46_DEBUG.pierDeckY = deckY
+    const pierMat = lam(0x8a7452)
+    const pileMat = lam(0x5c4a34)
+    // ступени с берега на настил (марш на запад)
+    addStairs(entX + 1.5, entZ, baseY, STEPS, 'w')
+    // настил сегментами 3.5 м (ширина 2.2)
+    for (let px = entX - 1.75; px > headX + 1.6; px -= 3.5) {
+      const deck = new THREE.Mesh(boxGeo, pierMat)
+      deck.scale.set(3.5, 0.16, 2.2)
+      deck.position.set(px, deckY - 0.08, entZ)
+      deck.castShadow = hi; deck.receiveShadow = hi
+      staticRoot.add(deck)
+      colliders.push({ kind: 'box', cx: px, cz: entZ, y0: deckY - 0.16, y1: deckY, hx: 1.75, hz: 1.1 })
+      // сваи-пары от дна до деки (дно — по мешу)
+      for (const side of [-1, 1]) {
+        const bed = meshHeight(px, entZ + side * 1.05)
+        const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1, 8), pileMat)
+        pile.scale.y = Math.max(0.8, deckY - bed + 0.5)
+        pile.position.set(px, (deckY + Math.min(bed, deckY)) / 2 - 0.15, entZ + side * 1.05)
+        pile.castShadow = hi
+        staticRoot.add(pile)
+      }
+    }
+    // головка 3.2×3.2
+    const head = new THREE.Mesh(boxGeo, pierMat)
+    head.scale.set(3.2, 0.18, 3.2)
+    head.position.set(headX, deckY - 0.09, entZ)
+    head.castShadow = hi; head.receiveShadow = hi
+    staticRoot.add(head)
+    colliders.push({ kind: 'box', cx: headX, cz: entZ, y0: deckY - 0.18, y1: deckY, hx: 1.6, hz: 1.6 })
+    for (const [dx2, dz2] of [[-1.25, -1.25], [1.25, -1.25], [-1.25, 1.25], [1.25, 1.25]] as [number, number][]) {
+      const bed = meshHeight(headX + dx2, entZ + dz2)
+      const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 1, 8), pileMat)
+      pile.scale.y = Math.max(1.0, deckY - bed + 0.6)
+      pile.position.set(headX + dx2, (deckY + Math.min(bed, deckY)) / 2 - 0.2, entZ + dz2)
+      staticRoot.add(pile)
+    }
+    // лееры по бокам прямой части (стойки + поручень)
+    for (const side of [-1, 1]) {
+      for (let px = entX - 1; px > headX + 1.7; px -= 3.5) {
+        const post = new THREE.Mesh(boxGeo, pileMat)
+        post.scale.set(0.09, 0.9, 0.09)
+        post.position.set(px, deckY + 0.45, entZ + side * 1.02)
+        staticRoot.add(post)
+      }
+      const rail = new THREE.Mesh(boxGeo, pileMat)
+      rail.scale.set(entX - headX - 2.5, 0.07, 0.07)
+      rail.position.set((entX + headX) / 2, deckY + 0.9, entZ + side * 1.02)
+      staticRoot.add(rail)
+      colliders.push({ kind: 'box', cx: (entX + headX) / 2, cz: entZ + side * 1.02, y0: deckY, y1: deckY + 0.95, hx: (entX - headX - 2.5) / 2, hz: 0.06 })
+    }
+    // лут на пирсе + Точка ужения №1 (лицом на запад, в открытое море)
+    lootSpots.push({ x: entX - 6, z: entZ + 0.6, y: deckY + 0.25, tier: 'common', inside: false })
+    FISHING_SPOTS.push({ name: 'РЫБАЦКИЙ ПИРС «КАМЕНКА»', x: headX + 0.4, z: entZ, y: deckY + 0.01, yaw: -Math.PI / 2, pier: true })
   }
 
   // ============================================================

@@ -275,6 +275,7 @@ export default function GameShell() {
       }
       // v12 БАГФИКС: медпакет был без хоткея — предмет нельзя было применить
       if (e.code === 'Digit5') g.player.useHeal('medkit')
+      if (e.code === 'Digit6') g.player.useHeal('fish')   // v46: улов с рыбалки
       if (e.code === 'Digit7') g.player.useHeal('bandage')
       if (e.code === 'Digit8') g.player.useHeal('firstaid')
       if (e.code === 'Digit9') g.player.useHeal('energy')

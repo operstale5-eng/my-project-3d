@@ -607,6 +607,32 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
+      {/* ------- v46 «МУРАВЕЙ»: панель дрезины (над миникартой,
+          как у аттракционов — райдер ещё и осматривается) ------- */}
+      {hud.drezina && (
+        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+          <div className="text-xs text-amber-200/80 mb-0.5 tracking-widest">ДРЕЗИНА «МУРАВЕЙ»</div>
+          <div className="text-4xl font-bold leading-none">
+            {hud.drezina.speed}<span className="text-base text-white/50"> м/с</span>
+          </div>
+          <div className="text-[10px] text-white/60 mt-1">до лесопогрузки {hud.drezina.toEnd} м</div>
+          <div className="text-[10px] text-amber-200/70 mt-1.5">W/S — КАЧАТЬ · F — СЛЕЗТЬ НА ХОДУ</div>
+        </div>
+      )}
+
+      {/* ------- v46 «РЫБАЛКА»: панель ужения (центр, над ТИРом) ------- */}
+      {hud.fishing?.active && (
+        <div className="absolute bottom-28 left-1/2 -translate-x-1/2 z-10 text-center pointer-events-none">
+          <div className={`text-[11px] tracking-wider bg-black/45 px-3 py-1 rounded border px-4 ${
+            hud.fishing.phase === 'bite'
+              ? 'text-amber-200 border-amber-400/60 font-bold animate-pulse'
+              : 'text-sky-200/90 border-sky-400/25'}`}>
+            {hud.fishing.message}
+            {hud.fishing.hint && <span className="text-white/60"> · {hud.fishing.hint}</span>}
+          </div>
+        </div>
+      )}
+
       {/* ------- Спидометр в машине ------- */}
       {hud.driving && !hud.riding && (
         <div className="absolute bottom-5 right-5 z-10 text-right">

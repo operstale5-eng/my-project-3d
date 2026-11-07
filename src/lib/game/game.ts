@@ -8,6 +8,8 @@ import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV,
 import type { WeaponDef } from './constants'
 import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES } from './world'
 import { CableCarSystem } from './cablecar'
+import { DrezinaSystem, DREZ } from './drezina'
+import { FishingSystem } from './fishing'
 import { FaunaSystem, type Animal } from './fauna'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul } from './daycycle'
 import type { DayState } from './daycycle'
@@ -133,6 +135,10 @@ export interface HUDState {
   parkRide: string
   /** v45: попадания в ТИР «МИШЕНЬ» за матч (счёт в HUD) */
   tirHits: number
+  /** v46 «МУРАВЕЙ»: панель дрезины (null = не едем) */
+  drezina: { speed: number; toEnd: number } | null
+  /** v46 «РЫБАЛКА»: панель ужения (active=false = за удочку не взялись) */
+  fishing: { active: boolean; phase: string; message: string; hint: string }
   // ---- v36 «КАРАУЛ»: панель станкового «УТЁСА» ----
   turret: boolean         // игрок за пулемётом
   turretBelt: number      // патронов в ленте (0..50)
@@ -541,6 +547,10 @@ export class Game {
   rides: RideSystem
   // v45: ТИР «МИШЕНЬ» — утки-поп-ап, призы за 3 попадания
   tir: TirSystem
+  // v46 «МУРАВЕЙ»: катаемая дрезина на узкоколейке разъезда
+  drezina: DrezinaSystem
+  // v46 «РЫБАЛКА»: ужение «на поплавок» (пирс Каменки/карьер/санаторий)
+  fishing: FishingSystem
   // v42 «ФАУНА»: олени + кабаны (дикая природа острова)
   fauna: FaunaSystem
   // v16 «ЗАПРАВКА»: взрывные бочки
@@ -876,6 +886,11 @@ export class Game {
     this.rides = new RideSystem(this.world.parkAnim)
     this.tir = new TirSystem(this.scene, settings.quality !== 'low')
 
+    // v46 «МУРАВЕЙ»: катаемая дрезина на узкоколейке разъезда
+    this.drezina = new DrezinaSystem(this.scene, settings.quality !== 'low')
+    // v46 «РЫБАЛКА»: удочки на пирсе Каменки/понтонах карьера/пирсе санатория
+    this.fishing = new FishingSystem(this.scene, settings.quality !== 'low', audio, this.loot, this.rand)
+
     // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
     this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
     this.barrels.hooks = {
@@ -1154,6 +1169,9 @@ export class Game {
     // v45 «ПРОКАТ»: были на колесе/карусели — освобождаем аттракцион
     // (панель HUD гаснет, дальше камера наблюдателя свободна)
     if (this.player.riding) this.rides.detachPlayer(this.player)
+    // v46: дрезина/удочка — тоже освобождаем
+    this.drezina.detachPlayer(this.player)
+    this.fishing.detachPlayer(this.player)
     // v36 «КАРАУЛ»: за пулемётом — сходим (дальше камера наблюдателя
     // свободна, HUD не показывает панель «УТЁСА» после смерти)
     if (this.player.manning) this.exitTurret()
@@ -2526,6 +2544,19 @@ export class Game {
       return this.rides.exit(this.player)
     }
 
+    // v46 «МУРАВЕЙ»: на дрезине — F = слезть (на ходу — совет
+    // затормозить; система сама не отпустит на скорости)
+    if (this.drezina.riding) {
+      return this.drezina.exit(this.player)
+    }
+    // v46 «РЫБАЛКА»: за удочкой — F = подсечка на поклёвке /
+    // «достаточно» в ожидании
+    if (this.fishing.active) {
+      const msg = this.fishing.action(this.player)
+      if (msg) return msg
+      return null
+    }
+
     // v36 «КАРАУЛ»: станковый «УТЁС» — сесть за пулемёт / сойти.
     // Ветка ПЕРВОЙ: за пулемётом F значит «покинуть», рядом с ним —
     // «заступить» (машина/дверь/лут подождут — они не уезжают)
@@ -2546,6 +2577,11 @@ export class Game {
     {
       const t = this.rides.boardable(this.player.pos)
       if (t) return this.rides.board(t, this.player)
+    }
+
+    // v46 «МУРАВЕЙ»: дрезина на станции — сесть и качать
+    if (this.drezina.boardable(this.player.pos)) {
+      return this.drezina.board(this.player)
     }
 
     // v28 «ВЫСОТА»: канатная дорога — посадка/высадка ПЕРЕД
@@ -2606,6 +2642,12 @@ export class Game {
         audio.pickup()
         return label
       }
+    }
+    // v46 «РЫБАЛКА»: снасти рядом — берём удочку. ПОСЛЕ лута:
+    // улов у ног подбирается ПЕРВЫМ — F не «перезапускает» ужение
+    {
+      const fs = this.fishing.nearSpot(this.player.pos)
+      if (fs) return this.fishing.start(fs, this.player)
     }
     return null
   }
@@ -2747,12 +2789,24 @@ export class Game {
         ? 'ВЫЙТИ У НИЖНЕЙ ТОЧКИ [F] · В ПУТИ — ПРЫЖОК'
         : 'СПЕШИТЬ [F]'
     }
+    // v46 «МУРАВЕЙ»: на дрезине — подсказка про ход
+    if (this.drezina.riding) {
+      return Math.abs(this.drezina.speed) > 0.5
+        ? `ДРЕЗИНА «МУРАВЕЙ» · ${(this.drezina.speed > 0 ? 'К ЛЕСОПОГРУЗКЕ' : 'К СТАНЦИИ')} ${Math.abs(this.drezina.speed).toFixed(1)} м/с · [S] ТОРМОЗ`
+        : 'ДРЕЗИНА: [W] КАЧАТЬ ВПЕРЁД · [S] НАЗАД · [F] СЛЕЗТЬ'
+    }
+    // v46 «РЫБАЛКА»: панель ужения
+    if (this.fishing.active) {
+      const st = this.fishing.state()
+      return st.hint ? `${st.message} · ${st.hint}` : st.message || 'РЫБАЛКА'
+    }
     if (!this.player.driving && !this.player.riding) {
       const t = this.rides.boardable(this.player.pos)
       if (t) return t.kind === 'wheel'
         ? 'ПОКАТАТЬСЯ НА КОЛЕСЕ [F]'
         : 'ПОКАТАТЬСЯ НА КАРУСЕЛИ [F]'
     }
+    if (!this.player.driving && this.drezina.boardable(this.player.pos)) return 'ПОКАТАТЬСЯ НА ДРЕЗИНЕ [F]'
     if (!this.player.driving && this.turretNear()) return 'ЗАСТУПИТЬ ЗА «УТЁС» [F]'
     // v28 «ВЫСОТА»: в кабинке канатки — предлагаем выход
     if (this.player.driving && this.cable.riding) return 'ВЫЙТИ ИЗ КАБИНКИ [F]'
@@ -2768,7 +2822,13 @@ export class Game {
       return 'ОТКРЫТЬ АИРДРОП'
     }
     const e = this.loot.nearest(this.player.pos.x, this.player.pos.z, 2.6, this.player.pos.y + 1)
-    if (!e) return null
+    if (!e) {
+      // v46 «РЫБАЛКА»: нет лута — может, рядом снасти? (улов у ног
+      // важнее удочки — потому проверка ПОСЛЕ лута)
+      const fs = this.fishing.nearSpot(this.player.pos)
+      if (fs && !this.player.driving) return 'РЫБАЛКА [F]'
+      return null
+    }
     const item = e.item
     let label = ''
     switch (item.kind) {
@@ -2915,6 +2975,10 @@ export class Game {
     this.vehicles.update(dt, this.player, this.bots.bots)
     // v28 «ВЫСОТА»: кабины канатки — циркуляция + пассажир
     this.cable.update(dt, this.player)
+    // v46 «МУРАВЕЙ»: дрезина — ручной привод + синхронизация ездока
+    this.drezina.update(dt, this.player)
+    // v46 «РЫБАЛКА»: мини-игра ужения
+    this.fishing.update(dt, this.player)
 
     // v13 «ЗАРЯ»: зрение восстанавливается постепенно
     if (this.playerFlashT > 0) {
@@ -3000,9 +3064,10 @@ export class Game {
     }
     // в самолёте оружие убрано (и после смерти его тоже не видно);
     // v36: за станковым «УТЁСом» — руки на пулемёте, viewmodel убран
+    // v46: за удочкой — в руках удочка (мир-модель fishing.ts)
     this.player.viewModel.visible = (this.player.state === 'ground'
       || this.player.state === 'freefall'
-      || this.player.state === 'parachute') && !this.player.manning
+      || this.player.state === 'parachute') && !this.player.manning && !this.fishing.active
 
     // FOV (ADS с учётом оптики + лёгкий разгон на спринте);
     // v36: за «УТЁСом» ПКМ — лёгкое «прицеливание» по механическому
@@ -3541,6 +3606,18 @@ export class Game {
       parkRide: this.player.riding
         ? (this.rides.ride?.kind === 'wheel' ? 'КОЛЕСО «ЛУЧ-22»' : 'КАРУСЕЛЬ «ЛУЧ»')
         : '',
+      // v46 «МУРАВЕЙ»: панель дрезины (скорость/оставшийся путь)
+      drezina: this.drezina.riding
+        ? {
+            speed: +Math.abs(this.drezina.speed).toFixed(1),
+            toEnd: +Math.max(0, DREZ.maxS - this.drezina.sDist).toFixed(0),
+          }
+        : null,
+      // v46 «РЫБАЛКА»: панель ужения
+      fishing: (() => {
+        const st = this.fishing.state()
+        return { active: st.active, phase: st.phase, message: st.message, hint: st.hint }
+      })(),
       tirHits: this.tir.hitsTotal,
       cableAlt: (() => {
         const cab = this.cable?.riding as unknown as { d: number } | null | undefined
@@ -3575,6 +3652,9 @@ export class Game {
     audio.stopNVHum() // v38 «СОВА»: гул ЭОП не должен пережить матч
     this.vehicles.dispose()
     this.cable.dispose()
+    // v46: дрезина + удочки
+    this.drezina.dispose()
+    this.fishing.dispose()
     // v45: павильон ТИРа (утки/прилавок/коллайдер прилавка)
     this.tir.dispose()
     this.barrels.dispose(this.scene)

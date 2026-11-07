@@ -332,6 +332,27 @@ export class GameAudio {
     this.later(320, () => this.tone(650, 0.05, 0.18, 'square'))
   }
 
+  /** v46 «РЫБАЛКА»: cast — свист-заброс; bite — бульк-поклёвка;
+   *  catch — всплеск с уловом; miss — тихий плеск («сошла») */
+  fishing(kind: 'cast' | 'bite' | 'catch' | 'miss') {
+    if (kind === 'cast') {
+      this.tone(620, 0.22, 0.08, 'sine')
+      this.later(180, () => this.tone(310, 0.16, 0.10, 'sine'))
+    } else if (kind === 'bite') {
+      this.tone(210, 0.08, 0.22, 'sine')
+      this.later(90, () => this.tone(160, 0.09, 0.20, 'sine'))
+      this.later(190, () => this.tone(1220, 0.06, 0.14, 'square'))
+    } else if (kind === 'catch') {
+      this.tone(180, 0.12, 0.2, 'sine')
+      this.later(120, () => this.tone(240, 0.1, 0.18, 'sine'))
+      this.later(260, () => this.tone(880, 0.05, 0.15, 'sine'))
+      this.later(330, () => this.tone(1320, 0.07, 0.12, 'sine'))
+    } else {
+      this.tone(200, 0.1, 0.09, 'sine')
+      this.later(140, () => this.tone(150, 0.12, 0.07, 'sine'))
+    }
+  }
+
   pickup() {
     this.tone(880, 0.05, 0.15, 'sine')
     this.later(60, () => this.tone(1320, 0.07, 0.12, 'sine'))
