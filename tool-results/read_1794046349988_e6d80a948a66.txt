@@ -1,0 +1,761 @@
+     1→// ============================================================
+     2→// v43 «ПОСТУПЬ»: фауна с РЕАЛИСТИЧНОЙ АНИМАЦИЕЙ + ЗАЙЦЫ.
+     3→//  ОЛЕНИ: 3 стада (самец с рогами + самки + детёныш);
+     4→//    аллюры: ШАГ (4 такта) → РЫСЬ (диагональ) → ГАЛОП (передняя/
+     5→//    задняя пара + качание корпуса и подпрыгивание); пастьба с
+     6→//    поклёвыванием и «тревожным вскидыванием» головы, хвост-
+     7→//    «флаг» при бегстве, подёргивание ушей; детёныш ходит за
+     8→//    матерью; плавный разгон/торможение, повороты зависят от
+     9→//    скорости, уклон замедляет.
+    10→//  КАБАНЫ: 5 одиночек; рысь/бег с «броском» корпуса; пастьба —
+    11→//    «рыхление» носом (голова вниз с покачиванием); ТАРАН 22
+    12→//    урона (голова низко) с отходом; отход и повтор.
+    13→//  ЗАЯЦЫ (v43): 7 особей на лугах; СИДЕТ (уши сканируют),
+    14→//    кормление прыжками, бегство ЗИГЗАГОМ прыжками до 9.4 м/с
+    15→//    (уши прижаты, корпус в arcs); 30 HP, «Дичь жареная» ×1,
+    16→//    килл-фид «ЗАЯЦ».
+    17→// Животные не ходят по асфальту (образец цели — вне коридоров
+    18→// ROAD_AXES) и не заходят в воду; танцуют по рельефу terrainHeight.
+    19→// В_kill-фид попадают как «ОЛЕНЬ»/«КАБАН»/«ЗАЯЦ» — фраг не считается.
+    20→// ============================================================
+    21→import * as THREE from 'three'
+    22→import { terrainHeight, ROAD_AXES, TOWNS_LAYOUT } from './world'
+    23→
+    24→export type AnimalKind = 'deer' | 'boar' | 'hare'
+    25→export type AnimalState = 'graze' | 'wander' | 'flee' | 'charge' | 'retreat' | 'dead'
+    26→
+    27→export interface Animal {
+    28→  kind: AnimalKind
+    29→  pos: THREE.Vector3
+    30→  yaw: number
+    31→  hp: number
+    32→  maxHp: number
+    33→  alive: boolean
+    34→  state: AnimalState
+    35→  stateT: number
+    36→  deadT: number
+    37→  target: THREE.Vector3
+    38→  home: { x: number; z: number }
+    39→  group: THREE.Group
+    40→  /** v43: торс — отдельная группа (подпрыгивание/крен не отрывают ноги от земли) */
+    41→  torso: THREE.Group
+    42→  legs: THREE.Object3D[]
+    43→  neck: THREE.Object3D | null
+    44→  /** v43: голова кабана (рыхление носом) */
+    45→  headPivot: THREE.Object3D | null
+    46→  /** v43: хвост-«флаг» оленя */
+    47→  tail: THREE.Object3D | null
+    48→  ears: THREE.Mesh[]
+    49→  /** v43: текущая фаза шага (рад, 1 цикл = 2π) */
+    50→  stride: number
+    51→  legPhase: number
+    52→  /** v43: фактическая скорость (плавный разгон/торможение) */
+    53→  speed: number
+    54→  scale: number
+    55→  chargeCd: number
+    56→  /** v43: таймер смены состояния (детерминизм — rand только при смене) */
+    57→  nextT: number
+    58→  /** v43: фаза «голова поднята, осматривается» внутри пастьбы */
+    59→  alertT: number
+    60→  /** v43: таймер подёргивания ушей + амплитуда */
+    61→  earT: number
+    62→  earAmp: number
+    63→  /** v43: детёныш следует за матерью */
+    64→  mother: Animal | null
+    65→  /** v43: заячий зигзаг */
+    66→  zigT: number
+    67→  zigDir: number
+    68→  legPhase0: number
+    69→}
+    70→
+    71→/** точки стада (сеточный отбор v42: h≥4, вне городов/дорог) */
+    72→const DEER_HERDS: { x: number; z: number }[] = [
+    73→  { x: -600, z: -80 },  // лес северо-западного полуострова (за Маяком)
+    74→  { x: 220, z: -120 },  // восточный лес на склоне у Радиостанции
+    75→  { x: 40, z: 400 },    // южный лес меж Фермой и Разъездом
+    76→]
+    77→/** кабаны-одиночки */
+    78→const BOAR_SPOTS: { x: number; z: number }[] = [
+    79→  { x: -580, z: 120 },  // юго-западный прибрежный лес
+    80→  { x: -120, z: 160 },  // центрально-западная холмистая роща
+    81→  { x: 140, z: 80 },    // высокий восточный склон (29 м)
+    82→  { x: 100, z: -300 },  // северо-восточный берег пролива
+    83→  { x: 20, z: -420 },   // северные леса под Ветропарком
+    84→]
+    85→/** v43: зайцы — луга/опушки (ближе к людям, чем олени); точки
+    86→ *  отобраны сеткой: h≥2.5, вне городов (r+25), вне полотна (≥7 м),
+    87→ *  окно ±10 м сухое (заяц прыгает вокруг дома) */
+    88→const HARE_SPOTS: { x: number; z: number }[] = [
+    89→  { x: -135, z: -60 },   // луг у Лугового
+    90→  { x: -45, z: 135 },    // поля к Ферме Заречье
+    91→  { x: 120, z: 245 },    // парк санатория «СОСНОВЫЙ»
+    92→  { x: -15, z: 355 },    // луговина у разъезда «ПОЛДЕНЬ»
+    93→  { x: -640, z: -60 },   // западный луг перед Маяком «РУМБ»
+    94→  { x: 235, z: 130 },    // восточное нагорье к Железногорску
+    95→  { x: -310, z: -40 },   // гребень меж Луговым и карьером «ГЛУБИНЫЙ»
+    96→]
+    97→
+    98→const DEER_COLORS = { body: 0x8a6a44, belly: 0xa89070, head: 0x7a5a38, antler: 0x6a5232 }
+    99→const BOAR_COLORS = { body: 0x4a3a2c, head: 0x3e3024, tusk: 0xd8d0c0 }
+   100→const HARE_COLORS = { body: 0x9a8a72, belly: 0xc8beb0, ear: 0x8a7a64, tail: 0xe8e4dc }
+   101→
+   102→// ---------- v43: аллюры ----------
+   103→// фазы ног (FL, FR, HL, HR) — доля цикла; амплитуда; частота (цикл/с)
+   104→interface GaitSpec { phases: [number, number, number, number]; amp: number; freq: number }
+   105→function gaitFor(kind: AnimalKind, speed: number): GaitSpec {
+   106→  if (kind === 'deer') {
+   107→    if (speed < 2.4) return { phases: [0, 0.5, 0.25, 0.75], amp: 0.45, freq: 1.35 }   // шаг: 4 такта
+   108→    if (speed < 5.4) return { phases: [0, 0.5, 0.5, 0], amp: 0.62, freq: 2.1 }        // рысь: диагональ
+   109→    return { phases: [0.12, 0, 0.5, 0.62], amp: 0.95, freq: 2.8 }                     // галоп: пары
+   110→  }
+   111→  if (kind === 'boar') {
+   112→    if (speed < 2.0) return { phases: [0, 0.5, 0.5, 0], amp: 0.5, freq: 1.5 }          // рысца
+   113→    if (speed < 5.6) return { phases: [0, 0.5, 0.5, 0], amp: 0.66, freq: 2.3 }         // рысь
+   114→    return { phases: [0.1, 0, 0.5, 0.6], amp: 0.9, freq: 2.9 }                        // «бросок»
+   115→  }
+   116→  // заяц: прыжки — задние вместе, передние вместе (полупериод)
+   117→  return { phases: [0.5, 0.5, 0, 0], amp: speed > 3 ? 1.1 : 0.7, freq: speed > 3 ? 3.1 : 1.6 }
+   118→}
+   119→
+   120→export class FaunaSystem {
+   121→  animals: Animal[] = []
+   122→  private scene: THREE.Scene
+   123→  private rand: () => number
+   124→  /** урон игроку от тарана кабана (пробрасывается в game.ts) */
+   125→  onPlayerDamaged: ((dmg: number, dirX: number, dirZ: number, attacker: string) => void) | null = null
+   126→
+   127→  private mats: Record<string, THREE.MeshLambertMaterial> = {}
+   128→  private legGeo: THREE.BufferGeometry
+   129→  private deerLegGeo: THREE.BufferGeometry
+   130→  private hareLegGeo: THREE.BufferGeometry
+   131→  private hareArmGeo: THREE.BufferGeometry
+   132→
+   133→  constructor(scene: THREE.Scene, rand: () => number) {
+   134→    this.scene = scene
+   135→    this.rand = rand
+   136→    for (const [k, c] of Object.entries({ ...DEER_COLORS, ...BOAR_COLORS, ...HARE_COLORS })) {
+   137→      this.mats[k] = new THREE.MeshLambertMaterial({ color: c })
+   138→    }
+   139→    // ноги: тонкий бокс с пивотом ВВЕРХУ (анатомичная точка качания)
+   140→    const mkLeg = (len: number, w: number) => {
+   141→      const g = new THREE.BoxGeometry(w, len, w)
+   142→      g.translate(0, -len / 2, 0)
+   143→      return g
+   144→    }
+   145→    this.deerLegGeo = mkLeg(0.95, 0.09)
+   146→    this.legGeo = mkLeg(0.55, 0.11)
+   147→    this.hareLegGeo = mkLeg(0.34, 0.07)   // задние лапы
+   148→    this.hareArmGeo = mkLeg(0.18, 0.045)  // передние лапки
+   149→
+   150→    for (const h of DEER_HERDS) {
+   151→      const n = 4
+   152→      const herd: Animal[] = []
+   153→      for (let i = 0; i < n; i++) {
+   154→        const isBuck = i === 0
+   155→        const isFawn = i === n - 1
+   156→        herd.push(this.spawn('deer', h.x + (rand() - 0.5) * 18, h.z + (rand() - 0.5) * 18, isBuck, isFawn))
+   157→      }
+   158→      // v43: детёнык ходит за «матерью» — первая самка стада
+   159→      const fawn = herd[3]
+   160→      const mother = herd[1]
+   161→      if (fawn && mother) fawn.mother = mother
+   162→    }
+   163→    for (const b of BOAR_SPOTS) {
+   164→      this.spawn('boar', b.x + (rand() - 0.5) * 10, b.z + (rand() - 0.5) * 10, false, false)
+   165→    }
+   166→    for (const h of HARE_SPOTS) {
+   167→      // джиттер ±14 может закинуть на полотно/в воду — до 6 ретраев
+   168→      let x = h.x + (rand() - 0.5) * 14, z = h.z + (rand() - 0.5) * 14
+   169→      for (let tries = 0; tries < 6 && !this.spawnOk(x, z); tries++) {
+   170→        x = h.x + (rand() - 0.5) * 14
+   171→        z = h.z + (rand() - 0.5) * 14
+   172→      }
+   173→      this.spawn('hare', x, z, false, false)
+   174→    }
+   175→  }
+   176→
+   177→  /** v43: точка спавна зайца — суша (h≥2), вне городов (r+25), вне полотна (≥7) */
+   178→  private spawnOk(x: number, z: number): boolean {
+   179→    if (terrainHeight(x, z) < 2) return false
+   180→    for (const t of TOWNS_LAYOUT) {
+   181→      if (Math.hypot(x - t.x, z - t.z) < t.radius + 25) return false
+   182→    }
+   183→    for (const rd of ROAD_AXES) {
+   184→      if (distToAxis(x, z, rd) < 7) return false
+   185→    }
+   186→    return true
+   187→  }
+   188→
+   189→  // ---------- порождение ----------
+   190→  private spawn(kind: AnimalKind, x: number, z: number, buck: boolean, fawn: boolean) {
+   191→    const g = new THREE.Group()
+   192→    const torso = new THREE.Group()
+   193→    g.add(torso)
+   194→    const legs: THREE.Object3D[] = []
+   195→    const ears: THREE.Mesh[] = []
+   196→    let neck: THREE.Object3D | null = null
+   197→    let headPivot: THREE.Object3D | null = null
+   198→    let tail: THREE.Object3D | null = null
+   199→    const s = kind === 'deer' ? (fawn ? 0.55 : buck ? 1.12 : 0.95) : kind === 'boar' ? 1.0 : (fawn ? 0.75 : 0.95)
+   200→
+   201→    if (kind === 'deer') {
+   202→      const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.62, 0.5), this.mats.body)
+   203→      body.position.y = 0.92
+   204→      body.castShadow = true
+   205→      torso.add(body)
+   206→      const belly = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.16, 0.42), this.mats.belly)
+   207→      belly.position.y = 0.66
+   208→      torso.add(belly)
+   209→      // v43: хвост-«флаг» на пивоте (при бегстве поднимается)
+   210→      tail = new THREE.Group()
+   211→      tail.position.set(-0.56, 1.06, 0)
+   212→      const tailM = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.1), this.mats.belly)
+   213→      tailM.position.set(-0.03, -0.08, 0)
+   214→      tail.add(tailM)
+   215→      torso.add(tail)
+   216→      // шея+голова: пивот у плеч — при пастьбе голова вниз
+   217→      neck = new THREE.Group()
+   218→      neck.position.set(0.52, 1.16, 0)
+   219→      const neckM = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 0.18), this.mats.body)
+   220→      neckM.position.set(0.22, 0.1, 0)
+   221→      neck.add(neckM)
+   222→      const head = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.17), this.mats.head)
+   223→      head.position.set(0.5, 0.18, 0)
+   224→      neck.add(head)
+   225→      for (const sgn of [-1, 1]) {
+   226→        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.04), this.mats.head)
+   227→        ear.position.set(0.44, 0.3, sgn * 0.09)
+   228→        ear.rotation.x = sgn * 0.5
+   229→        neck.add(ear)
+   230→        ears.push(ear)
+   231→      }
+   232→      if (buck) {
+   233→        // рога: две «короны» по 3 отростка
+   234→        const antMat = this.mats.antler
+   235→        for (const sgn of [-1, 1]) {
+   236→          const main = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.42, 0.05), antMat)
+   237→          main.position.set(0.42, 0.52, sgn * 0.08)
+   238→          main.rotation.z = -0.25
+   239→          neck.add(main)
+   240→          for (let k = 0; k < 3; k++) {
+   241→            const tine = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.2, 0.04), antMat)
+   242→            tine.position.set(0.42 - 0.08 - k * 0.06, 0.52 + 0.06 + k * 0.06, sgn * (0.08 + 0.02))
+   243→            tine.rotation.z = -0.9 + k * 0.35
+   244→            neck.add(tine)
+   245→          }
+   246→        }
+   247→      }
+   248→      torso.add(neck)
+   249→      for (const [dx, dz] of [[0.38, 0.16], [0.38, -0.16], [-0.38, 0.16], [-0.38, -0.16]]) {
+   250→        const leg = new THREE.Mesh(this.deerLegGeo, this.mats.head)
+   251→        leg.position.set(dx, 0.95, dz)
+   252→        g.add(leg)
+   253→        legs.push(leg)
+   254→      }
+   255→    } else if (kind === 'boar') {
+   256→      // кабан: приземистый, щетинистый, с клыками; голова на пивоте (рыхлит носом)
+   257→      const body = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.58, 0.55), this.mats.body)
+   258→      body.position.y = 0.52
+   259→      body.castShadow = true
+   260→      torso.add(body)
+   261→      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.14, 0.2), this.mats.head)
+   262→      ridge.position.y = 0.84
+   263→      torso.add(ridge)
+   264→      headPivot = new THREE.Group()
+   265→      headPivot.position.set(0.5, 0.55, 0)
+   266→      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.34), this.mats.head)
+   267→      head.position.set(0.12, -0.05, 0)
+   268→      headPivot.add(head)
+   269→      const snout = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.2), this.mats.head)
+   270→      snout.position.set(0.4, -0.13, 0)
+   271→      headPivot.add(snout)
+   272→      for (const sgn of [-1, 1]) {
+   273→        const tusk = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.045), this.mats.tusk)
+   274→        tusk.position.set(0.32, -0.11, sgn * 0.12)
+   275→        tusk.rotation.z = 0.5
+   276→        headPivot.add(tusk)
+   277→        // v43: уши-«локаторы» кабана
+   278→        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.04), this.mats.head)
+   279→        ear.position.set(0.02, 0.14, sgn * 0.14)
+   280→        ear.rotation.x = sgn * 0.45
+   281→        headPivot.add(ear)
+   282→        ears.push(ear)
+   283→      }
+   284→      torso.add(headPivot)
+   285→      for (const [dx, dz] of [[0.36, 0.2], [0.36, -0.2], [-0.36, 0.2], [-0.36, -0.2]]) {
+   286→        const leg = new THREE.Mesh(this.legGeo, this.mats.head)
+   287→        leg.position.set(dx, 0.52, dz)
+   288→        g.add(leg)
+   289→        legs.push(leg)
+   290→      }
+   291→    } else {
+   292→      // v43: ЗАЯЦ — компактный корпус, длинные уши на пивотах,
+   293→      // мощные задние лапы, белый «помпон»
+   294→      const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.3, 0.26), this.mats.body)
+   295→      body.position.y = 0.3
+   296→      body.castShadow = true
+   297→      torso.add(body)
+   298→      const belly = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.1, 0.2), this.mats.belly)
+   299→      belly.position.y = 0.18
+   300→      torso.add(belly)
+   301→      headPivot = new THREE.Group()
+   302→      headPivot.position.set(0.24, 0.4, 0)
+   303→      const head = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), this.mats.body)
+   304→      head.position.set(0.06, 0.02, 0)
+   305→      headPivot.add(head)
+   306→      for (const sgn of [-1, 1]) {
+   307→        // уши на пивотах: сканируют/прижимаются при бегстве
+   308→        const earPiv = new THREE.Group()
+   309→        earPiv.position.set(0.0, 0.1, sgn * 0.055)
+   310→        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.3, 0.02), this.mats.ear)
+   311→        ear.position.set(0, 0.14, 0)
+   312→        earPiv.add(ear)
+   313→        earPiv.rotation.x = sgn * 0.18
+   314→        headPivot.add(earPiv)
+   315→        ears.push(earPiv as unknown as THREE.Mesh)
+   316→      }
+   317→      torso.add(headPivot)
+   318→      // хвост-помпон
+   319→      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), this.mats.tail)
+   320→      pom.position.set(-0.24, 0.32, 0)
+   321→      torso.add(pom)
+   322→      // задние лапы (мощные) + передние лапки
+   323→      for (const [dx, dz] of [[-0.1, 0.1], [-0.1, -0.1]]) {
+   324→        const leg = new THREE.Mesh(this.hareLegGeo, this.mats.body)
+   325→        leg.position.set(dx, 0.34, dz)
+   326→        g.add(leg)
+   327→        legs.push(leg)
+   328→      }
+   329→      for (const [dx, dz] of [[0.14, 0.07], [0.14, -0.07]]) {
+   330→        const leg = new THREE.Mesh(this.hareArmGeo, this.mats.body)
+   331→        leg.position.set(dx, 0.2, dz)
+   332→        g.add(leg)
+   333→        legs.push(leg)
+   334→      }
+   335→    }
+   336→
+   337→    g.scale.setScalar(s)
+   338→    g.position.set(x, terrainHeight(x, z), z)
+   339→    g.rotation.y = this.rand() * Math.PI * 2
+   340→    this.scene.add(g)
+   341→
+   342→    const animal: Animal = {
+   343→      kind,
+   344→      pos: g.position.clone(),
+   345→      yaw: g.rotation.y,
+   346→      hp: kind === 'deer' ? 70 : kind === 'boar' ? 110 : 30,
+   347→      maxHp: kind === 'deer' ? 70 : kind === 'boar' ? 110 : 30,
+   348→      alive: true,
+   349→      state: 'graze',
+   350→      stateT: 0,
+   351→      deadT: 0,
+   352→      target: new THREE.Vector3(x, 0, z),
+   353→      home: { x, z },
+   354→      group: g,
+   355→      torso,
+   356→      legs,
+   357→      neck,
+   358→      headPivot,
+   359→      tail,
+   360→      ears,
+   361→      stride: this.rand() * Math.PI * 2,
+   362→      legPhase: 0,
+   363→      speed: 0,
+   364→      scale: s,
+   365→      chargeCd: 0,
+   366→      nextT: 2 + this.rand() * 6,
+   367→      alertT: 0,
+   368→      earT: 1 + this.rand() * 4,
+   369→      earAmp: 0,
+   370→      mother: null,
+   371→      zigT: 0,
+   372→      zigDir: this.rand() < 0.5 ? -1 : 1,
+   373→      legPhase0: this.rand() * Math.PI * 2,
+   374→    }
+   375→    this.animals.push(animal)
+   376→    return animal
+   377→  }
+   378→
+   379→  // ---------- пуля/стрела ищет животное (сферы, как у ботов) ----------
+   380→  raycastHit(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): { animal: Animal; dist: number; head: boolean } | null {
+   381→    let best: { animal: Animal; dist: number; head: boolean } | null = null
+   382→    for (const a of this.animals) {
+   383→      if (!a.alive) continue
+   384→      if (a.pos.distanceToSquared(origin) > 160 * 160) continue
+   385→      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'boar' ? 0.55 * a.scale : 0.3 * a.scale
+   386→      const headY = a.kind === 'deer' ? 1.45 * a.scale : a.kind === 'boar' ? 0.75 * a.scale : 0.5 * a.scale
+   387→      const bodyC = new THREE.Vector3(a.pos.x, a.pos.y + bodyY, a.pos.z)
+   388→      const headC = new THREE.Vector3(a.pos.x, a.pos.y + headY, a.pos.z)
+   389→      const rB = (a.kind === 'deer' ? 0.62 : a.kind === 'boar' ? 0.5 : 0.32) * a.scale
+   390→      const rH = (a.kind === 'hare' ? 0.16 : 0.24) * a.scale
+   391→      // сфера тела (вытянутая — 2 сферы вдоль корпуса)
+   392→      let dist = -1, head = false
+   393→      for (const [c, r, isHead] of [[bodyC, rB, false], [headC, rH, true], [
+   394→        new THREE.Vector3(a.pos.x - Math.sin(a.yaw) * 0.4 * a.scale, a.pos.y + bodyY, a.pos.z - Math.cos(a.yaw) * 0.4 * a.scale), rB * 0.8, false,
+   395→      ]] as [THREE.Vector3, number, boolean][]) {
+   396→        const t = raySphereLocal(origin, dir, c, r)
+   397→        if (t >= 0 && t < maxDist && (dist < 0 || t < dist)) { dist = t; head = isHead }
+   398→      }
+   399→      if (dist >= 0 && (!best || dist < best.dist)) best = { animal: a, dist, head }
+   400→    }
+   401→    return best
+   402→  }
+   403→
+   404→  /** урон животному; смерть → «туша» (лежит на боку) */
+   405→  damage(a: Animal, dmg: number): { killed: boolean; actual: number } {
+   406→    if (!a.alive) return { killed: false, actual: 0 }
+   407→    const actual = Math.min(a.hp, dmg)
+   408→    a.hp -= dmg
+   409→    if (a.hp <= 0) {
+   410→      a.alive = false
+   411→      a.state = 'dead'
+   412→      a.deadT = 0
+   413→      // падение на бок (анимация в update)
+   414→      return { killed: true, actual }
+   415→    }
+   416→    // раненое животное: олень/заяц бежит, кабан — таранит обидчика
+   417→    if (a.kind === 'boar') { a.state = 'charge'; a.stateT = 0 }
+   418→    else { a.state = 'flee'; a.stateT = 0 }
+   419→    return { killed: false, actual }
+   420→  }
+   421→
+   422→  /** выстрел/взрыв рядом — вся фауна в радиусе настораживается */
+   423→  alert(x: number, z: number) {
+   424→    for (const a of this.animals) {
+   425→      if (!a.alive) continue
+   426→      const d = Math.hypot(a.pos.x - x, a.pos.z - z)
+   427→      if (a.kind === 'deer' && d < 130) { a.state = 'flee'; a.stateT = 0 }
+   428→      else if (a.kind === 'hare' && d < 70) { a.state = 'flee'; a.stateT = 0; a.zigT = 0 }
+   429→      else if (a.kind === 'boar' && d < 70 && a.state !== 'charge') { a.state = 'retreat'; a.stateT = 0 }
+   430→    }
+   431→  }
+   432→
+   433→  // ---------- цель блуждания: суша, вне полотна и городов ----------
+   434→  private sampleTarget(a: Animal): THREE.Vector3 {
+   435→    const roam = a.kind === 'hare' ? 10 + this.rand() * 20 : 14 + this.rand() * 34
+   436→    for (let i = 0; i < 8; i++) {
+   437→      const ang = this.rand() * Math.PI * 2
+   438→      const r = roam
+   439→      const x = a.home.x + Math.cos(ang) * r
+   440→      const z = a.home.z + Math.sin(ang) * r
+   441→      if (terrainHeight(x, z) < 2) continue
+   442→      let bad = false
+   443→      // зайцы держатся к людям ближе, чем олени
+   444→      const townPad = a.kind === 'hare' ? 8 : 25
+   445→      for (const t of TOWNS_LAYOUT) {
+   446→        if (Math.hypot(x - t.x, z - t.z) < t.radius + townPad) { bad = true; break }
+   447→      }
+   448→      if (bad) continue
+   449→      for (const rd of ROAD_AXES) {
+   450→        if (distToAxis(x, z, rd) < 7) { bad = true; break }
+   451→      }
+   452→      if (bad) continue
+   453→      return new THREE.Vector3(x, 0, z)
+   454→    }
+   455→    return new THREE.Vector3(a.home.x, 0, a.home.z)
+   456→  }
+   457→
+   458→  // ---------- основной цикл ----------
+   459→  update(dt: number, playerPos: THREE.Vector3, playerAlive: boolean, playerVulnerable: boolean) {
+   460→    for (const a of this.animals) {
+   461→      // туша: 20 с «свежая» (лут уже выпал), потом истаивает
+   462→      if (!a.alive) {
+   463→        a.deadT += dt
+   464→        const fall = Math.min(1, a.deadT / 0.45)
+   465→        // v43: падение с «отскоком» и расслабленными ногами
+   466→        const ease = 1 - Math.pow(1 - fall, 3)
+   467→        a.group.rotation.z = -Math.PI / 2 * ease
+   468→        a.group.position.y = a.pos.y + 0.15 * ease
+   469→        for (const leg of a.legs) leg.rotation.x *= Math.max(0, 1 - dt * 6)
+   470→        if (a.neck) a.neck.rotation.z += (0.35 - a.neck.rotation.z) * Math.min(1, dt * 5)
+   471→        if (a.deadT > 20) a.group.visible = a.deadT < 26 ? (Math.floor(a.deadT * 6) % 2 === 0) : false
+   472→        continue
+   473→      }
+   474→
+   475→      const distP = Math.hypot(a.pos.x - playerPos.x, a.pos.z - playerPos.z)
+   476→      const speedRun = a.kind === 'deer' ? 8.6 : a.kind === 'boar' ? 6.2 : 9.4
+   477→      const speedWalk = a.kind === 'deer' ? 1.5 : a.kind === 'boar' ? 1.1 : 0.9
+   478→
+   479→      // --- страх/агрессия ---
+   480→      if (a.kind === 'deer') {
+   481→        if (playerAlive && distP < 26 && a.state !== 'flee') { a.state = 'flee'; a.stateT = 0 }
+   482→        // v43: детёнык повторяет панику матери
+   483→        if (a.mother && a.mother.state === 'flee' && a.state !== 'flee') { a.state = 'flee'; a.stateT = 0 }
+   484→      } else if (a.kind === 'hare') {
+   485→        if (playerAlive && distP < 15 && a.state !== 'flee') { a.state = 'flee'; a.stateT = 0; a.zigT = 0 }
+   486→      } else if (a.state !== 'charge') {
+   487→        if (playerAlive && playerVulnerable && distP < 9 && a.chargeCd <= 0) { a.state = 'charge'; a.stateT = 0 }
+   488→      }
+   489→
+   490→      a.stateT += dt
+   491→      if (a.chargeCd > 0) a.chargeCd -= dt
+   492→      if (a.earT > 0) a.earT -= dt
+   493→      else { a.earT = 1.5 + this.rand() * 4; a.earAmp = (this.rand() - 0.5) * 0.55 }
+   494→
+   495→      let speedTgt = 0
+   496→      let tgt: THREE.Vector3 | null = null
+   497→      // v43: желаемая скорость (плавный разгон в конце цикла)
+   498→      switch (a.state) {
+   499→        case 'graze':
+   500→          if (a.stateT > a.nextT) { a.state = 'wander'; a.stateT = 0; a.nextT = 12 + this.rand() * 14; a.target = this.sampleTarget(a) }
+   501→          break
+   502→        case 'wander':
+   503→          tgt = a.target
+   504→          speedTgt = speedWalk
+   505→          // v43: детёнык догоняет мать, если отстал
+   506→          if (a.mother && a.mother.alive && a.pos.distanceTo(a.mother.pos) > 9) {
+   507→            tgt = a.mother.pos.clone().add(new THREE.Vector3(-Math.sin(a.mother.yaw) * 2.4, 0, -Math.cos(a.mother.yaw) * 2.4))
+   508→          }
+   509→          if (a.pos.distanceTo(a.target) < 2 || a.stateT > a.nextT) {
+   510→            a.state = 'graze'; a.stateT = 0
+   511→            a.nextT = a.kind === 'hare' ? 2 + this.rand() * 4 : 4 + this.rand() * 7
+   512→            a.alertT = a.kind === 'hare' ? 0 : (this.rand() < 0.4 ? 1.5 + this.rand() * 2 : 0)
+   513→          }
+   514→          break
+   515→        case 'flee':
+   516→          speedTgt = speedRun
+   517→          // прочь от игрока, по дуге к дому; заяц — ЗИГЗАГОМ
+   518→          {
+   519→            const dx = a.pos.x - playerPos.x, dz = a.pos.z - playerPos.z
+   520→            const L = Math.hypot(dx, dz) || 1
+   521→            const fx = dx / L, fz = dz / L
+   522→            const hx = a.home.x - a.pos.x, hz = a.home.z - a.pos.z
+   523→            const HL = Math.hypot(hx, hz) || 1
+   524→            if (a.kind === 'hare') {
+   525→              a.zigT -= dt
+   526→              if (a.zigT <= 0) { a.zigT = 0.55 + this.rand() * 0.65; a.zigDir = -a.zigDir }
+   527→              const zig = a.zigDir * 0.6
+   528→              const rx = fx * Math.cos(zig) - fz * Math.sin(zig)
+   529→              const rz = fx * Math.sin(zig) + fz * Math.cos(zig)
+   530→              tgt = new THREE.Vector3(a.pos.x + rx * 20, 0, a.pos.z + rz * 20)
+   531→            } else {
+   532→              tgt = new THREE.Vector3(a.pos.x + fx * 22 + (hx / HL) * 8, 0, a.pos.z + fz * 22 + (hz / HL) * 8)
+   533→            }
+   534→          }
+   535→          if (distP > 90 && a.stateT > 6) { a.state = 'wander'; a.stateT = 0; a.nextT = 6 + this.rand() * 8; a.target = this.sampleTarget(a) }
+   536→          break
+   537→        case 'charge': {
+   538→          speedTgt = 7.4
+   539→          // цель — ЗА игроком (на 3.5 м дальше по линии атаки): кабан
+   540→          // проскакивает НАСКВОЗЬ, а не «кружит» вокруг жертвы
+   541→          {
+   542→            const dxp = playerPos.x - a.pos.x, dzp = playerPos.z - a.pos.z
+   543→            const L = Math.hypot(dxp, dzp) || 1
+   544→            tgt = new THREE.Vector3(playerPos.x + dxp / L * 3.5, 0, playerPos.z + dzp / L * 3.5)
+   545→          }
+   546→          // контакт: удар и отход
+   547→          if (distP < 1.9 && playerVulnerable && a.chargeCd <= 0) {
+   548→            const dx = playerPos.x - a.pos.x, dz = playerPos.z - a.pos.z
+   549→            const L = Math.hypot(dx, dz) || 1
+   550→            this.onPlayerDamaged?.(22, dx / L, dz / L, 'КАБАН')
+   551→            a.chargeCd = 3.2
+   552→            a.state = 'retreat'
+   553→            a.stateT = 0
+   554→          }
+   555→          if (a.stateT > 12 || distP > 55 || !playerAlive) { a.state = 'retreat'; a.stateT = 0 }
+   556→          break
+   557→        }
+   558→        case 'retreat':
+   559→          speedTgt = speedRun * 0.7
+   560→          {
+   561→            const hx = a.home.x - a.pos.x, hz = a.home.z - a.pos.z
+   562→            const HL = Math.hypot(hx, hz) || 1
+   563→            tgt = new THREE.Vector3(a.pos.x + (hx / HL) * 18, 0, a.pos.z + (hz / HL) * 18)
+   564→          }
+   565→          if (a.stateT > 5 && a.chargeCd <= 0) { a.state = 'wander'; a.stateT = 0; a.nextT = 5 + this.rand() * 6; a.target = this.sampleTarget(a) }
+   566→          break
+   567→        default: break
+   568→      }
+   569→
+   570→      // --- v43: движение с плавным разгоном и умными поворотами ---
+   571→      const accel = speedTgt > a.speed ? 5.5 : 9
+   572→      a.speed += Math.max(-accel * dt, Math.min(accel * dt, speedTgt - a.speed))
+   573→      if (a.speed < 0.02 && speedTgt === 0) a.speed = 0
+   574→      if (tgt && a.speed > 0.02) {
+   575→        const dx = tgt.x - a.pos.x, dz = tgt.z - a.pos.z
+   576→        const L = Math.hypot(dx, dz)
+   577→        if (L > 0.1) {
+   578→          let wantYaw = Math.atan2(dx, dz)
+   579→          // заяц в бегстве уже развернулся зигзагом — не доворачиваем к цели
+   580→          let dYaw = wantYaw - a.yaw
+   581→          while (dYaw > Math.PI) dYaw -= Math.PI * 2
+   582→          while (dYaw < -Math.PI) dYaw += Math.PI * 2
+   583→          // поворот тем круче, чем медленнее зверь (реалистично)
+   584→          const maxYawRate = Math.max(1.4, 4.6 - a.speed * 0.34)
+   585→          const yawStep = Math.max(-maxYawRate * dt, Math.min(maxYawRate * dt, dYaw))
+   586→          a.yaw += yawStep
+   587→          const step = a.speed * dt
+   588→          const nx = a.pos.x + Math.sin(a.yaw) * step
+   589→          const nz = a.pos.z + Math.cos(a.yaw) * step
+   590→          // вода или слишком крутой обрыв — ПЛАВНЫЙ доворот вдоль берега
+   591→          const aheadH = terrainHeight(
+   592→            a.pos.x + Math.sin(a.yaw) * 5,
+   593→            a.pos.z + Math.cos(a.yaw) * 5,
+   594→          )
+   595→          if (terrainHeight(nx, nz) < 0.6 || aheadH < 0.4) {
+   596→            a.yaw += (a.zigDir || 1) * 2.2 * dt
+   597→          } else {
+   598→            // v43: подъём в гору замедляет
+   599→            const dh = terrainHeight(nx, nz) - a.pos.y
+   600→            const slow = dh > 0.35 ? Math.max(0.55, 1 - dh * 0.8) : 1
+   601→            a.pos.x = nx
+   602→            a.pos.z = nz
+   603→            a.pos.y = terrainHeight(nx, nz)
+   604→            if (slow < 1) a.speed *= slow
+   605→          }
+   606→          void wantYaw
+   607→        }
+   608→      } else if (a.speed > 0.02) {
+   609→        a.speed = Math.max(0, a.speed - 8 * dt)
+   610→      }
+   611→
+   612→      // --- v43: отталкивание от сородичей (не слипаются в точку) ---
+   613→      if (a.kind !== 'hare') {
+   614→        for (const b of this.animals) {
+   615→          if (b === a || !b.alive || b.kind !== a.kind) continue
+   616→          const dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z
+   617→          const d2 = dx * dx + dz * dz
+   618→          if (d2 < 4.8 && d2 > 0.001) {
+   619→            const d = Math.sqrt(d2)
+   620→            const push = (2.2 - d) * 0.5 * dt
+   621→            a.pos.x += (dx / d) * push
+   622→            a.pos.z += (dz / d) * push
+   623→          }
+   624→        }
+   625→      }
+   626→
+   627→      // --- v43: АНИМАЦИЯ ---
+   628→      this.animate(a, dt, distP)
+   629→    }
+   630→  }
+   631→
+   632→  // ============================================================
+   633→  // v43 «ПОСТУПЬ»: покадровая анимация одного зверя
+   634→  // ============================================================
+   635→  private animate(a: Animal, dt: number, distP: number) {
+   636→    a.group.position.copy(a.pos)
+   637→    a.group.rotation.y = a.yaw
+   638→    // v43: зайцы видны с 260 м (мелкие), олени/кабаны — с 420 м
+   639→    const tooFar = distP > (a.kind === 'hare' ? 260 : 420)
+   640→    a.group.visible = !tooFar
+   641→    if (tooFar) return
+   642→
+   643→    const gait = gaitFor(a.kind, a.speed)
+   644→    const moving = a.speed > 0.25
+   645→    // частота шагов растёт со скоростью (база по аллюру + лёгкая
+   646→    // зависимость от скорости внутри аллюра)
+   647→    const freq = gait.amp > 0.8 ? 0.9 + a.speed * 0.045 : 0.8 + a.speed * 0.28
+   648→    if (moving) a.stride += dt * freq * Math.PI * 2
+   649→    const t = performance.now() * 0.001
+   650→
+   651→    // --- ноги: фазы аллюра (шаг 4 такта / рысь диагональ / галоп парами) ---
+   652→    const galloping = gait.amp > 0.85
+   653→    for (let i = 0; i < a.legs.length; i++) {
+   654→      const ph = gait.phases[Math.min(i, 3)]
+   655→      const swing = Math.sin(a.stride + ph * Math.PI * 2)
+   656→      // задние лапы зайца мощнее передних; на галопе задние шире
+   657→      const amp = a.kind === 'hare'
+   658→        ? (i < 2 ? gait.amp * 1.15 : gait.amp * 0.45)
+   659→        : gait.amp * (a.kind === 'deer' && i > 1 && galloping ? 1.08 : 1)
+   660→      a.legs[i].rotation.x = moving ? swing * amp : a.legs[i].rotation.x * Math.max(0, 1 - dt * 5)
+   661→    }
+   662→
+   663→    // --- корпус: подпрыгивание/качание (галоп — 1 прыжок на цикл,
+   664→    //     рысь — 2; заяц — высокая прыжковая дуга) ---
+   665→    let bobY = 0, pitch = 0
+   666→    if (moving && a.kind === 'hare') {
+   667→      const hop = Math.max(0, Math.sin(a.stride))
+   668→      bobY = hop * 0.2 * a.scale
+   669→      pitch = -Math.cos(a.stride) * 0.16 * (a.speed > 3 ? 1 : 0.5)
+   670→    } else if (moving && galloping) {
+   671→      bobY = Math.max(0, Math.sin(a.stride)) * 0.085 * a.scale
+   672→      pitch = Math.sin(a.stride) * 0.06
+   673→    } else if (moving) {
+   674→      bobY = Math.abs(Math.sin(a.stride)) * 0.022 * a.scale
+   675→    }
+   676→    a.torso.position.y = bobY
+   677→    a.torso.rotation.x = pitch + (a.state === 'charge' ? 0.05 : 0)
+   678→    a.torso.rotation.z = 0
+   679→
+   680→    // --- шея/голова: позы по состоянию, ПЛАВНЫЙ переход ---
+   681→    if (a.neck) {
+   682→      let tgtPitch = 0.05
+   683→      if (a.state === 'graze') {
+   684→        tgtPitch = 0.95
+   685→        // «поклёвывание»: мелкие кивки
+   686→        tgtPitch += Math.sin(t * 6.3 + a.legPhase0) * 0.06
+   687→        // тревожное вскидывание головы внутри пастьбы
+   688→        if (a.alertT > 0) {
+   689→          a.alertT -= dt
+   690→          tgtPitch = 0.1
+   691→        }
+   692→      } else if (a.state === 'flee' && a.speed > 5) {
+   693→        tgtPitch = -0.18 // шея вытянута вперёд на галопе
+   694→      } else if (a.state === 'wander') {
+   695→        tgtPitch = 0.35 + Math.sin(t * 0.7 + a.legPhase0) * 0.08 // поглядывает по сторонам
+   696→      }
+   697→      const k = Math.min(1, dt * 3.2)
+   698→      a.neck.rotation.z += (tgtPitch - a.neck.rotation.z) * k
+   699→    }
+   700→    if (a.headPivot) {
+   701→      // кабан: рыхление носом / голова низко в таране; заяц: кормление
+   702→      let tgtPitch = 0
+   703→      if (a.kind === 'boar') {
+   704→        if (a.state === 'graze') tgtPitch = 0.5 + Math.sin(t * 5.1 + a.legPhase0) * 0.09
+   705→        else if (a.state === 'charge') tgtPitch = 0.16
+   706→        else if (a.state === 'flee') tgtPitch = -0.12
+   707→        else tgtPitch = 0.18
+   708→      } else {
+   709→        // заяц
+   710→        if (a.state === 'graze') tgtPitch = 0.45 + Math.sin(t * 7.1 + a.legPhase0) * 0.07
+   711→        else if (a.state === 'flee') tgtPitch = 0.1
+   712→        else tgtPitch = 0.15 + Math.sin(t * 1.1 + a.legPhase0) * 0.1
+   713→      }
+   714→      const k = Math.min(1, dt * 3.5)
+   715→      a.headPivot.rotation.z += (tgtPitch - a.headPivot.rotation.z) * k
+   716→    }
+   717→
+   718→    // --- хвост-«флаг» оленя: поднят при бегстве, машет в покое ---
+   719→    if (a.tail) {
+   720→      const flag = a.state === 'flee' || a.state === 'charge' || a.state === 'retreat'
+   721→      const tgt = flag ? 0.95 : 0.12 + Math.sin(t * 2.6 + a.legPhase0) * 0.1
+   722→      a.tail.rotation.z += (tgt - a.tail.rotation.z) * Math.min(1, dt * 4)
+   723→    }
+   724→
+   725→    // --- уши: прижаты при бегстве; в покое — «сканируют» + подёргивания ---
+   726→    for (let i = 0; i < a.ears.length; i++) {
+   727→      const ear = a.ears[i]
+   728→      const sgn = i % 2 === 0 ? -1 : 1
+   729→      const base = sgn * (a.kind === 'deer' ? 0.5 : a.kind === 'boar' ? 0.45 : 0.18)
+   730→      const scared = a.state === 'flee' || a.state === 'charge'
+   731→      // прижаты к телу при бегстве / подняты «локаторами» в покое
+   732→      const tgtX = scared ? base * 0.35 : base
+   733→      // сканирование: медленные независимые повороты
+   734→      const scan = scared ? 0 : Math.sin(t * (0.8 + i * 0.35) + a.legPhase0 + i) * 0.22
+   735→      // подёргивание (twitch) — всплеск ~0.3 с сразу после сброса earT
+   736→      const twitch = a.earT < 0.3 ? Math.sin((0.3 - a.earT) / 0.3 * Math.PI) * a.earAmp : 0
+   737→      const k = Math.min(1, dt * 6)
+   738→      ear.rotation.x += ((tgtX + scan + twitch) - ear.rotation.x) * k
+   739→    }
+   740→  }
+   741→}
+   742→
+   743→// ---------- утилиты ----------
+   744→
+   745→function raySphereLocal(origin: THREE.Vector3, dir: THREE.Vector3, center: THREE.Vector3, radius: number): number {
+   746→  const ox = origin.x - center.x, oy = origin.y - center.y, oz = origin.z - center.z
+   747→  const b = ox * dir.x + oy * dir.y + oz * dir.z
+   748→  const c = ox * ox + oy * oy + oz * oz - radius * radius
+   749→  const disc = b * b - c
+   750→  if (disc < 0) return -1
+   751→  const t = -b - Math.sqrt(disc)
+   752→  return t >= 0 ? t : -1
+   753→}
+   754→
+   755→function distToAxis(x: number, z: number, r: { ax: number; az: number; bx: number; bz: number }): number {
+   756→  const abx = r.bx - r.ax, abz = r.bz - r.az
+   757→  const L2 = abx * abx + abz * abz || 1e-9
+   758→  const t = Math.max(0, Math.min(1, ((x - r.ax) * abx + (z - r.az) * abz) / L2))
+   759→  return Math.hypot(x - (r.ax + abx * t), z - (r.az + abz * t))
+   760→}
+   761→
