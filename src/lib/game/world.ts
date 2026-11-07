@@ -352,8 +352,29 @@ export function terrainHeight(x: number, z: number): number {
 // расчёт вызывает terrainHeight, которой нужны константы локаций)
 // ------------------------------------------------------------
 const ROAD_CELL = 40
-let ROAD_PTS: Float32Array | null = null
-const ROAD_GRID = new Map<number, number[]>()
+// v50: экспорт для юнит-тестов (сэмплер полосы утончения)
+export let ROAD_PTS: Float32Array | null = null
+export const ROAD_GRID = new Map<number, number[]>()
+
+/** v50 «ВЫЕМКА»: есть ли сэмпл ОСИ дороги (асфальт + грунтовка
+ *  карьера; сетка ROAD_GRID, ячейки 40 м) в радиусе R от точки.
+ *  Нужно сэмплеру видимого рельефа meshHeight: в полосе утончения
+ *  (ось±9 м) сетка сэмплит функцию с шагом ≤2.3 м — выемки
+ *  настоящие, высоту берём из функции, а не из грубого билинея */
+function nearRoadSample(x: number, z: number, R: number): boolean {
+  if (!ROAD_PTS) return false
+  const r2 = R * R
+  const gcx = Math.floor(x / ROAD_CELL) + 20, gcz = Math.floor(z / ROAD_CELL) + 20
+  for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+    const cell = ROAD_GRID.get((gcx + ox) * 41 + (gcz + oz))
+    if (!cell) continue
+    for (const k of cell) {
+      const dx = x - ROAD_PTS[k * 3], dz = z - ROAD_PTS[k * 3 + 1]
+      if (dx * dx + dz * dz < r2) return true
+    }
+  }
+  return false
+}
 
 // ------------------------------------------------------------
 // v49 «ВЕЕР»: МЕТЕОСТАНЦИЯ — на ВЫСШЕЙ точке острова (холм 29 м
@@ -1083,6 +1104,13 @@ export const FIELDS: { cx: number; cz: number; w: number; d: number }[] = []
 // v47 «СТАЯ»: стога сена (факт координаты для юнит-тестов — дороги/
 // строения/хуторы/высота; заполняется в buildWorld)
 export const HAYSTACKS: { x: number; z: number }[] = []
+
+// v50 «ГРИБ»: съедобные грибы — лут-споты «тихой охоты» (факт
+// координат для юнит-тестов — дороги/вода/карта; заполняется
+// в buildWorld). Гарантированная ГРИБНАЯ ПОЛЯНА — в списке
+// MUSHROOM_GLADE {x,z} (после поиска в buildWorld)
+export const MUSHROOMS: { x: number; z: number }[] = []
+export const MUSHROOM_GLADE: { x: number; z: number; found: boolean } = { x: 0, z: 0, found: false }
 
 // v44 «ЛУЧ»: сэмплы проводов ЛЭП (x,y,z тройками) — для юнит-теста
 // клиренса над рельефом/дорогами (заполняется powerLineAlong)
@@ -1954,6 +1982,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   V46_DEBUG.boothY = 0; V46_DEBUG.towerWx = 0; V46_DEBUG.towerWz = 0; V46_DEBUG.pierDeckY = 0
   // v47: стога сена
   HAYSTACKS.length = 0
+  // v50 «ГРИБ»: грибы и поляна
+  MUSHROOMS.length = 0
+  MUSHROOM_GLADE.found = false
   // v48 БАГФИКС «КАТЕРЫ В СТОПКУ»: BOAT_SPOTS никто не сбрасывал —
   // пуши порта/санатория (+v48 пирса Каменки) копились между
   // матчами, и на 2-й партии в одной сессии катеры спавнились
@@ -2002,20 +2033,23 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const cDirt = new THREE.Color(0x8a7355)
   const cRock = new THREE.Color(0x8d8d8d)
   const qtColor = new THREE.Color() // v24: окраска карьера (переиспользуется)
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i)
+  // v50 «ВЫЕМКА»: сэмплер вершины рельефа — функция + раковины
+  // карьера/променада (−6 м под крышками). ЕДИНЫЙ источник и для
+  // грубой сетки, и для УТОНЧЕНИЯ коридоров трасс (ниже)
+  function vertH(x: number, z: number): { h: number; paint: number } {
     let h = terrainHeight(x, z)
+    let paint = h
     // v24 «ГЛУБИНА»: под точной «крышкой» карьера грубую сетку
     // топим на 6 м — она никогда не прорезает мелкую геометрию уступов
-    let sunk = false
-    if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 30) { h -= 6; sunk = true }
+    if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 30) { h -= 6; paint = h + 6 }
     // v26 «СОСНА»: под крышкой-променада санатория — РОВНО зона
     // крышки (урок первого подхода: sink был шире крышки на 4 м →
     // вдоль кромки рылся 6-метровый ров, видный сквозь воду)
     // v41: зона расширена до x=225 — под пляж-апарель (спуск к пирсу)
-    if (x > 188 && x < 225 && z > 183 && z < 207) { h -= 6; sunk = true }
-    pos.setY(i, h)
-    const hPaint = sunk ? h + 6 : h // истинная высота — для окраски
+    else if (x > 188 && x < 225 && z > 183 && z < 207) { h -= 6; paint = h + 6 }
+    return { h, paint }
+  }
+  function paintAt(x: number, z: number, hPaint: number): THREE.Color {
     let c: THREE.Color
     if (hPaint < -1.1) c = cDeep
     else if (hPaint < 2.4) c = cSand
@@ -2032,14 +2066,206 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const qt = quarryTint(x, z)
       if (qt) c = qtColor.setRGB(qt[0] / 255, qt[1] / 255, qt[2] / 255)
     }
+    return c
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i)
+    const v = vertH(x, z)
+    pos.setY(i, v.h)
+    const c = paintAt(x, z, v.paint)
     colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  // гладкие нормали ГРУБОЙ индексированной сетки — база для
+  // интерполяции нормалей утончения (шва освещения нет)
   geo.computeVertexNormals()
   const terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true })
   // УЛЬТРА-детализация: мелкое зерно земли в мировой проекции
   applyWorldTexture(terrainMat, makeGroundDetailTexture(), 0.06, 0.24, 'xz')
-  const terrainMesh = new THREE.Mesh(geo, terrainMat)
+
+  // ============================================================
+  // v50 «ВЫЕМКА» БАГФИКС «трава поверх трассы» — КОРЕНЬ ПРОБЛЕМЫ.
+  // Грубая сетка рельефа (шаг 9.1 / 7.7 / 14.3 м) НЕ РАЗРЕШАЕТ
+  // карвинговый коридор полотна (±3.5 м + бленд 5 м): на выемках
+  // до 17 м (Р-3 s≈350, Р-17 s≈55, Р-2 s≈357) хорды треугольников
+  // ПЕРЕКРЫВАЛИ асфальт. Живой замер (scripts/v50_probe_grass.ts):
+  // 8533 прокола >2 см на hi-сетке, максимум 7.3 м; снимок с
+  // полотна — 85% зелени, 0.2% асфальта. Функция-карвинг при этом
+  // верная (физика/лут/кусты ходят по ней) — «врал» только ВИД.
+  // ЛЕЧЕНИЕ: треугольники в полосе ось±9 м (полотно+бленд+запас)
+  // УТОНЧАЮТСЯ двумя уровнями (спан до ~2.3 м) — новые вершины
+  // сэмплируют функцию, меш повторяет карвинг: выемки и насыпи
+  // становятся настоящими, «трава на асфальте» невозможна.
+  // Трещин нет (геометрия согласована по построению):
+  //  • ребро, у которого ОБЕ стороны утончены, делится ОБЕИМИ
+  //    сторонами на ОДИНАКОВОЕ число частей (рекурсия до фикс.
+  //    глубины без ранних выходов), середины свободные — обе
+  //    стороны считают их из ОДНОЙ функции → совпадают бит-в-бит;
+  //  • ребро с НЕутончённым соседом (граница зоны): середины
+  //    ПРИБИТЫ к хорде соседа (линейная интерполяция) — стык
+  //    герметичен. Такое ребро лежит ≥9 м от оси (иначе оба
+  //    соседа «в полосе») — над асфальтом (±3.5) прибитых хорд нет;
+  //  • нормали/цвета новых вершин — интерполяция углов (шва
+  //    освещения нет), физика и расстановка уже живут по функции.
+  // ============================================================
+  let terrainMesh: THREE.Mesh
+  {
+    const BAND = 9        // полоса утончения от оси (м)
+    const MAX_DEPTH = 2   // 9.09→2.27 м (medium 14.3→3.6, ultra 1.9)
+    // сегменты осей из ROAD_PTS (асфальт + грунтовка карьера):
+    // соседние сэмплы одного маршрута ≤ 5 м в плане
+    const RP = ROAD_PTS as Float32Array // инициализирован на загрузке модуля
+    const segs: number[] = []
+    for (let k = 0; k + 3 < RP.length; k += 3) {
+      const x0 = RP[k], z0 = RP[k + 1]
+      const x1 = RP[k + 3], z1 = RP[k + 4]
+      if (Math.hypot(x1 - x0, z1 - z0) < 5) segs.push(x0, z0, x1, z1)
+    }
+    // пространственный хэш сегментов (ячейки 40 м, как ROAD_GRID)
+    const segCell = 40
+    const segHash = new Map<number, number[]>()
+    for (let s = 0; s < segs.length; s += 4) {
+      const cx0 = Math.floor(Math.min(segs[s], segs[s + 2]) / segCell), cx1 = Math.floor(Math.max(segs[s], segs[s + 2]) / segCell)
+      const cz0 = Math.floor(Math.min(segs[s + 1], segs[s + 3]) / segCell), cz1 = Math.floor(Math.max(segs[s + 1], segs[s + 3]) / segCell)
+      for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) {
+        const key = cx * 4096 + cz
+        let arr = segHash.get(key)
+        if (!arr) { arr = []; segHash.set(key, arr) }
+        arr.push(s)
+      }
+    }
+    // ---- 2D-примитивы: точная дистанция «треугольник ↔ ось» ----
+    const cross2 = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number) =>
+      (bx - ax) * (cz - az) - (bz - az) * (cx - ax)
+    const ptSeg2 = (px: number, pz: number, x0: number, z0: number, x1: number, z1: number) => {
+      const abx = x1 - x0, abz = z1 - z0
+      const L2 = abx * abx + abz * abz || 1e-9
+      const t = Math.max(0, Math.min(1, ((px - x0) * abx + (pz - z0) * abz) / L2))
+      return Math.hypot(px - (x0 + abx * t), pz - (z0 + abz * t))
+    }
+    const segSeg2 = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number) => {
+      const d1 = cross2(ax, az, bx, bz, cx, cz), d2 = cross2(ax, az, bx, bz, dx, dz)
+      const d3 = cross2(cx, cz, dx, dz, ax, az), d4 = cross2(cx, cz, dx, dz, bx, bz)
+      if ((d1 > 0) !== (d2 > 0) && (d3 > 0) !== (d4 > 0)) return 0
+      return Math.min(
+        ptSeg2(ax, az, cx, cz, dx, dz), ptSeg2(bx, bz, cx, cz, dx, dz),
+        ptSeg2(cx, cz, ax, az, bx, bz), ptSeg2(dx, dz, ax, az, bx, bz),
+      )
+    }
+    const ptInTri = (px: number, pz: number, ax: number, az: number, bx: number, bz: number, cx: number, cz: number) => {
+      const d1 = cross2(ax, az, bx, bz, px, pz), d2 = cross2(bx, bz, cx, cz, px, pz), d3 = cross2(cx, cz, ax, az, px, pz)
+      return !((d1 < -1e-7 || d2 < -1e-7 || d3 < -1e-7) && (d1 > 1e-7 || d2 > 1e-7 || d3 > 1e-7))
+    }
+    const triSegDist = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number, sx0: number, sz0: number, sx1: number, sz1: number) => {
+      if (ptInTri(sx0, sz0, ax, az, bx, bz, cx, cz)) return 0
+      if (ptInTri(sx1, sz1, ax, az, bx, bz, cx, cz)) return 0
+      return Math.min(
+        segSeg2(ax, az, bx, bz, sx0, sz0, sx1, sz1),
+        segSeg2(bx, bz, cx, cz, sx0, sz0, sx1, sz1),
+        segSeg2(cx, cz, ax, az, sx0, sz0, sx1, sz1),
+      )
+    }
+    // ---- данные углов грубой сетки ----
+    const nrmA = geo.attributes.normal as THREE.BufferAttribute
+    const idxA = geo.index!.array
+    const triCount = idxA.length / 3
+    const cornerOf = (i: number): number[] => [
+      pos.getX(i), pos.getY(i), pos.getZ(i),
+      nrmA.getX(i), nrmA.getY(i), nrmA.getZ(i),
+      colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2],
+    ]
+    // кандидаты-сегменты по AABB треугольника (для всей рекурсии)
+    const candsOf = (minx: number, minz: number, maxx: number, maxz: number): number[] => {
+      const out: number[] = []
+      const cx0 = Math.floor((minx - BAND) / segCell), cx1 = Math.floor((maxx + BAND) / segCell)
+      const cz0 = Math.floor((minz - BAND) / segCell), cz1 = Math.floor((maxz + BAND) / segCell)
+      for (let cx = cx0; cx <= cx1; cx++) for (let cz = cz0; cz <= cz1; cz++) {
+        const arr = segHash.get(cx * 4096 + cz)
+        if (arr) for (const s of arr) if (!out.includes(s)) out.push(s)
+      }
+      return out
+    }
+    const triNear = (a: number[], b: number[], c: number[], cands: number[]): boolean => {
+      const minx = Math.min(a[0], b[0], c[0]), maxx = Math.max(a[0], b[0], c[0])
+      const minz = Math.min(a[2], b[2], c[2]), maxz = Math.max(a[2], b[2], c[2])
+      for (const s of cands) {
+        const sx0 = segs[s], sz0 = segs[s + 1], sx1 = segs[s + 2], sz1 = segs[s + 3]
+        if (Math.max(sx0, sx1) < minx - BAND || Math.min(sx0, sx1) > maxx + BAND) continue
+        if (Math.max(sz0, sz1) < minz - BAND || Math.min(sz0, sz1) > maxz + BAND) continue
+        if (triSegDist(a[0], a[2], b[0], b[2], c[0], c[2], sx0, sz0, sx1, sz1) <= BAND) return true
+      }
+      return false
+    }
+    // флаги «треугольник утончается» — ДО рекурсии (правило прибивки)
+    const refined = new Uint8Array(triCount)
+    for (let t = 0; t < triCount; t++) {
+      const a = cornerOf(idxA[t * 3]), b = cornerOf(idxA[t * 3 + 1]), c = cornerOf(idxA[t * 3 + 2])
+      const cands = candsOf(Math.min(a[0], b[0], c[0]), Math.min(a[2], b[2], c[2]), Math.max(a[0], b[0], c[0]), Math.max(a[2], b[2], c[2]))
+      if (cands.length === 0) continue
+      if (triNear(a, b, c, cands)) refined[t] = 1
+    }
+    // сосед через ребро (для прибивки середин к хордам)
+    const edgePeer = new Map<number, number[]>()
+    for (let t = 0; t < triCount; t++) {
+      for (let e = 0; e < 3; e++) {
+        const i0 = idxA[t * 3 + e], i1 = idxA[t * 3 + (e + 1) % 3]
+        const key = i0 < i1 ? i0 * 100000 + i1 : i1 * 100000 + i0
+        let arr = edgePeer.get(key)
+        if (!arr) { arr = []; edgePeer.set(key, arr) }
+        arr.push(t)
+      }
+    }
+    const pinnedEdge = (i0: number, i1: number, t: number): boolean => {
+      const key = i0 < i1 ? i0 * 100000 + i1 : i1 * 100000 + i0
+      const peers = edgePeer.get(key)
+      if (!peers) return false // граница меша — прибивать не к чему
+      for (const p of peers) if (p !== t && !refined[p]) return true
+      return false
+    }
+    // ---- излучение утончённого супа ----
+    const outPos: number[] = [], outNrm: number[] = [], outCol: number[] = []
+    const emitTri = (a: number[], b: number[], c: number[]) => {
+      for (const v of [a, b, c]) {
+        outPos.push(v[0], v[1], v[2])
+        outNrm.push(v[3], v[4], v[5])
+        outCol.push(v[6], v[7], v[8])
+      }
+    }
+    const midpoint = (a: number[], b: number[], pinned: boolean): number[] => {
+      const x = (a[0] + b[0]) / 2, z = (a[2] + b[2]) / 2
+      let nx = (a[3] + b[3]) / 2, ny = (a[4] + b[4]) / 2, nz = (a[5] + b[5]) / 2
+      const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl
+      if (pinned) {
+        // середина НА хорде соседа: линейная интерполяция ВСЕГО
+        return [x, (a[1] + b[1]) / 2, z, nx, ny, nz, (a[6] + b[6]) / 2, (a[7] + b[7]) / 2, (a[8] + b[8]) / 2]
+      }
+      const v = vertH(x, z)
+      const col = paintAt(x, z, v.paint)
+      return [x, v.h, z, nx, ny, nz, col.r, col.g, col.b]
+    }
+    const refine = (a: number[], b: number[], c: number[], pinAB: boolean, pinBC: boolean, pinCA: boolean, depth: number) => {
+      if (depth >= MAX_DEPTH) { emitTri(a, b, c); return }
+      const mAB = midpoint(a, b, pinAB), mBC = midpoint(b, c, pinBC), mCA = midpoint(c, a, pinCA)
+      refine(a, mAB, mCA, pinAB, false, pinCA, depth + 1)
+      refine(mAB, b, mBC, pinAB, pinBC, false, depth + 1)
+      refine(mCA, mBC, c, false, pinBC, pinCA, depth + 1)
+      refine(mAB, mBC, mCA, false, false, false, depth + 1)
+    }
+    for (let t = 0; t < triCount; t++) {
+      if (!refined[t]) {
+        emitTri(cornerOf(idxA[t * 3]), cornerOf(idxA[t * 3 + 1]), cornerOf(idxA[t * 3 + 2]))
+        continue
+      }
+      const i0 = idxA[t * 3], i1 = idxA[t * 3 + 1], i2 = idxA[t * 3 + 2]
+      refine(cornerOf(i0), cornerOf(i1), cornerOf(i2),
+        pinnedEdge(i0, i1, t), pinnedEdge(i1, i2, t), pinnedEdge(i2, i0, t), 0)
+    }
+    const fineGeo = new THREE.BufferGeometry()
+    fineGeo.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3))
+    fineGeo.setAttribute('normal', new THREE.Float32BufferAttribute(outNrm, 3))
+    fineGeo.setAttribute('color', new THREE.Float32BufferAttribute(outCol, 3))
+    terrainMesh = new THREE.Mesh(fineGeo, terrainMat)
+  }
   terrainMesh.receiveShadow = hi
   scene.add(terrainMesh)
 
@@ -2069,6 +2295,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     if (dq < QUARRY.rimR + 28) return terrainHeight(x, z) + 0.13
     // v41: в зоне променада — своя крышка (+0.13 м), до x=225 (апарель)
     if (x > 188 && x < 225 && z > 183 && z < 207) return terrainHeight(x, z) + 0.13
+    // v50 «ВЫЕМКА»: в полосе утончения коридоров трасс видимый
+    // рельеф = функция (сетка там сэмплит её с шагом ≤2.3 м —
+    // выемки настоящие); грубый билиней здесь ВРАЛ на выемках
+    // до +7 м (тот же корень, что у «травы на асфальте»)
+    if (nearRoadSample(x, z, 10)) return vertH(x, z).h
     const cf = Math.max(0, Math.min(gridN - 1.001, (x + MAP_SIZE / 2) / gridStep))
     const rf = Math.max(0, Math.min(gridN - 1.001, (z + MAP_SIZE / 2) / gridStep))
     const c0 = Math.floor(cf), r0 = Math.floor(rf)
@@ -11182,6 +11413,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return false
   }
 
+  // v50 «ГРИБ»: координаты посаженных деревьев — съедобные грибы
+  // растут У ДЕРЕВЬЕВ (лес, а не поле/город)
+  const treePts: number[] = []
   function placeTrees(count: number, trunkG: THREE.BufferGeometry, crownG: THREE.BufferGeometry, crownM: THREE.Material, trunkH: number, crownLift: number) {
     const trunks = new THREE.InstancedMesh(trunkG, trunkMat, count)
     const crowns = new THREE.InstancedMesh(crownG, crownM, count)
@@ -11211,6 +11445,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       // вариация оттенка крон — лес не «пластиковый»
       cCol.setHSL(0.28 + (Math.random() - 0.5) * 0.05, 0.32, 0.62 + Math.random() * 0.36)
       crowns.setColorAt(placed, cCol)
+      // v50 «ГРИБ»: дерево записано — грибы растут у деревьев
+      treePts.push(x, z, h)
       placed++
     }
     trunks.count = placed
@@ -11384,6 +11620,200 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   rocks.count = placedRocks
   rocks.castShadow = hi
   scene.add(rocks)
+
+  // ============================================================
+  // v50 «ГРИБ»: ТИХАЯ ОХОТА. Третий продовольственный контур
+  // после охоты (дичь, T) и рыбалки (рыба, 6): съедобные грибы —
+  // лут-споты У ДЕРЕВЬЕВ + гарантированная ГРИБНАЯ ПОЛЯНА с
+  // реквизитом (пенёк, корзина грибника, табличка, брёвнышко).
+  // Подбор F, трапеза Y (+35 HP). Мухоморы — ДЕКОР (не собираются):
+  // красные шляпки в крапинку, чтобы поляна читалась «грибной».
+  // ============================================================
+  {
+    const rand5 = mulberry32(5050)
+    // ---- поиск места для ГРИБНОЙ ПОЛЯНЫ: сухая поляна в лесу
+    let gx = 0, gz = 0, gh = 0, gladeFound = false
+    for (let tries = 0; tries < 600 && !gladeFound; tries++) {
+      const x = (rand5() - 0.5) * MAP_SIZE * 0.62
+      const z = (rand5() - 0.5) * MAP_SIZE * 0.62
+      const h = terrainHeight(x, z)
+      if (h < 5 || h > 24) continue
+      // уклон ≤ 1.2 м / 4 м — реквизит стоит ровно
+      if (Math.abs(terrainHeight(x + 4, z) - h) > 1.2) continue
+      if (Math.abs(terrainHeight(x, z + 4) - h) > 1.2) continue
+      let bad = false
+      for (const t of towns) { if (Math.hypot(x - t.x, z - t.z) < t.radius + 35) { bad = true; break } }
+      if (bad) continue
+      if (onAnyRoad(x, z, 26)) continue
+      if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 45) continue
+      if (Math.hypot(x - PARK.x, z - PARK.z) < 95) continue
+      if (Math.hypot(x - METEO.x, z - METEO.z) < 40) continue
+      if (Math.hypot(x - WINDFARM.x, z - WINDFARM.z) < 95) continue
+      if (onCableRoute(x, z, 25)) continue
+      if (onRunwayPad(x, z)) continue
+      for (const f of FIELDS) { if (Math.hypot(x - f.cx, z - f.cz) < Math.max(f.w, f.d) / 2 + 16) { bad = true; break } }
+      if (bad) continue
+      for (const p of HAMLET_PADS) { if (Math.abs(x - p.x) < p.hw + 26 && Math.abs(z - p.z) < p.hd + 26) { bad = true; break } }
+      if (bad) continue
+      gx = x; gz = z; gh = h; gladeFound = true
+    }
+    MUSHROOM_GLADE.x = gx; MUSHROOM_GLADE.z = gz; MUSHROOM_GLADE.found = gladeFound
+    // ---- реквизит поляны ----
+    if (gladeFound) {
+      const g = new THREE.Group()
+      g.position.set(gx, gh, gz)
+      // пенёк с годовыми кольцами
+      const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.63, 0.7, 10), lam(0x6b4a2f))
+      stump.position.set(0, 0.35, 0)
+      stump.castShadow = hi
+      g.add(stump)
+      const rings = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.045, 10), lam(0xc9a877))
+      rings.position.set(0, 0.72, 0)
+      g.add(rings)
+      // корзина грибника с «уловом»
+      const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.26, 0.42, 9), lam(0xb08a5a))
+      basket.position.set(1.35, 0.21, 0.55)
+      basket.rotation.y = 0.6
+      basket.castShadow = hi
+      g.add(basket)
+      const brim = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.035, 6, 12), lam(0x9a7648))
+      brim.rotation.x = Math.PI / 2
+      brim.position.set(1.35, 0.43, 0.55)
+      g.add(brim)
+      for (let b = 0; b < 3; b++) {
+        const capB = new THREE.Mesh(new THREE.SphereGeometry(0.07, 7, 5), lam(b === 1 ? 0x8a6a42 : 0xf1e8d2))
+        capB.scale.y = 0.6
+        capB.position.set(1.29 + b * 0.07, 0.47 + (b % 2) * 0.03, 0.55 - b * 0.06)
+        g.add(capB)
+      }
+      // брёвнышко-сиденье
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 1.8, 8), lam(0x7a5636))
+      log.rotation.z = Math.PI / 2
+      log.position.set(-1.5, 0.21, 0.45)
+      log.castShadow = hi
+      g.add(log)
+      // деревянная табличка «ГРИБНОЕ МЕСТО»
+      const sign = new THREE.Group()
+      for (const sx of [-0.55, 0.55]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 1.2, 6), lam(0x8a6a42))
+        post.position.set(sx, 0.6, 0)
+        post.castShadow = hi
+        sign.add(post)
+      }
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.55, 0.07), lam(0xa8845a))
+      board.position.set(0, 1.02, 0)
+      board.castShadow = hi
+      sign.add(board)
+      {
+        const cv = document.createElement('canvas')
+        cv.width = 512; cv.height = 192
+        const cc = cv.getContext('2d')!
+        cc.fillStyle = '#a8845a'; cc.fillRect(0, 0, 512, 192)
+        cc.strokeStyle = '#7a5a38'; cc.lineWidth = 8
+        cc.strokeRect(6, 6, 500, 180)
+        cc.fillStyle = '#3a2a18'
+        cc.textAlign = 'center'
+        cc.font = 'bold 64px Arial'
+        cc.fillText('ГРИБНОЕ МЕСТО', 256, 86)
+        cc.font = 'bold 38px Arial'
+        cc.fillStyle = '#5a4028'
+        cc.fillText('тихая охота · [F] сбор · [Y] ужин', 256, 148)
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(1.44, 0.5),
+          new THREE.MeshLambertMaterial({ map: new THREE.CanvasTexture(cv) }))
+        face.position.set(0, 1.02, 0.045)
+        sign.add(face)
+      }
+      sign.position.set(0, 0, -2.4)
+      g.add(sign)
+      staticRoot.add(g)
+      colliders.push({ kind: 'cylinder', cx: gx, cz: gz, y0: gh, y1: gh + 0.75, r: 0.68 })
+      colliders.push({ kind: 'cylinder', cx: gx + 1.35, cz: gz + 0.55, y0: gh, y1: gh + 0.5, r: 0.4 })
+      colliders.push({ kind: 'cylinder', cx: gx - 1.5, cz: gz + 0.45, y0: gh, y1: gh + 0.45, r: 0.25 })
+      // 12 гарантированных грибов вокруг поляны (поляна + опушка)
+      for (let m = 0; m < 12; m++) {
+        const ang = rand5() * Math.PI * 2, rr = 2.4 + rand5() * 8
+        const x = gx + Math.cos(ang) * rr, z = gz + Math.sin(ang) * rr
+        const h = terrainHeight(x, z)
+        if (h < 2.5) continue
+        lootSpots.push({ x, z, y: h, tier: 'common', inside: false, guaranteed: true, forceId: 'mushroom' })
+        MUSHROOMS.push({ x, z })
+      }
+    }
+    // ---- лесные грибы у деревьев (~78 семеек) ----
+    const wantForest = hi ? 78 : 52
+    let placedSh = 0, sguard = 0
+    const treeN = treePts.length / 3
+    while (placedSh < wantForest && sguard < wantForest * 12 && treeN > 0) {
+      sguard++
+      const ti = (Math.floor(rand5() * treeN)) * 3
+      const ang = rand5() * Math.PI * 2, off = 1.6 + rand5() * 2.4
+      const x = treePts[ti] + Math.cos(ang) * off
+      const z = treePts[ti + 1] + Math.sin(ang) * off
+      const h = terrainHeight(x, z)
+      if (h < 2.5) continue
+      if (onAnyRoad(x, z, 6.5)) continue
+      if (overlapsBuilding(x, z, 1.6)) continue
+      if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 12) continue
+      if (onParkProps(x, z)) continue
+      // не кучкуемся: ≥ 6 м от уже посаженных
+      let close = false
+      for (const m of MUSHROOMS) {
+        if (Math.hypot(x - m.x, z - m.z) < 6) { close = true; break }
+      }
+      if (close) continue
+      lootSpots.push({ x, z, y: h, tier: 'common', inside: false, guaranteed: true, forceId: 'mushroom' })
+      MUSHROOMS.push({ x, z })
+      placedSh++
+    }
+    // ---- МУХОМОРЫ: декор (красные в крапинку, не собираются) ----
+    {
+      const speck = document.createElement('canvas')
+      speck.width = 64; speck.height = 64
+      const sc = speck.getContext('2d')!
+      sc.fillStyle = '#c23b22'; sc.fillRect(0, 0, 64, 64)
+      sc.fillStyle = '#f4ece0'
+      for (let d = 0; d < 26; d++) {
+        const r = 2 + Math.random() * 3
+        sc.beginPath()
+        sc.arc(Math.random() * 64, Math.random() * 64, r, 0, Math.PI * 2)
+        sc.fill()
+      }
+      const flyCapMat = new THREE.MeshLambertMaterial({ map: new THREE.CanvasTexture(speck) })
+      const flyStemMat = new THREE.MeshLambertMaterial({ color: 0xf1e8d2 })
+      const flyCapGeo = new THREE.ConeGeometry(0.15, 0.13, 8)
+      const flyStemGeo = new THREE.CylinderGeometry(0.04, 0.055, 0.13, 6)
+      const flyN = hi ? 64 : 36
+      const caps = new THREE.InstancedMesh(flyCapGeo, flyCapMat, flyN)
+      const stems = new THREE.InstancedMesh(flyStemGeo, flyStemMat, flyN)
+      let placedF = 0, fguard = 0
+      while (placedF < flyN && fguard < flyN * 10 && treeN > 0) {
+        fguard++
+        let x: number, z: number
+        if (gladeFound && placedF < 12) {
+          // дюжина мухоморов — на самой поляне (она читается «грибной»)
+          const ang = rand5() * Math.PI * 2, rr = 1.8 + rand5() * 9
+          x = gx + Math.cos(ang) * rr; z = gz + Math.sin(ang) * rr
+        } else {
+          const ti = (Math.floor(rand5() * treeN)) * 3
+          const ang = rand5() * Math.PI * 2, off = 1.4 + rand5() * 2.2
+          x = treePts[ti] + Math.cos(ang) * off
+          z = treePts[ti + 1] + Math.sin(ang) * off
+        }
+        const h = terrainHeight(x, z)
+        if (h < 2.5) continue
+        if (onAnyRoad(x, z, 6.5)) continue
+        const s = 0.8 + rand5() * 0.5
+        m4.makeScale(s, s, s).setPosition(x, h + 0.07 * s, z)
+        stems.setMatrixAt(placedF, m4)
+        m4.makeScale(s, s, s).setPosition(x, h + 0.16 * s, z)
+        caps.setMatrixAt(placedF, m4)
+        placedF++
+      }
+      caps.count = placedF; stems.count = placedF
+      caps.castShadow = hi
+      scene.add(caps); scene.add(stems)
+    }
+  }
 
   // ---------- Дополнительный лут вокруг ----------
   const extraSpots = 150

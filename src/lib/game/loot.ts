@@ -212,6 +212,29 @@ export class LootManager {
       }
       mesh = g
       mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'heal' && item.id === 'mushroom') {
+      // v50 «ГРИБ»: семейка трёх грибов (белый/подберёзовик/лисичка)
+      // растёт ИЗ ЗЕМЛИ (не бокс на 0.18 м): кольцо — у самой земли
+      const g = new THREE.Group()
+      const stemMat = this.mat(0xefe6cf)
+      const kinds: [number, number][] = [[0.088, 0xf1e8d2], [0.1, 0x8a6a42], [0.066, 0xe8a030]]
+      for (let m = 0; m < 3; m++) {
+        const [capR, capC] = kinds[m]
+        const mg = new THREE.Group()
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.032, 0.11, 6), stemMat)
+        stem.position.y = 0.055
+        mg.add(stem)
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(capR, 8, 6), this.mat(capC))
+        cap.scale.y = 0.62
+        cap.position.y = 0.115
+        mg.add(cap)
+        mg.position.set((m - 1) * 0.095, 0, m % 2 ? 0.06 : -0.045)
+        mg.rotation.y = this.rand() * Math.PI * 2
+        mg.rotation.z = (this.rand() - 0.5) * 0.28
+        g.add(mg)
+      }
+      mesh = g
+      mesh.rotation.y = this.rand() * Math.PI * 2
     } else if (item.kind === 'pnv') {
       // v38 «СОВА»: очки-прибор — два тубуса с объективами
       // и мостиком (лежит, как бинокль — сосед по оптике)
@@ -268,7 +291,10 @@ export class LootManager {
     }
     // кольцо-подсветка редкости (общая геометрия)
     const ring = new THREE.Mesh(lootRingGeo, this.ringMat(tier))
-    ring.position.y = 0.03
+    // v50 «ГРИБ»: гриб «растёт из земли» — кольцо у самой земли,
+    // без подъёма 0.18 м (ящик/бутылка — как раньше)
+    const isShroom = item.kind === 'heal' && item.id === 'mushroom'
+    ring.position.y = isShroom ? 0.02 : 0.03
     mesh.add(ring)
     // v48 БАГФИКС «ЛУТ В СТЕНЕ»: точка спавна не проверялась против
     // коллайдеров — ящик смерти у стены/в углу раскладывал предметы
@@ -276,7 +302,7 @@ export class LootManager {
     // горизонтально (радиус 0.3) тем же резолвером, что и игрока
     const p = new THREE.Vector3(x, y, z)
     resolveCollisions(p, 0.3, 0.35, y)
-    mesh.position.set(p.x, y + 0.18, p.z)
+    mesh.position.set(p.x, y + (isShroom ? 0 : 0.18), p.z)
     this.scene.add(mesh)
     const e: LootEntity = { item, pos: mesh.position.clone(), mesh, alive: true, tier }
     this.entities.push(e)

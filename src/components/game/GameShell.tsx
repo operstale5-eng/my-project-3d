@@ -284,6 +284,8 @@ export default function GameShell() {
       // v49: дичь с охоты — Т (трапеза); раньше предмет подбирался, но
       // НЕ имел ни хоткея, ни строчки в инвентаре — «мёртвый лут»
       if (e.code === 'KeyT') g.player.useHeal('meat')
+      // v50 «ГРИБ»: тихая охота — трапеза грибами с лесной поляны
+      if (e.code === 'KeyY') g.player.useHeal('mushroom')
       if (e.code === 'Digit7') g.player.useHeal('bandage')
       if (e.code === 'Digit8') g.player.useHeal('firstaid')
       if (e.code === 'Digit9') g.player.useHeal('energy')
