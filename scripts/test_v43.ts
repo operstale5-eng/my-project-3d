@@ -244,17 +244,18 @@ function mulberry32(seed: number) {
     }
     check('3m. олень: ноги в РАЗНЫХ фазах (≥3 уникальных углов)', legUniq >= 3, `${legUniq} из 4`)
     // пастьба: шея опущена (анимация видна с 100 м)
+    // v47: модель перестроена вперёд по +Z — наклон шеи на оси X
     let grazeNeck = -1
     for (let i = 0; i < 1600; i++) {
       fauna.update(0.05, near, true, true)
-      if (deer.state === 'graze' && deer.neck) grazeNeck = deer.neck.rotation.z
+      if (deer.state === 'graze' && deer.neck) grazeNeck = deer.neck.rotation.x
     }
-    check('3n. пастьба: шея опущена (rot.z > 0.6)', grazeNeck > 0.6, `z=${grazeNeck.toFixed(2)}`)
+    check('3n. пастьба: шея опущена (rot.x > 0.6)', grazeNeck > 0.6, `x=${grazeNeck.toFixed(2)}`)
     // хвост-«флаг» при бегстве
     const pClose = deer.pos.clone()
     for (let i = 0; i < 40; i++) fauna.update(0.05, pClose, true, true)
-    const flagZ = deer.tail ? deer.tail.rotation.z : 0
-    check('3o. хвост-«флаг» поднят при бегстве (rot.z > 0.6)', flagZ > 0.6, `z=${flagZ.toFixed(2)}`)
+    const flagZ = deer.tail ? deer.tail.rotation.x : 0
+    check('3o. хвост-«флаг» поднят при бегстве (rot.x > 0.6)', flagZ > 0.6, `x=${flagZ.toFixed(2)}`)
     // галоп: корпус подпрыгивает (torso.position.y > 0 в какой-то кадр)
     let bobbed = false
     for (let i = 0; i < 60; i++) {
@@ -288,8 +289,8 @@ function mulberry32(seed: number) {
     const boar = fauna.animals.find(a => a.kind === 'boar')!
     const pb = boar.pos.clone().add(new THREE.Vector3(0, 1, 0))
     for (let i = 0; i < 60; i++) fauna.update(1 / 30, pb, true, true)
-    const headZ = boar.headPivot ? boar.headPivot.rotation.z : 0
-    check('3t. кабан в таране: голова низко (rot.z ≈ 0.16±0.1)', Math.abs(headZ - 0.16) < 0.1, `z=${headZ.toFixed(2)}`)
+    const headZ = boar.headPivot ? boar.headPivot.rotation.x : 0
+    check('3t. кабан в таране: голова низко (rot.x ≈ 0.16±0.1)', Math.abs(headZ - 0.16) < 0.1, `x=${headZ.toFixed(2)}`)
   }
 }
 

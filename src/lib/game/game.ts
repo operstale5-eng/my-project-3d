@@ -11,6 +11,7 @@ import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { FishingSystem } from './fishing'
 import { FaunaSystem, type Animal } from './fauna'
+import { BirdSystem, ButterflySystem, type Bird } from './birds'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData, TurretVisual } from './world'
@@ -553,6 +554,9 @@ export class Game {
   fishing: FishingSystem
   // v42 «ФАУНА»: олени + кабаны (дикая природа острова)
   fauna: FaunaSystem
+  // v47 «СТАЯ»: чайки/вороны (отстрел) + бабочки (амбиент)
+  birds: BirdSystem
+  butterflies: ButterflySystem
   // v16 «ЗАПРАВКА»: взрывные бочки
   barrels: BarrelManager
   plane: Plane | null = null
@@ -831,6 +835,10 @@ export class Game {
     // v42 «ФАУНА»: олени (3 стада) + кабаны (5 одиночек); таран
     // кабана бьёт игрока и отбрасывает (как выстрел в спину)
     this.fauna = new FaunaSystem(this.scene, this.rand)
+    // v47 «СТАЯ»: 16 птиц (2 стаи чаек над бухтами + 2 стаи ворон
+    // над лесами) + 10 бабочек на лугах; птицы отстреливаются
+    this.birds = new BirdSystem(this.scene, this.rand)
+    this.butterflies = new ButterflySystem(this.scene, this.rand)
     this.fauna.onPlayerDamaged = (dmg, dirX, dirZ, attacker) => {
       const actual = this.player.takeDamage(dmg, false)
       if (actual > 0) {
@@ -1045,6 +1053,8 @@ export class Game {
     this.player.onShot = (w, dir, origin, eff) => {
       // v42 «ФАУНА»: выстрел распугивает окрестных оленей/кабанов
       this.fauna.alert(origin.x, origin.z)
+      // v47 «СТАЯ»: птицы снимаются с воды/земли и уходят в круг
+      this.birds.alert(origin.x, origin.z)
       // v23 «ГОРН»: РПГ-7 — не хитскан: запускаем реактивную гранату
       // (дымный след, взрыв при встрече; взрывная волна — честная
       // physics-функция explosion())
@@ -1334,6 +1344,21 @@ export class Game {
           head = false
         }
       }
+      // v47 «СТАЯ»: птица — сфера 0.42 м (цель мелкая и в движении;
+      // у земли её перекрывают стены/машины — проверки ниже)
+      let hitBird: Bird | null = null
+      if (fromPlayer) {
+        const bb = this.birds.raycastHit(origin, d, hitDist)
+        if (bb) {
+          hitDist = bb.dist
+          hitPoint = origin.clone().addScaledVector(d, bb.dist)
+          hitBird = bb.bird
+          hitBot = null
+          head = false
+          hitAnimal = null
+          animalHead = false
+        }
+      }
       // стены, закрытые двери, стволы, скалы — пули сквозь них не летят
       const wallHit = raycastColliders(origin, d, hitDist)
       let hitWall: ReturnType<typeof raycastColliders> = null
@@ -1344,6 +1369,7 @@ export class Game {
         head = false
         hitAnimal = null
         animalHead = false
+        hitBird = null
         hitWall = wallHit
       }
       // транспорт (OBB)
@@ -1357,6 +1383,7 @@ export class Game {
             head = false
             hitAnimal = null
             animalHead = false
+            hitBird = null
             hitVehicle = v
             hitWall = null
           }
@@ -1378,6 +1405,7 @@ export class Game {
             head = false
             hitAnimal = null
             animalHead = false
+            hitBird = null
             hitVehicle = null
             hitWall = null
             hitMineIdx = mi
@@ -1397,6 +1425,7 @@ export class Game {
           head = false
           hitAnimal = null
           animalHead = false
+          hitBird = null
           hitVehicle = null
           hitWall = null
           hitMineIdx = -1
@@ -1460,6 +1489,21 @@ export class Game {
               Math.max(hitAnimal.pos.y + 0.12, 0.35),
               hitAnimal.pos.z + Math.sin(ang) * (hitAnimal.kind === 'hare' ? 0.7 : 1.15), 'common')
           }
+          this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
+        }
+      } else if (hitBird && fromPlayer) {
+        // v47 «СТАЯ»: птица — перья, падение кувырком, килл-фид
+        this.player.stats.shotsHit++
+        const res = this.birds.damage(hitBird, w.damage)
+        this.player.stats.damage += res.actual
+        audio.hitmarker()
+        this.hitMarkerT = 0.3
+        this.hitDmgVal = Math.round(res.actual)
+        this.hitKillFlag = res.killed
+        this.hitSeqVal++
+        this.spawnParticles(hitPoint, 0xe8e4dc, 9, 1.1)
+        if (res.killed) {
+          const label = hitBird.kind === 'gull' ? 'ЧАЙКА' : 'ВОРОНА'
           this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
         }
       } else if (hitBot) {
@@ -1539,6 +1583,33 @@ export class Game {
                 Math.max(a.pos.y + 0.12, 0.35),
                 a.pos.z + Math.sin(ang2) * (a.kind === 'hare' ? 0.7 : 1.15), 'common')
             }
+            this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
+          }
+          return
+        }
+      }
+    }
+    // v47 «СТАЯ»: мачете достаёт и присевшую птицу (ворона на земле)
+    for (const bd of this.birds.birds) {
+      if (!bd.alive) continue
+      const d = bd.pos.clone().sub(origin)
+      const dist = d.length()
+      if (dist < w.range + 0.4) {
+        const ang = d.normalize().angleTo(dir)
+        if (ang < 1.0) {
+          const wall = raycastColliders(origin, d, dist)
+          if (wall && wall.dist < dist - 0.6) continue
+          const res = this.birds.damage(bd, w.damage * 1.5)
+          this.player.stats.damage += res.actual
+          audio.hitmarker()
+          audio.bodyHit()
+          this.hitMarkerT = 0.3
+          this.hitDmgVal = Math.round(res.actual)
+          this.hitKillFlag = res.killed
+          this.hitSeqVal++
+          this.spawnParticles(bd.pos, 0xe8e4dc, 9, 1.1)
+          if (res.killed) {
+            const label = bd.kind === 'gull' ? 'ЧАЙКА' : 'ВОРОНА'
             this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
           }
           return
@@ -1841,6 +1912,29 @@ export class Game {
                 Math.max(fa.animal.pos.y + 0.12, 0.35),
                 fa.animal.pos.z + Math.sin(ang) * (fa.animal.kind === 'hare' ? 0.7 : 1.15), 'common')
             }
+            this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
+          }
+          this.removeBolt(i)
+          continue
+        }
+      }
+      // ---- v47 «СТАЯ»: болт бьёт и птицу (снайпер по чайке) ----
+      {
+        const bb = this.birds.raycastHit(prev, dirN, segLen)
+        if (bb) {
+          const hitP = prev.clone().addScaledVector(dirN, bb.dist)
+          this.player.stats.shotsHit++
+          const w = WEAPONS.crossbow
+          const res = this.birds.damage(bb.bird, w.damage)
+          this.player.stats.damage += res.actual
+          audio.hitmarker()
+          this.hitMarkerT = 0.3
+          this.hitDmgVal = Math.round(res.actual)
+          this.hitKillFlag = res.killed
+          this.hitSeqVal++
+          this.spawnParticles(hitP, 0xe8e4dc, 9, 1.1)
+          if (res.killed) {
+            const label = bb.bird.kind === 'gull' ? 'ЧАЙКА' : 'ВОРОНА'
             this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
           }
           this.removeBolt(i)
@@ -3117,6 +3211,10 @@ export class Game {
     // ---- v42 «ФАУНА»: стада пасутся/бегут, кабаны таранят ----
     this.fauna.update(dt, this.player.pos, this.player.state !== 'dead',
       this.player.state === 'ground' && !this.player.driving)
+
+    // ---- v47 «СТАЯ»: птицы кружат/садятся, бабочки порхают ----
+    this.birds.update(dt, this.player.pos)
+    this.butterflies.update(dt, this.player.pos)
 
     // ---- v36 «КАРАУЛ»: станковые «УТЁСЫ» (наводка/лента/перегрев) ----
     this.updateTurrets(dt)

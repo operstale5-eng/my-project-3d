@@ -1023,6 +1023,10 @@ export const ROAD_AXES: { ax: number; az: number; bx: number; bz: number; hw: nu
 // «поле не на дороге» (заполняется addField в buildWorld)
 export const FIELDS: { cx: number; cz: number; w: number; d: number }[] = []
 
+// v47 «СТАЯ»: стога сена (факт координаты для юнит-тестов — дороги/
+// строения/хуторы/высота; заполняется в buildWorld)
+export const HAYSTACKS: { x: number; z: number }[] = []
+
 // v44 «ЛУЧ»: сэмплы проводов ЛЭП (x,y,z тройками) — для юнит-теста
 // клиренса над рельефом/дорогами (заполняется powerLineAlong)
 export const POWER_WIRE_PTS: number[] = []
@@ -1884,6 +1888,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // v46: точки рыбалки и якоря фиксов — тоже ре-инициализация
   FISHING_SPOTS.length = 0
   V46_DEBUG.boothY = 0; V46_DEBUG.towerWx = 0; V46_DEBUG.towerWz = 0; V46_DEBUG.pierDeckY = 0
+  // v47: стога сена
+  HAYSTACKS.length = 0
 
   // v17 «БЕРЁЗА»: у аэродрома здания не «кольцом», а ФИКСИРОВАННО —
   // ангары вдоль ВПП (воротами на полосу), КПП-штаб у дороги Р-14,
@@ -7325,6 +7331,102 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // ============================================================
+  // v47 «СТАЯ»: ПЛЯЖНАЯ ЗОНА САНАТОРИЯ — зонты, шезлонги,
+  // полотенца, надувной круг и мяч на песчаной полке под пирсом
+  // (бенч 1.25 м: x 220..224, z 184..206). Пирс (z≈195) не задет;
+  // коллайдеры — стойки зонтов и лежаки (низкие, 0.4 м)
+  // ============================================================
+  {
+    const poleM = lam(0xd8d4c8)
+    const umCols = [lam(0xd84848), lam(0x4878d8), lam(0xe8c848), lam(0x4aa860), lam(0xd878b8)]
+    const woodB = lam(0xb08a5a)
+    const woodBD = lam(0x8a6a42)
+    const towelM = [lam(0xd84848), lam(0x4878d8), lam(0xe8d848)]
+    // 5 зонтов: стойка 2.2 м + конус-тент r 1.25 (лёгкий наклон на юг);
+    // координаты по зонду рельефа: сухой песок h≥0.4 — x≤221 при
+    // z≤201, x≤220 при z≈203 (южнее 204 всё под водой)
+    const umbrellas: [number, number][] = [
+      [219.2, 188.2], [219.8, 190.8], [219.4, 199.4], [219.9, 201.6], [218.6, 203.2],
+    ]
+    const poleGeo = new THREE.CylinderGeometry(0.045, 0.055, 2.2, 6)
+    const canGeo = new THREE.ConeGeometry(1.25, 0.55, 10)
+    for (const [ux, uz] of umbrellas) {
+      const gy = meshHeight(ux, uz)
+      const pole = new THREE.Mesh(poleGeo, poleM)
+      pole.position.set(ux, gy + 1.1, uz)
+      pole.castShadow = hi
+      staticRoot.add(pole)
+      const can = new THREE.Mesh(canGeo, umCols[(Math.abs(ux + uz) | 0) % umCols.length])
+      can.position.set(ux, gy + 2.3, uz)
+      can.rotation.z = 0.12
+      can.castShadow = hi
+      staticRoot.add(can)
+      colliders.push({ kind: 'cylinder', cx: ux, cz: uz, y0: gy - 1, y1: gy + 2.0, r: 0.07 })
+    }
+    // 7 шезлонгов (лёжа головой к променаду, ногами к воде —
+    // поворот π/2: длинная ось по X)
+    const loungers: [number, number, number][] = [
+      [217.6, 187.4, 0.12], [218.3, 189.6, -0.08], [220.3, 192.4, 0.2],
+      [217.9, 198.2, -0.15], [218.6, 200.6, 0.1], [220.2, 201.8, -0.05], [218.0, 203.4, 0.16],
+    ]
+    for (const [lx, lz, rj] of loungers) {
+      const gy = meshHeight(lx, lz)
+      const g = new THREE.Group()
+      g.position.set(lx, gy, lz)
+      g.rotation.y = Math.PI / 2 + rj
+      const seat = new THREE.Mesh(boxGeo, woodB)
+      seat.scale.set(0.62, 0.09, 1.15)
+      seat.position.set(0, 0.34, 0.25)
+      g.add(seat)
+      const back = new THREE.Mesh(boxGeo, woodB)
+      back.scale.set(0.62, 0.09, 0.78)
+      back.position.set(0, 0.56, -0.48)
+      back.rotation.x = -0.62
+      g.add(back)
+      for (const sz of [-1, 1]) {
+        const runner = new THREE.Mesh(boxGeo, woodBD)
+        runner.scale.set(0.07, 0.3, 1.9)
+        runner.position.set(sz * 0.26, 0.15, 0)
+        g.add(runner)
+      }
+      g.traverse(o => { if (o instanceof THREE.Mesh) o.castShadow = hi })
+      staticRoot.add(g)
+      colliders.push({ kind: 'box', cx: lx, cz: lz, y0: gy, y1: gy + 0.4, hx: 0.95, hz: 0.4 })
+    }
+    // полотенца на песке
+    const towels: [number, number, number][] = [[217.4, 188.6, 0], [220.6, 199.2, 1], [217.2, 202.6, 2]]
+    for (const [tx, tz, i] of towels) {
+      const gy = meshHeight(tx, tz)
+      const tw = new THREE.Mesh(boxGeo, towelM[i])
+      tw.scale.set(0.78, 0.03, 0.5)
+      tw.position.set(tx, gy + 0.03, tz)
+      tw.rotation.y = i * 0.7
+      staticRoot.add(tw)
+    }
+    // пляжный мяч (полосатые «пояса») + надувной круг на песке
+    {
+      const bmx = 219.4, bmz = 191.6
+      const gy = meshHeight(bmx, bmz)
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.23, 12, 10), lam(0xe8e4dc))
+      ball.position.set(bmx, gy + 0.23, bmz)
+      ball.castShadow = hi
+      staticRoot.add(ball)
+      for (const [ry, col] of [[0, 0xd84848], [Math.PI / 3, 0x4878d8], [-Math.PI / 3, 0xe8c848]] as [number, number][]) {
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.231, 0.012, 6, 20), lam(col))
+        band.position.copy(ball.position)
+        band.rotation.y = ry
+        staticRoot.add(band)
+      }
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.13, 10, 18), lam(0xe87ab0))
+      const rg = meshHeight(218.2, 189.8)
+      ring.position.set(218.2, rg + 0.15, 189.8)
+      ring.rotation.x = Math.PI / 2 - 0.35
+      ring.castShadow = hi
+      staticRoot.add(ring)
+    }
+  }
+
+  // ============================================================
   // v28 «ВЫСОТА»: КАНАТНАЯ ДОРОГА «ЗАРЯ» — Санаторий ↔ Обсерватория.
   // Две станции (палуба на сваях + шкив-колесо), 7 решётчатых
   // опор, две петли канатов с провисом. Кабины (динамика) — в
@@ -7707,6 +7809,69 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
   // поле у Лугового — в клине между Р-12 и Р-15 (углы ≥22 м от осей)
   addField(-259, -117, 28, 20)
+
+  // ============================================================
+  // v47 «СТАЯ»: СТОГА СЕНА — на пшеничном поле в клину Р-12/Р-15
+  // (сено с луга) + кормовой ряд у Фермы «Заречье». Ставятся
+  // только вне полотна/строений/хуторов — предохранитель как у
+  // бочек v42 (спиральные ретраи ±12 м)
+  // ============================================================
+  {
+    const hayOk = (x: number, z: number): boolean => {
+      if (onAnyRoad(x, z, 5)) return false
+      if (terrainHeight(x, z) < 2) return false
+      for (const t of towns) {
+        for (const b of t.buildings) {
+          if (Math.abs(x - b.cx) < b.w / 2 + 3.2 && Math.abs(z - b.cz) < b.d / 2 + 3.2) return false
+        }
+      }
+      for (const p of HAMLET_PADS) {
+        if (Math.abs(x - p.x) < p.hw + 3.2 && Math.abs(z - p.z) < p.hd + 3.2) return false
+      }
+      return true
+    }
+    // 3 стога на пшеничном поле (внутри плоскости) + 3 у Фермы;
+    // каждая точка проходит предохранитель (спиральные ретраи ±12 м)
+    const haySpots: { x: number; z: number }[] = [
+      { x: -270, z: -111 }, { x: -248, z: -114 }, { x: -266, z: -124 },
+      { x: 8, z: 236 }, { x: 24, z: 246 }, { x: 10, z: 260 },
+    ]
+    const hayM = lam(0xd8b25a)
+    const hayD = lam(0xba9342)
+    const hayGeoC = new THREE.CylinderGeometry(1.05, 1.15, 1.5, 12)
+    const hayGeoK = new THREE.ConeGeometry(1.2, 1.0, 12)
+    for (const sp of haySpots) {
+      let x = sp.x, z = sp.z
+      {
+        let ok = hayOk(x, z)
+        for (let r = 4; !ok && r <= 12; r += 4) {
+          for (let a = 0; a < 8 && !ok; a++) {
+            const cx2 = sp.x + Math.cos(a * Math.PI / 4) * r
+            const cz2 = sp.z + Math.sin(a * Math.PI / 4) * r
+            if (hayOk(cx2, cz2)) { x = cx2; z = cz2; ok = true }
+          }
+        }
+        if (!ok) { console.warn(`[world] стог (${sp.x},${sp.z}) не нашёл места — пропущен`); continue }
+      }
+      const gy = meshHeight(x, z)
+      const s = 0.92 + (Math.abs(x * 7 + z * 3) % 10) * 0.02
+      const g = new THREE.Group()
+      g.position.set(x, gy, z)
+      g.rotation.y = (Math.abs(x + z) % 4) * 0.4
+      g.scale.setScalar(s)
+      const cyl = new THREE.Mesh(hayGeoC, hayM)
+      cyl.position.y = 0.75
+      cyl.castShadow = hi; cyl.receiveShadow = hi
+      g.add(cyl)
+      const cap = new THREE.Mesh(hayGeoK, hayD)
+      cap.position.y = 2.0
+      cap.castShadow = hi
+      g.add(cap)
+      staticRoot.add(g)
+      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: gy, y1: gy + 2.4 * s, r: 1.12 * s })
+      HAYSTACKS.push({ x, z })
+    }
+  }
 
   // ---------- ЛЭП вдоль дорог (провода — один LineSegments) ----------
   const powerPoleMat = lam(0x5a544a)

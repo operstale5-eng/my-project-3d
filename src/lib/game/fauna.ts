@@ -1,5 +1,15 @@
 // ============================================================
 // v43 «ПОСТУПЬ»: фауна с РЕАЛИСТИЧНОЙ АНИМАЦИЕЙ + ЗАЙЦЫ.
+// v47 «СТАЯ»: КОРПУС ПЕРЕСТРОЕН ВПЕРЁД ПО +Z — морда на +Z,
+//  хвост на −Z, ноги попарно по Z (±0.38), уши по X. Раньше
+//  модель лежала вдоль X, а код движения — по конвенции +Z:
+//  зверь ехал БОКОМ (как машина боком), ноги раскрывались
+//  вбок относительно корпуса, пастьба задирала голову вверх.
+//  Теперь: group.rotation.y = yaw разворачивает морду точно
+//  по вектору скорости (sin yaw, cos yaw); наклон шеи/головы —
+//  rotation.x (поперечная ось, ПОЛОЖИТЕЛЬНЫЙ = вниз к траве);
+//  уши качаются вокруг продольной оси (rotation.z); падение
+//  тушей — rotation.z = −π/2 (на бок, а не на нос).
 //  ОЛЕНИ: 3 стада (самец с рогами + самки + детёныш);
 //    аллюры: ШАГ (4 такта) → РЫСЬ (диагональ) → ГАЛОП (передняя/
 //    задняя пара + качание корпуса и подпрыгивание); пастьба с
@@ -106,12 +116,12 @@ function gaitFor(kind: AnimalKind, speed: number): GaitSpec {
   if (kind === 'deer') {
     if (speed < 2.4) return { phases: [0, 0.5, 0.25, 0.75], amp: 0.45, freq: 1.35 }   // шаг: 4 такта
     if (speed < 5.4) return { phases: [0, 0.5, 0.5, 0], amp: 0.62, freq: 2.1 }        // рысь: диагональ
-    return { phases: [0.12, 0, 0.5, 0.62], amp: 0.95, freq: 2.8 }                     // галоп: пары
+    return { phases: [0.12, 0, 0.5, 0.62], amp: 0.78, freq: 2.8 }                     // галоп: пары (v47: 0.95→0.78 — «шпагат» VLM)
   }
   if (kind === 'boar') {
     if (speed < 2.0) return { phases: [0, 0.5, 0.5, 0], amp: 0.5, freq: 1.5 }          // рысца
     if (speed < 5.6) return { phases: [0, 0.5, 0.5, 0], amp: 0.66, freq: 2.3 }         // рысь
-    return { phases: [0.1, 0, 0.5, 0.6], amp: 0.9, freq: 2.9 }                        // «бросок»
+    return { phases: [0.1, 0, 0.5, 0.6], amp: 0.74, freq: 2.9 }                        // «бросок» (v47: 0.9→0.74)
   }
   // заяц: прыжки — задние вместе, передние вместе (полупериод)
   return { phases: [0.5, 0.5, 0, 0], amp: speed > 3 ? 1.1 : 0.7, freq: speed > 3 ? 3.1 : 1.6 }
@@ -199,33 +209,35 @@ export class FaunaSystem {
     const s = kind === 'deer' ? (fawn ? 0.55 : buck ? 1.12 : 0.95) : kind === 'boar' ? 1.0 : (fawn ? 0.75 : 0.95)
 
     if (kind === 'deer') {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.62, 0.5), this.mats.body)
+      // v47: геометрия ВПЕРЁД ПО +Z (длина по Z, ширина по X)
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 1.05), this.mats.body)
       body.position.y = 0.92
       body.castShadow = true
       torso.add(body)
-      const belly = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.16, 0.42), this.mats.belly)
+      const belly = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.7), this.mats.belly)
       belly.position.y = 0.66
       torso.add(belly)
       // v43: хвост-«флаг» на пивоте (при бегстве поднимается)
       tail = new THREE.Group()
-      tail.position.set(-0.56, 1.06, 0)
-      const tailM = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.2, 0.1), this.mats.belly)
-      tailM.position.set(-0.03, -0.08, 0)
+      tail.position.set(0, 1.06, -0.56)
+      const tailM = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.2, 0.14), this.mats.belly)
+      tailM.position.set(0, -0.08, -0.03)
       tail.add(tailM)
       torso.add(tail)
       // шея+голова: пивот у плеч — при пастьбе голова вниз
+      // (v47: шея удлинена 0.5→0.58 — морда достаёт до травы)
       neck = new THREE.Group()
-      neck.position.set(0.52, 1.16, 0)
-      const neckM = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, 0.18), this.mats.body)
-      neckM.position.set(0.22, 0.1, 0)
+      neck.position.set(0, 1.16, 0.52)
+      const neckM = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.58), this.mats.body)
+      neckM.position.set(0, 0.1, 0.25)
       neck.add(neckM)
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.17), this.mats.head)
-      head.position.set(0.5, 0.18, 0)
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.2, 0.3), this.mats.head)
+      head.position.set(0, 0.18, 0.58)
       neck.add(head)
       for (const sgn of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.04), this.mats.head)
-        ear.position.set(0.44, 0.3, sgn * 0.09)
-        ear.rotation.x = sgn * 0.5
+        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, 0.05), this.mats.head)
+        ear.position.set(sgn * 0.09, 0.3, 0.5)
+        ear.rotation.z = -sgn * 0.5
         neck.add(ear)
         ears.push(ear)
       }
@@ -234,19 +246,19 @@ export class FaunaSystem {
         const antMat = this.mats.antler
         for (const sgn of [-1, 1]) {
           const main = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.42, 0.05), antMat)
-          main.position.set(0.42, 0.52, sgn * 0.08)
-          main.rotation.z = -0.25
+          main.position.set(sgn * 0.08, 0.52, 0.48)
+          main.rotation.x = 0.25
           neck.add(main)
           for (let k = 0; k < 3; k++) {
             const tine = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.2, 0.04), antMat)
-            tine.position.set(0.42 - 0.08 - k * 0.06, 0.52 + 0.06 + k * 0.06, sgn * (0.08 + 0.02))
-            tine.rotation.z = -0.9 + k * 0.35
+            tine.position.set(sgn * (0.08 + 0.02), 0.52 + 0.06 + k * 0.06, 0.48 - 0.08 - k * 0.06)
+            tine.rotation.x = 0.9 - k * 0.35
             neck.add(tine)
           }
         }
       }
       torso.add(neck)
-      for (const [dx, dz] of [[0.38, 0.16], [0.38, -0.16], [-0.38, 0.16], [-0.38, -0.16]]) {
+      for (const [dx, dz] of [[0.16, 0.38], [-0.16, 0.38], [0.16, -0.38], [-0.16, -0.38]]) {
         const leg = new THREE.Mesh(this.deerLegGeo, this.mats.head)
         leg.position.set(dx, 0.95, dz)
         g.add(leg)
@@ -254,35 +266,35 @@ export class FaunaSystem {
       }
     } else if (kind === 'boar') {
       // кабан: приземистый, щетинистый, с клыками; голова на пивоте (рыхлит носом)
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.58, 0.55), this.mats.body)
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.58, 1.0), this.mats.body)
       body.position.y = 0.52
       body.castShadow = true
       torso.add(body)
-      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.14, 0.2), this.mats.head)
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.72), this.mats.head)
       ridge.position.y = 0.84
       torso.add(ridge)
       headPivot = new THREE.Group()
-      headPivot.position.set(0.5, 0.55, 0)
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.34), this.mats.head)
-      head.position.set(0.12, -0.05, 0)
+      headPivot.position.set(0, 0.55, 0.5)
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.42), this.mats.head)
+      head.position.set(0, -0.05, 0.12)
       headPivot.add(head)
       const snout = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.2), this.mats.head)
-      snout.position.set(0.4, -0.13, 0)
+      snout.position.set(0, -0.13, 0.4)
       headPivot.add(snout)
       for (const sgn of [-1, 1]) {
         const tusk = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.045), this.mats.tusk)
-        tusk.position.set(0.32, -0.11, sgn * 0.12)
-        tusk.rotation.z = 0.5
+        tusk.position.set(sgn * 0.12, -0.11, 0.32)
+        tusk.rotation.x = -0.5
         headPivot.add(tusk)
         // v43: уши-«локаторы» кабана
-        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.04), this.mats.head)
-        ear.position.set(0.02, 0.14, sgn * 0.14)
-        ear.rotation.x = sgn * 0.45
+        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.05), this.mats.head)
+        ear.position.set(sgn * 0.14, 0.14, 0.02)
+        ear.rotation.z = -sgn * 0.45
         headPivot.add(ear)
         ears.push(ear)
       }
       torso.add(headPivot)
-      for (const [dx, dz] of [[0.36, 0.2], [0.36, -0.2], [-0.36, 0.2], [-0.36, -0.2]]) {
+      for (const [dx, dz] of [[0.2, 0.36], [-0.2, 0.36], [0.2, -0.36], [-0.2, -0.36]]) {
         const leg = new THREE.Mesh(this.legGeo, this.mats.head)
         leg.position.set(dx, 0.52, dz)
         g.add(leg)
@@ -290,43 +302,43 @@ export class FaunaSystem {
       }
     } else {
       // v43: ЗАЯЦ — компактный корпус, длинные уши на пивотах,
-      // мощные задние лапы, белый «помпон»
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.3, 0.26), this.mats.body)
+      // мощные задние лапы, белый «помпон» (v47: вперёд по +Z)
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.46), this.mats.body)
       body.position.y = 0.3
       body.castShadow = true
       torso.add(body)
-      const belly = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.1, 0.2), this.mats.belly)
+      const belly = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.3), this.mats.belly)
       belly.position.y = 0.18
       torso.add(belly)
       headPivot = new THREE.Group()
-      headPivot.position.set(0.24, 0.4, 0)
+      headPivot.position.set(0, 0.4, 0.24)
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), this.mats.body)
-      head.position.set(0.06, 0.02, 0)
+      head.position.set(0, 0.02, 0.06)
       headPivot.add(head)
       for (const sgn of [-1, 1]) {
         // уши на пивотах: сканируют/прижимаются при бегстве
         const earPiv = new THREE.Group()
-        earPiv.position.set(0.0, 0.1, sgn * 0.055)
-        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.3, 0.02), this.mats.ear)
+        earPiv.position.set(sgn * 0.055, 0.1, 0.0)
+        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.3, 0.045), this.mats.ear)
         ear.position.set(0, 0.14, 0)
         earPiv.add(ear)
-        earPiv.rotation.x = sgn * 0.18
+        earPiv.rotation.z = -sgn * 0.18
         headPivot.add(earPiv)
         ears.push(earPiv as unknown as THREE.Mesh)
       }
       torso.add(headPivot)
       // хвост-помпон
       const pom = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), this.mats.tail)
-      pom.position.set(-0.24, 0.32, 0)
+      pom.position.set(0, 0.32, -0.24)
       torso.add(pom)
       // задние лапы (мощные) + передние лапки
-      for (const [dx, dz] of [[-0.1, 0.1], [-0.1, -0.1]]) {
+      for (const [dx, dz] of [[0.1, -0.1], [-0.1, -0.1]]) {
         const leg = new THREE.Mesh(this.hareLegGeo, this.mats.body)
         leg.position.set(dx, 0.34, dz)
         g.add(leg)
         legs.push(leg)
       }
-      for (const [dx, dz] of [[0.14, 0.07], [0.14, -0.07]]) {
+      for (const [dx, dz] of [[0.07, 0.14], [-0.07, 0.14]]) {
         const leg = new THREE.Mesh(this.hareArmGeo, this.mats.body)
         leg.position.set(dx, 0.2, dz)
         g.add(leg)
@@ -467,7 +479,7 @@ export class FaunaSystem {
         a.group.rotation.z = -Math.PI / 2 * ease
         a.group.position.y = a.pos.y + 0.15 * ease
         for (const leg of a.legs) leg.rotation.x *= Math.max(0, 1 - dt * 6)
-        if (a.neck) a.neck.rotation.z += (0.35 - a.neck.rotation.z) * Math.min(1, dt * 5)
+        if (a.neck) a.neck.rotation.x += (0.35 - a.neck.rotation.x) * Math.min(1, dt * 5)
         if (a.deadT > 20) a.group.visible = a.deadT < 26 ? (Math.floor(a.deadT * 6) % 2 === 0) : false
         continue
       }
@@ -603,7 +615,6 @@ export class FaunaSystem {
             a.pos.y = terrainHeight(nx, nz)
             if (slow < 1) a.speed *= slow
           }
-          void wantYaw
         }
       } else if (a.speed > 0.02) {
         a.speed = Math.max(0, a.speed - 8 * dt)
@@ -674,28 +685,33 @@ export class FaunaSystem {
       bobY = Math.abs(Math.sin(a.stride)) * 0.022 * a.scale
     }
     a.torso.position.y = bobY
-    a.torso.rotation.x = pitch + (a.state === 'charge' ? 0.05 : 0)
+    // v47: в пастьбе весь корпус чуть подан носом вниз (морда ближе
+    // к траве — вместе с наклоном шеи читается как настоящий выпас)
+    const grazeTilt = a.state === 'graze' ? 0.1 : 0
+    a.torso.rotation.x = pitch + grazeTilt + (a.state === 'charge' ? 0.05 : 0)
     a.torso.rotation.z = 0
 
     // --- шея/голова: позы по состоянию, ПЛАВНЫЙ переход ---
+    // v47: наклон — rotation.x (поперечная ось): ПОЛОЖИТЕЛЬНЫЙ угол
+    //     опускает морду к земле (пастьба), отрицательный — вскидывает
     if (a.neck) {
-      let tgtPitch = 0.05
+      let tgtPitch = 0
       if (a.state === 'graze') {
-        tgtPitch = 0.95
+        tgtPitch = 1.5
         // «поклёвывание»: мелкие кивки
         tgtPitch += Math.sin(t * 6.3 + a.legPhase0) * 0.06
         // тревожное вскидывание головы внутри пастьбы
         if (a.alertT > 0) {
           a.alertT -= dt
-          tgtPitch = 0.1
+          tgtPitch = -0.25
         }
       } else if (a.state === 'flee' && a.speed > 5) {
-        tgtPitch = -0.18 // шея вытянута вперёд на галопе
+        tgtPitch = -0.12 // шея вытянута вперёд на галопе
       } else if (a.state === 'wander') {
-        tgtPitch = 0.35 + Math.sin(t * 0.7 + a.legPhase0) * 0.08 // поглядывает по сторонам
+        tgtPitch = 0.18 + Math.sin(t * 0.7 + a.legPhase0) * 0.08 // поглядывает по сторонам
       }
       const k = Math.min(1, dt * 3.2)
-      a.neck.rotation.z += (tgtPitch - a.neck.rotation.z) * k
+      a.neck.rotation.x += (tgtPitch - a.neck.rotation.x) * k
     }
     if (a.headPivot) {
       // кабан: рыхление носом / голова низко в таране; заяц: кормление
@@ -712,14 +728,14 @@ export class FaunaSystem {
         else tgtPitch = 0.15 + Math.sin(t * 1.1 + a.legPhase0) * 0.1
       }
       const k = Math.min(1, dt * 3.5)
-      a.headPivot.rotation.z += (tgtPitch - a.headPivot.rotation.z) * k
+      a.headPivot.rotation.x += (tgtPitch - a.headPivot.rotation.x) * k
     }
 
     // --- хвост-«флаг» оленя: поднят при бегстве, машет в покое ---
     if (a.tail) {
       const flag = a.state === 'flee' || a.state === 'charge' || a.state === 'retreat'
       const tgt = flag ? 0.95 : 0.12 + Math.sin(t * 2.6 + a.legPhase0) * 0.1
-      a.tail.rotation.z += (tgt - a.tail.rotation.z) * Math.min(1, dt * 4)
+      a.tail.rotation.x += (tgt - a.tail.rotation.x) * Math.min(1, dt * 4)
     }
 
     // --- уши: прижаты при бегстве; в покое — «сканируют» + подёргивания ---
@@ -735,7 +751,9 @@ export class FaunaSystem {
       // подёргивание (twitch) — всплеск ~0.3 с сразу после сброса earT
       const twitch = a.earT < 0.3 ? Math.sin((0.3 - a.earT) / 0.3 * Math.PI) * a.earAmp : 0
       const k = Math.min(1, dt * 6)
-      ear.rotation.x += ((tgtX + scan + twitch) - ear.rotation.x) * k
+      // v47: уши качаются вокруг ПРОДОЛЬНОЙ оси (rotation.z);
+      //     наружу для уха на стороне sgn — знак −sgn
+      ear.rotation.z += ((-tgtX - scan + twitch) - ear.rotation.z) * k
     }
   }
 }
