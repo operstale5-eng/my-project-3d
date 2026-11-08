@@ -3526,7 +3526,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       m.castShadow = hi
       staticRoot.add(m)
       const ew = dir === 'e' || dir === 'w'
-      colliders.push({ kind: 'box', cx: px, cz: pz, y0: y1 - 0.32, y1, hx: ew ? 0.25 : 0.575, hz: ew ? 0.575 : 0.25 })
+      // v53 «ПОДЪЁМ»: stair-флаг — расширенный порог шаг-апа в физике
+      colliders.push({ kind: 'box', cx: px, cz: pz, y0: y1 - 0.32, y1, hx: ew ? 0.25 : 0.575, hz: ew ? 0.575 : 0.25, stair: true })
     }
   }
 
@@ -6982,6 +6983,213 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       lootSpots.push({ x: -480, z: -20.5, y: terrainHeight(-480, -20.5) + 0.25, tier: 'common', inside: false })
       lootSpots.push({ x: -407.2, z: -42.2, y: terrainHeight(-407.2, -42.2) + 0.25, tier: 'mid', inside: false })
       lootSpots.push({ x: -489.4, z: -151, y: terrainHeight(-489.4, -151) + 0.25, tier: 'common', inside: false })
+
+      // ---- 11. v53 «ПОДЪЁМ»: ПРЫЖКОВАЯ ВЫШКА «ЧАЙКА» на южном
+      // берегу озера (серпантин — восток, мостки земснаряда —
+      // север, юг свободен). Винт-лестница паттерном башни
+      // «СТРЕЛА» (ради проверки физики v53 — ступени stair,
+      // палуба-полукольцо с ОТКРЫТОЙ половиной к воде), палуба
+      // +6.0 над берегом, консоль-трамплин 3.4 м на север —
+      // прыжок с 9.4 м в воду котлована (глубина до 9 м;
+      // приводнение гасит скорость — безопасно). Награда за
+      // подъём — лут mid на палубе ----
+      {
+        // ствол на кромке воды: dq = 50.4 от центра котлована
+        const tx = -455, tz = -25.4
+        const gy = 3.4                 // берег уступа 2
+        const DECK = 6.0
+        const R = 1.25
+        const N = 20, rise = 0.3
+        const DA = Math.PI * 2 / N
+        // приход винта (верх) — на СЕВЕР, к воде: открытая
+        // половина палубы = прыжковый сектор
+        const a0 = -Math.PI / 2 - (N - 1) * DA
+        const woodMat2 = lam(0x8a6a42)   // ступени/перила (тёмное дерево)
+        const woodMat3 = lam(0x7a5c38)   // палуба/настил/ствол (крепёжное дерево)
+        const steel2Mat = lam(0x4a5054)
+        const concMat = lam(0x8f8a80)
+        // ствол-опора (толстый, ступени врезаются)
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.36, DECK + 1.2, 10), woodMat3)
+        trunk.position.set(tx, gy + (DECK + 1.2) / 2, tz)
+        trunk.castShadow = hi
+        staticRoot.add(trunk)
+        colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + DECK + 1.2, r: 0.36 })
+        const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.56, 0.3, 10), concMat)
+        boot.position.set(tx, gy + 0.15, tz)
+        boot.receiveShadow = hi
+        staticRoot.add(boot)
+        // винт-лестница: консольные ступени, кронштейн каждые 3
+        for (let i = 0; i < N; i++) {
+          const a = a0 + i * DA
+          const sx = tx + Math.cos(a) * R
+          const sz = tz + Math.sin(a) * R
+          const y1 = gy + rise * (i + 1)
+          const step = new THREE.Mesh(boxGeo, woodMat2)
+          step.scale.set(2.1, rise, 1.05)
+          step.position.set(sx, y1 - rise / 2, sz)
+          step.rotation.y = -a
+          step.castShadow = hi; step.receiveShadow = hi
+          staticRoot.add(step)
+          const hx = Math.abs(Math.sin(a)) * 0.52 + Math.abs(Math.cos(a)) * 1.05
+          const hz = Math.abs(Math.cos(a)) * 0.52 + Math.abs(Math.sin(a)) * 1.05
+          colliders.push({ kind: 'box', cx: sx, cz: sz, y0: y1 - rise, y1, hx, hz, stair: true })
+          if (i % 3 === 0) {
+            const bx = tx + Math.cos(a) * 1.0
+            const bz = tz + Math.sin(a) * 1.0
+            const br = new THREE.Mesh(boxGeo, steel2Mat)
+            br.scale.set(1.7, 0.5, 0.16)
+            br.position.set(bx, y1 - rise - 0.25, bz)
+            br.rotation.y = -a
+            staticRoot.add(br)
+          }
+        }
+        // палуба-полукольцо: открытая половина — К ВОДЕ (приход
+        // винта = прыжковый сектор), закрытая — с перилами
+        const arrival = (a0 + (N - 1) * DA) % (Math.PI * 2)
+        const platY = gy + DECK
+        const PR = 1.5
+        const SEGN = 10
+        for (let i = 0; i < SEGN; i++) {
+          const a = (i + 0.5) / SEGN * Math.PI * 2
+          let daA = Math.abs(a - arrival)
+          if (daA > Math.PI) daA = Math.PI * 2 - daA
+          const railHere = daA > 1.9
+          const hatch = daA < 1.9
+          if (hatch) continue
+          const cxp = tx + Math.cos(a) * PR
+          const czp = tz + Math.sin(a) * PR
+          const segLen = 2 * Math.PI * PR / SEGN - 0.09
+          const seg = new THREE.Mesh(boxGeo, woodMat3)
+          seg.scale.set(2.3, 0.18, segLen)
+          seg.position.set(cxp, platY - 0.09, czp)
+          seg.rotation.y = -a
+          seg.castShadow = hi; seg.receiveShadow = hi
+          staticRoot.add(seg)
+          const hx = Math.abs(Math.sin(a)) * (segLen / 2) + Math.abs(Math.cos(a)) * 1.15
+          const hz = Math.abs(Math.cos(a)) * (segLen / 2) + Math.abs(Math.sin(a)) * 1.15
+          colliders.push({ kind: 'box', cx: cxp, cz: czp, y0: platY - 0.18, y1: platY, hx, hz, stair: true })
+          if (railHere) {
+            const post = new THREE.Mesh(boxGeo, steel2Mat)
+            post.scale.set(0.09, 0.95, 0.09)
+            post.position.set(tx + Math.cos(a) * (PR + 1.0), platY + 0.48, tz + Math.sin(a) * (PR + 1.0))
+            staticRoot.add(post)
+            const rail = new THREE.Mesh(boxGeo, woodMat2)
+            rail.scale.set(0.09, 0.09, segLen)
+            rail.position.set(tx + Math.cos(a) * (PR + 1.0), platY + 0.95, tz + Math.sin(a) * (PR + 1.0))
+            rail.rotation.y = -a
+            staticRoot.add(rail)
+            const rail2 = new THREE.Mesh(boxGeo, woodMat2)
+            rail2.scale.set(0.07, 0.07, segLen)
+            rail2.position.set(tx + Math.cos(a) * (PR + 1.0), platY + 0.55, tz + Math.sin(a) * (PR + 1.0))
+            rail2.rotation.y = -a
+            staticRoot.add(rail2)
+          }
+        }
+        // раскосы: 4 тяги от ствола под палубу
+        for (let i = 0; i < 4; i++) {
+          const a = arrival + Math.PI * 0.5 + i * (Math.PI / 2)
+          const topX = tx + Math.cos(a) * (PR + 0.4)
+          const topZ = tz + Math.sin(a) * (PR + 0.4)
+          const topY = platY - 0.14
+          const botY = gy + 3.6
+          const dx = topX - tx, dy = topY - botY, dz = topZ - tz
+          const len = Math.hypot(dx, dy, dz)
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, len, 5), steel2Mat)
+          rod.position.set((tx + topX) / 2, (botY + topY) / 2, (tz + topZ) / 2)
+          rod.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3(dx / len, dy / len, dz / len),
+          )
+          staticRoot.add(rod)
+        }
+        // КОНСОЛЬ-ТРАМПЛИН на север (к воде): настил + 2 сваи
+        {
+          const jx = tx, jz = tz - PR - 1.7   // центр настила
+          const deck = new THREE.Mesh(boxGeo, woodMat3)
+          deck.scale.set(1.5, 0.14, 3.4)
+          deck.position.set(jx, platY - 0.07, jz)
+          deck.castShadow = hi; deck.receiveShadow = hi
+          staticRoot.add(deck)
+          colliders.push({ kind: 'box', cx: jx, cz: jz, y0: platY - 0.14, y1: platY, hx: 0.75, hz: 1.7, stair: true })
+          // балка-консоль от ствола к настилу
+          const beam = new THREE.Mesh(boxGeo, steel2Mat)
+          beam.scale.set(0.16, 0.16, 3.6)
+          beam.position.set(tx, platY - 0.25, (tz + jz) / 2)
+          staticRoot.add(beam)
+          // сваи в воду (до дна)
+          for (const sz2 of [jz - 1.2, jz + 1.2]) {
+            const bottom = terrainHeight(jx, sz2)
+            const hPile = platY - 0.1 - bottom
+            const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, hPile, 8), steel2Mat)
+            pile.position.set(jx, bottom + hPile / 2, sz2)
+            pile.castShadow = hi
+            staticRoot.add(pile)
+            colliders.push({ kind: 'cylinder', cx: jx, cz: sz2, y0: bottom, y1: platY - 0.1, r: 0.12 })
+          }
+        }
+        // щит на палубе (у прихода): «ПРЫГАЙ!»
+        {
+          const sg = new THREE.Group()
+          sg.position.set(tx + Math.cos(arrival + 2.2) * 1.3, platY, tz + Math.sin(arrival + 2.2) * 1.3)
+          sg.rotation.y = Math.atan2(Math.cos(arrival + 2.2), Math.sin(arrival + 2.2))
+          const sp = new THREE.Mesh(boxGeo, steel2Mat)
+          sp.scale.set(0.07, 1.15, 0.07)
+          sp.position.set(0, 0.6, 0)
+          sg.add(sp)
+          const panel = textPanel(1.4, 0.9, (gc, w, h) => {
+            gc.fillStyle = '#1d5c8c'
+            gc.fillRect(0, 0, w, h)
+            gc.strokeStyle = '#ffffff'
+            gc.lineWidth = 5
+            gc.strokeRect(6, 6, w - 12, h - 12)
+            gc.fillStyle = '#ffffff'
+            gc.font = 'bold 24px Arial'
+            gc.textAlign = 'center'
+            gc.fillText('ПРЫГАЙ!', w / 2, 34)
+            gc.font = 'bold 16px Arial'
+            gc.fillStyle = '#cfe8ff'
+            gc.fillText('ГЛУБИНА 9 М', w / 2, 62)
+            gc.font = '12px Arial'
+            gc.fillText('ВОДА ГАСИТ ПАДЕНИЕ', w / 2, h - 16)
+          })
+          panel.position.set(0, 1.35, 0.02)
+          sg.add(panel)
+          staticRoot.add(sg)
+          colliders.push({ kind: 'cylinder', cx: sg.position.x, cz: sg.position.z, y0: platY, y1: platY + 1.8, r: 0.09 })
+        }
+        // щит у подножия (на берегу, лицом к подходящему с юга)
+        {
+          const g2 = new THREE.Group()
+          g2.position.set(tx + 1.9, gy, tz + 3.1)
+          g2.rotation.y = Math.PI
+          const pole2 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 8), steel2Mat)
+          pole2.position.set(0, 1.2, 0)
+          g2.add(pole2)
+          const p2 = textPanel(1.7, 1.0, (gc, w, h) => {
+            gc.fillStyle = '#b8862a'
+            gc.fillRect(0, 0, w, h)
+            gc.strokeStyle = '#2a2118'
+            gc.lineWidth = 5
+            gc.strokeRect(6, 6, w - 12, h - 12)
+            gc.fillStyle = '#ffffff'
+            gc.font = 'bold 22px Arial'
+            gc.textAlign = 'center'
+            gc.fillText('ВЫШКА «ЧАЙКА»', w / 2, 34)
+            gc.font = 'bold 15px Arial'
+            gc.fillStyle = '#fff3d0'
+            gc.fillText('ПРЫЖОК В ВОДУ · 9 М', w / 2, 60)
+            gc.font = '12px Arial'
+            gc.fillText('подъём — винтовая лестница', w / 2, h - 16)
+          })
+          p2.position.set(0, 1.75, 0.02)
+          g2.add(p2)
+          staticRoot.add(g2)
+          colliders.push({ kind: 'cylinder', cx: g2.position.x, cz: g2.position.z, y0: gy, y1: gy + 2.6, r: 0.08 })
+        }
+        // лут: награда за подъём + у подножия
+        lootSpots.push({ x: tx + Math.cos(arrival + 2.2) * 0.5, z: tz + Math.sin(arrival + 2.2) * 0.5, y: platY + 0.25, tier: 'mid', inside: false })
+        lootSpots.push({ x: tx + 1.5, z: tz + 2.2, y: gy + 0.25, tier: 'common', inside: false })
+      }
     }
   }
 
@@ -8578,7 +8786,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           staticRoot.add(step)
           const hx = Math.abs(Math.sin(a)) * 0.75 + Math.abs(Math.cos(a)) * 1.35
           const hz = Math.abs(Math.cos(a)) * 0.75 + Math.abs(Math.sin(a)) * 1.35
-          colliders.push({ kind: 'box', cx: sx, cz: sz, y0: y1 - rise, y1, hx, hz })
+          // v53 «ПОДЪЁМ»: stair — винт флагмана проходим (порог 1.25)
+          colliders.push({ kind: 'box', cx: sx, cz: sz, y0: y1 - rise, y1, hx, hz, stair: true })
           // кронштейн-ребро каждые 7 ступеней: ствол↔ступень
           // (закрывает зазор конуса башни — «привязывает» винт)
           if (i % 7 === 0) {
@@ -8603,6 +8812,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           let da = Math.abs(a - (arrival % (Math.PI * 2)))
           if (da > Math.PI) da = Math.PI * 2 - da
           const railHere = da > 0.45
+          // v53 «ПОДЪЁМ»: ОТКРЫТАЯ ПОЛОВИНА палубы в секторе винта
+          // (как пожарные лестницы водокачек): винт Т3 целиком идёт
+          // ПОД кольцом — узкого люка мало, спуск запирался (floor
+          // держала палуба над всеми ступенями). Полукруг открыт —
+          // подъём и спуск свободны, остальное — рабочая площадка
+          const hatch = da < 1.6
+          if (hatch) continue
           const cxp = cx + Math.cos(a) * WINDFARM.platR
           const czp = cz + Math.sin(a) * WINDFARM.platR
           const segLen = 2 * Math.PI * WINDFARM.platR / SEGN - 0.15
@@ -8614,7 +8830,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           staticRoot.add(seg)
           const hx = Math.abs(Math.sin(a)) * (segLen / 2) + Math.abs(Math.cos(a)) * 1.35
           const hz = Math.abs(Math.cos(a)) * (segLen / 2) + Math.abs(Math.sin(a)) * 1.35
-          colliders.push({ kind: 'box', cx: cxp, cz: czp, y0: platY - 0.2, y1: platY, hx, hz })
+          // v53: stair — выход с винта на палубу (голова проходит
+          // сквозь кольцо над верхними ступенями без WALL-пуша)
+          colliders.push({ kind: 'box', cx: cxp, cz: czp, y0: platY - 0.2, y1: platY, hx, hz, stair: true })
           if (railHere) {
             const post = new THREE.Mesh(boxGeo, darkMat)
             post.scale.set(0.08, 1.05, 0.08)
@@ -11507,7 +11725,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           staticRoot.add(step)
           const hx = Math.abs(Math.sin(a)) * 0.52 + Math.abs(Math.cos(a)) * 1.05
           const hz = Math.abs(Math.cos(a)) * 0.52 + Math.abs(Math.sin(a)) * 1.05
-          colliders.push({ kind: 'box', cx: sx, cz: sz, y0: y1 - rise, y1, hx, hz })
+          // v53 «ПОДЪЁМ»: stair — винт башни «СТРЕЛА» проходим (порог 1.25)
+          colliders.push({ kind: 'box', cx: sx, cz: sz, y0: y1 - rise, y1, hx, hz, stair: true })
           if (i % 3 === 0) {
             const bx = tx + Math.cos(a) * 1.0
             const bz = tz + Math.sin(a) * 1.0
@@ -11533,6 +11752,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           let daU = Math.abs(a - auN)
           if (daU > Math.PI) daU = Math.PI * 2 - daU
           const railHere = daA > 0.42 && daU > 0.4
+          // v53 «ПОДЪЁМ»: ОТКРЫТАЯ ПОЛОВИНА палубы в секторе винта:
+          // узкий люк не решал спуск (floor держала палуба над
+          // всеми 19 ступенями — винт целиком под кольцом).
+          // Полукруг открыт: подъём/спуск свободны; закрытая
+          // половина с перилами — рабочая палуба башни
+          const hatch = daA < 1.9
+          if (hatch) continue
           const cxp = tx + Math.cos(a) * PR
           const czp = tz + Math.sin(a) * PR
           const segLen = 2 * Math.PI * PR / SEGN - 0.09
@@ -11544,7 +11770,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           staticRoot.add(seg)
           const hx = Math.abs(Math.sin(a)) * (segLen / 2) + Math.abs(Math.cos(a)) * 1.15
           const hz = Math.abs(Math.cos(a)) * (segLen / 2) + Math.abs(Math.sin(a)) * 1.15
-          colliders.push({ kind: 'box', cx: cxp, cz: czp, y0: platY - 0.18, y1: platY, hx, hz })
+          // v53: stair — выход с винта на палубу (голова проходит
+          // сквозь кольцо над верхними ступенями без WALL-пуша)
+          colliders.push({ kind: 'box', cx: cxp, cz: czp, y0: platY - 0.18, y1: platY, hx, hz, stair: true })
           if (railHere) {
             const post = new THREE.Mesh(boxGeo, steel2Mat)
             post.scale.set(0.09, 0.95, 0.09)
