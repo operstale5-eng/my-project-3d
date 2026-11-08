@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -801,9 +801,10 @@ export class Game {
       ;(window as unknown as { __rc?: (o: THREE.Vector3, d: THREE.Vector3, max: number) => unknown }).__rc = raycastColliders
       // v53: коллайдеры вокруг точки — живая дефектовка лестниц
       ;(window as unknown as { __cn?: (x: number, z: number) => unknown[] }).__cn = collidersNear
-      ;(window as unknown as { __rc2?: (p: { x: number; y: number; z: number }, r: number, h: number, fy: number) => unknown }).__rc2 = resolveCollisions
+      ;(window as unknown as { __rc2?: (p: THREE.Vector3, r: number, h: number, fy: number) => unknown }).__rc2 = (p, r, h, fy) => resolveCollisions(p, r, h, fy)
       ;(window as unknown as { __gh?: (x: number, z: number, fy: number) => number }).__gh = groundHeight
       ;(window as unknown as { __fh?: (x: number, z: number, fy: number) => number }).__fh = floorHeight
+      ;(window as unknown as { __dc?: unknown[] }).__dc = dynamicColliders
     }
 
     // ---------- погода (дождь + молнии в трети матчей; v15: + туман) ----------
