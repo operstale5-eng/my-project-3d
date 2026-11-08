@@ -10,10 +10,10 @@ export class GameAudio {
   master: GainNode | null = null
   volume = 0.7
   private ambientNodes: AudioNode[] = []
-  private engineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode } | null = null
+  private engineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode; lp: BiquadFilterNode } | null = null
   // v20 «РАЗБЕГ»: мотор БЛИЖАЙШЕЙ чужой машины (бот за рулём) —
   // с панорамой: слышишь, откуда едет. Громкость — по дистанции
-  private enemyEngineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode; pan: StereoPannerNode } | null = null
+  private enemyEngineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode; pan: StereoPannerNode; lp: BiquadFilterNode } | null = null
   private initialized = false
   /** v14: поколение матча — отложенные setTimeout-звуки не играют
    * в меню после выхода из матча (guard по generation) */
@@ -739,7 +739,11 @@ export class GameAudio {
     g.connect(this.master)
     osc.start()
     osc2.start()
-    this.engineNodes = { osc, osc2, gain: g }
+    // v52 БАГФИКС «МОТОРЫ НЕ ОТКЛЮЧАЮТСЯ»: gain/lp — вечные ноды;
+    // осцилляторы останавливаются, а молчащие фильтры копились в
+    // мастере каждую посадку/высадку. onended рвёт цепь
+    osc.onended = () => { try { g.disconnect(); lp.disconnect() } catch { /* noop */ } }
+    this.engineNodes = { osc, osc2, gain: g, lp }
   }
 
   engineUpdate(speed: number, throttle: number) {
@@ -769,9 +773,13 @@ export class GameAudio {
     if (!this.ctx || !this.master) return
     if (!active) {
       if (this.enemyEngineNodes) {
-        const { osc, osc2, gain } = this.enemyEngineNodes
+        const { osc, osc2, gain, pan, lp } = this.enemyEngineNodes
         gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25)
         try { osc.stop(this.ctx.currentTime + 1); osc2.stop(this.ctx.currentTime + 1) } catch { /* noop */ }
+        // v52: рвём цепь gain→lp→pan→master (osc.onended); ноды
+        // захвачены замыканием — к моменту срабатывания поле уже
+        // может указывать на НОВУЮ цепь
+        osc.onended = () => { try { gain.disconnect(); lp.disconnect(); pan.disconnect() } catch { /* noop */ } }
         this.enemyEngineNodes = null
       }
       return
@@ -798,7 +806,8 @@ export class GameAudio {
       pn.connect(this.master)
       osc.start()
       osc2.start()
-      this.enemyEngineNodes = { osc, osc2, gain: g, pan: pn }
+      osc.onended = () => { try { g.disconnect(); lp.disconnect(); pn.disconnect() } catch { /* noop */ } }
+      this.enemyEngineNodes = { osc, osc2, gain: g, pan: pn, lp }
     }
     const t = this.ctx.currentTime
     const f = 38 + Math.abs(speed) * 3.3

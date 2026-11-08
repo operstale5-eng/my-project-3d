@@ -405,12 +405,30 @@ export class FishingSystem {
   }
 
   dispose() {
-    for (const k of this.kits) k.parent?.remove(k)
-    for (const o of [this.rod, this.bobber, this.line, this.ripple, this.fishMesh]) {
+    // v52 БАГФИКС «УТЕЧКА СНАСТЕЙ»: сцена-свип в game.ts НЕ видит
+    // объекты, уже снятые со сцены — снимали раньше свипа, и ~34
+    // геометрии + ~13 материалов (снасти/удочка/поплавок) жили
+    // в GPU до перезагрузки вкладки. Теперь диспоузим сами
+    const free = (o: THREE.Object3D) => {
+      o.traverse(m => {
+        const mesh = m as THREE.Mesh
+        const isMesh = (mesh as unknown as { isMesh?: boolean }).isMesh
+        const isLine = (m as unknown as { isLine?: boolean }).isLine
+        if (!isMesh && !isLine) return
+        mesh.geometry?.dispose?.()
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        for (const mm of mats) mm?.dispose?.()
+      })
       o.parent?.remove(o)
     }
+    for (const k of this.kits) free(k)
+    free(this.rod)
+    free(this.bobber)
+    free(this.ripple)
+    free(this.fishMesh)
     this.line.geometry.dispose()
-    this.ripple.geometry.dispose()
-    this.fishMesh.geometry.dispose()
+    const lm = this.line.material as THREE.Material | THREE.Material[]
+    for (const mm of (Array.isArray(lm) ? lm : [lm])) mm.dispose()
+    this.line.parent?.remove(this.line)
   }
 }

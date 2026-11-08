@@ -105,7 +105,8 @@ const ultralight = src('lib/game/ultralight.ts')
 // ---- 3. КАРТА ----
 {
   check('КАРТА: ветровой конус в meteoAnim (живой)', /windsock: THREE\.Group/.test(world) && /meteoAnim\.windsock = windsock/.test(world))
-  check('КАРТА: конус анимируется в game.ts', /ma\.windsockCone\.rotation\.z = -Math\.PI \/ 2 - sag/.test(game))
+  // v52: провис на hinge-группе у топа столба — только −sag (без −π/2)
+  check('КАРТА: конус анимируется в game.ts', /ma\.windsockCone\.rotation\.z = -sag/.test(game))
   check('КАРТА: щит «АЭРОКЛУБ» на стоянке', /АЭРОКЛУБ/.test(world) && /МОТОДЕЛЬТАПЛАН «ИКАР»/.test(world))
   check('КАРТА: гарантированный лут аэродрома (energy + medkit)', /forceId: 'energy'/.test(world) && /forceId: 'medkit'/.test(world))
   check('КАРТА: разметка-уголки стоянки', /corner\(651\.5, -51, 1, 1\)/.test(world))

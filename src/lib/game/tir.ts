@@ -131,9 +131,11 @@ export class TirSystem {
       }
 
       // утка: тело + голова + клюв (носом к стрелку — на север)
+      // v52 БАГФИКС: rotation.y=π разворачивал клюв ЮГ — от стрелка
+      // (нос модели на локальном −Z: без поворота = мир −Z = север)
       const g = new THREE.Group()
       g.position.set(d.x, gy + TIR.duckY + 0.08, d.z)
-      g.rotation.y = Math.PI
+      g.rotation.y = 0
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.34, 0.52), this.duckMat)
       body.castShadow = hi
       g.add(body)

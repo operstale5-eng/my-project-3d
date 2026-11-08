@@ -10,6 +10,7 @@ import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, re
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
+import { ZiplineSystem } from './zipline'
 import { FishingSystem } from './fishing'
 import { FaunaSystem, type Animal } from './fauna'
 import { BirdSystem, ButterflySystem, type Bird } from './birds'
@@ -141,6 +142,8 @@ export interface HUDState {
   drezina: { speed: number; toEnd: number } | null
   /** v51 «ИКАР»: панель пилота дельтаплана (null = не за ручкой) */
   trike: { speed: number; alt: number; gas: number; airborne: boolean } | null
+  /** v52 «СТРЕЛА»: панель тросового спуска (null = не катимся) */
+  zipline: { speed: number; toEnd: number } | null
   /** v46 «РЫБАЛКА»: панель ужения (active=false = за удочку не взялись) */
   fishing: { active: boolean; phase: string; message: string; hint: string }
   // ---- v36 «КАРАУЛ»: панель станкового «УТЁСА» ----
@@ -555,6 +558,8 @@ export class Game {
   drezina: DrezinaSystem
   /** v51 «ИКАР»: летающий мотодельтаплан на ВПП «БЕРЁЗА» */
   trike: TrikeSystem
+  /** v52 «СТРЕЛА»: тросовый спуск МЕТЕО→ЛУГОВОЕ (башня/физика — zipline.ts) */
+  zipline: ZiplineSystem
   // v46 «РЫБАЛКА»: ужение «на поплавок» (пирс Каменки/карьер/санаторий)
   fishing: FishingSystem
   // v42 «ФАУНА»: олени + кабаны (дикая природа острова)
@@ -946,6 +951,9 @@ export class Game {
     })
     // v46 «РЫБАЛКА»: удочки на пирсе Каменки/понтонах карьера/пирсе санатория
     this.fishing = new FishingSystem(this.scene, settings.quality !== 'low', audio, this.loot, this.rand)
+    // v52 «СТРЕЛА»: тросовый спуск со смотровой башни МЕТЕО — тележка/
+    // физика (башня/трос/финиш — статика world.ts, миникарта тоже)
+    this.zipline = new ZiplineSystem(this.scene, settings.quality !== 'low', audio)
 
     // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
     this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
@@ -1270,6 +1278,8 @@ export class Game {
     this.fishing.detachPlayer(this.player)
     // v51 «ИКАР»: без пилота машина планирует и разбивается сама
     this.trike.detachPlayer(this.player)
+    // v52 «СТРЕЛА»: с троса тоже сходим (если успели зацепиться)
+    this.zipline.detachPlayer(this.player)
     // v36 «КАРАУЛ»: за пулемётом — сходим (дальше камера наблюдателя
     // свободна, HUD не показывает панель «УТЁСА» после смерти)
     if (this.player.manning) this.exitTurret()
@@ -2852,6 +2862,11 @@ export class Game {
     if (this.trike.riding) {
       return this.trike.exit(this.player)
     }
+    // v52 «СТРЕЛА»: на тросе — F = спрыгнуть (купол сам < 85 м) /
+    // штатный сход у финиша (ветка рано: игрок в воздухе)
+    if (this.zipline.riding) {
+      return this.zipline.exit(this.player)
+    }
     // v46 «РЫБАЛКА»: за удочкой — F = подсечка на поклёвке /
     // «достаточно» в ожидании
     if (this.fishing.active) {
@@ -2909,6 +2924,11 @@ export class Game {
     // v51 «ИКАР»: мотодельтаплан на стоянке у ВПП — сесть и лететь
     if (!this.player.driving && this.trike.boardable(this.player.pos)) {
       return this.trike.board(this.player)
+    }
+
+    // v52 «СТРЕЛА»: у анкера на башне МЕТЕО — зацепиться и ехать
+    if (!this.player.driving && this.zipline.boardable(this.player.pos)) {
+      return this.zipline.board(this.player)
     }
 
     // v28 «ВЫСОТА»: канатная дорога — посадка у кабинки
@@ -2991,6 +3011,10 @@ export class Game {
     p.manning = true
     p.crouched = false
     p.prone = false
+    // v52 БАГФИКС «ЗАСТРЯВШИЙ СПРИНТ»: sprinting не сбрасывался —
+    // updateGround рано возвращается за пулемётом, флаг висел TRUE
+    // весь сеанс: FOV +5° и замороженная полоска выносливости
+    p.sprinting = false
     p.cancelActions()
     // встали ЗА стволом (по текущему наведению), взгляд вдоль ствола
     const yaw = t.head.rotation.y
@@ -3135,6 +3159,10 @@ export class Game {
     if (!this.player.driving && !this.trike.destroyed && !this.trike.isAirborne
       && Math.hypot(this.player.pos.x - this.trike.pos.x, this.player.pos.z - this.trike.pos.z) < TRIKE.boardR) {
       return 'МОТОДЕЛЬТАПЛАН «ИКАР» [F]'
+    }
+    // v52 «СТРЕЛА»: смотровая башня МЕТЕО — у анкера
+    if (!this.player.driving && this.zipline.boardable(this.player.pos)) {
+      return 'ТРОС «СТРЕЛА»: [F] — ПОЕХАЛИ'
     }
     if (!this.player.driving && this.turretNear()) return 'ЗАСТУПИТЬ ЗА «УТЁС» [F]'
     // v28 «ВЫСОТА»: в кабинке канатки — предлагаем выход
@@ -3305,8 +3333,11 @@ export class Game {
           ma.windsock.rotation.y += wd * Math.min(1, dt * 1.5)
           const strength = (this.weather.active ? 0.85 : 0.45)
             + Math.sin(this.matchTime * 1.1) * 0.1 + Math.sin(this.matchTime * 2.7 + 0.6) * 0.06
-          const sag = Math.max(0.05, 1 - strength) * 0.6
-          ma.windsockCone.rotation.z = -Math.PI / 2 - sag
+          // v52: штиль повисает ЗАМЕТНО (до ~28°), шквал — горизонт
+          const sag = Math.max(0.1, 1 - strength) * 0.85
+          // v52: провис — на hinge-группе у топа столба (широкий
+          // конец конуса сидит на шарнире): только −sag, без −π/2
+          ma.windsockCone.rotation.z = -sag
         }
       }
       // v45 «ПРОКАТ»: пассажир колеса/карусели едет с кабинкой
@@ -3345,6 +3376,8 @@ export class Game {
     this.drezina.update(dt, this.player)
     // v51 «ИКАР»: физика разбега/полёта + синхронизация пилота
     this.trike.update(dt, this.player)
+    // v52 «СТРЕЛА»: физика троса + синхронизация ездока
+    this.zipline.update(dt, this.player)
     // v46 «РЫБАЛКА»: мини-игра ужения
     this.fishing.update(dt, this.player)
 
@@ -3718,8 +3751,17 @@ export class Game {
       // v36 «КАРАУЛ»: очередь «УТЁСА» — вспышки 12.7 мм на позиции
       // (×1.6 на 3 с после последнего выстрела, день/ночь без разницы)
       const nk0 = this._dayState.nightK
+      // v52 БАГФИКС «ФАНТОМНЫЙ ФОНАРЬ»: в видимость ботов шёл ФЛАГ
+      // (this.flashlight), а луч гасился за рулём/в канатке (и в
+      // «руках» удочки/дрезины — driving переиспользуется) — рыбак
+      // НОЧЬЮ на пирсе получал ×1.55 демаскировку за невидимый свет.
+      // Теперь видимость считает ВЕЩЕСТВЕННЫЙ луч (тот же гейт)
+      const flashOn = this.flashlight
+        && this.player.state !== 'dead'
+        && !this.player.driving
+        && !(this.cable?.riding ?? false)
       this.bots.playerVisMul = Math.max(
-        flashVisMul(nk0, this.flashlight),
+        flashVisMul(nk0, flashOn),
         spotVisMul(nk0, this.spotSearchOn),
         this.turretGlowT > 0 ? TURRET.visMul : 1,
       )
@@ -4008,6 +4050,13 @@ export class Game {
           airborne: this.trike.isAirborne,
         }
         : null,
+      // v52 «СТРЕЛА»: панель тросового спуска (скорость/до финиша)
+      zipline: this.zipline.riding
+        ? {
+          speed: Math.round(this.zipline.speed * 3.6),
+          toEnd: Math.round(this.zipline.toEnd),
+        }
+        : null,
       cableAlt: (() => {
         const cab = this.cable?.riding as unknown as { d: number } | null | undefined
         if (!cab) return 0
@@ -4048,6 +4097,8 @@ export class Game {
     this.drezina.dispose()
     this.trike.dispose()
     this.fishing.dispose()
+    // v52 «СТРЕЛА»: тележка троса
+    this.zipline.dispose()
     // v45: павильон ТИРа (утки/прилавок/коллайдер прилавка)
     this.tir.dispose()
     this.barrels.dispose(this.scene)

@@ -341,7 +341,10 @@ export class TrikeSystem {
     const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
     const ex = this.group.position.x + side.x * TRIKE.exitSide
     const ez = this.group.position.z + side.z * TRIKE.exitSide
-    player.pos.set(ex, terrainHeight(ex, ez) + 0.02, ez)
+    // v52 БАГФИКС «ВЫСАДКА СКВОЗЬ ПАЛУБУ»: terrainHeight игнорировал
+    // плиту ВПП (−0.14 в асфальт) и крыши/мосты (стоя на палубе —
+    // игрок выпадал ПОД неё); опора — как у посадки (groundYAt)
+    player.pos.set(ex, this.groundYAt(ex, ez, this.group.position.y) + 0.02, ez)
     player.setState('ground')
     player.grounded = true
     player.vel.set(0, 0, 0)
@@ -380,6 +383,15 @@ export class TrikeSystem {
     this.bank = 0
     this.pitch = 0
     this.stopEngine()
+    // v52 БАГФИКС «БЕЗОБИДНАЯ КАТАСТРОФА»: TRIKE.crashDmg (85) был
+    // мёртвой константой — урон пилоту шёл ТОЛЬКО от взрыва (и тот
+    // резал свой же коллайдер ×0.25 ≈ 18), а приводнение в воду
+    // не било ВООБЩЕ (только всплеск). Теперь катастрофа честно
+    // выбрасывает пилота с уроном 85 в ОБЕИХ ветках (вода/земля),
+    // взрыв на земле — сверху («плюс взрыв вокруг»)
+    if (this.riding && player) {
+      this.hooks.onPilotHurt(TRIKE.crashDmg, 'КАТАСТРОФА «ИКАРА»')
+    }
     // на воду не рвём — всплеск; на землю — полноценный взрыв
     if (water) {
       this.hooks.onSplash(this.group.position.clone())
@@ -403,7 +415,9 @@ export class TrikeSystem {
       const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
       const ex = this.group.position.x + side.x * 2.6
       const ez = this.group.position.z + side.z * 2.6
-      player.pos.set(ex, Math.max(terrainHeight(ex, ez), 0) + 0.02, ez)
+      // v52: высота выброса — по опоре (плита ВПП/крыша/палуба),
+      // не по «голому» рельефу; на воде — Math.max(·,0) → плавание
+      player.pos.set(ex, Math.max(this.groundYAt(ex, ez, this.group.position.y), 0) + 0.02, ez)
       player.setState('ground')
       player.grounded = true
       player.vel.set(0, 0, 0)
@@ -429,7 +443,20 @@ export class TrikeSystem {
       this.place()
       return
     }
-    if (!this.riding) return
+    // v52 БАГФИКС «ВЕЧНЫЙ КАТОК»: слезли на малом ходу (exit
+    // допускает |v|≤1.2) — машина катилась по инерции ВЕЧНО
+    // (boardable требует <0.6 — F перестал работать до конца
+    // матча). Гасим скорость качением и держим колёса на опоре
+    if (!this.riding) {
+      if (this.speed > 0) {
+        this.speed = Math.max(0, this.speed - 3.5 * dt)
+        this.step(dt)
+        const p = this.group.position
+        p.y = this.groundYAt(p.x, p.z, p.y + 0.15)
+        this.place()
+      }
+      return
+    }
 
     const k = player.keys
     // газ
@@ -485,8 +512,12 @@ export class TrikeSystem {
     } else {
       vyT = Math.sin(this.pitch) * (6.5 + this.speed * 0.12)
     }
-    // мягкий потолок: выше 260 м машина «выдыхается»
-    if (this.group.position.y > TRIKE.ceil) vyT = Math.min(vyT, 0.2)
+    // мягкий потолок: выше 260 м машина «выдыхается» и оседает вниз
+    // (v52 БАГФИКС «ПОТОЛОК НЕ ПРЕДЕЛ»: кламп до +0.2 м/с позволял
+    // ползти вверх бесконечно — за 10 минут крейсера +120 м)
+    if (this.group.position.y > TRIKE.ceil) {
+      vyT = Math.min(vyT, -(this.group.position.y - TRIKE.ceil) * 0.06)
+    }
     this.vy += (vyT - this.vy) * Math.min(1, dt * 3)
     // разворот банком
     this.yaw -= Math.sin(this.bank) * TRIKE.yawPerBank * Math.min(1, 0.25 + this.speed / 30) * dt
@@ -562,8 +593,18 @@ export class TrikeSystem {
     }
     // касание опоры СНИЗУ ВВЕРХ (fy выше ног ≤ 0.65 — под мостом
     // палуба сверху игнорируется, летим дальше под ней)
+    // v52 БАГФИКС «ОТРЫВ УБИВАЛСЯ В ТОН ЖЕ КАДР» (критично для
+    // 90+ Гц): на кадре отрыва vy=+1.8, подъём за кадр 1.8·dt;
+    // при dt≤11 мс (fps≥90) он МЕНЬШЕ порога 0.02 — «посадка» тут
+    // же гасила vy и airborne: дельтаплан прилипал к полосе до
+    // конца разбега. Гейт «только при снижении» (vy≤0.01)
     const fy = this.groundYAt(p.x, p.z, p.y)
-    if (fy <= p.y + 0.65 && p.y <= fy + 0.02) {
+    if (fy <= p.y + 0.65 && p.y <= fy + 0.02 && this.vy <= 0.01) {
+      // v52 БАГФИКС «БЕЗПИЛОТНЫЙ НЕ РАЗБИВАЕТСЯ»: по спеке «без
+      // пилота машина планирует и разбивается» — а касание шло по
+      // «мягкой посадке» (|vy|<7, без крена, ~21<30 м/с) и оставляло
+      // СКОРОСТЬ навсегда → F больше не работает до конца матча
+      if (player === null) { this.crash(false, null, false); return }
       const hardVy = this.vy < -TRIKE.landVy
       const badBank = Math.abs(this.bank) > TRIKE.landBank
       const badSpeed = this.speed > TRIKE.landSpeed

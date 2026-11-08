@@ -138,8 +138,10 @@ async function main() {
         .map(e => `${e.item.kind}:${e.item.id || ''}`).slice(0, 5),
     }
   })
-  check('станция: 3 гарантированных лут-точки в world.lootSpots', stationData.lootSpots === 3, `${stationData.lootSpots}`)
-  check('станция: лут ЗАСПАВНЕН (3 предмета, без 22%-пропуска)', stationData.lootSpawned === 3, `${stationData.lootSpawned} [${stationData.lootList.join(', ')}]`)
+  // v52 «СТРЕЛА»: +1 лут на палубе смотровой башни (награда за
+  // винт-лестницу) — итого 4 точки в радиусе станции
+  check('станция: 3 гарантированных лут-точки в world.lootSpots (+1 башня v52)', stationData.lootSpots === 4, `${stationData.lootSpots}`)
+  check('станция: лут ЗАСПАВНЕН (гарантированные без 22%-пропуска, v52: 3-4)', stationData.lootSpawned >= 3, `${stationData.lootSpawned} [${stationData.lootList.join(', ')}]`)
   // коллайдеры станции — ФУНКЦИОНАЛЬНО (world.colliders пуст в live —
   // сетка физики потребляет массив, урок v44): телепорт ВНУТРЬ
   // цилиндра мачты (0.2 м от оси — в самом центре нормаль

@@ -647,6 +647,25 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
+      {/* ------- v52 «СТРЕЛА»: панель тросового спуска (скорость +
+          до финиша; коралловый акцент — как линия на миникарте) ------- */}
+      {hud.zipline && (
+        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+          <div className="text-xs text-amber-200/80 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
+            ПО ЛЕТУ
+            <span>ТРОС «СТРЕЛА»</span>
+          </div>
+          <div className="text-4xl font-bold leading-none">
+            {hud.zipline.speed}<span className="text-base text-white/50"> км/ч</span>
+          </div>
+          <div className="text-[10px] text-white/60 mt-1">до финиша {hud.zipline.toEnd} м</div>
+          <div className="h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border border-white/20">
+            <div className="h-full" style={{ width: `${Math.max(0, Math.min(100, 100 - hud.zipline.toEnd / 1.39))}%`, background: '#e88c5a' }} />
+          </div>
+          <div className="text-[10px] text-amber-200/70 mt-1">F — СПРЫГНУТЬ (ПАРАШЮТ) · ФИНИШ — САМ</div>
+        </div>
+      )}
+
       {/* ------- v46 «РЫБАЛКА»: панель ужения (центр, над ТИРом) ------- */}
       {hud.fishing?.active && (
         <div className="absolute bottom-28 left-1/2 -translate-x-1/2 z-10 text-center pointer-events-none">

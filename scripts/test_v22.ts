@@ -117,9 +117,12 @@ detectBridges()
   // вручную; щит-карьер ставится в блоке карьера, цикл защищён)
   // v32 «БЛАГОВЕСТ»: церковь — тот же случай: тропа-грунтовка к
   // Луговому вручную, щит у калитки в блоке церкви (цикл защищён)
+  // v49 «ВЕЕР»: метеостанция — высшая точка, БЕЗ трассы (43 м от
+  // Р-3): горная станция, навигатор ведёт; v52 «СТРЕЛА» связала
+  // её с Луговым тросовым спуском (щиты обеих станций в блоках)
   const linked = new Set<number>()
   for (const [a, b] of ROAD_LINKS) { linked.add(a); linked.add(b) }
-  const orphans = TOWNS_LAYOUT.filter((t, i) => !linked.has(i) && t.kind !== 'quarry' && t.kind !== 'watertower')
+  const orphans = TOWNS_LAYOUT.filter((t, i) => !linked.has(i) && t.kind !== 'quarry' && t.kind !== 'watertower' && t.kind !== 'meteo')
   check('все локации связаны трассами (щиты въезда не упадут)', orphans.length === 0, orphans.map(t => t.name).join(',') || '—')
 
   // здания станции не пересекают полотно: фильтр живёт ВНУТРИ

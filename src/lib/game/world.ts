@@ -391,6 +391,23 @@ export const METEO = {
   mastH: 12,
 }
 
+// ------------------------------------------------------------
+// v52 «СТРЕЛА»: ТРОСОВЫЙ СПУСК МЕТЕО → ЛУГОВОЕ. Старт — смотровая
+// башня на краю плато «ВЕЕР» (винт-лестница вокруг ствола, палуба-
+// кольцо +6 м, вылет-консоль с анкером), финиш — приёмные столбы
+// с тормозным брусом на поле у ЛУГОВОЕ (флаттен деревни, ровно
+// 16.0, до зданий ≥22 м, до полотен 40 м). Трасса 139 м, уклон
+// 11.2%, клиренс троса над рельефом ≥2.7 м (зонд v52_probe_zip3).
+// Физика езды — zipline.ts; геометрия — блок МЕТЕО + блок финиша.
+// ------------------------------------------------------------
+export const ZIPLINE = {
+  // анкер: консоль за краем палубы башни (P(11,10.5) + 2.6 м по курсу)
+  ax: -252.1, ay: 33.25, az: -283.7,
+  // приёмный брус на столбах (1.7 м над полем)
+  bx: -152, by: 17.7, bz: -188,
+  sag: 1.4,           // провис троса (м) — совпадает с cablePoint() в zipline.ts
+}
+
 export interface TownLayout {
   name: string; x: number; z: number; flat: number; baseH: number
   tier: LootTier; buildingCount: number; radius: number; kind: TownKind
@@ -4987,23 +5004,36 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         colliders.push({ kind: 'cylinder', cx: sx, cz: sz, y0: sy, y1: sy + 4.2, r: 0.14 })
         // полосатый конус на шарнире-пивоте (ось конуса локально +X)
         const sockMat = lam(0xd8642a)
+        // v52 БАГФИКС «МЁРТВЫЕ ПРИБОРЫ» (критично): конус/анемометр/
+        // флюгер складывались в staticRoot, который в конце сборки
+        // СКЛЕИВАЕТСЯ и УДАЛЯЕТСЯ (bakeStaticRoot) — «живые» группы
+        // отвязывались от сцены, вращался только невидимый оригинал,
+        // а на карте оставалась замороженная статическая копия.
+        // Теперь — как турбины/маяки/колесо — сразу в scene
         const sock = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.6, 8, 1, true), sockMat)
         sock.rotation.z = -Math.PI / 2
-        sock.position.set(1.6, 0, 0)
+        // v52 БАГФИКС «ПРОВИС НЕ У ШАРНИРА»: конус вращался вокруг
+        // СВОЕГО центроида — широкий рот отрывался от столба вверх,
+        // кольца-полосы оставались на месте. Выносим конус+кольца
+        // в hinge-группу у топа столба (широкий конец = шарнир)
+        sock.position.set(1.3, 0, 0)
+        const hinge = new THREE.Group()
+        hinge.position.set(0.3, 0, 0)
+        hinge.add(sock)
         const windsock = new THREE.Group()
         windsock.position.set(sx, sy + 3.9, sz)
         windsock.rotation.y = 0.9
-        windsock.add(sock)
-        // кольца-полосы (едут вместе с конусом)
+        windsock.add(hinge)
+        // кольца-полосы (едут вместе с конусом — дети шарнира)
         for (const off of [-0.8, 0.3]) {
           const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.05, 6, 10), lam(0xe8e4da))
           ring.rotation.y = Math.PI / 2
-          ring.position.set(1.6 + off, 0, 0)
-          windsock.add(ring)
+          ring.position.set(1.3 + off, 0, 0)
+          hinge.add(ring)
         }
-        staticRoot.add(windsock)
+        scene.add(windsock)
         meteoAnim.windsock = windsock
-        meteoAnim.windsockCone = sock
+        meteoAnim.windsockCone = hinge
       }
 
       // ---- плаш-щит «БЕРЁЗА · ВПП 36/18» у рулёжки ----
@@ -5069,6 +5099,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           post.position.set(ax + ox, ay + 0.95, az)
           post.castShadow = hi
           staticRoot.add(post)
+          // v52 БАГФИКС «ЩИТ БЕЗ НОГ»: у остальных щитов столбы
+          // материальны (как ВПП-щит выше) — эти проскочили
+          colliders.push({ kind: 'cylinder', cx: ax + ox, cz: az, y0: ay, y1: ay + 1.9, r: 0.1 })
         }
         const ap = textPanel(2.3, 1.35, (gc, w, h) => {
           gc.fillStyle = '#1e2c3a'
@@ -9540,7 +9573,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
     // лут на пирсе + Точка ужения №1 (лицом на запад, в открытое море)
     lootSpots.push({ x: entX - 6, z: entZ + 0.6, y: deckY + 0.25, tier: 'common', inside: false })
-    FISHING_SPOTS.push({ name: 'РЫБАЦКИЙ ПИРС «КАМЕНКА»', x: headX + 0.4, z: entZ, y: deckY + 0.01, yaw: -Math.PI / 2, pier: true })
+    // v52 БАГФИКС «ПОПЛАВОК НА КАТЕРЕ»: заброс шёл ровно на запад —
+    // ровнехонько на стоянку «СТРИЖА» (−667,477): поплавок в корпусе.
+    // Доворачиваем точку на ЮЮЗ (+0.5 рад) — заброс ложится ~4 м
+    // южнее корпуса, в чистую воду
+    FISHING_SPOTS.push({ name: 'РЫБАЦКИЙ ПИРС «КАМЕНКА»', x: headX + 0.4, z: entZ, y: deckY + 0.01, yaw: -Math.PI / 2 + 0.5, pier: true })
     // v48 «ВОЛНА»: третья стоянка КАТЕРА «СТРИЖ» — 7 м западнее
     // головки (глубина −3.6, чистый зазор до коллайдера пирса —
     // VLM-волна просила визуально развести нос и настил), носом на
@@ -11206,7 +11243,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           cup.position.set(Math.cos(a) * 0.4, 0.1, -Math.sin(a) * 0.4)
           g.add(cup)
         }
-        staticRoot.add(g)
+        // v52 «МЁРТВЫЕ ПРИБОРЫ»: в scene, не в staticRoot (см. конус ВПП)
+        scene.add(g)
         meteoAnim.anemometer = g
       }
 
@@ -11230,7 +11268,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           fin.rotation.y = s * 0.28
           g.add(fin)
         }
-        staticRoot.add(g)
+        // v52 «МЁРТВЫЕ ПРИБОРЫ»: в scene, не в staticRoot (см. конус ВПП)
+        scene.add(g)
         meteoAnim.vane = g
       }
 
@@ -11428,7 +11467,362 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         staticRoot.add(g)
         colliders.push({ kind: 'cylinder', cx: sx, cz: sz, y0: gy, y1: gy + 2.6, r: 0.13 })
       }
+
+      // ---- v52 «СТРЕЛА»: СМОТРОВАЯ БАШНЯ + СТАРТ ТРОСОВОГО СПУСКА ----
+      // (винт-лестница вокруг ствола — паттерн ФЛАГМАН Т3; палуба-
+      // кольцо 12 сегментов, проёмы перил у прихода лестницы и у
+      // старта троса; вылет-консоль с анкером за краем палубы)
+      {
+        const [tx, tz] = P(11, 10.5)
+        const DECK = 6.0
+        const R = 1.25            // радиус винта (ступени 0.2..2.3 — врезаются в ствол)
+        const N = 19, rise = 0.3  // 19×0.3 = 5.7; палуба 6.0 — шаг 0.3 вверх
+        const DA = Math.PI * 2 / N
+        const a0 = -2.33            // подход с ЮЗ (от центра станции)
+        const au = Math.atan2(ZIPLINE.ax - tx, ZIPLINE.az - tz) // курс на финиш
+        // ствол-опора (толстый — ступени врезаются в него; чуть выше
+        // палубы держит консоль)
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.36, DECK + 1.2, 10), woodMat)
+        trunk.position.set(tx, gy + (DECK + 1.2) / 2, tz)
+        trunk.castShadow = hi
+        staticRoot.add(trunk)
+        colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + DECK + 1.2, r: 0.36 })
+        const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.56, 0.3, 10), concMat)
+        boot.position.set(tx, gy + 0.15, tz)
+        boot.receiveShadow = hi
+        staticRoot.add(boot)
+        // винт-лестница: консольные ступени, врезанные в ствол;
+        // кронштейн-ребро каждые 3 ступени «привязывает» винт (урок
+        // VLM v52: без частых рёбер читалось «висит в воздухе»)
+        for (let i = 0; i < N; i++) {
+          const a = a0 + i * DA
+          const sx = tx + Math.cos(a) * R
+          const sz = tz + Math.sin(a) * R
+          const y1 = gy + rise * (i + 1)
+          const step = new THREE.Mesh(boxGeo, wood2Mat)
+          step.scale.set(2.1, rise, 1.05)
+          step.position.set(sx, y1 - rise / 2, sz)
+          step.rotation.y = -a
+          step.castShadow = hi; step.receiveShadow = hi
+          staticRoot.add(step)
+          const hx = Math.abs(Math.sin(a)) * 0.52 + Math.abs(Math.cos(a)) * 1.05
+          const hz = Math.abs(Math.cos(a)) * 0.52 + Math.abs(Math.sin(a)) * 1.05
+          colliders.push({ kind: 'box', cx: sx, cz: sz, y0: y1 - rise, y1, hx, hz })
+          if (i % 3 === 0) {
+            const bx = tx + Math.cos(a) * 1.0
+            const bz = tz + Math.sin(a) * 1.0
+            const br = new THREE.Mesh(boxGeo, steel2Mat)
+            br.scale.set(1.7, 0.5, 0.16)
+            br.position.set(bx, y1 - rise - 0.25, bz)
+            br.rotation.y = -a
+            staticRoot.add(br)
+          }
+        }
+        // палуба-кольцо (10 широких сегментов, ШИРЕ винта — читается
+        // кольцом с палубы и с земли; перила с проёмами: приход
+        // лестницы ЮЗ ±0.42 и сектор старта троса ±0.4)
+        const arrival = (a0 + (N - 1) * DA) % (Math.PI * 2)
+        const auN = au % (Math.PI * 2)
+        const platY = gy + DECK
+        const PR = 1.5              // радиус кольца палубы (0.35..2.65)
+        const SEGN = 10
+        for (let i = 0; i < SEGN; i++) {
+          const a = (i + 0.5) / SEGN * Math.PI * 2
+          let daA = Math.abs(a - arrival)
+          if (daA > Math.PI) daA = Math.PI * 2 - daA
+          let daU = Math.abs(a - auN)
+          if (daU > Math.PI) daU = Math.PI * 2 - daU
+          const railHere = daA > 0.42 && daU > 0.4
+          const cxp = tx + Math.cos(a) * PR
+          const czp = tz + Math.sin(a) * PR
+          const segLen = 2 * Math.PI * PR / SEGN - 0.09
+          const seg = new THREE.Mesh(boxGeo, woodMat)
+          seg.scale.set(2.3, 0.18, segLen)
+          seg.position.set(cxp, platY - 0.09, czp)
+          seg.rotation.y = -a
+          seg.castShadow = hi; seg.receiveShadow = hi
+          staticRoot.add(seg)
+          const hx = Math.abs(Math.sin(a)) * (segLen / 2) + Math.abs(Math.cos(a)) * 1.15
+          const hz = Math.abs(Math.cos(a)) * (segLen / 2) + Math.abs(Math.sin(a)) * 1.15
+          colliders.push({ kind: 'box', cx: cxp, cz: czp, y0: platY - 0.18, y1: platY, hx, hz })
+          if (railHere) {
+            const post = new THREE.Mesh(boxGeo, steel2Mat)
+            post.scale.set(0.09, 0.95, 0.09)
+            post.position.set(tx + Math.cos(a) * (PR + 1.0), platY + 0.48, tz + Math.sin(a) * (PR + 1.0))
+            staticRoot.add(post)
+            const rail = new THREE.Mesh(boxGeo, wood2Mat)
+            rail.scale.set(0.09, 0.09, segLen)
+            rail.position.set(tx + Math.cos(a) * (PR + 1.0), platY + 0.95, tz + Math.sin(a) * (PR + 1.0))
+            rail.rotation.y = -a
+            staticRoot.add(rail)
+            // средний прогон перил — читается непрерывным ограждением
+            const rail2 = new THREE.Mesh(boxGeo, wood2Mat)
+            rail2.scale.set(0.07, 0.07, segLen)
+            rail2.position.set(tx + Math.cos(a) * (PR + 1.0), platY + 0.55, tz + Math.sin(a) * (PR + 1.0))
+            rail2.rotation.y = -a
+            staticRoot.add(rail2)
+            colliders.push({ kind: 'box', cx: tx + Math.cos(a) * (PR + 1.0), cz: tz + Math.sin(a) * (PR + 1.0), y0: platY, y1: platY + 1.0, hx: 0.1, hz: 0.1 })
+          }
+        }
+        // v52 (VLM-волна 2): раскосы кольца палубы — 5 диагональных
+        // тяг от ствола под палубу + 2 косых кронштейна верхних
+        // витков (без них кольцо читалось «приклеенным»)
+        for (let i = 0; i < 5; i++) {
+          const a = au + Math.PI * 0.35 + i * (Math.PI * 2 / 5)
+          const topX = tx + Math.cos(a) * (PR + 0.5)
+          const topZ = tz + Math.sin(a) * (PR + 0.5)
+          const topY = platY - 0.16
+          const botY = gy + 3.7
+          const dx = topX - tx, dy = topY - botY, dz = topZ - tz
+          const len = Math.hypot(dx, dy, dz)
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, len, 5), steel2Mat)
+          rod.position.set((tx + topX) / 2, (botY + topY) / 2, (tz + topZ) / 2)
+          rod.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3(dx / len, dy / len, dz / len),
+          )
+          staticRoot.add(rod)
+        }
+        for (const si of [13, 16]) {
+          const aa = a0 + si * DA
+          const sx = tx + Math.cos(aa) * 2.0
+          const sz = tz + Math.sin(aa) * 2.0
+          const sy = gy + rise * (si + 1)
+          const botY = gy + 1.9
+          const dx = sx - tx, dy = sy - botY, dz = sz - tz
+          const len = Math.hypot(dx, dy, dz)
+          const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, len, 5), steel2Mat)
+          rod.position.set((tx + sx) / 2, (botY + sy) / 2, (tz + sz) / 2)
+          rod.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3(dx / len, dy / len, dz / len),
+          )
+          staticRoot.add(rod)
+        }
+        // вылет-консоль анкера: горизонтальная балка ствол→анкер
+        // (+0.75 над палубой) + диагональная тяга от топа ствола
+        const armY = gy + DECK + 0.75
+        const armLen = Math.hypot(ZIPLINE.ax - tx, ZIPLINE.az - tz)
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, armLen, 6), steelMat)
+        arm.position.set((tx + ZIPLINE.ax) / 2, armY, (tz + ZIPLINE.az) / 2)
+        arm.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          new THREE.Vector3((ZIPLINE.ax - tx) / armLen, 0, (ZIPLINE.az - tz) / armLen),
+        )
+        arm.castShadow = hi
+        staticRoot.add(arm)
+        {
+          const dx = ZIPLINE.ax - tx, dy = armY - (gy + DECK + 1.2), dz = ZIPLINE.az - tz
+          const len = Math.hypot(dx, dy, dz)
+          const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, len, 5), steel2Mat)
+          tie.position.set((tx + ZIPLINE.ax) / 2, (gy + DECK + 1.2 + armY) / 2, (tz + ZIPLINE.az) / 2)
+          tie.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3(dx / len, dy / len, dz / len),
+          )
+          staticRoot.add(tie)
+        }
+        // анкер-муфта (трос стартует здесь)
+        const anchor = new THREE.Mesh(boxGeo, steelMat)
+        anchor.scale.set(0.26, 0.26, 0.26)
+        anchor.position.set(ZIPLINE.ax, ZIPLINE.ay, ZIPLINE.az)
+        anchor.castShadow = hi
+        staticRoot.add(anchor)
+        // щит на палубе: «ТРОС «СТРЕЛА» → ЛУГОВОЕ» (лицом к приходу)
+        {
+          const sg = new THREE.Group()
+          sg.position.set(tx + Math.cos(arrival) * 1.1, platY, tz + Math.sin(arrival) * 1.1)
+          sg.rotation.y = Math.atan2(Math.cos(arrival), Math.sin(arrival))
+          const sp = new THREE.Mesh(boxGeo, steel2Mat)
+          sp.scale.set(0.07, 1.15, 0.07)
+          sp.position.set(0, 0.6, 0)
+          sg.add(sp)
+          const panel = textPanel(1.5, 0.9, (gc, w, h) => {
+            gc.fillStyle = '#5a3a20'
+            gc.fillRect(0, 0, w, h)
+            gc.strokeStyle = '#ffe066'
+            gc.lineWidth = 5
+            gc.strokeRect(6, 6, w - 12, h - 12)
+            gc.fillStyle = '#ffffff'
+            gc.font = 'bold 20px Arial'
+            gc.textAlign = 'center'
+            gc.fillText('ТРОС «СТРЕЛА»', w / 2, 30)
+            gc.font = 'bold 16px Arial'
+            gc.fillStyle = '#ffe066'
+            gc.fillText('→ ЛУГОВОЕ · 139 М', w / 2, 58)
+            gc.font = '12px Arial'
+            gc.fillStyle = '#e8dcc8'
+            gc.fillText('[F] — ПОЕХАЛИ · [F] — СПРЫГНУТЬ', w / 2, h - 16)
+          })
+          panel.position.set(0, 1.35, 0.02)
+          sg.add(panel)
+          staticRoot.add(sg)
+          colliders.push({ kind: 'cylinder', cx: sg.position.x, cz: sg.position.z, y0: platY, y1: platY + 1.8, r: 0.09 })
+        }
+        // награда за подъём: лут на палубе (у сектора старта)
+        lootSpots.push({ x: tx + Math.cos(au) * 1.0, z: tz + Math.sin(au) * 1.0, y: platY + 0.25, tier: 'mid', inside: false })
+      }
     }
+  }
+
+  // ============================================================
+  // v52 «СТРЕЛА»: ТРОС (26 сегментов с провисом + вымпелы) и
+  // ФИНИШ — приёмные столбы с тормозным брусом на поле у ЛУГОВОЕ,
+  // скамейка/поленница/щит «МЕТЕО 139 М ↑», лут. Геометрия старта
+  // (башня/консоль/анкер) — в блоке МЕТЕО выше; физика — zipline.ts
+  // ============================================================
+  {
+    const A = new THREE.Vector3(ZIPLINE.ax, ZIPLINE.ay, ZIPLINE.az)
+    const B = new THREE.Vector3(ZIPLINE.bx, ZIPLINE.by, ZIPLINE.bz)
+    const yaw = Math.atan2(B.x - A.x, B.z - A.z)   // курс трассы
+    const cableMat = lam(0x4a4e52)
+    const pt = (t: number) => new THREE.Vector3(
+      A.x + (B.x - A.x) * t,
+      A.y + (B.y - A.y) * t - ZIPLINE.sag * Math.sin(Math.PI * t),
+      A.z + (B.z - A.z) * t,
+    )
+    // трос: 26 сегментов-цилиндров, ориентированных кватернионом
+    const SEG = 26
+    for (let i = 0; i < SEG; i++) {
+      const p1 = pt(i / SEG), p2 = pt((i + 1) / SEG)
+      const len = p1.distanceTo(p2)
+      const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 5), cableMat)
+      seg.position.copy(p1).add(p2).multiplyScalar(0.5)
+      seg.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        p2.clone().sub(p1).normalize(),
+      )
+      staticRoot.add(seg)
+    }
+    // красные вымпелы-метки (читаемость трассы с земли/башни/в езде)
+    const flagMat = new THREE.MeshLambertMaterial({ color: 0xc03028, side: THREE.DoubleSide })
+    for (let i = 2; i < SEG; i += 4) {
+      const p = pt(i / SEG)
+      const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.36), flagMat)
+      flag.position.set(p.x, p.y - 0.24, p.z)
+      flag.rotation.y = yaw + Math.PI / 2
+      staticRoot.add(flag)
+      // мачточка-нить от троса к вымпелу
+      const twine = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 4), cableMat)
+      twine.position.set(p.x, p.y - 0.12, p.z)
+      staticRoot.add(twine)
+    }
+    // ---- ФИНИШ: приёмные столбы + тормозной брус ----
+    const gy = terrainHeight(ZIPLINE.bx, ZIPLINE.bz)
+    const woodMat2 = lam(0x6e5236)
+    const wood2Mat2 = lam(0x7d5838)
+    for (const s of [-1, 1]) {
+      const px = ZIPLINE.bx + Math.cos(yaw) * 1.15 * s
+      const pz = ZIPLINE.bz + Math.sin(yaw) * 1.15 * s
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.3, 8), woodMat2)
+      post.position.set(px, gy + 1.15, pz)
+      post.castShadow = hi
+      staticRoot.add(post)
+      colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: gy, y1: gy + 2.3, r: 0.13 })
+    }
+    // тормозной брус между столбами (трос приходит ровно в него)
+    {
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.3, 8), wood2Mat2)
+      beam.rotation.z = Math.PI / 2
+      beam.rotation.y = yaw
+      beam.position.set(ZIPLINE.bx, ZIPLINE.by, ZIPLINE.bz)
+      beam.castShadow = hi
+      staticRoot.add(beam)
+      // тормозные шпонки-«клинья» на брусе (визуальный тормоз)
+      for (const off of [-0.7, 0, 0.7]) {
+        const wedge = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.26, 6), lam(0xc03028))
+        wedge.rotation.z = Math.PI / 2
+        wedge.rotation.y = yaw
+        wedge.position.set(
+          ZIPLINE.bx + Math.sin(yaw) * off,
+          ZIPLINE.by - 0.14,
+          ZIPLINE.bz + Math.cos(yaw) * off,
+        )
+        staticRoot.add(wedge)
+      }
+    }
+    // гравийная площадка финиша
+    {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.07, 4.2), lam(0x9a948a))
+      pad.position.set(ZIPLINE.bx + Math.sin(yaw) * 1.6, gy + 0.035, ZIPLINE.bz + Math.cos(yaw) * 1.6)
+      pad.rotation.y = yaw
+      pad.receiveShadow = hi
+      staticRoot.add(pad)
+    }
+    // щит «МЕТЕО «ВЕЕР» 139 М ↑» (лицом назад по трассе)
+    {
+      const g = new THREE.Group()
+      g.position.set(ZIPLINE.bx + Math.cos(yaw) * 2.6, gy, ZIPLINE.bz + Math.sin(yaw) * 2.6)
+      g.rotation.y = yaw + Math.PI
+      const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.9, 6), lam(0x8a9096))
+      sp.position.set(0, 0.95, 0)
+      g.add(sp)
+      const panel = textPanel(1.5, 0.9, (gc, w, h) => {
+        gc.fillStyle = '#5a3a20'
+        gc.fillRect(0, 0, w, h)
+        gc.strokeStyle = '#ffe066'
+        gc.lineWidth = 5
+        gc.strokeRect(6, 6, w - 12, h - 12)
+        gc.fillStyle = '#ffffff'
+        gc.font = 'bold 20px Arial'
+        gc.textAlign = 'center'
+        gc.fillText('ТРОС «СТРЕЛА»', w / 2, 30)
+        gc.font = 'bold 16px Arial'
+        gc.fillStyle = '#ffe066'
+        gc.fillText('МЕТЕО «ВЕЕР» · 139 М ↑', w / 2, 58)
+        gc.font = '12px Arial'
+        gc.fillStyle = '#e8dcc8'
+        gc.fillText('ПОДЪЁМ — ВИНТ-ЛЕСТНИЦА БАШНИ', w / 2, h - 16)
+      })
+      panel.position.set(0, 1.45, 0.02)
+      g.add(panel)
+      staticRoot.add(g)
+      colliders.push({ kind: 'cylinder', cx: g.position.x, cz: g.position.z, y0: gy, y1: gy + 1.9, r: 0.1 })
+    }
+    // скамейка + поленница у финиша (кто ждёт смельчака)
+    {
+      const bx = ZIPLINE.bx + Math.cos(yaw) * 2.2 - Math.sin(yaw) * 2.4
+      const bz = ZIPLINE.bz + Math.sin(yaw) * 2.2 - Math.cos(yaw) * 2.4
+      const benchMat = wood2Mat2
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.08, 0.45), benchMat)
+      seat.position.set(bx, gy + 0.45, bz)
+      seat.rotation.y = yaw
+      seat.castShadow = hi
+      staticRoot.add(seat)
+      for (const lx of [-0.7, 0.7]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.45, 0.4), benchMat)
+        leg.position.set(bx + Math.sin(yaw) * lx, gy + 0.22, bz + Math.cos(yaw) * lx)
+        leg.rotation.y = yaw
+        staticRoot.add(leg)
+      }
+      const back = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.3, 0.06), benchMat)
+      back.position.set(bx - Math.cos(yaw) * 0.24, gy + 0.72, bz - Math.sin(yaw) * 0.24)
+      back.rotation.y = yaw
+      staticRoot.add(back)
+      colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gy, y1: gy + 0.5, hx: 0.9, hz: 0.3 })
+      // поленница: 6 брёвнышек пирамидкой
+      const fx = ZIPLINE.bx + Math.cos(yaw) * 2.2 + Math.sin(yaw) * 2.6
+      const fz = ZIPLINE.bz + Math.sin(yaw) * 2.2 + Math.cos(yaw) * 2.6
+      const logMat = lam(0x8a6a44)
+      const rows = [[-0.55, 0.55], [-0.18, 0.18]]
+      for (let r = 0; r < 2; r++) for (const off of rows[r]) {
+        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.1, 7), logMat)
+        log.rotation.z = Math.PI / 2
+        log.rotation.y = yaw
+        log.position.set(fx + Math.sin(yaw) * off, gy + 0.14 + r * 0.26, fz + Math.cos(yaw) * off)
+        log.castShadow = hi
+        staticRoot.add(log)
+      }
+      const logTop = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.1, 7), logMat)
+      logTop.rotation.z = Math.PI / 2
+      logTop.rotation.y = yaw
+      logTop.position.set(fx, gy + 0.54, fz)
+      logTop.castShadow = hi
+      staticRoot.add(logTop)
+      colliders.push({ kind: 'box', cx: fx, cz: fz, y0: gy, y1: gy + 0.7, hx: 0.8, hz: 0.3 })
+    }
+    // лут у финиша (привал путешественника)
+    lootSpots.push({ x: ZIPLINE.bx + Math.cos(yaw) * 2.0 + Math.sin(yaw) * 1.0, z: ZIPLINE.bz + Math.sin(yaw) * 2.0 + Math.cos(yaw) * 1.0, y: gy + 0.3, tier: 'common', inside: false })
   }
 
   // ---------- Деревья (инстансинг: ели + лиственные) ----------
@@ -11455,6 +11849,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     if (x > 176 && x < 226 && z > 176 && z < 214) return true
     // v28 «ВЫСОТА»: коридор канатной дороги и площадки станций
     if (onCableRoute(x, z, 9 + pad * 0.5)) return true
+    // v52 «СТРЕЛА»: коридор тросового спусска — под тросом чисто
+    // (ель 6-8 м у посадки упёрлась бы в трос на снижении)
+    {
+      const zbx = ZIPLINE.bx - ZIPLINE.ax, zbz = ZIPLINE.bz - ZIPLINE.az
+      const zt = Math.max(0, Math.min(1, ((x - ZIPLINE.ax) * zbx + (z - ZIPLINE.az) * zbz) / (zbx * zbx + zbz * zbz)))
+      if (Math.hypot(x - (ZIPLINE.ax + zbx * zt), z - (ZIPLINE.az + zbz * zt)) < 5) return true
+    }
     for (const [ai, bi] of ROAD_LINKS) {
       const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
       const abx = b.x - a.x, abz = b.z - a.z
@@ -12103,6 +12504,36 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillStyle = 'rgba(255,238,180,0.95)'
     g.textAlign = 'center'
     g.fillText('КАНАТКА «ЗАРЯ»', mx, mz - 6)
+  }
+
+  // v52 «СТРЕЛА»: тросовый спуск МЕТЕО→ЛУГОВОЕ — коралловая
+  // штриховая линия + точки-станции + подпись у середины
+  {
+    const ax = toPx(ZIPLINE.ax), az = toPx(ZIPLINE.az)
+    const bx = toPx(ZIPLINE.bx), bz = toPx(ZIPLINE.bz)
+    g.strokeStyle = 'rgba(232,140,90,0.95)'
+    g.lineWidth = Math.max(1.6, size / 320)
+    g.setLineDash([Math.max(4, size / 90), Math.max(3, size / 130)])
+    g.beginPath()
+    g.moveTo(ax, az)
+    g.lineTo(bx, bz)
+    g.stroke()
+    g.setLineDash([])
+    for (const [px, py] of [[ax, az], [bx, bz]] as [number, number][]) {
+      g.fillStyle = '#e88c5a'
+      g.beginPath(); g.arc(px, py, 2.6, 0, Math.PI * 2); g.fill()
+      g.strokeStyle = 'rgba(255,255,255,0.9)'
+      g.lineWidth = 1
+      g.stroke()
+    }
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2
+    g.font = `bold ${Math.max(8, size / 64)}px Arial`
+    g.fillStyle = 'rgba(255,220,190,0.95)'
+    g.textAlign = 'center'
+    g.lineWidth = 2
+    g.strokeStyle = 'rgba(30,26,22,0.85)'
+    g.strokeText('СТРЕЛА', mx, mz - 5)
+    g.fillText('СТРЕЛА', mx, mz - 5)
   }
 
   // v30 «ВЕТЕР»: ветропарк — «вертушки» (3 лопасти из точки) на
