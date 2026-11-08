@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, VESTS, HELMETS, ATTACHMENTS, NV } from './constants'
 import type { AmmoType, WeaponDef, AttachId } from './constants'
-import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders } from './world'
+import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
 import { buildWeaponModel, applyAttachments } from './weapons3d'
@@ -460,9 +460,12 @@ export class PlayerController {
     if (this.ads) speed *= 0.6
     if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.65
     // в воде плывём медленнее (на мосту — как на суше: v10 groundHeight;
-    // v12 — с учётом высоты ног: ПОД мостом тоже вода, а не «суша-палуба»)
+    // v12 — с учётом высоты ног: ПОД мостом тоже вода, а не «суша-палуба»;
+    // v55 «ПРИЛИВ» — и в водохранилище «ТИХОЕ»: уровень из
+    // waterSurfaceAt, пирс/гребень — по-прежнему суша через groundHeight)
+    const wsSpd = waterSurfaceAt(this.pos.x, this.pos.z)
     const waterTh = groundHeight(this.pos.x, this.pos.z, this.pos.y)
-    if (waterTh < 0.2) speed *= 0.52
+    if (wsSpd !== null && waterTh < wsSpd + 0.2) speed *= 0.52
     speed *= boostSpeed
 
     const len = Math.hypot(mx, mz)
@@ -522,7 +525,9 @@ export class PlayerController {
       // v12 «НОСОМ В ВОДУ»: вход в воду гасит вертикальную скорость —
       // иначе падение в залив «разгонялось» до дна и при выходе
       // на берег игрок получал удар несуществующей скорости
-      const inWater = terrainHeight(this.pos.x, this.pos.z) < 0.2 && this.pos.y < 0.8
+      // v55: и озеро «ТИХОЕ» — поверхность из waterSurfaceAt
+      const wsFall = waterSurfaceAt(this.pos.x, this.pos.z)
+      const inWater = wsFall !== null && this.pos.y < wsFall + 0.8
       if (inWater && this.vel.y < -3) this.vel.y = -3
       this.vel.y -= 16 * dt
       this.pos.y += this.vel.y * dt
@@ -533,8 +538,12 @@ export class PlayerController {
       if (this.vel.y <= 0 && this.pos.y <= floorY) {
         // v12 «ПАДЕНИЕ»: урон от удара о землю. Безопасно до ~4.5 м
         // (12 м/с); вода (пол < 0.2) гасит скорость — с моста можно нырять
+        // v55: пол ниже зеркала воды — тоже «вода» (нырок с гребня
+        // в «ТИХОЕ» безопасен, как и в море)
+        const wsDmg = waterSurfaceAt(this.pos.x, this.pos.z)
+        const safeFloor = wsDmg === null ? 0.2 : wsDmg + 0.2
         const impactV = -this.vel.y
-        if (impactV > 12 && floorY > 0.2) {
+        if (impactV > 12 && floorY > safeFloor) {
           const dmg = (impactV - 12) * 4
           this.hp -= dmg
           const killed = this.hp <= 0
@@ -566,9 +575,10 @@ export class PlayerController {
     resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
 
     // вода — плаваем: тело погружено, глаза над поверхностью
-    const th = terrainHeight(this.pos.x, this.pos.z)
-    if (th < 0.2 && this.pos.y < 0.5) {
-      this.pos.y = Math.max(this.pos.y, -1.25)
+    // v55: уровень — из waterSurfaceAt (море 0 / «ТИХОЕ» 6.5)
+    const wsSwim = waterSurfaceAt(this.pos.x, this.pos.z)
+    if (wsSwim !== null && this.pos.y < wsSwim + 0.5) {
+      this.pos.y = Math.max(this.pos.y, wsSwim - 1.25)
     }
   }
 
@@ -592,10 +602,11 @@ export class PlayerController {
     // v49 БАГФИКС «приводнение на дно»: свободное падение над глубокой
     // водой «приземлялось» по ДНУ (terrainHeight −5..−8): под куполом
     // камера погружалась на 1–2 с. Теперь встреча с зеркалом воды —
-    // уже посадка в режим плавания (глаза у поверхности)
-    const thW = terrainHeight(this.pos.x, this.pos.z)
-    if (thW < 0.2 && this.pos.y <= 0.02) {
-      this.pos.y = Math.max(thW, -1.25)
+    // уже посадка в режим плавания (глаза у поверхности).
+    // v55: и озеро — зеркало из waterSurfaceAt (6.5)
+    const wsF = waterSurfaceAt(this.pos.x, this.pos.z)
+    if (wsF !== null && this.pos.y <= wsF + 0.02) {
+      this.pos.y = Math.max(terrainHeight(this.pos.x, this.pos.z), wsF - 1.25)
       this.vel.set(0, 0, 0)
       this.land()
       return
@@ -635,9 +646,10 @@ export class PlayerController {
     this.pos.y -= 6.2 * dt
     // v49 БАГФИКС: купол над глубокой водой опускался ПОД поверхность
     // до самого дна — теперь приводнение = посадка в плавание
-    const thW = terrainHeight(this.pos.x, this.pos.z)
-    if (thW < 0.2 && this.pos.y <= 0.02) {
-      this.pos.y = Math.max(thW, -1.25)
+    // v55: и озеро — зеркало из waterSurfaceAt
+    const wsP = waterSurfaceAt(this.pos.x, this.pos.z)
+    if (wsP !== null && this.pos.y <= wsP + 0.02) {
+      this.pos.y = Math.max(terrainHeight(this.pos.x, this.pos.z), wsP - 1.25)
       this.land()
       return
     }

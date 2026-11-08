@@ -863,6 +863,16 @@ function buildPickup(hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[
 }
 
 // ------------------------------------------------------------
+// v55: габариты класса — единый источник для OBB-тестов (луч,
+// точка-внутри, детектор наезда). Было три копии тернарников
+// ------------------------------------------------------------
+export function vehHalfExtents(kind: string): { hx: number; hz: number } {
+  const hx = kind === 'jeep' ? 1.0 : kind === 'moto' ? 0.45 : kind === 'pickup' ? 1.1 : kind === 'truck' ? 1.3 : kind === 'boat' ? 1.05 : 0.88
+  const hz = kind === 'jeep' ? 2.25 : kind === 'moto' ? 1.15 : kind === 'pickup' ? 2.6 : kind === 'truck' ? 3.15 : kind === 'boat' ? 2.45 : 1.7
+  return { hx, hz }
+}
+
+// ------------------------------------------------------------
 // Луч против ориентированного бокса машины (OBB)
 // ------------------------------------------------------------
 export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vector3): number | null {
@@ -882,8 +892,7 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   const dx = dir.x * cosY - dir.z * sinY
   const dz = dir.x * sinY + dir.z * cosY
   const dy = dir.y
-  const hx = v.kind === 'jeep' ? 1.0 : v.kind === 'moto' ? 0.45 : v.kind === 'pickup' ? 1.1 : v.kind === 'truck' ? 1.3 : v.kind === 'boat' ? 1.05 : 0.88
-  const hz = v.kind === 'jeep' ? 2.25 : v.kind === 'moto' ? 1.15 : v.kind === 'pickup' ? 2.6 : v.kind === 'truck' ? 3.15 : v.kind === 'boat' ? 2.45 : 1.7
+  const { hx, hz } = vehHalfExtents(v.kind)
   const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : v.kind === 'boat' ? 0.55 : 0.85
   let tmin = 0, tmax = Infinity
   const axes: [number, number, number][] = [[lx, dx, hx], [ly, dy, hy], [lz, dz, hz]]
@@ -1378,9 +1387,18 @@ export class VehicleManager {
           // Теперь: разница высот > 2.2 м — не задеваем + десант не трогаем
           if (b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
           if (Math.abs(b.pos.y - v.pos.y) > 2.2) continue
-          const dx = b.pos.x - v.pos.x
-          const dz = b.pos.z - v.pos.z
-          if (dx * dx + dz * dz < 3.8) {
+          // v55 БАГФИКС «лобовой наезд не бил»: круг от ЦЕНТРА (r 1.95)
+          // не доставал до жертвы, которую резолвер коллизий уже
+          // вытолкнул на кромку AABB (джип 2.6 м, грузовик 3.55 от
+          // центра) — на 60 fps жертву «пасли» перед капотом без
+          // урона, удар срабатывал только ниже ~28 fps. Теперь —
+          // честный OBB-тест с запасом 0.7 м (бампер/крылья)
+          const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+          const rdx = b.pos.x - v.pos.x, rdz = b.pos.z - v.pos.z
+          const { hx, hz } = vehHalfExtents(v.kind)
+          const lx = rdx * cosY - rdz * sinY
+          const lz = rdx * sinY + rdz * cosY
+          if (Math.abs(lx) < hx + 0.7 && Math.abs(lz) < hz + 0.7) {
             v.runHitCd = 0.9
             const dmg = 55 + Math.abs(v.speed) * 8
             // v20: у машины с ботом — честный водитель в килл-фиде;
@@ -1411,13 +1429,19 @@ export class VehicleManager {
           && player.hp > 0) {
         const pdy = Math.abs(player.pos.y - v.pos.y)
         if (pdy < 2.2) {
-          const pdx = player.pos.x - v.pos.x
-          const pdz = player.pos.z - v.pos.z
-          if (pdx * pdx + pdz * pdz < 3.2) {
+          // v55: OBB-тест (как у ботов выше) — круг от центра не
+          // ловил вытолкнутого из AABB игрока при лобовом подходе
+          const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+          const rdx = player.pos.x - v.pos.x, rdz = player.pos.z - v.pos.z
+          const { hx, hz } = vehHalfExtents(v.kind)
+          const lx = rdx * cosY - rdz * sinY
+          const lz = rdx * sinY + rdz * cosY
+          if (Math.abs(lx) < hx + 0.7 && Math.abs(lz) < hz + 0.7) {
             v.runHitCd = 0.9
             const dmg = Math.min(135, 40 + Math.abs(v.speed) * 6.5)
             const killer = v.botDriver ? v.botDriver.name : 'МАШИНА'
             // отброс: «от машины» + «по ходу» — игрока выносит с траектории
+            const pdx = rdx, pdz = rdz
             const plen = Math.max(0.001, Math.hypot(pdx, pdz))
             const dirX = pdx / plen * 0.55 + fwd.x * 0.45
             const dirZ = pdz / plen * 0.55 + fwd.z * 0.45

@@ -330,3 +330,42 @@ export function applyWorldTexture(
   mat.customProgramCacheKey = () => `wtex_${tex.uuid}_${scale.toFixed(3)}_${strength.toFixed(3)}_${mode}`
   return mat
 }
+
+/** v55 «ПРИЛИВ»: текстура ВОДОПАДА — вертикальные бело-голубые
+ *  струи на прозрачном (repeat по Y, offset бежит вниз в game.ts).
+ *  Плотность струй растёт к кромке ворот (верх текстуры) */
+export function makeWaterfallTexture(): THREE.CanvasTexture {
+  const [cv, g] = makeCanvas(256)
+  g.clearRect(0, 0, 256, 256)
+  // общий градиент: плотнее вверху (выход из ворот), суше внизу
+  g.fillStyle = 'rgba(214,232,242,0.32)'
+  g.fillRect(0, 0, 256, 256)
+  // струи: детерминированные (seed-паттерн rnd); VLM-урок v55:
+  // «плотнее к кромке» делало НИЗ разрежённым — водопад «обрывался
+  // в воздухе». Теперь плотность РАВНОМЕРНАЯ + гуще к низу (комель)
+  for (let i = 0; i < 64; i++) {
+    const x = Math.round(rnd(0, 255))
+    const w = rnd(2, 8)
+    const top = rnd(0, 30)
+    const len = rnd(150, 256)
+    const a = rnd(0.72, 1.0)
+    g.fillStyle = `rgba(${Math.round(rnd(225, 255))},${Math.round(rnd(235, 255))},255,${a.toFixed(2)})`
+    g.fillRect(x, top, w, Math.min(len, 256 - top))
+  }
+  // «комель» — широкие мутные полосы у самой воды (пена от удара)
+  for (let i = 0; i < 10; i++) {
+    const x = Math.round(rnd(0, 240))
+    g.fillStyle = `rgba(238,248,252,${rnd(0.5, 0.8).toFixed(2)})`
+    g.fillRect(x, 216, rnd(8, 26), 40)
+  }
+  // брызги-точки
+  for (let i = 0; i < 60; i++) {
+    const x = Math.round(rnd(0, 255)), y = Math.round(rnd(0, 255))
+    g.fillStyle = `rgba(255,255,255,${rnd(0.25, 0.7).toFixed(2)})`
+    g.fillRect(x, y, rnd(1, 3), rnd(2, 6))
+  }
+  const tex = new THREE.CanvasTexture(cv)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  return tex
+}

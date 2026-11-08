@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
 import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
-import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid } from './world'
+import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid, waterSurfaceAt } from './world'
 import type { Collider } from './world'
 import { raycastVehicle, pointInVehicle } from './vehicles'
 import type { Vehicle, VehicleManager } from './vehicles'
@@ -54,6 +54,7 @@ export interface Bot {
   noLosT: number             // сек с момента потери линии огня
   healT: number              // лечение аптечкой (сек); >0 — стоит на месте
   stepDist: number           // пройдено с последнего шага (для звука)
+  swimT: number              // v55: секунд в воде после приводнения (парашют)
   blindT: number             // v13 «ЗАРЯ»: ослеплён — не видит и не стреляет
   grenades: number           // v13: гранаты в кармане (1-2 у части ботов)
   grenadeCd: number          // v13: кулдаун броска гранаты
@@ -455,6 +456,7 @@ export class BotManager {
         noLosT: 0,
         healT: 0,
         stepDist: 0,
+        swimT: 0,
         blindT: 0,
         grenades: rand() < 0.5 ? (rand() < 0.3 ? 2 : 1) : 0,
         grenadeCd: 20 + rand() * 35,
@@ -481,6 +483,10 @@ export class BotManager {
 
   // Назначить точки приземления: 60% по городам, 40% поодиночке по острову
   assignDrops(towns: { x: number; z: number; radius: number }[], rand: () => number) {
+    // v55 «ПРИЛИВ»: «суша» = выше 2 м И вне воды — дно водохранилища
+    // «ТИХОЕ» как раз 2.5 м (выше старого порога!) — без проверки
+    // waterSurfaceAt боты целились в середину озера
+    const landOk = (x: number, z: number) => terrainHeight(x, z) >= 2 && waterSurfaceAt(x, z) === null
     for (const b of this.bots) {
       if (rand() < 0.6) {
         const t = towns[Math.floor(rand() * towns.length)]
@@ -497,21 +503,21 @@ export class BotManager {
         // падали в озеро. Теперь: несколько случайных проб в городе,
         // затем радиальный поиск суши от центра наружу (для карьера
         // находит берег/уступ, для прибрежных городов — сушу рядом)
-        if (terrainHeight(x, z) < 2) {
+        if (!landOk(x, z)) {
           let dry = false
           for (let i = 0; i < 8 && !dry; i++) {
             const a2 = rand() * Math.PI * 2
             const o2 = t.radius * (0.45 + rand() * 0.55)
             x = t.x + Math.cos(a2) * o2
             z = t.z + Math.sin(a2) * o2
-            dry = terrainHeight(x, z) >= 2
+            dry = landOk(x, z)
           }
           if (!dry) {
             search: for (let r = 6; r <= 220; r += 6) {
               for (let a = 0; a < Math.PI * 2; a += Math.PI / 10) {
                 const x2 = t.x + Math.cos(a) * r
                 const z2 = t.z + Math.sin(a) * r
-                if (terrainHeight(x2, z2) >= 2) { x = x2; z = z2; break search }
+                if (landOk(x2, z2)) { x = x2; z = z2; break search }
               }
             }
           }
@@ -526,22 +532,22 @@ export class BotManager {
           x = Math.cos(ang) * off
           z = Math.sin(ang) * off
           tries++
-        } while (terrainHeight(x, z) < 2 && tries < 20)
+        } while (!landOk(x, z) && tries < 20)
         // v17 БАГФИКС: после 20 неудачных попыток точка оставалась ВОДЯНОЙ
         // (бот падал в океан и «ходил» по дну) — фолбэк на центр случайного
         // города: суша гарантирована towns-layout «плашками».
         // v25: центр города тоже проверяем на воду (карьер «ГЛУБИНЫЙ» —
         // центр в затопленном котловане): мокро → радиальный поиск суши
-        if (terrainHeight(x, z) < 2 && towns.length) {
+        if (!landOk(x, z) && towns.length) {
           const t = towns[Math.floor(rand() * towns.length)]
           x = t.x + (rand() - 0.5) * t.radius * 0.3
           z = t.z + (rand() - 0.5) * t.radius * 0.3
-          if (terrainHeight(x, z) < 2) {
+          if (!landOk(x, z)) {
             search: for (let r = 6; r <= 220; r += 6) {
               for (let a = 0; a < Math.PI * 2; a += Math.PI / 10) {
                 const x2 = t.x + Math.cos(a) * r
                 const z2 = t.z + Math.sin(a) * r
-                if (terrainHeight(x2, z2) >= 2) { x = x2; z = z2; break search }
+                if (landOk(x2, z2)) { x = x2; z = z2; break search }
               }
             }
           }
@@ -615,10 +621,16 @@ export class BotManager {
         } else {
           const safe = this.zone.safePoint(bot.pos.x, bot.pos.z)
           const d = Math.hypot(safe.x - bot.pos.x, safe.y - bot.pos.z)
+          // v55 БАГФИКС «высадка за 140 м до купола»: порог писался под
+          // ранние зоны (R 468→281), а в фазах 5–7 (R 42.5/21.3/9.6)
+          // бот выпрыгивал за ~115 м ВНЕ круга и бежал через синюю
+          // зону 15-17 с (150-400 урона) — гарантированная смерть.
+          // Теперь порог ужимается вместе с зоной
+          const exitD = Math.max(25, Math.min(140, this.zone.radius + 15))
           // буксовка: копим общее время — 6 с и выходим
           if (Math.abs(v.speed) < 0.6) bot.driveStuckT += dt
           else bot.driveStuckT = 0
-          if (d < 140 || v.hp < 30 || bot.driveStuckT > 6) {
+          if (d < exitD || v.hp < 30 || bot.driveStuckT > 6) {
             this.vehicleMgr?.exitBot(v, bot)
           } else {
             v.botTarget.set(safe.x, 0, safe.y)
@@ -701,6 +713,25 @@ export class BotManager {
     const dx = bot.landingSpot.x - bot.pos.x
     const dz = bot.landingSpot.z - bot.pos.z
     const d = Math.hypot(dx, dz)
+    // v55 БАГФИКС «парашютист на дне»: floorHeight над водой — ДНО
+    // (−3..−8 у моря, 2.5 у «ТИХОГО»): бот миновал зеркало, «приземлялся»
+    // на дне и приклеивался навсегда (moveTowards не шагает в воду) —
+    // числился живым, давил aliveCount. У игрока приводнение с v49 —
+    // теперь и у бота: держим поверхность и ГРЁБЁМ к точке (на суше)
+    const wsB = waterSurfaceAt(bot.pos.x, bot.pos.z)
+    if (wsB !== null && bot.pos.y <= wsB + 0.05) {
+      bot.pos.y = Math.max(terrainHeight(bot.pos.x, bot.pos.z), wsB - 1.25)
+      bot.swimT += dt
+      if (bot.swimT > 30) { this.killBot(bot, 'ВОДА', 'вода'); return }
+      // гребём к берегу медленнее купола
+      if (d > 1) {
+        const move = Math.min(d, 3.2 * dt)
+        bot.pos.x += dx / d * move
+        bot.pos.z += dz / d * move
+        bot.yaw = Math.atan2(dx, dz)
+      }
+      return
+    }
     if (d > 1) {
       const move = Math.min(d, 7 * dt)
       bot.pos.x += dx / d * move
@@ -720,6 +751,7 @@ export class BotManager {
       bot.state = 'loot'
       bot.stateTimer = 20 + Math.random() * 30 // «лутает» без агрессии
       bot.waypoint = null
+      bot.swimT = 0
     }
   }
 
@@ -841,11 +873,21 @@ export class BotManager {
         if (this.vehicleMgr && this.zone.phaseIndex >= 1
           && this.vehicleMgr.botDriverCount() < 3
           && Math.hypot(bot.pos.x - this.zone.center.x, bot.pos.z - this.zone.center.y) > 220) {
+          // v55 БАГФИКС «телепорт за руль»: enterBot с дистанции 26 м
+          // мгновенно растворял фигуру бота (mesh.visible=false) — на
+          // глазах игрока «человек исчезает в 20 м от машины». Теперь:
+          // далеко — идём к машине пешком (обход препятствий/воды —
+          // обычным moveTowards), садимся только вплотную (<6 м)
           const v = this.vehicleMgr.freeVehicleNear(bot.pos.x, bot.pos.z, 26)
-          if (v && this.vehicleMgr.enterBot(v, bot)) {
-            bot.drivingVehicle = v
-            bot.driveStuckT = 0
-            bot.target = null
+          if (v) {
+            const dV = Math.hypot(v.pos.x - bot.pos.x, v.pos.z - bot.pos.z)
+            if (dV < 6 && this.vehicleMgr.enterBot(v, bot)) {
+              bot.drivingVehicle = v
+              bot.driveStuckT = 0
+              bot.target = null
+              break
+            }
+            this.moveTowards(bot, new THREE.Vector3(v.pos.x, 0, v.pos.z), dt, 7.2)
             break
           }
         }
@@ -952,7 +994,9 @@ export class BotManager {
       let tx = bot.pos.x + dx / d * dist / steps
       let tz = bot.pos.z + dz / d * dist / steps
       // v10: по мосту можно идти (палуба над водой), воду обходим берегом
-      if (terrainHeight(tx, tz) < 0.3 && !bridgeAt(tx, tz)) {
+      // v55: вода — и озеро «ТИХОЕ» (дно чаши 2.5 проходило старый
+      // порог <0.3: боты «шли по дну» под зеркалом 6.5)
+      if (waterSurfaceAt(tx, tz) !== null && !bridgeAt(tx, tz)) {
         // прём вдоль берега
         // v49 БАГФИКС «однобокий обход воды»: шаг ВСЕГДА был в +90° от
         // курса — у круглых водоёмов/затопленного карьера бот кружил
@@ -962,11 +1006,11 @@ export class BotManager {
         let perp = base + Math.PI / 2
         let px = bot.pos.x + Math.cos(perp) * dist / steps
         let pz = bot.pos.z + Math.sin(perp) * dist / steps
-        if (terrainHeight(px, pz) < 0.3 && !bridgeAt(px, pz)) {
+        if (waterSurfaceAt(px, pz) !== null && !bridgeAt(px, pz)) {
           perp = base - Math.PI / 2
           px = bot.pos.x + Math.cos(perp) * dist / steps
           pz = bot.pos.z + Math.sin(perp) * dist / steps
-          if (terrainHeight(px, pz) < 0.3 && !bridgeAt(px, pz)) continue
+          if (waterSurfaceAt(px, pz) !== null && !bridgeAt(px, pz)) continue
         }
         tx = px
         tz = pz
@@ -1236,8 +1280,12 @@ export class BotManager {
         }
         // v13 БАГФИКС: машина — честное укрытие и от ботов (раньше
         // пули ботов летели сквозь джип, за которым прятался игрок)
+        // v55 БАГФИКС «остров прозрачен для ИИ»: destroyed-скип делал
+        // обгоревший остов «стеклом» для ботов — их пули и взгляд
+        // проходили насквозь, а пули ИГРОКА честно гасились об OBB:
+        // прятаться за остовом в финале было самоубийством. Теперь
+        // остов — укрытие для ВСЕХ (симметрия с fireHitscan)
         for (const veh of this.vehicles) {
-          if (veh.destroyed) continue
           const vt = raycastVehicle(veh, muzzle, shotDir)
           if (vt !== null && vt < aimDist) {
             const vPoint = muzzle.clone().addScaledVector(shotDir, vt)
@@ -1407,7 +1455,7 @@ export class BotManager {
       if (len > 0.5) {
         dir.divideScalar(len)
         for (const veh of this.vehicleMgr.vehicles) {
-          if (veh.destroyed) continue
+          // v55: остов закрывает и взгляд (см. фикс выше — симметрия)
           // цель ВНУТРИ этой машины (водитель/пассажир) — её не
           // считаем укрытием: боты видят едущего игрока и бьют по
           // машине (пули честно попадают в OBB — v13)

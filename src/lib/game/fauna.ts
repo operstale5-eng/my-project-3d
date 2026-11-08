@@ -29,7 +29,7 @@
 // В_kill-фид попадают как «ОЛЕНЬ»/«КАБАН»/«ЗАЯЦ» — фраг не считается.
 // ============================================================
 import * as THREE from 'three'
-import { terrainHeight, ROAD_AXES, TOWNS_LAYOUT, resolveCollisions } from './world'
+import { terrainHeight, ROAD_AXES, TOWNS_LAYOUT, resolveCollisions, waterSurfaceAt } from './world'
 
 export type AnimalKind = 'deer' | 'boar' | 'hare'
 export type AnimalState = 'graze' | 'wander' | 'flee' | 'charge' | 'retreat' | 'dead'
@@ -196,9 +196,12 @@ export class FaunaSystem {
     }
   }
 
-  /** v43: точка спавна зайца — суша (h≥2), вне городов (r+25), вне полотна (≥7) */
+  /** v43: точка спавна зайца — суша (h≥2), вне городов (r+25), вне полотна (≥7)
+   *  v55 «ПРИЛИВ»: + вне воды — дно «ТИХОГО» 2.5 м проходит старый
+   *  порог, звери спавнились бы ПОД зеркалом озера */
   private spawnOk(x: number, z: number): boolean {
     if (terrainHeight(x, z) < 2) return false
+    if (waterSurfaceAt(x, z) !== null) return false
     for (const t of TOWNS_LAYOUT) {
       if (Math.hypot(x - t.x, z - t.z) < t.radius + 25) return false
     }
@@ -464,6 +467,8 @@ export class FaunaSystem {
       const x = a.home.x + Math.cos(ang) * r
       const z = a.home.z + Math.sin(ang) * r
       if (terrainHeight(x, z) < 2) continue
+      // v55: точка пастьбы — не в воде «ТИХОГО»
+      if (waterSurfaceAt(x, z) !== null) continue
       let bad = false
       // зайцы держатся к людям ближе, чем олени
       const townPad = a.kind === 'hare' ? 8 : 25
@@ -623,11 +628,12 @@ export class FaunaSystem {
           const nx = a.pos.x + Math.sin(a.yaw) * step
           const nz = a.pos.z + Math.cos(a.yaw) * step
           // вода или слишком крутой обрыв — ПЛАВНЫЙ доворот вдоль берега
+          // v55: вода — и озеро (дно 2.5 выше порога 0.6!)
           const aheadH = terrainHeight(
             a.pos.x + Math.sin(a.yaw) * 5,
             a.pos.z + Math.cos(a.yaw) * 5,
           )
-          if (terrainHeight(nx, nz) < 0.6 || aheadH < 0.4) {
+          if (waterSurfaceAt(nx, nz) !== null || terrainHeight(nx, nz) < 0.6 || aheadH < 0.4) {
             a.yaw += (a.zigDir || 1) * 2.2 * dt
           } else {
             // v43: подъём в гору замедляет
