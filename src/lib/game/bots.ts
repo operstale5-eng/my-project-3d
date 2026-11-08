@@ -8,6 +8,7 @@ import { WEAPONS, BOT_NAMES, DIFFICULTIES } from './constants'
 import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
 import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid, waterSurfaceAt } from './world'
+import { bridgeDeckY } from './bridges'
 import type { Collider } from './world'
 import { raycastVehicle, pointInVehicle } from './vehicles'
 import type { Vehicle, VehicleManager } from './vehicles'
@@ -55,6 +56,8 @@ export interface Bot {
   healT: number              // лечение аптечкой (сек); >0 — стоит на месте
   stepDist: number           // пройдено с последнего шага (для звука)
   swimT: number              // v55: секунд в воде после приводнения (парашют)
+  shoreT: number             // v57: пересчёт курса к берегу (аварийный выход из воды)
+  shoreSpot: { x: number; z: number } | null // v57: куда грести
   blindT: number             // v13 «ЗАРЯ»: ослеплён — не видит и не стреляет
   grenades: number           // v13: гранаты в кармане (1-2 у части ботов)
   grenadeCd: number          // v13: кулдаун броска гранаты
@@ -457,6 +460,8 @@ export class BotManager {
         healT: 0,
         stepDist: 0,
         swimT: 0,
+        shoreT: 0,
+        shoreSpot: null,
         blindT: 0,
         grenades: rand() < 0.5 ? (rand() < 0.3 ? 2 : 1) : 0,
         grenadeCd: 20 + rand() * 35,
@@ -562,6 +567,29 @@ export class BotManager {
     if (bot.state !== 'inplane') return
     const d = Math.hypot(planeX - bot.landingSpot.x, planeZ - bot.landingSpot.z)
     if (d < bot.jumpDist || planeT > 0.82) {
+      // v57 БАГФИКС «десант в море»: маршрут — хорда через центр с
+      // концами в океане (±1100 м); на planeT > 0.82 непристроенные
+      // боты выбрасывались у кромки острова — часто ПРЯМО В МОРЕ.
+      // Дальше: приводнение → 30 с гребли к далёкому городу →
+      // «ВОДА → …» в фиде. Лобби молча теряло 2–4 бота без единого
+      // выстрела (поймано большим прогоном v56_bigtest: 3 мокрых
+      // десантника плывут z −306→−235, фид «ВОДА → Рысь»).
+      // Теперь при выбросе: если точка десанта недостижима с купола
+      // (>280 м от выхода), перенацеливаем на ближайшую СУХУЮ точку
+      // по курсу к центру острова — бот сажает парашют на берег
+      if (planeT > 0.82 && d >= bot.jumpDist) {
+        const dExit = Math.hypot(exit.x - bot.landingSpot.x, exit.z - bot.landingSpot.z)
+        if (dExit > 280) {
+          const dry = this.nearestDryLand(exit.x, exit.z)
+          if (dry) {
+            bot.landingSpot.set(
+              dry.x + (Math.random() - 0.5) * 16,
+              terrainHeight(dry.x, dry.z),
+              dry.z + (Math.random() - 0.5) * 16,
+            )
+          }
+        }
+      }
       bot.state = 'freefall'
       // вылетаем с рампы с небольшим разбросом по ширине
       bot.pos.set(
@@ -577,6 +605,32 @@ export class BotManager {
   // ------------------------------------------------------------
   // Обновление
   // ------------------------------------------------------------
+  // v57: ближайшая сухая точка от (x,z) в сторону центра острова.
+  // Шаг 15 м, лимит 750 м — с кромки (r ≤ 720) до любого берега
+  private nearestDryLand(x: number, z: number): { x: number; z: number } | null {
+    const d = Math.hypot(x, z) || 1
+    const ux = -x / d, uz = -z / d // курс на центр — там суша гарантирована
+    for (let r = 0; r <= 750; r += 15) {
+      const px = x + ux * r, pz = z + uz * r
+      if (waterSurfaceAt(px, pz) === null && terrainHeight(px, pz) > 0.6) return { x: px, z: pz }
+    }
+    return null
+  }
+
+  // v57 БАГФИКС «боты ходят по дну под мостом»: исключение моста в
+  // проверках воды срабатывало по ОДНОМУ XZ-пятну (bridgeAt), без
+  // высоты: бот, идущий берегом к пролёту, шагал «на мост» — но
+  // floorHeight при ногах ниже палубы −0.9 отдаёт ДНО, и бот уходил
+  // под палубу ходить по дну через всю бухту (живая трассировка:
+  // Прапор «сухой → y −17.16» за 1 с; зонд: в точке входа палуба
+  // +5.15, дно −17.16). Мост — «проходим» только если палуба
+  // реально достижима с текущей высоты бота (шаг-ап ≤ 1 м)
+  private deckReachable(x: number, z: number, y: number): boolean {
+    const b = bridgeAt(x, z)
+    if (!b) return false
+    return bridgeDeckY(b, x, z) - y < 1.0
+  }
+
   update(
     dt: number,
     playerPos: THREE.Vector3,
@@ -722,7 +776,11 @@ export class BotManager {
     if (wsB !== null && bot.pos.y <= wsB + 0.05) {
       bot.pos.y = Math.max(terrainHeight(bot.pos.x, bot.pos.z), wsB - 1.25)
       bot.swimT += dt
-      if (bot.swimT > 30) { this.killBot(bot, 'ВОДА', 'вода'); return }
+      // v57: 30 → 60 с — с перенацеливанием десанта (см. jumpIfClose)
+      // приводнение стало редким и КОРОТКИМ (крайние случаи — бота
+      // сбили/сдуло), 60 с × 3.2 м/с = 192 м до берега с запасом;
+      // утопление остаётся честной механикой (в фиде «ВОДА → …»)
+      if (bot.swimT > 60) { this.killBot(bot, 'ВОДА', 'вода'); return }
       // гребём к берегу медленнее купола
       if (d > 1) {
         const move = Math.min(d, 3.2 * dt)
@@ -766,6 +824,41 @@ export class BotManager {
     if (this.zone.outside(bot.pos.x, bot.pos.z)) {
       bot.hp -= this.zone.dps * dt
       if (bot.hp <= 0) { this.killBot(bot, 'СИНЯЯ ЗОНА', 'зона'); return }
+    }
+
+    // v57 БАГФИКС «бот стоит на дне»: наземный бот оказался в глубокой
+    // воде (выпал из машины у берега, взрыв/наезд отбросил, зашёл под
+    // мост до фикса deckReachable) — прежде он просто «стоял на дне»
+    // в своём состоянии: цель недостижима (шаги в воду блокированы),
+    // бот толпился под водой живым и бессмысленным. Теперь — аварийный
+    // выход: держим поверхность и ГРЁБЁМ к ближайшему берегу (как
+    // десант v55), 60 с на спасение, иначе «ВОДА → …» в фид. Вышел
+    // на сушу — ветка перестаёт срабатывать, обычная жизнь продолжается
+    {
+      const wsG = waterSurfaceAt(bot.pos.x, bot.pos.z)
+      if (wsG !== null && wsG - bot.pos.y > 0.5) {
+        bot.pos.y = Math.max(terrainHeight(bot.pos.x, bot.pos.z), wsG - 1.25)
+        bot.swimT += dt
+        if (bot.swimT > 60) { this.killBot(bot, 'ВОДА', 'вода'); return }
+        bot.shoreT -= dt
+        if (bot.shoreT <= 0) {
+          bot.shoreT = 2 // пересчёт курса раз в 2 с — берега изломаны
+          bot.shoreSpot = this.nearestDryLand(bot.pos.x, bot.pos.z)
+        }
+        if (bot.shoreSpot) {
+          const dx = bot.shoreSpot.x - bot.pos.x, dz = bot.shoreSpot.z - bot.pos.z
+          const d = Math.hypot(dx, dz)
+          if (d > 1) {
+            const move = Math.min(d, 3.2 * dt)
+            bot.pos.x += dx / d * move
+            bot.pos.z += dz / d * move
+            bot.yaw = Math.atan2(dx, dz)
+            bot.speedNow = 3.2
+          }
+        }
+        return
+      }
+      if (bot.swimT > 0) bot.swimT = 0 // на суше — таймер сброшен
     }
 
     // v13 «ЗАРЯ»: ослеплённый бот «жмурится» — не воюет и мечется
@@ -997,7 +1090,9 @@ export class BotManager {
       // v10: по мосту можно идти (палуба над водой), воду обходим берегом
       // v55: вода — и озеро «ТИХОЕ» (дно чаши 2.5 проходило старый
       // порог <0.3: боты «шли по дну» под зеркалом 6.5)
-      if (waterSurfaceAt(tx, tz) !== null && !bridgeAt(tx, tz)) {
+      // v57: исключение моста — только при ДОСТИЖИМОЙ палубе (см.
+      // deckReachable): иначе бот под пролётом шагал «на мост» в воду
+      if (waterSurfaceAt(tx, tz) !== null && !this.deckReachable(tx, tz, bot.pos.y)) {
         // прём вдоль берега
         // v49 БАГФИКС «однобокий обход воды»: шаг ВСЕГДА был в +90° от
         // курса — у круглых водоёмов/затопленного карьера бот кружил
@@ -1007,11 +1102,11 @@ export class BotManager {
         let perp = base + Math.PI / 2
         let px = bot.pos.x + Math.cos(perp) * dist / steps
         let pz = bot.pos.z + Math.sin(perp) * dist / steps
-        if (waterSurfaceAt(px, pz) !== null && !bridgeAt(px, pz)) {
+        if (waterSurfaceAt(px, pz) !== null && !this.deckReachable(px, pz, bot.pos.y)) {
           perp = base - Math.PI / 2
           px = bot.pos.x + Math.cos(perp) * dist / steps
           pz = bot.pos.z + Math.sin(perp) * dist / steps
-          if (waterSurfaceAt(px, pz) !== null && !bridgeAt(px, pz)) continue
+          if (waterSurfaceAt(px, pz) !== null && !this.deckReachable(px, pz, bot.pos.y)) continue
         }
         tx = px
         tz = pz
@@ -1063,8 +1158,9 @@ export class BotManager {
     // террен-порогом (дно 0.3) — дно озера +2.5 его ПРОХОДИЛО:
     // страфящий бот шаг за шагом заходил в чашу, опускался на ложе
     // (floorHeight) и расстреливал игрока ИЗ-ПОД зеркала воды.
-    // Теперь — вода ЛЮБОГО уровня табу (мосты — как были)
-    if ((waterSurfaceAt(tx, tz) === null && terrainHeight(tx, tz) > 0.3) || bridgeAt(tx, tz)) {
+    // Теперь — вода ЛЮБОГО уровня табу (мосты — как были;
+    // v57: только с ДОСТИЖИМОЙ палубой — см. deckReachable)
+    if ((waterSurfaceAt(tx, tz) === null && terrainHeight(tx, tz) > 0.3) || this.deckReachable(tx, tz, bot.pos.y)) {
       bot.pos.x = tx; bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
