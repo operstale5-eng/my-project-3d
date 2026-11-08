@@ -954,6 +954,15 @@ export class GameAudio {
     this.ambientNodes.push(osc, osc2, g)
   }
 
+  /** v54:cue пролёта транспортника аирдропа — глухой двухтонный
+   *  бас «бу-ум» (слышен издалека, не маскирует бой) */
+  airdropCue() {
+    if (!this.ctx || !this.master) return
+    this.tone(72, 0.5, 0.22, 'sawtooth')
+    this.later(420, () => this.tone(58, 0.7, 0.2, 'sawtooth'))
+    this.later(880, () => this.tone(72, 0.5, 0.16, 'sawtooth'))
+  }
+
   wind() {
     if (!this.ctx || !this.master) return
     const ctx = this.ctx

@@ -901,6 +901,24 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   return tmin > 0.2 ? tmin : null
 }
 
+/** v54: точка ВНУТРИ коллайдера техники (габариты — как у
+ *  raycastVehicle). Нужно ботовскому LOS: техника закрывает взгляд,
+ *  но НЕ должна «слепить» цель-водителя внутри себя (иначе боты
+ *  перестали бы замечать едущего игрока и не стреляли по машине) */
+export function pointInVehicle(v: Vehicle, p: THREE.Vector3): boolean {
+  const cy = v.kind === 'moto' ? 0.7 : v.kind === 'boat' ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : 0.95
+  const hx = v.kind === 'jeep' ? 1.0 : v.kind === 'moto' ? 0.45 : v.kind === 'pickup' ? 1.1 : v.kind === 'truck' ? 1.3 : v.kind === 'boat' ? 1.05 : 0.88
+  const hz = v.kind === 'jeep' ? 2.25 : v.kind === 'moto' ? 1.15 : v.kind === 'pickup' ? 2.6 : v.kind === 'truck' ? 3.15 : v.kind === 'boat' ? 2.45 : 1.7
+  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : v.kind === 'boat' ? 0.55 : 0.85
+  const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+  const ox = p.x - v.pos.x
+  const oy = p.y - (v.pos.y + cy)
+  const oz = p.z - v.pos.z
+  const lx = ox * cosY - oz * sinY
+  const lz = ox * sinY + oz * cosY
+  return Math.abs(lx) <= hx + 0.25 && Math.abs(lz) <= hz + 0.25 && Math.abs(oy) <= hy + 0.3
+}
+
 // ------------------------------------------------------------
 // v44 «ЛУЧ»: посадка техники — рельеф по окружности колёс
 // (8 точек на R 1.66 м — инвариантно к повороту машины). Разброс

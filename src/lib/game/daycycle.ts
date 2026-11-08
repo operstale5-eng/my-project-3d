@@ -140,7 +140,9 @@ export function moonDirAt(p: number, out: THREE.Vector3): THREE.Vector3 {
   const azim = 3.70
   const elev = 0.14 + 0.46 * nightKAt(p)
   const ce = Math.cos(elev)
-  return out.set(Math.sin(azim) * ce, Math.sin(elev), Math.cos(azim) * ce).normalize()
+  // v54: Z-зеркало как у солнца (см. выше) — луна остаётся
+  // в западной половине неба, лерп «солнце→луна» без скачка
+  return out.set(Math.sin(azim) * ce, Math.sin(elev), -Math.cos(azim) * ce).normalize()
 }
 
 /** v33: зрение ботов в темноте — 1 днём → visionMul ночью */
@@ -178,7 +180,15 @@ export function dayStateAt(p: number, out?: DayState): DayState {
 
   const { elev, azim } = sunAngles(pc)
   const ce = Math.cos(elev)
-  o.sunDir.set(Math.sin(azim) * ce, Math.sin(elev), Math.cos(azim) * ce).normalize()
+  // v54 БАГФИКС «в полдень солнце стояло на СЕВЕРЕ»: фактический
+  // север игры — −Z (компас: yaw=0 смотрит на (0,−1); миникарта:
+  // +Z вниз), а формула считала север +Z — компасный пеленг солнца
+  // был зеркален по N-S: рассвет 124° (ЮЮВ), кульминация 34° (ССВ,
+  // тени падали на юг — в южном полушарии!), закат 319° (СЗ).
+  // Зеркалим Z-компоненту (проверено расчётом пеленгов):
+  // 56° (ВЮВ) → 146° (ЮЮВ) → 221° (ЮЗЮ) — полдень на ЮГЕ, как в
+  // северном полушарии и как задумано в комментарии к sunAngles
+  o.sunDir.set(Math.sin(azim) * ce, Math.sin(elev), -Math.cos(azim) * ce).normalize()
   o.sunElev = elev
   o.sunRawDir.copy(o.sunDir)   // v33: диск солнца — по «сырому» направлению
   // v33: ночь — главным источником света становится ЛУНА:

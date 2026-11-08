@@ -107,8 +107,15 @@ function applyCollider(c: Collider, pos: THREE.Vector3, radius: number, height: 
       // на винте игрок задевает 2–3 ступени вперёд, их верхушки
       // выше ног на 0.6–1.2 м — при 0.8 верхняя задетая ступень
       // «прорастала» стеной (лестницы Т3/СТРЕЛА были непроходимы)
+      // v54 БАГФИКС «машина едет сквозь лестницы»: исключения
+      // писались под ПЕШЕХОДА (radius 0.4), а распространялись на
+      // всю технику (radius 1.0–1.3): джип «прорезал» первые 3–4
+      // ступени и низкие фундаменты без замедления. Теперь
+      // «мягкие» правила — только для малых участников
+      // (игрок/боты/фауна/гранаты/лут; ультралёгкий и машины — жёстко)
+      const small = radius <= 0.5
       const stepUpMax = c.stair ? 1.25 : 0.8
-      if (c.y1 <= feetY + stepUpMax && c.y1 > groundY) {
+      if (small && c.y1 <= feetY + stepUpMax && c.y1 > groundY) {
         // стоим сверху / шагаем на ступень — не выталкиваем
         return false
       }
@@ -125,7 +132,9 @@ function applyCollider(c: Collider, pos: THREE.Vector3, radius: number, height: 
         // верхние ступени (y1 > ног+1.25) изнутри их XZ-бокса —
         // пусть floor ведёт его вверх по своей ступени. Стены —
         // по-прежнему жёсткий выброс
-        if (c.stair) return false
+        // v54: только для пешеходных радиусов (машина «внутри»
+        // ступеней = капот в лестнице — выталкиваем как стену)
+        if (small && c.stair) return false
         // внутри — толкаем к ближайшей грани
         const ox = hx - Math.abs(px), oz = hz - Math.abs(pz)
         if (ox < oz) pos.x += Math.sign(px || 1) * (ox + radius)
@@ -145,7 +154,9 @@ function applyCollider(c: Collider, pos: THREE.Vector3, radius: number, height: 
     // лестницы Т3 был абсолютной стеной — на турбину нельзя было
     // подняться ВООБЩЕ. Высокие цилиндры (стволы, мачты, бочки
     // >0.8 м) остаются непроходимыми как раньше
-    if (c.y1 <= feetY + 0.8 && c.y1 > groundY) return false
+    // v54: только для пешеходных радиусов — машины о фундаменты/
+    // диски бьются честно (исключение писалось под пешехода)
+    if (radius <= 0.5 && c.y1 <= feetY + 0.8 && c.y1 > groundY) return false
     const dist = Math.max(0.001, Math.sqrt(distSq))
     pos.x += dx / dist * (r - dist)
     pos.z += dz / dist * (r - dist)
@@ -153,6 +164,9 @@ function applyCollider(c: Collider, pos: THREE.Vector3, radius: number, height: 
   }
   return false
 }
+
+// v54-DEBUG (временный): протокол толкнувших коллайдеров для живых проб
+export const __rcDbg: Collider[] = []
 
 export function resolveCollisions(
   pos: THREE.Vector3, radius: number, height: number,
@@ -164,14 +178,15 @@ export function resolveCollisions(
   // считается от палубы, а не от дна залива);
   // v12: с учётом ВЫСОТЫ ног — под мостом палуба не «подсасывает»
   const groundY = groundHeight(pos.x, pos.z, feetY)
+  __rcDbg.length = 0
   for (const c of collidersNear(pos.x, pos.z)) {
-    if (applyCollider(c, pos, radius, height, feetY, groundY)) hit = true
+    if (applyCollider(c, pos, radius, height, feetY, groundY)) { hit = true; __rcDbg.push(c) }
   }
   // динамические: двери и машины рядом (кроме собственной)
   for (const c of dynamicColliders) {
     if (c === exclude) continue
     if (Math.abs(pos.x - c.cx) > 30 || Math.abs(pos.z - c.cz) > 30) continue
-    if (applyCollider(c, pos, radius, height, feetY, groundY)) hit = true
+    if (applyCollider(c, pos, radius, height, feetY, groundY)) { hit = true; __rcDbg.push(c) }
   }
   return { hit, groundY }
 }

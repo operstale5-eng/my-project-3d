@@ -143,6 +143,10 @@ export default function GameShell() {
           g.player.keys = {}
           g.player.firing = false
         }
+        // v54: pointer lock потерян (alt-tab/ESC браузера) — спуск
+        // обязан отжаться, иначе автоогонь (теперь в game.update,
+        // а не в setInterval) продолжился бы без прицела
+        if (!document.pointerLockElement) g.player.firing = false
         // v15 БАГФИКС «пауза не останавливает мир»: раньше боты/зона/
         // гранаты жили при открытом меню паузы — игрока могли убить
         // «во время паузы». Пауза теперь ДЕЙСТВИТЕЛЬНО замораживает
@@ -175,8 +179,18 @@ export default function GameShell() {
       // был). Синхронизировано с loop/onMouseDown
       const anyUi = useGameStore.getState().inventoryOpen || useGameStore.getState().mapOpen || useGameStore.getState().paused
         || (useGameStore.getState().result !== null && !useGameStore.getState().spectating)
+      // v54 БАГФИКС «автоповтор клавиш»: keyDown не фильтровал e.repeat —
+      // залипшая/удерживаемая клавиша дёргала ДИСКРЕТНЫЕ действия: G
+      // выбрасывала весь запас гранат «кластером», ESC мигала меню.
+      // Движение не страдает: первый keydown уже записал keys[]=true
+      if (e.repeat) {
+        if (e.code === 'Tab') e.preventDefault()
+        return
+      }
       if (e.code === 'Tab') {
         e.preventDefault()
+        // v54: за экраном итога (не в наблюдении) интерфейсы закрыты
+        if (useGameStore.getState().result !== null && !useGameStore.getState().spectating) return
         const cur = useGameStore.getState().inventoryOpen
         setInventoryOpen(!cur)
         setMapOpen(false)
@@ -184,6 +198,7 @@ export default function GameShell() {
         return
       }
       if (e.code === 'KeyM') {
+        if (useGameStore.getState().result !== null && !useGameStore.getState().spectating) return
         const cur = useGameStore.getState().mapOpen
         setMapOpen(!cur)
         setInventoryOpen(false)
@@ -192,6 +207,15 @@ export default function GameShell() {
       }
       if (e.code === 'Escape') {
         e.preventDefault()
+        // v54 БАГФИКС «ESC в наблюдении открывал паузу»: HUD обещает
+        // «ESC — ВЫЙТИ» — теперь честно выходим с итоговым экраном.
+        // Пауза из наблюдения недоступна (матч ещё идёт — как в PUBG)
+        if (gameRef.current?.spectating) {
+          gameRef.current.exitSpectate()
+          return
+        }
+        // v54: на экране итога ESC не поднимает паузу «под» оверлей
+        if (useGameStore.getState().result !== null) return
         const cur = useGameStore.getState().paused
         setPaused(!cur)
         setInventoryOpen(false)
@@ -383,21 +407,11 @@ export default function GameShell() {
   }, [screen, setInventoryOpen, setMapOpen, setPaused, setPickupToast])
 
   // ------------------------------------------------------------
-  // Автоогонь (зажатая ЛКМ)
+  // v54 БАГФИКС: автоогонь перенесён В КАДР (game.update) — интервал
+  // 50 мс квантовал темп: БИЗОН терял 34% в/с, М-416 −12%. Код выше,
+  // useEffect удалён (RAF-цикл уже гасит player.firing на anyUi/потере
+  // pointer lock)
   // ------------------------------------------------------------
-  useEffect(() => {
-    if (screen !== 'game') return
-    const iv = setInterval(() => {
-      const g = gameRef.current
-      if (!g) return
-      if (g.player.firing && document.pointerLockElement === canvasRef.current) {
-        const w = g.player.activeWeapon()
-        const auto = w.cls === 'smg' || w.cls === 'ar' || w.cls === 'lmg' || w.cls === 'melee'
-        if (auto) g.player.tryFire()
-      }
-    }, 50)
-    return () => clearInterval(iv)
-  }, [screen])
 
   // ------------------------------------------------------------
   const exitToLobby = () => {

@@ -4,7 +4,7 @@
 
 import * as THREE from 'three'
 import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS, RARITY_COLORS, ATTACHMENTS } from './constants'
-import type { AmmoType, LootTier, LootEntry } from './constants'
+import type { AmmoType, LootTier, LootEntry, AttachId } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel } from './weapons3d'
 import { resolveCollisions } from './physics'
@@ -413,9 +413,24 @@ export class LootManager {
     for (const item of contents) {
       const ang = (i / Math.max(1, contents.length)) * Math.PI * 2 + this.rand()
       const r = 0.9
-      this.spawn(item, x + Math.cos(ang) * r, y, z + Math.sin(ang) * r, 'mid')
+      // v54 БАГФИКС «кольцо тира врало»: все предметы ящика смерти
+      // получали СИНИЙ (mid) круг — АВМ/жилет ур.3 с военного тира
+      // выглядели «серыми», игрок приучен к цветам редкости. Кольцо —
+      // по реальному тиру предмета, дефолт 'mid' только для расходников
+      this.spawn(item, x + Math.cos(ang) * r, y, z + Math.sin(ang) * r, this.itemTier(item))
       i++
     }
+  }
+
+  /** v54: фактический тир предмета — для честного кольца редкости */
+  private itemTier(item: LootItem): LootTier {
+    if (item.kind === 'weapon') return item.weaponDef?.tier ?? WEAPONS[item.id]?.tier ?? 'mid'
+    if (item.kind === 'vest') return VESTS.find(a => a.id === item.id)?.tier ?? 'mid'
+    if (item.kind === 'helmet') return HELMETS.find(a => a.id === item.id)?.tier ?? 'mid'
+    if (item.kind === 'attach') return ATTACHMENTS[item.id as AttachId]?.tier ?? 'mid'
+    if (item.kind === 'pnv') return 'military'
+    if (item.kind === 'heal') return 'common'
+    return 'mid'
   }
 
   remove(e: LootEntity) {

@@ -27,6 +27,10 @@ export interface EffStats {
   scope: boolean       // сетка оптики при ADS
   stanceMul: number    // множитель разброса от стойки
   hearRadius: number   // радиус слуха ботов на выстрел (м)
+  // v54: динамическая часть разброса (ADS/спринт/движение) — раньше
+  // учитывалась только у НЕ-дробовиков: конус дроби игнорировал
+  // прицеливание/присед/бег, а прицел HUD рисовал сжатие ×0.35 — врал
+  spreadDyn: number
 }
 
 export interface PlayerInventory {
@@ -263,6 +267,7 @@ export class PlayerController {
       silenced: !!w.silenced,
       scope: !!w.scoped,
       stanceMul: this.prone ? 0.5 : this.crouched ? 0.75 : 1,
+      spreadDyn: (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1) * (1 + this.moveBlend * 0.9),
       hearRadius: w.cls === 'launcher' ? 320 : w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : w.cls === 'crossbow' ? 24 : 90,
     }
     for (const id of atts) {
@@ -712,7 +717,10 @@ export class PlayerController {
     // но в реальный разброс не входила — бег-и-стрельба была лазерной,
     // а честно остановившийся игрок зря «страдал» визуально. Теперь
     // HUD и пуля считают по ОДНОЙ формуле (движение + спринт + стойка)
-    const spread = w.spread * eff.spreadMul * eff.stanceMul * (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1) * (1 + this.moveBlend * 0.9)
+    // v54: динамические множители (ADS/спринт/движение) вынесены в
+    // eff.spreadDyn — теперь ОДНА формула и для дробовиков (раньше
+    // конус дроби их полностью игнорировал)
+    const spread = w.spread * eff.spreadMul * eff.stanceMul * eff.spreadDyn
     // v49 БАГФИКС «двойной конус дробовика»: базовый джиттер применялся
     // и к дробовикам, а fireHitscan ДОБАВЛЯЛ per-pellet ×2.5 — конус
     // размазывался вдвое, и все 9 дробин несли ОДИН общий сдвиг от

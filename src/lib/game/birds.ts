@@ -412,6 +412,26 @@ export class BirdSystem {
     b.wingR.rotation.z = flap
     b.wingL.rotation.z = -flap
   }
+
+  /** v54: полный диспоуз птиц (материалы this.mats + геометрия крыльев
+   *  создавались на каждый спавн) — до этого GPU-утечка на каждый матч */
+  dispose() {
+    const geos = new Set<THREE.BufferGeometry>()
+    const mats = new Set<THREE.Material>()
+    for (const b of this.birds) {
+      b.group.traverse(m => {
+        const mesh = m as THREE.Mesh
+        if (mesh.geometry) geos.add(mesh.geometry)
+        const mm = mesh.material as THREE.Material | THREE.Material[] | undefined
+        if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+        else if (mm) mats.add(mm)
+      })
+      this.scene.remove(b.group)
+    }
+    for (const g of geos) g.dispose()
+    for (const m of mats) m.dispose()
+    for (const m of Object.values(this.mats)) m.dispose()
+  }
 }
 
 // ============================================================
@@ -514,6 +534,25 @@ export class ButterflySystem {
       bf.wingR.rotation.z = -flap
       bf.wingL.rotation.z = flap
     }
+  }
+
+  /** v54: полный диспоуз бабочек (по 2 уникальных материала на
+   *  каждую из 10 — никто не освобождал) */
+  dispose() {
+    const geos = new Set<THREE.BufferGeometry>()
+    const mats = new Set<THREE.Material>()
+    for (const bf of this.butterflies) {
+      bf.group.traverse(m => {
+        const mesh = m as THREE.Mesh
+        if (mesh.geometry) geos.add(mesh.geometry)
+        const mm = mesh.material as THREE.Material | THREE.Material[] | undefined
+        if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+        else if (mm) mats.add(mm)
+      })
+      this.scene.remove(bf.group)
+    }
+    for (const g of geos) g.dispose()
+    for (const m of mats) m.dispose()
   }
 }
 
