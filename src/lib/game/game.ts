@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -24,7 +24,7 @@ import { BotManager } from './bots'
 import type { Bot } from './bots'
 import { PlayerController } from './player'
 import type { EffStats } from './player'
-import { VehicleManager, raycastVehicle } from './vehicles'
+import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
@@ -810,6 +810,8 @@ export class Game {
       // для живых проб ГЭС и фикса «остров прозрачен для ИИ»
       ;(window as unknown as { __waterAt?: (x: number, z: number) => number | null }).__waterAt = waterSurfaceAt
       ;(window as unknown as { __rcVeh?: typeof raycastVehicle }).__rcVeh = raycastVehicle
+      // v56 «КЛЁВ»: споты рыбалки — живой тест пресноводного улова
+      ;(window as unknown as { __fishing?: { name: string; x: number; z: number; y: number; yaw: number }[] }).__fishing = FISHING_SPOTS
       // v53: коллайдеры вокруг точки — живая дефектовка лестниц
       ;(window as unknown as { __cn?: (x: number, z: number) => unknown[] }).__cn = collidersNear
       ;(window as unknown as { __rc2?: (p: THREE.Vector3, r: number, h: number, fy: number) => unknown }).__rc2 = (p, r, h, fy) => resolveCollisions(p, r, h, fy)
@@ -963,7 +965,11 @@ export class Game {
         }
       },
       onSplash: pos => {
-        this.spawnParticles(new THREE.Vector3(pos.x, 0.3, pos.z), 0xd6e8f2, 14, 6)
+        // v56: всплеск — на МЕСТНОМ уровне воды (море 0 / «ТИХОЕ» 6.5;
+        // раньше — захардкоженные 0.3: над озером брызги висели бы
+        // на 6 м ПОД корпусом)
+        const splY = (waterSurfaceAt(pos.x, pos.z) ?? 0) + 0.3
+        this.spawnParticles(new THREE.Vector3(pos.x, splY, pos.z), 0xd6e8f2, 14, 6)
         audio.explosion(pos.distanceTo(this.player.eyePos()), this.sndDirAt(pos))
         this.callbacks.onKillFeed?.({ killer: 'ВОДА', victim: 'МОТОДЕЛЬТАПЛАН «ИКАР»', weapon: 'ВОДА', t: performance.now() })
       },
@@ -1053,13 +1059,22 @@ export class Game {
       },
       // v49 «ФОРМА»: машина задевает зверя на скорости — олень/кабан/
       // заяц получают урон от тарана (как боты), тушу сносит с курса;
-      // с туши, как при охоте, падает «Дичь жареная»
-      onFaunaHit: (x, z, y, speed, fwdX, fwdZ, byPlayer) => {
+      // с туши, как при охоте, падает «Дичь жареная».
+      // v56 БАГФИКС «мимо кабана»: hit-тест был кругом r 1.79 от
+      // ЦЕНТРА машины (v55 перевёл ботов/игрока на OBB — фауну
+      // забыли): грузовик (габарит до 3.55 м от центра) чиркал зверя
+      // передним углом БЕЗ удара, мото — наоборот «била» за габаритом.
+      // Теперь — честный OBB с запасом 0.7 м, как у ботов
+      onFaunaHit: (x, z, y, speed, fwdX, fwdZ, byPlayer, yaw, kind) => {
+        const he = vehHalfExtents(kind ?? 'jeep')
+        const cyy = Math.cos(yaw ?? 0), syy = Math.sin(yaw ?? 0)
         for (const a of this.fauna.animals) {
           if (!a.alive) continue
           if (Math.abs(a.pos.y - y) > 2.2) continue
           const dx = a.pos.x - x, dz = a.pos.z - z
-          if (dx * dx + dz * dz > 3.2) continue
+          const lx = dx * cyy - dz * syy
+          const lz = dx * syy + dz * cyy
+          if (Math.abs(lx) > he.hx + 0.7 || Math.abs(lz) > he.hz + 0.7) continue
           // v51 БАГФИКС «мясорубка для фауны»: ботам v49 завёл кулдаун
           // 0.9 с + резолвер после толчка, зверям — нет: медленная
           // машина долбила выжившего кабана КАЖДЫЙ КАДР (задвоение
@@ -2014,20 +2029,27 @@ export class Game {
         }
       }
       if (hitVeh) continue
-      // вода — всплеск и подрыв у поверхности
-      if (next.y < 0.05 && terrainHeight(next.x, next.z) < 0.2) {
-        this.spawnParticles(new THREE.Vector3(next.x, 0.25, next.z), 0xd6e8f2, 8, 4)
-        // v51: разрыв у воды «накрывает» цель в радиусе — тот же зачёт
-        // точности, что и у прямого попадания (≤1 за пуск)
-        if (r.fromPlayer) {
-          for (const b of this.bots.bots) {
-            if (!b.alive) continue
-            if (new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z).distanceTo(next) < 10) { this.player.stats.shotsHit++; break }
+      // вода — всплеск и подрыв у поверхности.
+      // v56 БАГФИКС «РПГ ныряет под «ТИХОЕ»»: порог был морским
+      // (y<0.05 + дно<0.2), ложе озера +2.5 не проходит — граната
+      // без всплеска ПРОЛЕТАЛА зеркало 6.5 и рвалась на дне.
+      // Теперь — от АКТУАЛЬНОГО зеркала waterSurfaceAt
+      {
+        const wsR = waterSurfaceAt(next.x, next.z)
+        if (wsR !== null && next.y < wsR + 0.05) {
+          this.spawnParticles(new THREE.Vector3(next.x, wsR + 0.25, next.z), 0xd6e8f2, 8, 4)
+          // v51: разрыв у воды «накрывает» цель в радиусе — тот же зачёт
+          // точности, что и у прямого попадания (≤1 за пуск)
+          if (r.fromPlayer) {
+            for (const b of this.bots.bots) {
+              if (!b.alive) continue
+              if (new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z).distanceTo(next) < 10) { this.player.stats.shotsHit++; break }
+            }
           }
+          this.explosion(new THREE.Vector3(next.x, wsR + 0.3, next.z), 10, 135, r.fromPlayer, 'РПГ-7')
+          this.removeRocket(i)
+          continue
         }
-        this.explosion(new THREE.Vector3(next.x, 0.3, next.z), 10, 135, r.fromPlayer, 'РПГ-7')
-        this.removeRocket(i)
-        continue
       }
       r.mesh.position.copy(next)
       // нос по вектору скорости
@@ -2227,11 +2249,19 @@ export class Game {
         this.removeBolt(i)
         continue
       }
-      // ---- вода: болт тонет (утерян) ----
-      if (next.y < 0.05 && terrainHeight(next.x, next.z) < 0.2) {
-        this.spawnParticles(new THREE.Vector3(next.x, 0.25, next.z), 0xd6e8f2, 6, 3)
-        this.removeBolt(i)
-        continue
+      // ---- вода: болт тонет (утерян).
+      // v56 БАГФИКС «болт-лут на дне «ТИХОГО»»: морской порог не
+      // видел озеро — болт втыкался в ложе 2.5 как НЕДОСТУПНЫЙ лут
+      // (пловцу на 5.25 до него не дотянуться, порог подбора 1.2).
+      // Теперь — от АКТУАЛЬНОГО зеркала: и в море, и в «ТИХОМ» —
+      // всплеск и утрата
+      {
+        const wsB = waterSurfaceAt(next.x, next.z)
+        if (wsB !== null && next.y < wsB + 0.05) {
+          this.spawnParticles(new THREE.Vector3(next.x, wsB + 0.25, next.z), 0xd6e8f2, 6, 3)
+          this.removeBolt(i)
+          continue
+        }
       }
       // время вышло далеко в поле — болт падает там же (подборен как лут)
       if (bo.life <= 0) {
@@ -2539,9 +2569,18 @@ export class Game {
   // рельефу под ними. В воде бутылка гаснет (всплеск, без огня)
   private igniteFire(at: THREE.Vector3): boolean {
     const fl = floorHeight(at.x, at.z, at.y + 0.4)
-    if (fl < 0.2 && terrainHeight(at.x, at.z) < 0.2) {
-      // шипит в воде — брызги, огня нет
-      this.spawnParticles(new THREE.Vector3(at.x, 0.25, at.z), 0xd6e8f2, 7, 3.2)
+    // v56 БАГФИКС «молотов горит ПОД водой «ТИХОГО»»: ветка
+    // «бутылка гаснет» была морской (fl<0.2 + дно<0.2) — в озере
+    // молотов тонул до ложа 2.5 и РАЗЖИГАЛ огонь на дне (пламя/
+    // треск/выжженное пятно в 4 м под зеркалом), а пловец от зоны
+    // на 2.75 м ниже фильтра dy<2.2 — оружие холостое против
+    // пловца. Теперь: любая вода под точкой (уровень — местный)
+    // гасит бутылку со всплеском у зеркала; пирс/гребень/палуба
+    // (floor ВЫШЕ зеркала) — честно горят
+    const wsF = waterSurfaceAt(at.x, at.z)
+    if (wsF !== null && fl < wsF + 0.2) {
+      // шипит в воде — брызги у поверхности, огня нет
+      this.spawnParticles(new THREE.Vector3(at.x, wsF + 0.25, at.z), 0xd6e8f2, 7, 3.2)
       audio.smokeHiss()
       return false
     }
@@ -2623,10 +2662,13 @@ export class Game {
   // разжать дымовую завесу
   private detonateSmoke(at: THREE.Vector3) {
     // v12: дым стелется по поверхности, на которой легла банка —
-    // палуба моста / перекрытие этажа; в воде — по зеркалу воды
+    // палуба моста / перекрытие этажа; в воде — по зеркалу воды.
+    // v56: зеркало — МЕСТНОЕ (море/«ТИХОЕ»): раньше в озере облако
+    // разворачивалось на ЛОЖЕ (y≈2.9), на 3.6 м под пловцами
     const fl = floorHeight(at.x, at.z, at.y + 0.4)
-    const inWater = fl < 0.2 && terrainHeight(at.x, at.z) < 0.2
-    const y = inWater ? 0.15 : Math.max(fl + 0.4, at.y - 0.6)
+    const wsS = waterSurfaceAt(at.x, at.z)
+    const inWater = wsS !== null && fl < wsS + 0.2
+    const y = inWater ? (wsS ?? 0) + 0.15 : Math.max(fl + 0.4, at.y - 0.6)
     const p = new THREE.Vector3(at.x, y, at.z)
     this.effects.smokeCloud(p)
     audio.smokeHiss()
@@ -2741,10 +2783,19 @@ export class Game {
     flat.normalize()
     const fx = eye.x + flat.x * MINE.placeDist
     const fz = eye.z + flat.z * MINE.placeDist
-    // в воду не ставим — «ЛЕПЕСТОК» не тонет, он мокнет (потом не взводится)
-    if (terrainHeight(fx, fz) < MINE.minDepth) return 'ВОДА: МИНА НЕ СТАВИТСЯ'
-    // за стену тоже: если на пути коллайдер ближе точки — отказ
+    // в воду не ставим — «ЛЕПЕСТОК» не тонет, он мокнет (потом не взводится).
+    // v56 БАГФИКС «мина на дне «ТИХОГО»»: порог был морским — в озере
+    // плывущий игрок мог поставить мину на ЛОЖЕ (LED мигал под водой,
+    // триггер по пловцу dy 2.75 > 2.2 — никогда). Теперь: точка
+    // непригодна, если её пол НИЖЕ местного зеркала; пирс/палуба/мост
+    // (пол выше зеркала) — мина ставится честно
     const fy = floorHeight(fx, fz, eye.y)
+    {
+      const wsM = waterSurfaceAt(fx, fz)
+      if (wsM !== null && fy < wsM - 0.12) return 'ВОДА: МИНА НЕ СТАВИТСЯ'
+      if (wsM === null && terrainHeight(fx, fz) < MINE.minDepth) return 'ВОДА: МИНА НЕ СТАВИТСЯ'
+    }
+    // за стену тоже: если на пути коллайдер ближе точки — отказ
     const wall = raycastColliders(eye, flat, MINE.placeDist)
     if (wall && wall.dist < MINE.placeDist - 0.15) return 'СТЕНА: НЕТ МЕСТА'
 
@@ -3297,7 +3348,7 @@ export class Game {
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
     const v = this.vehicles.nearest(this.player.pos, 3.4)
-    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : v.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : 'БАГГИ «ШИЛО»'}`
+    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : v.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : 'БАГГИ «ШИЛО»'}`
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
       && Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z) < 2.6) {
       return 'ОТКРЫТЬ АИРДРОП'
@@ -3572,15 +3623,21 @@ export class Game {
       this.playerFlashT = Math.max(0, this.playerFlashT - dt)
       if (this.playerFlashT <= 0) this.playerFlashPower = 0
     }
-    // v13 БАГФИКС «джип-подлодка»: утонувшая машина заливается водой
+    // v13 БАГФИКС «джип-подлодка»: утонувшая машина заливается водой.
+    // v56: уровень воды — МЕСТНЫЙ (море 0 / «ТИХОЕ» 6.5): раньше
+    // порог -0.75 не видел ложа озера +2.5 — водитель тонул БЕЗ
+    // урона, катаясь по дну (см.vehFixed в vehicles.ts)
     const drvNow = this.vehicles.current()
-    if (drvNow && drvNow.kind !== 'boat' && drvNow.pos.y < -0.75 && this.player.state === 'ground') {
-      this.player.takeDamage(14 * dt, false)
-      if (this.player.hp <= 0 && this.phase !== 'over') {
-        this.playerKiller = 'ВОДА (МАШИНА УТОНУЛА)'
-        // v14: смерть в утонувшей машине — честная запись в килл-фид
-        this.callbacks.onKillFeed?.({ killer: 'ВОДА (МАШИНА УТОНУЛА)', victim: this.pn(), weapon: 'ВОДА', t: performance.now() })
-        this.endMatch(false)
+    if (drvNow && !isWatercraft(drvNow.kind) && this.player.state === 'ground') {
+      const wsD = waterSurfaceAt(drvNow.pos.x, drvNow.pos.z)
+      if (drvNow.pos.y < -0.75 || (wsD !== null && drvNow.pos.y < wsD - 0.75)) {
+        this.player.takeDamage(14 * dt, false)
+        if (this.player.hp <= 0 && this.phase !== 'over') {
+          this.playerKiller = 'ВОДА (МАШИНА УТОНУЛА)'
+          // v14: смерть в утонувшей машине — честная запись в килл-фид
+          this.callbacks.onKillFeed?.({ killer: 'ВОДА (МАШИНА УТОНУЛА)', victim: this.pn(), weapon: 'ВОДА', t: performance.now() })
+          this.endMatch(false)
+        }
       }
     }
 
@@ -4187,12 +4244,16 @@ export class Game {
       mines: this.player.inv.mines,
       minesActive: this.mines.length,
       planePrompt: this.phase === 'plane' && !this.planeJumped,
-      // v12: высота — от актуальной опоры (палуба/рельеф); в воде — 0
+      // v12: высота — от актуальной опоры (палуба/рельеф); в воде — 0.
+      // v56: «в воде» — от МЕСТНОГО зеркала (пловец в «ТИХОМ» на 5.25
+      // показывал «ВЫСОТА 3 М» — от ложа 2.5); сейчас панель видна
+      // только в freefall/parachute, но рассинхрон закрыт
       altitude: (() => {
         const px = this.player.pos.x, pz = this.player.pos.z, py = this.player.pos.y
         const gY = groundHeight(px, pz, py)
-        const swimming = terrainHeight(px, pz) < 0.2 && py < 0.5
-        return Math.max(0, Math.round(py - (swimming ? Math.min(py, 0) : gY)))
+        const wsA = waterSurfaceAt(px, pz)
+        const swimming = wsA !== null && py < wsA + 0.5
+        return Math.max(0, Math.round(py - (swimming ? Math.min(py, wsA ?? 0) : gY)))
       })(),
       hitMarker: this.hitMarkerT,
       hitDmg: this.hitMarkerT > 0 ? this.hitDmgVal : 0,
@@ -4208,7 +4269,7 @@ export class Game {
       driving: this.player.driving,
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
-      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : drv.kind === 'pickup' ? 'ПИКАП «БАРС»' : 'БАГГИ «ШИЛО»') : '',
+      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : drv.kind === 'pickup' ? 'ПИКАП «БАРС»' : 'БАГГИ «ШИЛО»') : '',
       vehicleSpot: this.spotSearchOn,
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),

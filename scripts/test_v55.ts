@@ -1,6 +1,8 @@
 // v55 «ПРИЛИВ»: юнит-тесты геометрии ГЭС — чашка, канал, площадка,
 // водная логика, изоляция, локация
 import { terrainHeight, waterSurfaceAt, isWater, TOWNS_LAYOUT, ROAD_AXES, RESERVOIR, GES } from '../src/lib/game/world'
+import { ensureBridgesDetected } from '../src/lib/game/bridges'
+ensureBridgesDetected()   // v56: bridgeAt в тестах иначе всегда null
 
 let pass = 0, fail = 0
 const check = (n: string, ok: boolean, e = '') => {
@@ -8,10 +10,13 @@ const check = (n: string, ok: boolean, e = '') => {
 }
 
 // ---- 1. чашка водохранилища ----
-const bedC = terrainHeight(RESERVOIR.cx, RESERVOIR.cz)
-check('ложье в центре ~2.5', Math.abs(bedC - RESERVOIR.bed) < 0.3, bedC.toFixed(2))
-// вода там есть
-check('waterSurfaceAt в центре = 6.5', waterSurfaceAt(RESERVOIR.cx, RESERVOIR.cz) === RESERVOIR.water)
+// v56 «КЛЁВ»: в центре чаши — ОСТРОВ «КАРАСЬ» (ядро 9.2 над
+// зеркалом): ложье проверяем ВНЕ острова (к востоку от него),
+// а сам центр — сухой (это и есть остров)
+const bedC = terrainHeight(RESERVOIR.cx + 12, RESERVOIR.cz - 12)
+check('ложье чаши вне острова ~2.5', Math.abs(bedC - RESERVOIR.bed) < 0.3, bedC.toFixed(2))
+// v56: центр — остров (суша ВЫШЕ зеркала)
+check('в центре — остров «КАРАСЬ» (суша выше зеркала)', waterSurfaceAt(RESERVOIR.cx, RESERVOIR.cz) === null && terrainHeight(RESERVOIR.cx, RESERVOIR.cz) > RESERVOIR.water + 1.5, terrainHeight(RESERVOIR.cx, RESERVOIR.cz).toFixed(2))
 // кромка: d=1.05 — бленд выше rim
 const edgeX = RESERVOIR.cx + RESERVOIR.rx * 1.05
 check('за кромкой (d 1.05) вода кончилась', waterSurfaceAt(edgeX, RESERVOIR.cz) === null || terrainHeight(edgeX, RESERVOIR.cz) > RESERVOIR.water - 0.15)
@@ -55,7 +60,8 @@ check('у зала нет воды', waterSurfaceAt(GES.hallCx, GES.hallCz) === 
 check('море → 0', waterSurfaceAt(-700, 0) === 0)
 check('суша (центр) → null', waterSurfaceAt(0, 0) === null)
 check('isWater(море) = true', isWater(-700, 0) === true)
-check('isWater(озеро) = true', isWater(RESERVOIR.cx, RESERVOIR.cz) === true)
+// v56: центр — остров; воду проверяем в ГЛУБОКОЙ части (к востоку)
+check('isWater(озеро) = true', isWater(RESERVOIR.cx + 20, RESERVOIR.cz + 20) === true)
 check('isWater(суша) = false', isWater(0, 0) === false)
 
 // ---- 7. изоляция ЯДРА чашки от флаттенов городов ----
@@ -74,17 +80,24 @@ for (const t of TOWNS_LAYOUT) {
 }
 check('ядро чашки не на чужом флаттене', !overlapCore, overlapName)
 
-// ---- 8. дорога не через чашку/плотину ----
+// ---- 8. дорога не через ВОДУ чашки/тело плотины ----
+// v56 «КЛЁВ»: подъездная грунтовка к пирсу заходит на СУХОЙ
+// пляж ВНУТРИ эллипса чаши (к пирсу иначе не добраться) —
+// проверяем, что полотна не пересекают ГЛУБОКУЮ ВОДУ
+// (waterSurfaceAt; мосты — исключены: там полотно над водой)
+// и тело плотины; эллипс сам по себе больше не запрет
+import { bridgeAt } from '../src/lib/game/world'
 let minRoad = Infinity
 for (const r of ROAD_AXES) {
   // сэмплы по отрезку
   const L = Math.hypot(r.bx - r.ax, r.bz - r.az)
-  const N = Math.max(2, Math.ceil(L / 8))
+  const N = Math.max(2, Math.ceil(L / 4))
   for (let i = 0; i <= N; i++) {
     const x = r.ax + (r.bx - r.ax) * i / N
     const z = r.az + (r.bz - r.az) * i / N
-    const dEll = Math.hypot((x - RESERVOIR.cx) / RESERVOIR.rx, (z - RESERVOIR.cz) / RESERVOIR.rz)
-    if (dEll < 1.2) minRoad = Math.min(minRoad, -1) // прямо в чашке
+    if (bridgeAt(x, z)) continue
+    if (waterSurfaceAt(x, z) === RESERVOIR.water && terrainHeight(x, z) < RESERVOIR.water - 0.5) minRoad = Math.min(minRoad, -1) // ось в ГЛУБОКОЙ воде «ТИХОГО»
+    if (waterSurfaceAt(x, z) === 0 && terrainHeight(x, z) < -0.5) minRoad = Math.min(minRoad, -1.5) // ось в глубоком море без моста
     if (x > GES.x0 - 12 && x < GES.x1 + 12 && z > GES.axisZ - 8 && z < GES.axisZ + 8) minRoad = Math.min(minRoad, -0.5)
     const dDam = Math.min(
       Math.hypot(x - (GES.x0 + GES.x1) / 2, z - GES.axisZ) - (GES.x1 - GES.x0) / 2,
@@ -92,10 +105,11 @@ for (const r of ROAD_AXES) {
     if (dDam < 12 && Math.abs(z - GES.axisZ) < 6) minRoad = Math.min(minRoad, dDam)
   }
 }
-check('дороги не пересекают чашку/тело плотины', minRoad > 0, minRoad === -1 ? 'ось в чашке!' : minRoad === -0.5 ? 'ось в теле!' : `мин ${minRoad.toFixed(0)} м`)
+check('дороги не пересекают воду/тело плотины', minRoad > 0, minRoad === -1 ? 'ось в глубокой воде!' : minRoad === -1.5 ? 'ось в море!' : minRoad === -0.5 ? 'ось в теле!' : `мин ${minRoad.toFixed(0)} м`)
 
-// ---- 9. локация в списке, kind ges, 25 записей ----
-check('25-я локация «ГЭС «ПРИЛИВ» в TOWNS_LAYOUT', TOWNS_LAYOUT.length === 25 && TOWNS_LAYOUT.some(t => t.kind === 'ges'), TOWNS_LAYOUT.length + ' записей')
+// ---- 9. локация в списке, kind ges, 26 записей ----
+// v56: +остров «КАРАСЬ» (kind island) — 26-я локация
+check('ГЭС в TOWNS_LAYOUT, 26 записей (v56: +остров)', TOWNS_LAYOUT.length === 26 && TOWNS_LAYOUT.some(t => t.kind === 'ges') && TOWNS_LAYOUT.some(t => t.kind === 'island'), TOWNS_LAYOUT.length + ' записей')
 
 // ---- 10. пирс: вода у конца настила ----
 const pierEnd = waterSurfaceAt(GES.pierX, GES.pierZ + 6)

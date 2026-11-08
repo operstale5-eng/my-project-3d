@@ -461,10 +461,15 @@ export class PlayerController {
     if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.65
     // в воде плывём медленнее (на мосту — как на суше: v10 groundHeight;
     // v12 — с учётом высоты ног: ПОД мостом тоже вода, а не «суша-палуба»;
-    // v55 «ПРИЛИВ» — и в водохранилище «ТИХОЕ»: уровень из
-    // waterSurfaceAt, пирс/гребень — по-прежнему суша через groundHeight)
+    // v55 «ПРИЛИВ» — и в водохранилище «ТИХОЕ»: уровень из waterSurfaceAt)
+    // v56 БАГФИКС «×0.52 по СУХОМУ пирсу»: waterTh считался через
+    // groundHeight — он знает мосты, но НЕ коллайдеры пирсов/гребня:
+    // на настиле «ТИХОГО» (7.25) под ногами террен 3.7..6.2 < 6.7 —
+    // «вода», и игрок ходил по доскам со скоростью пловца. То же жило
+    // и у морских пирсов (Каменка/санаторий: террен под настилом < 0.2).
+    // Теперь — floorHeight: настил/гребень/палуба СУХИЕ, брод и плавание — честно медленные
     const wsSpd = waterSurfaceAt(this.pos.x, this.pos.z)
-    const waterTh = groundHeight(this.pos.x, this.pos.z, this.pos.y)
+    const waterTh = floorHeight(this.pos.x, this.pos.z, this.pos.y + 0.3)
     if (wsSpd !== null && waterTh < wsSpd + 0.2) speed *= 0.52
     speed *= boostSpeed
 

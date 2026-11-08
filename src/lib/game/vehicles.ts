@@ -7,13 +7,19 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS } from './world'
+import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS, waterSurfaceAt, ROWBOAT_SPOT } from './world'
 import type { Collider, Town } from './world'
 import type { PlayerController } from './player'
 import type { Bot } from './bots'
 import type { GameAudio } from './audio'
 
-export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck' | 'pickup'
+export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck' | 'pickup' | 'rowboat'
+
+/** v56 «КЛЁВ»: плавсредство (катер «СТРИЖ» или вёсельная лодка) —
+ *  общая ветка физики воды (updateBoat, выход пловцом и т.д.) */
+export function isWatercraft(kind: VehicleKind): boolean {
+  return kind === 'boat' || kind === 'rowboat'
+}
 
 export interface Vehicle {
   id: number
@@ -61,8 +67,12 @@ export interface VehicleHooks {
   onPlayerRunOver?: (dmg: number, killer: string, dirX: number, dirZ: number) => void
   /** v49 «ФОРМА»: машина на скорости задевает зверя — game.ts ищет
    *  животное, наносит урон (скоростной) и отбрасывает тушу.
-   *  byPlayer — за рулём игрок (килл-фид/фраг) */
-  onFaunaHit?: (x: number, z: number, y: number, speed: number, fwdX: number, fwdZ: number, byPlayer: boolean) => void
+   *  byPlayer — за рулём игрок (килл-фид/фраг).
+   *  v56 БАГФИКС «мимо кабана»: остался ТОЧЕЧНЫЙ круг r 1.79 от
+   *  центра — грузовик чиркал зверя передним углом БЕЗ удара
+   *  (класс v55-фикса «лобовой наезд» для ботов/игрока). Теперь
+   *  передаём курс/тип — game.ts делает честный OBB-тест */
+  onFaunaHit?: (x: number, z: number, y: number, speed: number, fwdX: number, fwdZ: number, byPlayer: boolean, yaw: number, kind: VehicleKind) => void
   onPlayerCrash: (dmg: number) => void
 }
 
@@ -414,6 +424,61 @@ function buildBoat(paint: number, hi: boolean): { group: THREE.Group; wheels: TH
   box(0.3, 0.16, 0.2, darkMat, 0, 1.14, -2.3)
 
   // колес нет — но интерфейс единый
+  return { group: g, wheels: [], frontSteer: [] }
+}
+
+// ------------------------------------------------------------
+// v56 «КЛЁВ»: ВЁСЕЛЬНАЯ ЛОДКА — плоскодонка с банками и вёслами
+// (медленная, тихая; плавает и на «ТИХОМ» — buoyancy от
+// waterSurfaceAt). Нос — локальный +Z, габариты ~1.3×3.4
+// ------------------------------------------------------------
+function buildRowboat(hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+  const g = new THREE.Group()
+  const wood = new THREE.MeshLambertMaterial({ color: 0x8a6a44 })
+  const woodDark = new THREE.MeshLambertMaterial({ color: 0x5a4229 })
+  const ropeMat = new THREE.MeshLambertMaterial({ color: 0xa89a78 })
+
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.castShadow = hi
+    m.receiveShadow = hi
+    g.add(m)
+    return m
+  }
+
+  // корпус: ванна с зауженным носом (нос — +Z)
+  box(1.3, 0.42, 1.9, wood, 0, 0.28, -0.45)     // кормовая половина
+  box(1.1, 0.38, 1.0, wood, 0, 0.29, 0.55)      // носовая (уже)
+  // форштевень-призма
+  const bow = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.36, 3), woodDark)
+  bow.rotation.z = Math.PI / 2
+  bow.rotation.y = Math.PI / 6
+  bow.position.set(0, 0.32, 1.12)
+  bow.castShadow = hi
+  g.add(bow)
+  // фальшборты поверх бортов + привальный брус
+  for (const s of [-1, 1]) {
+    box(0.09, 0.3, 1.9, woodDark, s * 0.62, 0.5, -0.45)
+    box(0.09, 0.24, 1.0, woodDark, s * 0.52, 0.5, 0.55)
+    box(0.07, 0.09, 3.2, wood, s * 0.68, 0.62, 0.1)
+  }
+  // слань-дно + две банки
+  box(1.0, 0.07, 3.0, woodDark, 0, 0.36, 0.0)
+  box(1.05, 0.08, 0.34, wood, 0, 0.62, -0.75)
+  box(1.05, 0.08, 0.34, wood, 0, 0.62, 0.45)
+  // вёсла у бортов (лёжа, лопасти к корме)
+  for (const s of [-1, 1]) {
+    const oar = box(0.06, 0.06, 2.5, wood, s * 0.75, 0.66, -0.2)
+    oar.rotation.y = s * 0.12
+    box(0.14, 0.04, 0.42, woodDark, s * 0.82, 0.66, -1.35)
+  }
+  // черпак + канистра на корме (быт)
+  box(0.18, 0.22, 0.24, ropeMat, 0.3, 0.5, -1.05)
+  box(0.26, 0.34, 0.2, woodDark, -0.3, 0.58, -1.0)
+  // уключины-колышки
+  for (const s of [-1, 1]) box(0.07, 0.16, 0.07, woodDark, s * 0.66, 0.66, -0.35)
+
   return { group: g, wheels: [], frontSteer: [] }
 }
 
@@ -867,8 +932,8 @@ function buildPickup(hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[
 // точка-внутри, детектор наезда). Было три копии тернарников
 // ------------------------------------------------------------
 export function vehHalfExtents(kind: string): { hx: number; hz: number } {
-  const hx = kind === 'jeep' ? 1.0 : kind === 'moto' ? 0.45 : kind === 'pickup' ? 1.1 : kind === 'truck' ? 1.3 : kind === 'boat' ? 1.05 : 0.88
-  const hz = kind === 'jeep' ? 2.25 : kind === 'moto' ? 1.15 : kind === 'pickup' ? 2.6 : kind === 'truck' ? 3.15 : kind === 'boat' ? 2.45 : 1.7
+  const hx = kind === 'jeep' ? 1.0 : kind === 'moto' ? 0.45 : kind === 'pickup' ? 1.1 : kind === 'truck' ? 1.3 : kind === 'rowboat' ? 0.75 : kind === 'boat' ? 1.05 : 0.88
+  const hz = kind === 'jeep' ? 2.25 : kind === 'moto' ? 1.15 : kind === 'pickup' ? 2.6 : kind === 'truck' ? 3.15 : kind === 'rowboat' ? 1.75 : kind === 'boat' ? 2.45 : 1.7
   return { hx, hz }
 }
 
@@ -882,7 +947,7 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   // сквозь кабину и борт; лодка была выше своего коллайдера. Теперь
   // каждый класс — по своим размерам (центр/полувысота согласованы
   // с коллайдером спавна)
-  const cy = v.kind === 'moto' ? 0.7 : v.kind === 'boat' ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : 0.95
+  const cy = v.kind === 'moto' ? 0.7 : isWatercraft(v.kind) ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : 0.95
   const ox = origin.x - v.pos.x
   const oy = origin.y - (v.pos.y + cy)
   const oz = origin.z - v.pos.z
@@ -893,7 +958,7 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   const dz = dir.x * sinY + dir.z * cosY
   const dy = dir.y
   const { hx, hz } = vehHalfExtents(v.kind)
-  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : v.kind === 'boat' ? 0.55 : 0.85
+  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : isWatercraft(v.kind) ? 0.55 : 0.85
   let tmin = 0, tmax = Infinity
   const axes: [number, number, number][] = [[lx, dx, hx], [ly, dy, hy], [lz, dz, hz]]
   for (const [o, d, h] of axes) {
@@ -915,10 +980,9 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
  *  но НЕ должна «слепить» цель-водителя внутри себя (иначе боты
  *  перестали бы замечать едущего игрока и не стреляли по машине) */
 export function pointInVehicle(v: Vehicle, p: THREE.Vector3): boolean {
-  const cy = v.kind === 'moto' ? 0.7 : v.kind === 'boat' ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : 0.95
-  const hx = v.kind === 'jeep' ? 1.0 : v.kind === 'moto' ? 0.45 : v.kind === 'pickup' ? 1.1 : v.kind === 'truck' ? 1.3 : v.kind === 'boat' ? 1.05 : 0.88
-  const hz = v.kind === 'jeep' ? 2.25 : v.kind === 'moto' ? 1.15 : v.kind === 'pickup' ? 2.6 : v.kind === 'truck' ? 3.15 : v.kind === 'boat' ? 2.45 : 1.7
-  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : v.kind === 'boat' ? 0.55 : 0.85
+  const cy = v.kind === 'moto' ? 0.7 : isWatercraft(v.kind) ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : 0.95
+  const { hx, hz } = vehHalfExtents(v.kind)
+  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : isWatercraft(v.kind) ? 0.55 : 0.85
   const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
   const ox = p.x - v.pos.x
   const oy = p.y - (v.pos.y + cy)
@@ -1015,6 +1079,10 @@ export class VehicleManager {
       if (terrainHeight(bs.x, bs.z) > -1.2) continue // insufficient depth
       this.spawn('boat', new THREE.Vector3(bs.x, 0.15, bs.z), rand, bs.yaw)
     }
+    // v56 «КЛЁВ»: ВЁСЕЛЬНАЯ ЛОДКА на «ТИХОМ» — у западного края
+    // пирса ГЭС (под килём ~2.3 м; плавучесть — от waterSurfaceAt,
+    // так что лодка ходит по ОЗЕРУ: пирс → остров «КАРАСЬ» → берега)
+    this.spawn('rowboat', new THREE.Vector3(ROWBOAT_SPOT.x, (waterSurfaceAt(ROWBOAT_SPOT.x, ROWBOAT_SPOT.z) ?? 0) + 0.16, ROWBOAT_SPOT.z), rand, ROWBOAT_SPOT.yaw)
   }
 
   /** v24 «ГЛУБИНА»: точечный спавн техники (сценарные машины).
@@ -1033,18 +1101,20 @@ export class VehicleManager {
         : kind === 'buggy' ? buildBuggy(paint, this.hi)
           : kind === 'moto' ? buildMoto(paint, this.hi)
             : kind === 'truck' ? buildTruck(paint, this.hi)
-              : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
+              : kind === 'rowboat' ? buildRowboat(this.hi)
+                : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
     const yaw = yawOverride ?? rand() * Math.PI * 2
     built.group.position.copy(pos)
     built.group.rotation.y = yaw
     this.scene.add(built.group)
     const isBoat = kind === 'boat'
+    const isRow = kind === 'rowboat'
     const isMoto = kind === 'moto'
     const isTruck = kind === 'truck'
     const collider: Collider = {
       kind: 'box', cx: pos.x, cz: pos.z,
-      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : 1.9),
-      hx: isBoat ? 1.05 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : 1.0, hz: isBoat ? 2.45 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : 2.2,
+      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isRow ? 0.95 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : 1.9),
+      hx: isBoat ? 1.05 : isRow ? 0.75 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : 1.0, hz: isBoat ? 2.45 : isRow ? 1.75 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : 2.2,
       vehicle: true,
     }
     dynamicColliders.push(collider)
@@ -1059,8 +1129,10 @@ export class VehicleManager {
       // v35 «ИСКАТЕЛЬ»: пикап «БАРС» — 160 HP, 25 м/с (90 км/ч),
       // разгон медленнее джипа, зато клиренс/проходимость — лезет
       // куда джип не доедет (за счёт массы переваливает уклоны)
-      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : 75,
-      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : 75,
+      // v56 «КЛЁВ»: вёсельная лодка — 50 HP (сухие доски), 4.2 м/с
+      // (грести быстро не выйдет), разгон вялый, зато ТИХАЯ
+      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isRow ? 50 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : 75,
+      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isRow ? 50 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : 75,
       destroyed: false,
       occupied: false,
       hitByPlayer: false,
@@ -1068,9 +1140,9 @@ export class VehicleManager {
       frontSteer: built.frontSteer,
       spotMesh: isPickup ? (built as unknown as { spotMesh: THREE.Object3D }).spotMesh : undefined,
       collider,
-      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isMoto ? 33 : isTruck ? 16.5 : isPickup ? 25 : 29,
-      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isMoto ? 10.5 : isTruck ? 4.6 : isPickup ? 6.0 : 8.6,
-      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isMoto ? 2.5 : isTruck ? 1.05 : isPickup ? 1.55 : 2.15,
+      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isRow ? 4.2 : isMoto ? 33 : isTruck ? 16.5 : isPickup ? 25 : 29,
+      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isRow ? 1.7 : isMoto ? 10.5 : isTruck ? 4.6 : isPickup ? 6.0 : 8.6,
+      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isRow ? 1.1 : isMoto ? 2.5 : isTruck ? 1.05 : isPickup ? 1.55 : 2.15,
       smokeT: 0,
       dustT: 0,
       wheelR: isMoto ? 0.33 : isTruck ? 0.62 : isPickup ? 0.5 : 0.46,
@@ -1119,7 +1191,7 @@ export class VehicleManager {
       // v24: самосвалы боты не берут (медленный — не доедет к зоне;
       // ИИ-руление настраивалось по лёгким машинам); v35: и «БАРС» —
       // тяжёлый пикап с кунгом — армейская техника только для игрока
-      if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat' || v.kind === 'truck' || v.kind === 'pickup') continue
+      if (v.destroyed || v.occupied || v.botDriver || isWatercraft(v.kind) || v.kind === 'truck' || v.kind === 'pickup') continue
       const d = (v.pos.x - x) ** 2 + (v.pos.z - z) ** 2
       if (d < bd) { bd = d; best = v }
     }
@@ -1133,7 +1205,7 @@ export class VehicleManager {
   }
 
   enterBot(v: Vehicle, bot: Bot): boolean {
-    if (v.destroyed || v.occupied || v.botDriver || v.kind === 'boat' || v.kind === 'truck' || v.kind === 'pickup') return false
+    if (v.destroyed || v.occupied || v.botDriver || isWatercraft(v.kind) || v.kind === 'truck' || v.kind === 'pickup') return false
     v.botDriver = bot
     v.stuckT = 0
     v.unstuckT = 0
@@ -1167,7 +1239,9 @@ export class VehicleManager {
     player.driving = true
     player.crouched = false
     player.cancelActions()
-    this.audio.engineStart()
+    // v56: вёсельная лодка — без мотора (тихий ход), катерам
+    // движок слышен как раньше
+    if (v.kind !== 'rowboat') this.audio.engineStart()
     return true
   }
 
@@ -1193,9 +1267,13 @@ export class VehicleManager {
       if (probe.distanceTo(before) < 1.2) { ex = cx2; ez = cz2; ok = true; break }
     }
     if (!ok) { ex = cands[0][0]; ez = cands[0][1] }
-    if (v.kind === 'boat') {
-      // из катера выпрыгиваем в воду — пловцом (не на дно залива)
-      player.pos.set(ex, Math.max(terrainHeight(ex, ez), -1.15), ez)
+    if (isWatercraft(v.kind)) {
+      // из лодки выпрыгиваем в воду — пловцом у ПОВЕРХНОСТИ
+      // (v56 БАГФИКС «выход на дно «ТИХОГО»»: уровень моря был
+      // захардкожен — в озере игрока выбрасывало на ложе 2.5,
+      // и камера ныряла на 4 м под воду; теперь — от waterSurfaceAt)
+      const wsEx = waterSurfaceAt(ex, ez)
+      player.pos.set(ex, wsEx !== null ? wsEx - 1.15 : Math.max(terrainHeight(ex, ez), -1.15), ez)
     } else {
       // v10: выход и на палубе моста (groundHeight), и на рельефе;
       // v12 — с учётом высоты машины: под путепроводом не выбросит наверх
@@ -1230,8 +1308,8 @@ export class VehicleManager {
   // позиция водительского места в мире (v19: public — боты тоже садятся)
   seatWorld(v: Vehicle): THREE.Vector3 {
     const lx = v.kind === 'jeep' ? -0.42 : 0
-    const lz = v.kind === 'jeep' ? 0.2 : v.kind === 'boat' ? -1.25 : v.kind === 'moto' ? -0.3 : v.kind === 'truck' ? 2.05 : 0.15
-    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'moto' ? 1.06 : v.kind === 'truck' ? 2.05 : 0.88
+    const lz = v.kind === 'jeep' ? 0.2 : isWatercraft(v.kind) ? -1.25 : v.kind === 'moto' ? -0.3 : v.kind === 'truck' ? 2.05 : 0.15
+    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'rowboat' ? 0.75 : v.kind === 'moto' ? 1.06 : v.kind === 'truck' ? 2.05 : 0.88
     const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
     return new THREE.Vector3(
       v.pos.x + lx * cosY + lz * sinY,
@@ -1266,8 +1344,10 @@ export class VehicleManager {
 
       const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
 
-      if (!v.destroyed && v.kind === 'boat') {
-        // v10: катер — своя физика (вода, мель, кильватер)
+      if (!v.destroyed && isWatercraft(v.kind)) {
+        // v10: катер — своя физика (вода, мель, кильватер);
+        // v56 «КЛЁВ»: и вёсельная лодка — тем же путём (вода любого
+        // уровня: море 0 / «ТИХОЕ» 6.5 — из waterSurfaceAt)
         this.updateBoat(v, dt, throttle, steerIn, braking)
       } else if (!v.destroyed) {
         // ---- продольная динамика ----
@@ -1287,10 +1367,19 @@ export class VehicleManager {
 
         // вода сильно мешает ехать (v10: на палубе моста — сухо!;
         // v12 — с учётом высоты: под путепроводом в воде — всё же вода)
+        // v56 БАГФИКС «джип-подлодка в «ТИХОМ»»: все пороги были
+        // от уровня МОРЯ (0.35/−0.5/−0.7), а ложе озера +2.5 — выше
+        // любого из них: джип съезжал в чашу и ЕЗДИЛ ПО ДНУ ПОД
+        // 4 м воды без урона/замедления (мобильный подводный бункер:
+        // OBB корпуса ел пули). Теперь глубина считается от
+        // АКТУАЛЬНОГО зеркала waterSurfaceAt: море — те же значения,
+        // «ТИХОЕ» — честное «захлебнулся» на глубине >0.5 м
         const th = groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6)
-        if (th < 0.35) v.speed *= Math.exp(-2.4 * dt)
+        const wsV = waterSurfaceAt(v.pos.x, v.pos.z)
+        const depthV = wsV === null ? -th : wsV - th
+        if (depthV > 0.35) v.speed *= Math.exp(-2.4 * dt)
         // v13: застрял в глубокой воде — двигатель захлебнулся
-        if (th < -0.5) {
+        if (depthV > 0.5) {
           v.speed *= Math.exp(-5 * dt)
           if (Math.abs(v.speed) < 0.3) v.speed = 0
         }
@@ -1314,16 +1403,27 @@ export class VehicleManager {
           // водой навсегда замирал (не мог ехать ни вперёд, ни назад).
           // Теперь проверяем поверхность ПОД КОЛЁСАМИ (groundHeight
           // с высотой машины): на палубе — сухо, под путепроводом в
-          // воде — всё равно топим
-          if (groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6) < -0.7) {
-            v.pos.x -= fwd.x * dist / steps
-            v.pos.z -= fwd.z * dist / steps
-            if (Math.abs(v.speed) > 5) {
-              this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.8, 0.6, fwd.z * 1.8)), 0xd2e3ec, 6, 3)
-              this.audio.crash(Math.abs(v.speed) * 0.7)
+          // воде — всё равно топим.
+          // v56: глубина — от АКТУАЛЬНОГО зеркала (и «ТИХОЕ» топит
+          // джипы так же, как залив). ВАЖНО: считаем от ОПОРЫ gyS,
+          // НЕ от высоты корпуса — v.pos.y догоняет опору с лагом
+          // (dt*9), и на спуске в чашу корпус «висел» выше воды,
+          // откладывая блок: джип успевал занырнуть на 2 м (живая
+          // проба v56_live D1: minY 4.69, водитель почти утонул).
+          // Палубы/мосты по-прежнему сухи: их gyS ВЫШЕ зеркала
+          {
+            const gyS = groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6)
+            const wsS = waterSurfaceAt(v.pos.x, v.pos.z)
+            if (gyS < -0.7 || (wsS !== null && wsS - gyS > 0.7)) {
+              v.pos.x -= fwd.x * dist / steps
+              v.pos.z -= fwd.z * dist / steps
+              if (Math.abs(v.speed) > 5) {
+                this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.8, 0.6, fwd.z * 1.8)), 0xd2e3ec, 6, 3)
+                this.audio.crash(Math.abs(v.speed) * 0.7)
+              }
+              v.speed = 0
+              break
             }
-            v.speed = 0
-            break
           }
           // собственный коллайдер исключаем — иначе машина «уезжает» от себя
           // v16 БАГФИКС «замерзание у бордюра»: любое препятствие в радиусе
@@ -1414,8 +1514,9 @@ export class VehicleManager {
         }
         // v49 «ФОРМА»: наезд на зверя (олень/кабан/заяц) — урон/толчок/
         // килл-фид решает game.ts по позиции (кадр повреждения не
-        // «поедает» кулдаун наезда на ботов/игрока)
-        this.hooks?.onFaunaHit?.(v.pos.x, v.pos.z, v.pos.y, v.speed, fwd.x, fwd.z, v.occupied)
+        // «поедает» кулдаун наезда на ботов/игрока).
+        // v56: передаём курс и класс — game.ts делает честный OBB
+        this.hooks?.onFaunaHit?.(v.pos.x, v.pos.z, v.pos.y, v.speed, fwd.x, fwd.z, v.occupied, v.yaw, v.kind)
       } else {
         v.runHitCd = Math.max(0, v.runHitCd - dt)
       }
@@ -1454,7 +1555,7 @@ export class VehicleManager {
 
       // ---- визуал: наклон корпуса по рельефу / качка на волнах ----
       const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
-      if (v.kind === 'boat') {
+      if (isWatercraft(v.kind)) {
         // лёгкая качка + дифферент на разгон + крен в повороте
         const t = this.time + v.id * 2.13
         const trim = -Math.min(1, Math.abs(v.speed) / v.maxSpeed) * 0.075
@@ -1466,10 +1567,15 @@ export class VehicleManager {
         // на y≈0.16, а гребни (до +1.4 м) накрывали его: лодка то
         // «тонула», то висела. Синхронизируем визуал с функцией
         // волн воды (та же тригонометрия, амплитуда ×0.75 — корпус
-        // режет гребень, а не летает с ним). Физика (v.pos) не тронута
-        const wave = Math.sin(v.pos.x * 0.085 + t * 1.15) * 0.5
+        // режет гребень, а не летает с ним). Физика (v.pos) не тронута.
+        // v56: «ТИХОЕ» — ЗЕРКАЛЬНОЕ (волновая функция только у моря):
+        // амплитуду качки гасим до ×0.2, лодку не «скачет» по плоскому
+        // зеркалу озера
+        const wsB = waterSurfaceAt(v.pos.x, v.pos.z)
+        const lakeK = wsB !== null && wsB > 1 ? 0.2 : 1
+        const wave = (Math.sin(v.pos.x * 0.085 + t * 1.15) * 0.5
           + Math.sin(v.pos.z * 0.12 + t * 0.85) * 0.6
-          + Math.sin((v.pos.x + v.pos.z) * 0.05 + t * 0.6) * 0.3
+          + Math.sin((v.pos.x + v.pos.z) * 0.05 + t * 0.6) * 0.3) * lakeK
         v.mesh.position.set(v.pos.x, v.pos.y + wave * 0.75, v.pos.z)
         v.mesh.rotation.y = v.yaw
       } else if (v.kind === 'moto') {
@@ -1502,8 +1608,8 @@ export class VehicleManager {
       for (const w of v.wheels) w.rotation.x += roll
       for (const sg of v.frontSteer) sg.rotation.y = v.steerVis
 
-      // ---- пыль из-под колёс (у катера — след в updateBoat) ----
-      if (v.kind !== 'boat' && Math.abs(v.speed) > 7) {
+      // ---- пыль из-под колёс (у лодок — след в updateBoat) ----
+      if (!isWatercraft(v.kind) && Math.abs(v.speed) > 7) {
         v.dustT -= dt
         if (v.dustT <= 0) {
           v.dustT = 0.13
@@ -1546,18 +1652,19 @@ export class VehicleManager {
       c.cz = v.pos.z
       c.y0 = v.pos.y
       const isBoat = v.kind === 'boat'
+      const isRow = v.kind === 'rowboat'
       const isMoto = v.kind === 'moto'
       // v49 БАГФИКС «габариты схлопывались на 1-м кадре»: спавн ставил
       // грузовику y1 2.75 / hx 1.3 / hz 3.15, а ежекадровый апдейт
       // пересчитывал их под ДЖИП (1.9 / 1.0 / 2.2) — пули шли навылет
       // сквозь капот, пешеходы входили в кузов. Синхронизировано
-      // со значениями спавна
+      // со значениями спавна (v56: вёсельная лодка — свои габариты)
       const isTruck = v.kind === 'truck'
       const isPickup = v.kind === 'pickup'
-      c.y1 = v.pos.y + (isBoat ? 1.15 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : 1.9)
+      c.y1 = v.pos.y + (isBoat ? 1.15 : isRow ? 0.95 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : 1.9)
       const ac = Math.abs(cosY), as = Math.abs(sinY)
-      const bx = isBoat ? 1.05 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : 1.0
-      const bz = isBoat ? 2.45 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : 2.2
+      const bx = isBoat ? 1.05 : isRow ? 0.75 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : 1.0
+      const bz = isBoat ? 2.45 : isRow ? 1.75 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : 2.2
       c.hx = bx * ac + bz * as
       c.hz = bz * ac + bx * as
 
@@ -1565,7 +1672,8 @@ export class VehicleManager {
       if (v.occupied && !v.destroyed) {
         const seat = this.seatWorld(v)
         player.pos.copy(seat)
-        this.audio.engineUpdate(v.speed, Math.abs(throttle))
+        // v56: вёсельная лодка — без мотора (гребём тихо)
+        if (v.kind !== 'rowboat') this.audio.engineUpdate(v.speed, Math.abs(throttle))
       }
       // v19 «ПЕРЕКАТ»: бот-водитель — позиция за рулём (в его update
       // бот сам решает, когда выйти; здесь только синхронизация)
@@ -1709,7 +1817,10 @@ export class VehicleManager {
   }
 
   // ------------------------------------------------------------
-  // v10: физика катера — вода вместо рельефа, мель, кильватер
+  // v10: физика катера — вода вместо рельефа, мель, кильватер.
+  // v56 «КЛЁВ»: вода ДВУХУРОВНЕВАЯ — мель/плавучесть/след от
+  // АКТУАЛЬНОГО зеркала waterSurfaceAt (море 0 / «ТИХОЕ» 6.5),
+  // так что сюда же встаёт и вёсельная лодка на озере
   // ------------------------------------------------------------
   private updateBoat(v: Vehicle, dt: number, throttle: number, steerIn: number, braking: boolean) {
     const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
@@ -1728,7 +1839,7 @@ export class VehicleManager {
     }
     v.speed = Math.max(-4, Math.min(v.maxSpeed, v.speed))
 
-    // ---- руление: катер поворачивает только на ходу ----
+    // ---- руление: лодка поворачивает только на ходу ----
     const sf = Math.max(-0.55, Math.min(1, v.speed / 7))
     v.yaw += steerIn * v.steerRate * sf * dt
     v.steerVis += (steerIn * 0.42 - v.steerVis) * Math.min(1, dt * 8)
@@ -1740,12 +1851,17 @@ export class VehicleManager {
     for (let s = 0; s < steps; s++) {
       const nx = v.pos.x + fwd.x * dist / steps
       const nz = v.pos.z + fwd.z * dist / steps
-      if (terrainHeight(nx, nz) > -0.5) {
+      // v56: глубина под килём — от АКТУАЛЬНОГО зеркала: море
+      // (ws=0, дно >-0.5 = мель — как раньше), «ТИХОЕ» (ws=6.5:
+      // дно чаши 2.5..6.2 — плаваем, «суша» за кромкой = мель),
+      // остров «КАРАСЬ» — его склон честно сажает лодку на пляж
+      const wsN = waterSurfaceAt(nx, nz)
+      if (wsN === null || wsN - terrainHeight(nx, nz) < 0.5) {
         // сели на мель / нос упёрся в берег
         if (Math.abs(v.speed) > 5) {
           const impact = Math.abs(v.speed)
           v.hp -= (impact - 4) * 1.6
-          this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.8, 0.5, fwd.z * 1.8)), 0xd2e3ec, 6, 3)
+          this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(fwd.x * 1.8, (waterSurfaceAt(v.pos.x, v.pos.z) ?? 0) + 0.5, fwd.z * 1.8)), 0xd2e3ec, 6, 3)
           this.audio.crash(impact)
           if (v.occupied) this.hooks?.onPlayerCrash((impact - 5) * 0.8)
           v.speed = -2
@@ -1756,32 +1872,36 @@ export class VehicleManager {
       }
       v.pos.x = nx
       v.pos.z = nz
-      // опоры мостов и столбы — отталкиваемся (на уровне воды)
-      const res = resolveCollisions(v.pos, 1.2, 0.9, 0.15, v.collider)
+      // опоры мостов и столбы — отталкиваемся (на уровне воды;
+      // v56 — уровень — местный: и море, и «ТИХОЕ»)
+      const res = resolveCollisions(v.pos, 1.2, 0.9, (waterSurfaceAt(v.pos.x, v.pos.z) ?? 0) + 0.15, v.collider)
       if (res.hit) {
         v.speed *= 0.4
         break
       }
     }
 
-    // ---- плавучесть: корпус на поверхности ----
-    v.pos.y += (0.16 - v.pos.y) * Math.min(1, dt * 5)
+    // ---- плавучесть: корпус на поверхности (v56: уровень — МЕСТНЫЙ:
+    // море 0.16 как раньше, «ТИХОЕ» держит лодку на 6.66) ----
+    const floatY = (waterSurfaceAt(v.pos.x, v.pos.z) ?? 0) + 0.16
+    v.pos.y += (floatY - v.pos.y) * Math.min(1, dt * 5)
 
     // ---- кильватерный след + брызги с носа ----
     v.dustT -= dt
     if (v.dustT <= 0 && Math.abs(v.speed) > 2.2) {
       v.dustT = 0.11
       const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
+      const surfY = waterSurfaceAt(v.pos.x, v.pos.z) ?? 0
       for (const sx of [-0.85, 0.85]) {
         const wx = v.pos.x - fwd.x * 2.3 + cosY * sx
         const wz = v.pos.z - fwd.z * 2.3 - sinY * sx
-        this.hooks?.onParticles(new THREE.Vector3(wx, 0.22, wz), 0xe8f0f4, 2, 1.1)
+        this.hooks?.onParticles(new THREE.Vector3(wx, surfY + 0.22, wz), 0xe8f0f4, 2, 1.1)
       }
       if (Math.abs(v.speed) > 6.5) {
         for (const sx of [-0.55, 0.55]) {
           const wx = v.pos.x + fwd.x * 2.0 + cosY * sx
           const wz = v.pos.z + fwd.z * 2.0 - sinY * sx
-          this.hooks?.onParticles(new THREE.Vector3(wx, 0.35, wz), 0xd6e8f2, 2, 2.0)
+          this.hooks?.onParticles(new THREE.Vector3(wx, surfY + 0.35, wz), 0xd6e8f2, 2, 2.0)
         }
       }
     }

@@ -96,7 +96,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island'
 
 export interface Town {
   name: string
@@ -227,6 +227,17 @@ export function terrainHeight(x: number, z: number): number {
       const prof = d <= 0.5 ? R.bed : R.bed + (R.rim - R.bed) * ss01((d - 0.5) / 0.5)
       const w = d <= 1 ? 1 : 1 - ss01((d - 1) / 0.25)
       h = h * (1 - w) + prof * w
+    }
+  }
+  // v56 «КЛЁВ»: ОСТРОВ «КАРАСЬ» — ядро выше зеркала «ТИХОГО»
+  // (после чаши: в кольце бленда h — уже профиль чаши, к нему и
+  // подводим склон острова; урез воды режет кольцо на ~r 9 —
+  // пляж ~1 м со всех сторон, без обрывов)
+  {
+    const dI = Math.hypot(x - ISLAND_K.cx, z - ISLAND_K.cz)
+    if (dI < ISLAND_K.blend) {
+      const w = dI <= ISLAND_K.r ? 1 : 1 - ss01((dI - ISLAND_K.r) / (ISLAND_K.blend - ISLAND_K.r))
+      h = h * (1 - w) + ISLAND_K.h * w
     }
   }
   // v55 «ПРИЛИВ»: ПОДХОДНЫЙ КАНАЛ водослива — иначе береговая
@@ -518,6 +529,28 @@ export const GES = {
   pierX: -96, pierZ: 133,
 }
 
+// ------------------------------------------------------------
+// v56 «КЛЁВ»: ОСТРОВ «КАРАСЬ» — рыбацкий островок в центре
+// «ТИХОГО»: ядро r 7 — вершина 9.2 (на 2.7 м над зеркалом),
+// кольцо бленда до 11.5 — вода 6.5 режет его на ~r 9: пологий
+// пляж со всех сторон. На острове — хижина рыбака с лутом,
+// вешала для сетей, спот рыбалки на западном пляже. Доступ —
+// вплавь или на ВЁСЕЛЬНОЙ ЛОДКЕ от пирса ГЭС
+// ------------------------------------------------------------
+export const ISLAND_K = {
+  cx: -104, cz: 164,
+  h: 9.2, r: 7, blend: 11.5,
+}
+// v56: подъездная грунтовка к пирсу ГЭС — от Р-1 по сухому
+// склону северного берега (высоты 6.4→7.9, весь путь по суше —
+// зонд scripts/v56_probe.ts; как OILFIELD_PATH v54)
+export const GES_PATH: [number, number][] = [
+  [-117, 103], [-112, 108], [-107, 113], [-103, 118], [-99, 124], [-97, 129],
+]
+// v56: стоянка ВЁСЕЛЬНОЙ ЛОДКИ у западного края пирса (носом
+// на юг, в озеро; под килём ~2.3 м — зонд v56_probe)
+export const ROWBOAT_SPOT = { x: -98.7, z: 137.6, yaw: 0.0 }
+
 export interface TownLayout {
   name: string; x: number; z: number; flat: number; baseH: number
   tier: LootTier; buildingCount: number; radius: number; kind: TownKind
@@ -616,8 +649,18 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // водослив-водопад в эстуарий, машинный зал у подошвы, пирс.
   // flat 12 на оси (крошечный — вся геометрия вручную, чаша уже
   // сделала берега). Изоляция флаттена: до Фермы (100) 112 м, до
-  // Лугового (120) 290, до Разъезда (95) 232 — чисто
-  { name: 'ГЭС «ПРИЛИВ»', x: -115, z: 205, flat: 12, baseH: 4.9, tier: 'mid', buildingCount: 0, radius: 30, kind: 'ges', navX: -110, navZ: 205, navR: 46 },
+  // Лугового (120) 290, до Разъезда (95) 232 — чисто.
+  // v56: navR 46→82 — пирс (73 м от nav-центра) показывал
+  // «ГЭС «ПРИЛИВ» · 73 М» ВНУТРИ своей же локации (класс v54-фикса
+  // санатория: nav-центр разошёлся с реальной геометрией)
+  { name: 'ГЭС «ПРИЛИВ»', x: -115, z: 205, flat: 12, baseH: 4.9, tier: 'mid', buildingCount: 0, radius: 30, kind: 'ges', navX: -110, navZ: 205, navR: 82 },
+  // v56 «КЛЁВ»: 26-я локация — рыбацкий остров в центре «ТИХОГО»:
+  // хижина рыбака с сетями, лут mid/common, спот рыбалки на
+  // западном пляже. Доступ — вплавь/на вёсельной лодке от пирса
+  // (flat 0 — рельеф острова уже в чаше, вся геометрия вручную;
+  // radius 12 гоняет деревья/кусты от кромки — остров «лысый»,
+  // берёзы ставим вручную)
+  { name: 'ОСТРОВ «КАРАСЬ»', x: -104, z: 164, flat: 0, baseH: 9.2, tier: 'mid', buildingCount: 0, radius: 12, kind: 'island', navX: -104, navZ: 164, navR: 18 },
 ]
 
 // ------------------------------------------------------------
@@ -1261,6 +1304,10 @@ export const ROAD_AXES: { ax: number; az: number; bx: number; bz: number; hw: nu
   ...OILFIELD_PATH.slice(0, -1).map((p, i) => ({
     ax: p[0], az: p[1], bx: OILFIELD_PATH[i + 1][0], bz: OILFIELD_PATH[i + 1][1], hw: 4.25,
   })),
+  // v56 «КЛЁВ»: подъезд к пирсу ГЭС — как карьерная (лента 8.5 м)
+  ...GES_PATH.slice(0, -1).map((p, i) => ({
+    ax: p[0], az: p[1], bx: GES_PATH[i + 1][0], bz: GES_PATH[i + 1][1], hw: 4.25,
+  })),
   ...ARTESIAN_PATH.slice(0, -1).map((p, i) => ({
     ax: p[0], az: p[1], bx: ARTESIAN_PATH[i + 1][0], bz: ARTESIAN_PATH[i + 1][1], hw: 1.6,
   })),
@@ -1412,6 +1459,15 @@ export const HAMLET_PADS: { x: number; z: number; hw: number; hd: number; h: num
   {
     const curve = new THREE.CatmullRomCurve3(
       OILFIELD_PATH.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'catmullrom', 0.3)
+    const n = Math.max(8, Math.ceil(curve.getLength() / STEP))
+    const sp = curve.getSpacedPoints(n)
+    carvePolyline(sp.map(p => p.x), sp.map(p => p.z), false)
+  }
+  // v56 «КЛЁВ»: подъезд к пирсу ГЭС — сплайн по сухому склону
+  // северного берега «ТИХОГО» (6.4→7.9 м, весь по суше — v56_probe)
+  {
+    const curve = new THREE.CatmullRomCurve3(
+      GES_PATH.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'catmullrom', 0.3)
     const n = Math.max(8, Math.ceil(curve.getLength() / STEP))
     const sp = curve.getSpacedPoints(n)
     carvePolyline(sp.map(p => p.x), sp.map(p => p.z), false)
@@ -2348,6 +2404,20 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       // зеркало ковша (бленд 5 м вокруг выемки в берег 0..3.8)
       segs.push(GES.spillX0 - 3, GES.axisZ + 2, GES.spillX1 + 3, GES.axisZ + 2)
       segs.push(GES.spillX0 - 3, GES.axisZ + 11, GES.spillX1 + 3, GES.axisZ + 11)
+      // v56 «КЛЁВ»: утончение у ОСТРОВА «КАРАСЬ» — кольцо r 12
+      // (ядро+пляж): без этого хорды грубой сетки 9.1 м сплющили
+      // бы 17-метровый остров в клин, пляж «прыгал» бы кадром
+      {
+        const NI = 28
+        let ivx = ISLAND_K.cx + ISLAND_K.r + 5, ivz = ISLAND_K.cz
+        for (let i = 0; i <= NI; i++) {
+          const a = i / NI * Math.PI * 2
+          const nx = ISLAND_K.cx + Math.cos(a) * (ISLAND_K.r + 5)
+          const nz = ISLAND_K.cz + Math.sin(a) * (ISLAND_K.r + 5)
+          if (i > 0) segs.push(ivx, ivz, nx, nz)
+          ivx = nx; ivz = nz
+        }
+      }
     }
     // пространственный хэш сегментов (ячейки 40 м, как ROAD_GRID)
     const segCell = 40
@@ -13242,9 +13312,217 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         lootSpots.push({ x: bx, z: bz, y: by + 0.5, tier: 'common', inside: false, guaranteed: true })
       }
       lootSpots.push({ x: px, z: pz - 3.2, y: terrainHeight(px, pz - 3.2) + 0.25, tier: 'common', inside: false })
+      // v56 «КЛЁВ»: РЫБАЛКА с пирса «ТИХОГО» — заброс на юг, в
+      // глубокую часть (зонд: castTo (-95.6,144.6) — ложе 2.6,
+      // глубина ~3.9). Пресноводный улов: карась/лещ/окунь/щука
+      FISHING_SPOTS.push({ name: 'ПИРС «ТИХОГО»', x: px - 0.5, z: pz + 4.2, y: deckY, yaw: 0.12 })
       // табличка у схода на пирс
       addTownSign(px + 3.2, pz - 6.0, Math.atan2(-0.2, 0.98), 'ПРИЛИВ', 'ges')
     }
+  }
+
+  // ============================================================
+  // v56 «КЛЁВ»: ОСТРОВ «КАРАСЬ» — рыбацкий островок в центре
+  // «ТИХОГО» (26-я локация). Хижина рыбака с лутом mid, вешала
+  // для сетей, костровище, пара берёз; спот рыбалки на западном
+  // пляже. Доступ — вплавь или на вёсельной лодке от пирса ГЭС
+  // ============================================================
+  {
+    const it = towns.find(t => t.kind === 'island')
+    if (it) {
+      const wood = lam(0x7a5c3c)
+      const woodDark = lam(0x54402a)
+      const birch = lam(0xd8d4c8)
+      const leaf = lam(0x9ab064)
+      const charMat = lam(0x28241e)
+      const netMat = new THREE.MeshBasicMaterial({ color: 0x8a8a7a, transparent: true, opacity: 0.42, side: THREE.DoubleSide })
+      const IX = ISLAND_K.cx, IZ = ISLAND_K.cz
+      const addIsle = (mat: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, ry = 0) => {
+        const m = new THREE.Mesh(boxGeo, mat)
+        m.scale.set(sx, sy, sz)
+        m.position.set(x, y, z)
+        m.rotation.y = ry
+        m.castShadow = hi
+        m.receiveShadow = hi
+        staticRoot.add(m)
+        return m
+      }
+
+      // ---- 1. ХИЖИНА РЫБАКА (3.6×2.8, гнилые доски, провисшая
+      // кровля со сбором воды; порог на вершине, дверь на юг) ----
+      {
+        const hx = IX - 0.8, hz = IZ + 0.4          // чуть к западу от вершины
+        const fy = terrainHeight(hx, hz)
+        const W = 3.6, D = 2.8, H = 2.15
+        // настил-пол (чуть выше травы) + лаги
+        addIsle(woodDark, hx, fy + 0.12, hz, W, 0.24, D)
+        colliders.push({ kind: 'box', cx: hx, cz: hz, y0: fy, y1: fy + 0.24, hx: W / 2, hz: D / 2, stair: true })
+        // стены: север (глухая), запад, восток; юг — два куска с
+        // дверным проёмом 0.9 м
+        const wall = (x: number, z: number, w: number, d: number) => {
+          addIsle(wood, x, fy + 0.24 + H / 2, z, w, H, d)
+          colliders.push({ kind: 'box', cx: x, cz: z, y0: fy + 0.24, y1: fy + 0.24 + H, hx: w / 2, hz: d / 2 })
+        }
+        wall(hx, hz - D / 2 + 0.09, W, 0.18)                      // север
+        wall(hx - W / 2 + 0.09, hz, 0.18, D)                      // запад
+        wall(hx + W / 2 - 0.09, hz, 0.18, D)                      // восток
+        wall(hx - 1.05, hz + D / 2 - 0.09, 1.5, 0.18)             // юг слева от двери
+        wall(hx + 1.35, hz + D / 2 - 0.09, 0.9, 0.18)             // юг справа
+        // кровля: ДВЕ плоскости с прогибом (западная ниже — «села»);
+        // конёк вдоль X
+        const roofW = W / 2 + 0.55
+        const r1 = addIsle(woodDark, hx, fy + 0.24 + H + 0.42, hz - D / 4 - 0.05, roofW, 0.12, D / 2 + 0.75)
+        r1.rotation.x = -0.34
+        const r2 = addIsle(woodDark, hx, fy + 0.24 + H + 0.30, hz + D / 4 + 0.05, roofW, 0.12, D / 2 + 0.75)
+        r2.rotation.x = 0.42
+        // столбик под прогнувшийся угол
+        addIsle(woodDark, hx + roofW * 0.8, fy + 0.24 + H / 2 - 0.15, hz + D / 2 - 0.35, 0.14, H + 0.3, 0.14)
+        // нары + столик + ведро (быт рыбака)
+        addIsle(wood, hx - 1.0, fy + 0.62, hz - 0.5, 1.4, 0.14, 1.8)
+        addIsle(woodDark, hx + 0.7, fy + 0.66, hz + 0.3, 0.8, 0.08, 0.8)
+        addIsle(woodDark, hx + 0.7 - 0.3, fy + 0.5, hz + 0.3, 0.1, 0.72, 0.1)
+        addIsle(woodDark, hx + 0.7 + 0.3, fy + 0.5, hz + 0.3, 0.1, 0.72, 0.1)
+        // лут mid внутри хижины (один гарантированный) + common на нарах
+        lootSpots.push({ x: hx - 0.9, z: hz - 0.45, y: fy + 0.75, tier: 'mid', inside: true, guaranteed: true })
+        lootSpots.push({ x: hx + 0.6, z: hz + 0.75, y: fy + 0.55, tier: 'common', inside: false })
+      }
+
+      // ---- 2. ВЕШАЛА ДЛЯ СЕТЕЙ (две рамки с провисшими сетями
+      // к востоку от хижины) + лодочный якорь-рыма ----
+      for (const off of [2.6, 4.4]) {
+        const rx = IX + off - 1.0, rz = IZ - 1.2
+        const ry = terrainHeight(rx, rz)
+        // стойки
+        for (const s of [-1, 1]) {
+          addIsle(woodDark, rx + s * 1.0, ry + 0.85, rz, 0.12, 1.7, 0.12)
+          colliders.push({ kind: 'box', cx: rx + s * 1.0, cz: rz, y0: ry, y1: ry + 1.7, hx: 0.06, hz: 0.06 })
+        }
+        addIsle(woodDark, rx, ry + 1.66, rz, 2.15, 0.09, 0.09)
+        // сеть: провисшее полотнище (средние колонки вершин — вниз,
+        // локальная Y после rotation.y всё равно смотрит в мир −Y)
+        const net = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.25, 6, 4), netMat)
+        net.position.set(rx, ry + 0.95, rz)
+        net.rotation.y = Math.PI / 2
+        staticRoot.add(net)
+        {
+          const p = net.geometry.attributes.position as THREE.BufferAttribute
+          for (let i = 0; i < 35; i++) {
+            const col = i % 7
+            const sag = col === 3 ? 0.26 : (col === 2 || col === 4) ? 0.15 : 0
+            if (sag) p.setY(i, p.getY(i) - sag)
+          }
+          net.geometry.attributes.position.needsUpdate = true
+          net.geometry.computeVertexNormals()
+        }
+      }
+      lootSpots.push({ x: IX + 2.4, z: IZ - 1.2, y: terrainHeight(IX + 2.4, IZ - 1.2) + 0.25, tier: 'common', inside: false })
+
+      // ---- 3. КОСТРОВИЩЕ (южный пляж: кольцо камней, обгорелые
+      // брёвна, рогатина-шампур) ----
+      {
+        const fx = IX + 0.3, fz = IZ + 3.2
+        const fy = terrainHeight(fx, fz)
+        for (let i = 0; i < 7; i++) {
+          const a = i / 7 * Math.PI * 2
+          const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16 + (i % 2) * 0.05, 0), charMat)
+          st.position.set(fx + Math.cos(a) * 0.75, fy + 0.1, fz + Math.sin(a) * 0.75)
+          st.castShadow = hi
+          staticRoot.add(st)
+        }
+        addIsle(charMat, fx, fy + 0.12, fz, 0.9, 0.16, 0.16, 0.4)
+        addIsle(charMat, fx + 0.1, fy + 0.12, fz + 0.25, 0.8, 0.14, 0.14, -0.5)
+        const spit = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.6, 5), woodDark)
+        spit.rotation.z = Math.PI / 2 - 0.25
+        spit.position.set(fx + 0.1, fy + 0.55, fz + 0.1)
+        spit.castShadow = hi
+        staticRoot.add(spit)
+      }
+
+      // ---- 4. БЕРЁЗЫ (пара на северном склоне — «лысый» остров
+      // с двумя берёзами читается силуэтом с любого берега) ----
+      for (const [bx, bz] of [[IX - 1.6, IZ - 3.0], [IX - 2.2, IZ - 2.2]] as [number, number][]) {
+        const by = terrainHeight(bx, bz)
+        const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 4.4, 6), birch)
+        tr.position.set(bx, by + 2.2, bz)
+        tr.castShadow = hi
+        staticRoot.add(tr)
+        colliders.push({ kind: 'cylinder', cx: bx, cz: bz, y0: by, y1: by + 4.4, r: 0.2 })
+        for (const [ox, oy, oz, r] of [[0, 3.6, 0, 1.5], [0.7, 2.8, 0.4, 1.0], [-0.6, 3.1, -0.3, 0.9]] as [number, number, number, number][]) {
+          const cr = new THREE.Mesh(new THREE.SphereGeometry(r, 7, 6), leaf)
+          cr.position.set(bx + ox, by + oy, bz + oz)
+          cr.castShadow = hi
+          staticRoot.add(cr)
+        }
+      }
+
+      // ---- 5. СПOT РЫБАЛКИ на западном пляже (заброс на запад,
+      // в глубокую чашу; ложе там 2.5 — глубина ~4 м) ----
+      FISHING_SPOTS.push({
+        name: 'ОСТРОВ «КАРАСЬ»',
+        x: ISLAND_K.cx - ISLAND_K.r - 1.4, z: IZ,
+        y: terrainHeight(ISLAND_K.cx - ISLAND_K.r - 1.4, IZ),
+        yaw: -Math.PI / 2,
+      })
+    }
+  }
+
+  // ============================================================
+  // v56 «КЛЁВ»: ПОДЪЕЗДНАЯ ГРУНТОВКА к пирсу ГЭС — от Р-1 по
+  // сухому склону северного берега (митрованная лента + колеи,
+  // паттерн промысла v54) + щит-указатель у примыкания
+  // ============================================================
+  {
+    const curve = new THREE.CatmullRomCurve3(
+      GES_PATH.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'catmullrom', 0.3)
+    const NSEG = Math.max(8, Math.ceil(curve.getLength() / 3))
+    const rpts = curve.getSpacedPoints(NSEG)
+    const HW = 4.25
+    const L: number[][] = [], R: number[][] = []
+    for (let i = 0; i <= NSEG; i++) {
+      const p0 = rpts[Math.max(0, i - 1)], p1 = rpts[Math.min(NSEG, i + 1)]
+      let dx = p1.x - p0.x, dz = p1.z - p0.z
+      const dl = Math.hypot(dx, dz) || 1e-6
+      dx /= dl; dz /= dl
+      L.push([rpts[i].x - dz * HW, rpts[i].z + dx * HW])
+      R.push([rpts[i].x + dz * HW, rpts[i].z - dx * HW])
+    }
+    const pos: number[] = [], nrm: number[] = []
+    const pushQuad = (a: number[], b: number[], c: number[], d: number[]) => {
+      const yA = terrainHeight(a[0], a[1]) + 0.22
+      const yB = terrainHeight(b[0], b[1]) + 0.22
+      const yC = terrainHeight(c[0], c[1]) + 0.22
+      const yD = terrainHeight(d[0], d[1]) + 0.22
+      pos.push(a[0], yA, a[1], b[0], yB, b[1], c[0], yC, c[1],
+        a[0], yA, a[1], c[0], yC, c[1], d[0], yD, d[1])
+      const u = new THREE.Vector3(c[0] - a[0], (yC + yD - yA - yB) / 2, c[1] - a[1])
+      const v = new THREE.Vector3(b[0] - a[0], yB - yA, b[1] - a[1])
+      const nn = new THREE.Vector3().crossVectors(u, v).normalize()
+      if (nn.y < 0) nn.multiplyScalar(-1)
+      for (let k = 0; k < 6; k++) nrm.push(nn.x, nn.y, nn.z)
+    }
+    for (let i = 0; i < NSEG; i++) pushQuad(L[i], R[i], R[i + 1], L[i + 1])
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3))
+    const road = new THREE.Mesh(g, lam(0x6e6046))
+    road.receiveShadow = hi
+    staticRoot.add(road)
+    // колеи: тёмный пунктир по обеим сторонам
+    const trk = lam(0x5c5240)
+    for (let i = 0; i < NSEG; i += 2) {
+      for (const s of [-1, 1]) {
+        const mx = (rpts[i].x + rpts[i + 1].x) / 2 + (rpts[i + 1].z - rpts[i].z) / (Math.hypot(rpts[i + 1].x - rpts[i].x, rpts[i + 1].z - rpts[i].z) || 1) * 1.7 * s
+        const mz = (rpts[i].z + rpts[i + 1].z) / 2 - (rpts[i + 1].x - rpts[i].x) / (Math.hypot(rpts[i + 1].x - rpts[i].x, rpts[i + 1].z - rpts[i].z) || 1) * 1.7 * s
+        const rut = new THREE.Mesh(boxGeo, trk)
+        rut.scale.set(0.9, 0.06, 2.4)
+        rut.position.set(mx, terrainHeight(mx, mz) + 0.27, mz)
+        rut.rotation.y = Math.atan2(rpts[i + 1].x - rpts[i].x, rpts[i + 1].z - rpts[i].z)
+        rut.receiveShadow = hi
+        staticRoot.add(rut)
+      }
+    }
+    // щит у примыкания к Р-1 (лицом к трассе, западному потоку)
+    addTownSign(-118.5, 100.0, Math.atan2(-0.94, 0.34), 'ПРИЛИВ', 'ges')
   }
 
   // ---------- Деревья (инстансинг: ели + лиственные) ----------
@@ -13301,6 +13579,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
     for (let s = 0; s < DIRT_ROAD_PTS.length - 1; s++) {
       const [ax, az] = DIRT_ROAD_PTS[s], [bx2, bz2] = DIRT_ROAD_PTS[s + 1]
+      const abx = bx2 - ax, abz = bz2 - az
+      const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
+      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 7) return true
+    }
+    // v56 «КЛЁВ»: подъезд к пирсу ГЭС — без ёлок посреди полотна
+    for (let s = 0; s < GES_PATH.length - 1; s++) {
+      const [ax, az] = GES_PATH[s], [bx2, bz2] = GES_PATH[s + 1]
       const abx = bx2 - ax, abz = bz2 - az
       const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
       if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 7) return true
@@ -14043,17 +14328,34 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillText('ВЫМПЕЛ', ox + bw * 1.25, oz + bw * 0.9)
   }
 
-  // v55 «ПРИЛИВ»: ГЭС — вода «ТИХОГО» (эллипс 1.0 + канал, тон моря),
+  // v55 «ПРИЛИВ»: ГЭС — вода «ТИХОГО» (эллипс + канал, тон моря),
   // ПЛОТИНА (толстая светлая линия поперёк долины), машинный зал
   // (прямоугольник, +7 м к габариту — читается на 512 px) + подписи.
   // VLM-урок: эллипс 0.84 и подпись В ЦЕНТРЕ делали озеро невидимым
   // (9 px, накрыт текстом), «ГЭС «ПРИЛИВ»» наезжала на щит Р-16 —
-  // теперь подпись вынесена В БУХТУ под зал, «ТИХОЕ» — под овал
+  // теперь подпись вынесена В БУХТУ под зал, «ТИХОЕ» — под овал.
+  // v56 «КЛЁВ»: полуоси 1.02→0.88 — реальный урез воды режет чашу
+  // на ~0.84 полуосей, полоса суши 6–7 м вокруг озера была
+  // закрашена водой; 0.88 — компромисс читаемости и честности
+  // (минимальный «запас» на разрешение миникарты). Плюс на воде —
+  // ОСТРОВ «КАРАСЬ» (песчаная точка с зелёным ядром)
   {
     const lx = toPx(RESERVOIR.cx), lz = toPx(RESERVOIR.cz)
     g.fillStyle = 'rgba(46,94,128,0.9)'
     g.beginPath()
-    g.ellipse(lx, lz, RESERVOIR.rx * 1.02 / MAP_SIZE * size, RESERVOIR.rz * 1.02 / MAP_SIZE * size, 0, 0, Math.PI * 2)
+    g.ellipse(lx, lz, RESERVOIR.rx * 0.88 / MAP_SIZE * size, RESERVOIR.rz * 0.88 / MAP_SIZE * size, 0, 0, Math.PI * 2)
+    g.fill()
+    // v56: ОСТРОВ «КАРАСЬ» — пляж + зелёное ядро (масштаб слегка
+    // преувеличен для читаемости — как +7 м у прямоугольника зала:
+    // честные 9 м = 2.9 px на 512 — VLM-волна не разглядела точку)
+    const kx = toPx(ISLAND_K.cx), kz = toPx(ISLAND_K.cz)
+    g.fillStyle = 'rgba(214,198,158,0.98)'
+    g.beginPath()
+    g.ellipse(kx, kz, 12 / MAP_SIZE * size, 12 / MAP_SIZE * size, 0, 0, Math.PI * 2)
+    g.fill()
+    g.fillStyle = 'rgba(112,138,84,0.98)'
+    g.beginPath()
+    g.ellipse(kx, kz, 7.5 / MAP_SIZE * size, 7.5 / MAP_SIZE * size, 0, 0, Math.PI * 2)
     g.fill()
     // подходный канал + зеркало до грани плотины
     g.fillRect(toPx(GES.chX0), toPx(GES.chZ0), (GES.chX1 - GES.chX0) / MAP_SIZE * size, (GES.chZ1 - GES.chZ0 + 2) / MAP_SIZE * size)
@@ -14080,7 +14382,7 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.strokeStyle = 'rgba(30,26,22,0.85)'
     // «ТИХОЕ» — НАД овалом: снизу (z~225) наезжал на щит Р-16 (центр
     // щита z 215, x -30 — полоса y_px 314..336 совпадала с текстом)
-    const ty = lz - RESERVOIR.rz * 1.02 / MAP_SIZE * size - 6
+    const ty = lz - RESERVOIR.rz * 0.88 / MAP_SIZE * size - 6
     g.strokeText('ТИХОЕ', lx, ty)
     g.fillStyle = 'rgba(220,238,250,0.95)'
     g.fillText('ТИХОЕ', lx, ty)
@@ -14272,7 +14574,7 @@ export function renderMinimap(size: number): HTMLCanvasElement {
   // общий цикл подписывал их ПОВТОРНО полным именем («ТЮРЬМА» +
   // «ТЮРЬМА «ЮЖНАЯ»» в ~35 м друг от друга). Точку оставляем, имя —
   // только локациям без собственного блока
-  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges'])
+  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island'])
   for (const t of TOWNS_LAYOUT) {
     const px = toPx(t.x)
     const py = toPx(t.z)

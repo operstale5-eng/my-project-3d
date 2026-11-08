@@ -7,7 +7,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight } from './world'
+import { terrainHeight, waterSurfaceAt } from './world'
 
 export class WeatherSystem {
   active: boolean
@@ -163,7 +163,9 @@ export class WeatherSystem {
     const gx = cameraPos.x + Math.cos(ang) * dist
     const gz = cameraPos.z + Math.sin(ang) * dist
     const topY = 185
-    const botY = Math.max(terrainHeight(gx, gz), 0) + 2
+    // v56: низ канала — над МЕСТНОЙ поверхностью (море 0 / «ТИХОЕ»
+    // 6.5): раньше max(террен,0) клал болт «в воду» озера на 4 м
+    const botY = Math.max(waterSurfaceAt(gx, gz) ?? terrainHeight(gx, gz), 0) + 2
     // канал: 16 точек, дрожь сильнее в середине
     for (let i = 0; i < 16; i++) {
       const t = i / 15

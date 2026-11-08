@@ -252,6 +252,13 @@ function ensureDetected(): void {
   if (!bridgesDetected && BRIDGES.length === 0) detectBridges()
 }
 
+/** v56: детект мостов для юнит-тестов (bridgeAt без посторонних
+ *  вызовов детектит лениво только через buildBridges — в тестах
+ *  BRIDGES пуст и bridgeAt всегда null) */
+export function ensureBridgesDetected(): void {
+  ensureDetected()
+}
+
 // ------------------------------------------------------------
 // Запросы: точка на мосту? высота палубы? земля с учётом мостов?
 // (используются физикой игрока/транспорта/ботов и дорожными плитами)

@@ -22,7 +22,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, floorHeight } from './world'
+import { terrainHeight, floorHeight, waterSurfaceAt } from './world'
 import { dynamicColliders, resolveCollisions, type Collider } from './physics'
 import type { PlayerController } from './player'
 import { GameAudio } from './audio'
@@ -556,8 +556,12 @@ export class TrikeSystem {
   /** контакт с землёй/водой/препятствием: посадка или катастрофа */
   private checkGround(player: PlayerController | null) {
     const p = this.group.position
-    // вода: приводнение = катастрофа (всплеск, без взрыва)
-    if (p.y < 1.0 && terrainHeight(p.x, p.z) < 0.2) {
+    // вода: приводнение = катастрофа (всплеск, без взрыва).
+    // v56: зеркало — МЕСТНОЕ: раньше морской порог (y<1 + дно<0.2)
+    // не видел «ТИХОЕ» — «ИКАР» ЗАЛЕТАЛ ПОД зеркало 6.5 и падал
+    // на ложе «наземным» крашем со взрывом на дне
+    const wsU = waterSurfaceAt(p.x, p.z)
+    if (wsU !== null && p.y < wsU + 1.0) {
       this.crash(this.riding, player, true)
       return
     }

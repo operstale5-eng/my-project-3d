@@ -1,0 +1,502 @@
+   490→      {hud.binoc && (
+   491→        <div className="absolute inset-0 z-30">
+   492→          <div className="absolute inset-0 bg-black" style={{
+   493→            maskImage: 'radial-gradient(circle at center, transparent 42%, black 44.5%)',
+   494→            WebkitMaskImage: 'radial-gradient(circle at center, transparent 42%, black 44.5%)',
+   495→          }} />
+   496→          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+   497→            {/* центральный крест */}
+   498→            <div className="w-px h-8 bg-black/85 absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2" />
+   499→            <div className="h-px w-8 bg-black/85 absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2" />
+   500→            {/* дальномерная шкала: деления по горизонтали (каждое 5-е выше) */}
+   501→            {[-8, -7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7, 8].map(m => (
+   502→              <div key={m} className="absolute bg-black/80" style={{
+   503→                left: m * 30, top: 0, width: 1,
+   504→                height: Math.abs(m) % 4 === 0 ? 12 : 6,
+   505→                transform: 'translate(-50%, 0)',
+   506→              }} />
+   507→            ))}
+   508→            {/* вертикальные деления (дальность) */}
+   509→            {[-8, -6, -4, -2, 2, 4, 6, 8].map(m => (
+   510→              <div key={'v' + m} className="absolute bg-black/80" style={{
+   511→                left: 0, top: m * 16, width: Math.abs(m) % 4 === 0 ? 12 : 6, height: 1,
+   512→                transform: 'translate(-50%, -50%)',
+   513→              }} />
+   514→            ))}
+   515→            {/* подпись оптики */}
+   516→            <div className="absolute bg-black/70 text-white/85 text-[10px] font-mono tracking-widest px-1.5 py-0.5"
+   517→              style={{ left: 0, top: 150, transform: 'translateX(-50%)' }}>
+   518→              ЗЕНИТ-10 · ×10
+   519→            </div>
+   520→            {/* риски дальномера (изогнутая «дальномерная» нить снизу) */}
+   521→            <div className="absolute bg-black/80" style={{ left: 0, top: 78, width: 90, height: 1, transform: 'translateX(-50%) rotate(0.6deg)' }} />
+   522→            <div className="absolute bg-black/80" style={{ left: 0, top: 78, width: 90, height: 1, transform: 'translateX(-50%) rotate(-0.6deg)' }} />
+   523→          </div>
+   524→        </div>
+   525→      )}
+   526→
+   527→      {/* ------- Прицел (v12: динамический — расходится от бега и стрельбы) -------
+   528→          v22: при свободном обзоре (ALT) прицел скрыт — ствол смотрит
+   529→          по корпусу, а не по взгляду
+   530→          v25: при бинокле «ЗЕНИТ-10» прицел тоже скрыт — рисуем сетку бинокля ------- */}
+   531→      {hud.state === 'ground' && !hud.scoped && !hud.driving && !hud.freelook && !hud.binoc && (
+   532→        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20"
+   533→          style={hud.nvOn
+   534→            ? { filter: 'drop-shadow(0 0 1.5px rgba(0, 24, 8, 0.95)) drop-shadow(0 0 1px #eaffea)' }
+   535→            : undefined}>
+   536→          <div className="relative" style={{ width: 44, height: 44 }}>
+   537→            {(() => {
+   538→              const gap = 5 + Math.min(17, hud.spreadNow * 260)
+   539→              const len = 7
+   540→              const line = 'absolute bg-white/90'
+   541→              return (
+   542→                <>
+   543→                  <div className={line} style={{ left: '50%', top: `calc(50% - ${gap + len}px)`, width: 1, height: len, transform: 'translateX(-50%)' }} />
+   544→                  <div className={line} style={{ left: '50%', top: `calc(50% + ${gap}px)`, width: 1, height: len, transform: 'translateX(-50%)' }} />
+   545→                  <div className={line} style={{ top: '50%', left: `calc(50% - ${gap + len}px)`, height: 1, width: len, transform: 'translateY(-50%)' }} />
+   546→                  <div className={line} style={{ top: '50%', left: `calc(50% + ${gap}px)`, height: 1, width: len, transform: 'translateY(-50%)' }} />
+   547→                </>
+   548→              )
+   549→            })()}
+   550→            <div className="absolute left-1/2 top-1/2 w-1 h-1 bg-white rounded-full -translate-x-1/2 -translate-y-1/2" />
+   551→            {hud.hitMarker > 0 && (
+   552→              <>
+   553→                <div className="absolute left-1/2 top-1/2 w-3 h-px bg-red-400 -translate-x-1/2 -translate-y-1/2 rotate-45" />
+   554→                <div className="absolute left-1/2 top-1/2 w-3 h-px bg-red-400 -translate-x-1/2 -translate-y-1/2 -rotate-45" />
+   555→              </>
+   556→            )}
+   557→          </div>
+   558→        </div>
+   559→      )}
+   560→
+   561→      {/* ------- v22 «ПОЛДЕНЬ»: свободный обзор — метка «голова свёрнута» ------- */}
+   562→      {hud.freelook && hud.state === 'ground' && (
+   563→        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 pointer-events-none">
+   564→          <div className="mt-24 px-2 py-0.5 bg-black/45 rounded text-[10px] font-mono text-white/70 tracking-widest">
+   565→            СВОБОДНЫЙ ОБЗОР · ALT
+   566→          </div>
+   567→        </div>
+   568→      )}
+   569→
+   570→      {/* ------- Индикаторы урона ------- */}
+   571→      {hud.damageDirs.map((d, i) => (
+   572→        <div key={i} className="absolute left-1/2 top-1/2 z-10" style={{ transform: `rotate(${d.dir * 180 / Math.PI}deg)`, opacity: d.t }}>
+   573→          <div className="w-40 h-24 -ml-20 -mt-12 flex items-start justify-center">
+   574→            <div className="w-24 h-2 bg-gradient-to-b from-red-500 to-transparent rounded" />
+   575→          </div>
+   576→        </div>
+   577→      ))}
+   578→
+   579→      {/* ------- Верх: живые + зона ------- */}
+   580→      <div className="absolute top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 z-10">
+   581→        {hud.state !== 'plane' && (
+   582→          <div className="bg-black/50 px-4 py-1 rounded border border-white/20 flex gap-4 items-center">
+   583→            <span className="text-sm"><span className="text-yellow-300 font-bold">{hud.alive}</span> <span className="text-white/70 text-xs">В ЖИВЫХ</span></span>
+   584→            <span className="text-sm"><span className="text-yellow-300 font-bold">{hud.kills}</span> <span className="text-white/70 text-xs">УБИЙСТВ</span></span>
+   585→          </div>
+   586→        )}
+   587→        <div className={`px-3 py-0.5 rounded text-xs ${hud.zoneLabel.includes('СУЖА') ? 'bg-red-900/70 text-red-200 animate-pulse' : 'bg-black/45 text-white/75'}`}>
+   588→          {hud.zoneLabel}
+   589→        </div>
+   590→      </div>
+   591→
+   592→      {/* ------- Компас ------- */}
+   593→      {hud.state !== 'plane' && (
+   594→        <div className="absolute top-3 left-1/2 -translate-x-1/2 translate-y-12 z-10">
+   595→          <Compass yaw={hud.yaw} zoneRel={hud.zoneRel} redRel={hud.redRel} />
+   596→        </div>
+   597→      )}
+   598→
+   599→      {/* v18 «БАРРАЖ»: виньетка тревоги — игрок в круге обстрела,
+   600→          снаряды уже падают (красное дыхание по краям) */}
+   601→      {hud.inRed && hud.redBombing && hud.state === 'ground' && (
+   602→        <div className="absolute inset-0 pointer-events-none z-20 animate-pulse"
+   603→          style={{ boxShadow: 'inset 0 0 150px 30px rgba(200,32,20,0.45)' }} />
+   604→      )}
+   605→
+   606→      {/* ------- Килл-фид (v13: тает по времени) ------- */}
+   607→      <div className="absolute top-3 right-3 flex flex-col gap-1 items-end z-10">
+   608→        {feedLive.map((k, i) => (
+   609→          <div key={k.t + '-' + i} className="bg-black/55 px-2.5 py-1 rounded text-xs flex gap-2 items-center border border-white/10" style={{ opacity: Math.min(1 - i * 0.12, (9000 - (now - k.t)) / 3000) }}>
+   610→            <span className={k.killer === hud.nick ? 'text-yellow-300 font-bold' : 'text-white/90'}>{k.killer}</span>
+   611→            <span className="text-white/50">›</span>
+   612→            <span className="text-red-300/90 text-[10px]">{k.weapon}</span>
+   613→            <span className="text-white/50">›</span>
+   614→            <span className={k.victim === hud.nick ? 'text-yellow-300 font-bold' : 'text-white/70'}>{k.victim}</span>
+   615→          </div>
+   616→        ))}
+   617→      </div>
+   618→
+   619→      {/* ------- v28: кабина канатки ------- */}
+   620→      {hud.driving && hud.riding && (
+   621→        <div className="absolute bottom-5 right-5 z-10 text-right">
+   622→          <div className="text-xs text-amber-200/80 mb-0.5 tracking-widest">КАНАТКА «ЗАРЯ»</div>
+   623→          <div className="text-4xl font-bold leading-none">
+   624→            {hud.cableAlt}<span className="text-base text-white/50"> м</span>
+   625→          </div>
+   626→          <div className="text-[10px] text-white/60 mt-1">над рельефом · до станции {hud.cableLeft} м</div>
+   627→          <div className="text-[10px] text-amber-200/70 mt-1.5">F — ВЫЙТИ У ПЛАТФОРМЫ</div>
+   628→        </div>
+   629→      )}
+   630→
+   631→      {/* ------- v45 «ПРОКАТ»: аттракцион парка (колесо/карусель) -------
+   632→          Над миникартой (bottom-24+190px): у правого края живёт
+   633→          панель оружия (райдер стреляет!) и миникарта — низ занят */}
+   634→      {hud.parkRide && (
+   635→        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+   636→          <div className="text-xs text-amber-200/80 mb-0.5 tracking-widest">{hud.parkRide}</div>
+   637→          <div className="text-4xl font-bold leading-none">
+   638→            {hud.altitude}<span className="text-base text-white/50"> м</span>
+   639→          </div>
+   640→          <div className="text-[10px] text-white/60 mt-1">над рельефом · огонь разрешён</div>
+   641→          <div className="text-[10px] text-amber-200/70 mt-1.5">
+   642→            {hud.parkRide.startsWith('КОЛЕСО') ? 'F — ВЫЙТИ ВНИЗУ · В ПУТИ — ПРЫЖОК С ПАРАШЮТОМ' : 'F — СПЕШИТЬ'}
+   643→          </div>
+   644→        </div>
+   645→      )}
+   646→
+   647→      {/* ------- v45: счёт ТИРа «МИШЕНЬ» ------- */}
+   648→      {hud.tirHits > 0 && (
+   649→        <div className="absolute bottom-16 left-1/2 -translate-x-1/2 z-10 text-center pointer-events-none">
+   650→          <div className="text-[11px] text-amber-200/90 tracking-wider bg-black/45 px-3 py-1 rounded border border-amber-400/25">
+   651→            ТИР «МИШЕНЬ» · ПОПАДАНИЙ: {hud.tirHits}
+   652→            {hud.tirHits % 3 === 0 ? ' · ПРИЗ НА ПРИЛАВКЕ' : ` · до приза ${3 - (hud.tirHits % 3)}`}
+   653→          </div>
+   654→        </div>
+   655→      )}
+   656→
+   657→      {/* ------- v46 «МУРАВЕЙ»: панель дрезины (над миникартой,
+   658→          как у аттракционов — райдер ещё и осматривается) ------- */}
+   659→      {hud.drezina && (
+   660→        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+   661→          <div className="text-xs text-amber-200/80 mb-0.5 tracking-widest">ДРЕЗИНА «МУРАВЕЙ»</div>
+   662→          <div className="text-4xl font-bold leading-none">
+   663→            {hud.drezina.speed}<span className="text-base text-white/50"> м/с</span>
+   664→          </div>
+   665→          <div className="text-[10px] text-white/60 mt-1">до лесопогрузки {hud.drezina.toEnd} м</div>
+   666→          <div className="text-[10px] text-amber-200/70 mt-1.5">W/S — КАЧАТЬ · F — СЛЕЗТЬ НА ХОДУ</div>
+   667→        </div>
+   668→      )}
+   669→
+   670→      {/* ------- v51 «ИКАР»: авиаприборы мотодельтаплана (над
+   671→          миникартой; газ — полосой, скорость/высота — крупно) ------- */}
+   672→      {hud.trike && (
+   673→        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+   674→          <div className="text-xs text-sky-200/80 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
+   675→            {hud.trike.airborne ? 'В ПОЛЁТЕ' : 'НА ЗЕМЛЕ'}
+   676→            <span>МОТОДЕЛЬТАПЛАН «ИКАР»</span>
+   677→          </div>
+   678→          <div className="text-4xl font-bold leading-none">
+   679→            {hud.trike.speed}<span className="text-base text-white/50"> км/ч</span>
+   680→          </div>
+   681→          <div className="text-[10px] text-white/60 mt-1">высота {hud.trike.alt} м</div>
+   682→          <div className="h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border border-white/20">
+   683→            <div className="h-full" style={{ width: `${hud.trike.gas}%`, background: '#e8963c' }} />
+   684→          </div>
+   685→          <div className="text-[10px] text-sky-200/70 mt-1">ГАЗ {hud.trike.gas}% · SHIFT/CTRL — РЕГУЛИРОВАТЬ</div>
+   686→          <div className="text-[10px] text-amber-200/70 mt-0.5">
+   687→            {hud.trike.airborne ? 'S/W — ТАНГАЖ · A/D — РАЗВОРОТ · F — ПРЫЖОК' : 'S — ОТРЫВ НА 61 КМ/Ч · SPACE — ТОРМОЗ · F — ВЫХОД'}
+   688→          </div>
+   689→        </div>
+   690→      )}
+   691→
+   692→      {/* ------- v52 «СТРЕЛА»: панель тросового спуска (скорость +
+   693→          до финиша; коралловый акцент — как линия на миникарте) ------- */}
+   694→      {hud.zipline && (
+   695→        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+   696→          <div className="text-xs text-amber-200/80 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
+   697→            ПО ЛЕТУ
+   698→            <span>ТРОС «СТРЕЛА»</span>
+   699→          </div>
+   700→          <div className="text-4xl font-bold leading-none">
+   701→            {hud.zipline.speed}<span className="text-base text-white/50"> км/ч</span>
+   702→          </div>
+   703→          <div className="text-[10px] text-white/60 mt-1">до финиша {hud.zipline.toEnd} м</div>
+   704→          <div className="h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border border-white/20">
+   705→            <div className="h-full" style={{ width: `${Math.max(0, Math.min(100, 100 - hud.zipline.toEnd / 1.39))}%`, background: '#e88c5a' }} />
+   706→          </div>
+   707→          <div className="text-[10px] text-amber-200/70 mt-1">F — СПРЫГНУТЬ (ПАРАШЮТ) · ФИНИШ — САМ</div>
+   708→        </div>
+   709→      )}
+   710→
+   711→      {/* ------- v46 «РЫБАЛКА»: панель ужения (центр, над ТИРом) ------- */}
+   712→      {hud.fishing?.active && (
+   713→        <div className="absolute bottom-28 left-1/2 -translate-x-1/2 z-10 text-center pointer-events-none">
+   714→          <div className={`text-[11px] tracking-wider bg-black/45 px-3 py-1 rounded border px-4 ${
+   715→            hud.fishing.phase === 'bite'
+   716→              ? 'text-amber-200 border-amber-400/60 font-bold animate-pulse'
+   717→              : 'text-sky-200/90 border-sky-400/25'}`}>
+   718→            {hud.fishing.message}
+   719→            {hud.fishing.hint && <span className="text-white/60"> · {hud.fishing.hint}</span>}
+   720→          </div>
+   721→        </div>
+   722→      )}
+   723→
+   724→      {/* ------- Спидометр в машине ------- */}
+   725→      {/* v51 БАГФИКС «фантомный спидометр»: гейт !riding (только канатка)
+   726→          пропускал удочку (fishing.start ставит driving=true) и дрезину —
+   727→          всю рыбалку/поездку висела пустая панель «· 0 км/ч · HP 0% ·
+   728→          F — ВЫЙТИ · SPACE — ТОРМОЗ», где подсказка F — прямая ложь
+   729→          (F = подсечка). Гейт — по НАЛИЧИЮ машины (vehicleName пуст
+   730→          для удочки/дрезины — у той своя панель «МУРАВЕЙ») */}
+   731→      {hud.driving && !hud.riding && !!hud.vehicleName && (
+   732→        <div className="absolute bottom-5 right-5 z-10 text-right">
+   733→          <div className="text-xs text-white/70 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
+   734→            {/* v35 «ИСКАТЕЛЬ»: фара-прожектор «БАРСА» горит ночью */}
+   735→            {hud.vehicleSpot && <span className="text-[10px] text-amber-200 font-bold bg-amber-900/40 border border-amber-400/40 px-1.5 py-0.5 rounded tracking-wider">ИСКАТЕЛЬ ВКЛ · ДЕМАСКАЦИЯ</span>}
+   736→            <span>{hud.vehicleName}</span>
+   737→          </div>
+   738→          <div className="text-4xl font-bold leading-none">
+   739→            {hud.speedKmh}<span className="text-base text-white/50"> км/ч</span>
+   740→          </div>
+   741→          <div className="h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border border-white/20">
+   742→            <div className="h-full" style={{
+   743→              width: `${hud.vehicleHp}%`,
+   744→              background: hud.vehicleHp > 50 ? '#7dc95e' : hud.vehicleHp > 25 ? '#e8b830' : '#d03030',
+   745→            }} />
+   746→          </div>
+   747→          <div className="text-[10px] text-white/60 mt-1.5">F — ВЫЙТИ · SPACE — ТОРМОЗ</div>
+   748→        </div>
+   749→      )}
+   750→
+   751→      {/* ------- v36 «КАРАУЛ»: панель станкового «УТЁС» -------
+   752→          VLM/зонд: панель высотой ~100px упиралась в круг миникарты
+   753→          (доступно 76px) → 3 строки: заголовок+лента в одной строке,
+   754→          шкала нагрева с подписью, подсказки. Высота ~56px */}
+   755→      {hud.turret && (
+   756→        <div className="absolute bottom-5 right-5 z-10 text-right leading-tight">
+   757→          <div className="flex items-baseline justify-end gap-2.5">
+   758→            <span className="text-sm font-bold text-amber-200 tracking-wider">НСВ-12,7 «УТЁС»</span>
+   759→            {hud.turretReload > 0 ? (
+   760→              <span className="text-sm font-bold text-yellow-300 animate-pulse">СМЕНА ЛЕНТЫ…</span>
+   761→            ) : (
+   762→              <span className="text-xl font-bold leading-none">
+   763→                <span className={hud.turretBelt === 0 ? 'text-red-400' : ''}>{hud.turretBelt}</span>
+   764→                <span className="text-white/50 text-xs"> / 50</span>
+   765→              </span>
+   766→            )}
+   767→          </div>
+   768→          <div className="flex items-center justify-end gap-2 mt-1">
+   769→            <span className={`text-[9px] font-bold tracking-wider ${hud.turretLocked ? 'text-red-400' : 'text-white/55'}`}>
+   770→              {hud.turretLocked ? 'ПЕРЕГРЕВ' : 'НАГРЕВ'}
+   771→            </span>
+   772→            <div className="h-1.5 w-32 bg-black/60 rounded overflow-hidden border border-white/20">
+   773→              <div className={`h-full ${hud.turretLocked ? 'animate-pulse' : ''}`} style={{
+   774→                width: `${Math.round(hud.turretHeat * 100)}%`,
+   775→                background: hud.turretLocked ? '#d03030' : hud.turretHeat > 0.7 ? '#e8b830' : hud.turretHeat > 0.45 ? '#d8c040' : '#7dc95e',
+   776→              }} />
+   777→            </div>
+   778→          </div>
+   779→          <div className="text-[10px] text-white/60 mt-0.5">ЛКМ — ОЧЕРЕДЬ · ПКМ — ПРИЦЕЛ · F — СОЙТИ</div>
+   780→        </div>
+   781→      )}
+   782→
+   783→      {/* ------- Подсказка лута / дверей / машин ------- */}
+   784→      {lootPrompt && hud.state === 'ground' && (
+   785→        <div className="absolute left-1/2 top-[58%] -translate-x-1/2 z-10 bg-black/60 px-4 py-1.5 rounded border border-white/25 flex items-center gap-3">
+   786→          <span className="w-6 h-6 bg-white/15 border border-white/40 rounded text-center text-xs leading-6 font-bold">F</span>
+   787→          <span className="text-sm">{lootPrompt}</span>
+   788→        </div>
+   789→      )}
+   790→
+   791→      {/* ------- Тост подбора ------- */}
+   792→      {pickupToast && (
+   793→        <div className="absolute left-1/2 top-[64%] -translate-x-1/2 z-10 bg-green-900/60 px-3 py-1 rounded text-xs border border-green-400/30 text-green-200">
+   794→          + {pickupToast}
+   795→        </div>
+   796→      )}
+   797→
+   798→      {/* ------- Высота (падение) ------- */}
+   799→      {(hud.state === 'freefall' || hud.state === 'parachute') && (
+   800→        <div className="absolute left-1/2 top-16 -translate-x-1/2 z-10 text-center">
+   801→          <div className="text-2xl font-bold">{hud.altitude} м</div>
+   802→          <div className="text-xs text-white/70">{hud.state === 'freefall' ? 'СВОБОДНОЕ ПАДЕНИЕ · F / ПРОБЕЛ — парашют' : 'ПАРАШЮТ'}</div>
+   803→        </div>
+   804→      )}
+   805→
+   806→      {/* ------- Прыжок из самолёта ------- */}
+   807→      {hud.planePrompt && (
+   808→        <div className="absolute inset-0 flex items-center justify-center z-20">
+   809→          <div className="bg-yellow-500/90 text-black font-bold text-lg px-8 py-3 rounded-lg animate-pulse">
+   810→            F — ПРЫЖОК С САМОЛЁТА
+   811→          </div>
+   812→        </div>
+   813→      )}
+   814→
+   815→      {/* ------- Лечение прогресс ------- */}
+   816→      {hud.healing && (
+   817→        <div className="absolute left-1/2 top-[55%] -translate-x-1/2 z-10 w-56">
+   818→          <div className="text-center text-xs mb-1 text-green-200">ЛЕЧЕНИЕ...</div>
+   819→          <div className="h-1.5 bg-black/60 rounded overflow-hidden">
+   820→            <div className="h-full bg-green-400" style={{ width: `${hud.healProgress * 100}%` }} />
+   821→          </div>
+   822→        </div>
+   823→      )}
+   824→      {hud.reloading && (
+   825→        <div className="absolute left-1/2 top-[55%] -translate-x-1/2 z-10 text-sm text-white/85 animate-pulse">
+   826→          ПЕРЕЗАРЯДКА...
+   827→        </div>
+   828→      )}
+   829→
+   830→      {/* ------- Здоровье + буст ------- */}
+   831→      {hud.state !== 'plane' && hud.state !== 'dead' && (
+   832→        <div className="absolute bottom-5 left-5 z-10 w-[320px]">
+   833→          {/* v38 «СОВА»: панель ПНВ — над полосами, только когда включён;
+   834→              заряд тает на глазах, низкий — красный пульс;
+   835→              тёмная подложка — заголовок читается и сквозь зелень */}
+   836→          {hud.nvOn && (
+   837→            <div className="mb-1.5 bg-black/50 px-2 py-1 rounded border border-green-900/50">
+   838→              <div className="flex justify-between text-[10px] font-bold tracking-widest mb-0.5">
+   839→                <span className="text-green-300" style={{ textShadow: '0 1px 2px #000' }}>ПНВ «СОВА»</span>
+   840→                <span className={hud.nvCharge <= NV.lowBeep ? 'text-red-300 animate-pulse' : 'text-green-200/90'} style={{ textShadow: '0 1px 2px #000' }}>
+   841→                  БАТАРЕЯ {Math.ceil(hud.nvCharge)} с
+   842→                </span>
+   843→              </div>
+   844→              <div className="h-1.5 bg-black/60 rounded-sm overflow-hidden border border-green-900/60">
+   845→                <div className="h-full transition-all" style={{
+   846→                  width: `${Math.min(100, hud.nvCharge / NV.batterySec * 100)}%`,
+   847→                  background: hud.nvCharge <= NV.lowBeep ? '#d05050' : 'linear-gradient(to right, #3f9f5f, #6fd08a)',
+   848→                }} />
+   849→              </div>
+   850→            </div>
+   851→          )}
+   852→          {/* буст */}
+   853→          <div className="h-2 bg-black/60 rounded-sm overflow-hidden mb-1 flex">
+   854→            <div className="h-full" style={{ width: `${hud.boost}%`, background: 'linear-gradient(to right, #e8a030, #ffd060)' }} />
+   855→          </div>
+   856→          {/* hp */}
+   857→          <div className="h-4 bg-black/60 rounded-sm overflow-hidden border border-white/25 relative">
+   858→            <div className="h-full transition-all" style={{ width: `${hpPct}%`, background: hpColor }} />
+   859→            <span className="absolute inset-0 flex items-center justify-center text-xs font-bold" style={{ textShadow: '0 1px 2px black' }}>
+   860→              {hud.hp}
+   861→            </span>
+   862→          </div>
+   863→          {/* v15 «ШТУРМ» — ВЫНОСЛИВОСТЬ: тонкая полоса под HP; видна,
+   864→              когда запас не полон (спринт — на расход) */}
+   865→          {hud.stamina < 99 && (
+   866→            <div className="h-1.5 bg-black/60 rounded-sm overflow-hidden mt-1 border border-white/10">
+   867→              <div className="h-full transition-all" style={{
+   868→                width: `${hud.stamina}%`,
+   869→                background: hud.stamina < 25 ? '#d05050' : 'linear-gradient(to right, #7db8d9, #a8d0e8)',
+   870→              }} />
+   871→            </div>
+   872→          )}
+   873→          {/* броня */}
+   874→          <div className="flex gap-3 mt-1.5 text-[11px] text-white/75 flex-wrap">
+   875→            <span className={hud.vestLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>◈ Жилет {hud.vestLevel || '—'}</span>
+   876→            <span className={hud.helmetLevel > 0 ? 'text-cyan-300' : 'text-white/30'}>⌂ Шлем {hud.helmetLevel || '—'}</span>
+   877→            <span className={hud.grenades > 0 ? 'text-green-300' : 'text-white/30'}>✸ Гранаты: {hud.grenades}</span>
+   878→            <span className={hud.smokes > 0 ? 'text-sky-200' : 'text-white/30'}>◍ Дымы: {hud.smokes}</span>
+   879→            <span className={hud.molotovs > 0 ? 'text-orange-300' : 'text-white/30'}>🔥 Молотовы: {hud.molotovs}</span>
+   880→            <span className={hud.flashes > 0 ? 'text-yellow-200' : 'text-white/30'}>⚡ ЗАРЯ: {hud.flashes}</span>
+   881→            {/* v37 «ЗАПАДНЯ»: мины + счётчик ПОСТАВЛЕННЫХ (активная ловушка) */}
+   882→            <span className={hud.mines > 0 ? 'text-red-300' : 'text-white/30'}>◉ Мины: {hud.mines}{hud.minesActive > 0 ? ` (${hud.minesActive} активна${hud.minesActive > 1 ? 'х' : ''})` : ''}</span>
+   883→          </div>
+   884→          {/* стойка + заглядывание (v17) */}
+   885→          {/* v34.1 ЧИСТЫЕ КЛАВИШИ: крипто-подсказка «C · Z» выглядела как
+   886→              «висящая буква Z» в конце строки (дефект-репорт пользователя);
+   887→              подсказки стоки теперь только в нижней панели — «C сесть · Z лёжа» */}
+   888→          <div className="mt-1.5 flex items-center gap-2">
+   889→            <span className={`text-[10px] tracking-widest font-bold ${hud.stance === 'prone' ? 'text-green-300' : hud.stance === 'crouch' ? 'text-yellow-200' : 'text-white/40'}`}>
+   890→              {hud.stance === 'prone' ? '▂ ЛЁЖА' : hud.stance === 'crouch' ? '▄ СИДЯ' : '█ СТОЯ'}
+   891→            </span>
+   892→            {Math.abs(hud.lean) > 0.08 && (
+   893→              <span className={`text-[10px] font-bold tracking-widest ${hud.lean < 0 ? 'text-cyan-300' : 'text-cyan-300'}`}>
+   894→                {hud.lean < 0 ? '◀ ЗАГЛЯД' : 'ЗАГЛЯД ▶'}
+   895→              </span>
+   896→            )}
+   897→          </div>
+   898→        </div>
+   899→      )}
+   900→
+   901→      {/* ------- Оружие + боезапас + модули ------- */}
+   902→      {hud.state === 'ground' && !hud.driving && !hud.turret && (
+   903→        <div className="absolute bottom-5 right-5 z-10 text-right">
+   904→          <div className="text-sm text-white/85 mb-0.5 flex items-center gap-2 justify-end">
+   905→            {hud.silenced && <span className="text-[10px] text-cyan-300/90 bg-cyan-900/40 border border-cyan-400/30 px-1.5 py-0.5 rounded tracking-wider">ТИХИЙ</span>}
+   906→            {hud.weaponName}
+   907→          </div>
+   908→          {hud.atts.length > 0 && (
+   909→            <div className="flex gap-1 justify-end mb-1">
+   910→              {hud.atts.map(a => (
+   911→                <span key={a} className="text-[9px] text-white/75 bg-black/50 border border-white/20 px-1.5 py-0.5 rounded tracking-wider">
+   912→                  {a === 'reddot' ? '◎ КОЛЛИМ' : a === 'scope4x' ? '⊕ 4x' : a === 'extmag' ? '▮ МАГ+' : a === 'suppressor' ? '∅ ГЛУШ' : '↧ КОМП'}
+   913→                </span>
+   914→              ))}
+   915→            </div>
+   916→          )}
+   917→          <div className="text-3xl font-bold leading-none">
+   918→            <span className={hud.ammoMag === 0 ? 'text-red-400' : ''}>{hud.ammoMag}</span>
+   919→            <span className="text-white/50 text-lg"> / {hud.ammoReserve}</span>
+   920→          </div>
+   921→        </div>
+   922→      )}
+   923→
+   924→      {/* ------- Миникарта ------- */}
+   925→      {hud.state !== 'plane' && (
+   926→        <div className="absolute bottom-24 right-5 z-10">
+   927→          <Minimap gameRef={gameRef} />
+   928→        </div>
+   929→      )}
+   930→
+   931→      {/* ------- Хоткеи лечения ------- */}
+   932→      {hud.state === 'ground' && !hud.driving && (
+   933→        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-10 flex gap-2 text-[10px] text-white/60 flex-wrap justify-center">
+   934→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">7 бинт</span>
+   935→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">8 аптечка</span>
+   936→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">5 медпакет</span>
+   937→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">9 энергетик</span>
+   938→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">0 обезбол.</span>
+   939→          {/* v49: улов/добыча — видны в панели (раньше «мёртвый» лут без хоткея) */}
+   940→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">6 рыба</span>
+   941→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">T дичь</span>
+   942→          {/* v51: тихая охота v50 — гриб тоже в панели (см. InventoryUI) */}
+   943→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Y грибы</span>
+   944→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">G граната</span>
+   945→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">H дым</span>
+   946→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">J молотов</span>
+   947→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">K заря</span>
+   948→          {/* v37 «ЗАПАДНЯ»: мина — четвёртая "стационарная" механика после ночи/тоннеля/пулемёта */}
+   949→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">B мина</span>
+   950→          {/* v38 «СОВА»: чип появляется только когда прибор в рюкзаке */}
+   951→          {hud.nvHas && <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">N ночник</span>}
+   952→          {/* v34.1: «C сесть» переехал сюда из крипто-подсказки «C · Z» у стойки */}
+   953→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">C сесть</span>
+   954→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Z лёжа</span>
+   955→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">TAB инвентарь</span>
+   956→          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">M карта</span>
+   957→        </div>
+   958→      )}
+   959→
+   960→      {/* ------- Большая карта ------- */}
+   961→      {mapOpen && (
+   962→        <div className="absolute inset-0 bg-black/80 z-40 flex items-center justify-center pointer-events-auto">
+   963→          <div className="flex flex-col items-center gap-3">
+   964→            <div className="text-lg font-bold tracking-wide">КАРТА · М — ЗАКРЫТЬ</div>
+   965→            <Minimap gameRef={gameRef} big />
+   966→          </div>
+   967→        </div>
+   968→      )}
+   969→
+   970→      <style>{`
+   971→        @keyframes dmgFloat {
+   972→          0% { margin-top: 0; }
+   973→          100% { margin-top: -14px; }
+   974→        }
+   975→        .dmg-float { animation: dmgFloat 0.3s ease-out; }
+   976→        @keyframes toastPop {
+   977→          0% { transform: scale(0.85); opacity: 0; }
+   978→          35% { transform: scale(1.06); opacity: 1; }
+   979→          100% { transform: scale(1); }
+   980→        }
+   981→        .toast-pop { animation: toastPop 0.35s ease-out; }
+   982→        @keyframes nvFlicker {
+   983→          0%, 100% { opacity: 1; }
+   984→          50% { opacity: 0.93; }
+   985→        }
+   986→        .nv-flicker { animation: nvFlicker 2.8s ease-in-out infinite; }
+   987→      `}</style>
+   988→    </div>
+   989→  )
+   990→}
+   991→

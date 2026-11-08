@@ -69,8 +69,9 @@ async function main() {
       const p = g.player
       p.state = 'ground'
       p.driving = false; p.manning = false
-      // в центр озера
-      p.pos.set(-104, 6.4, 164)
+      // v56: центр чаши — теперь ОСТРОВ «КАРАСЬ»: плавание проверяем
+      // в открытой воде к северу от него
+      p.pos.set(-104, 6.4, 148)
       p.vel.set(0, 0, 0)
       g.debugSkipRender = true
       const orig = g.clock.getDelta.bind(g.clock)
@@ -211,8 +212,8 @@ async function main() {
   {
     const r = await page.evaluate(() => {
       const g = window.__gameRef.current
-      // симулируем выбор точки бомбы над озером
-      const ws = window.__waterAt(-104, 164)
+      // v56: центр — остров; воду проверяем в открытой части
+      const ws = window.__waterAt(-104, 148)
       return { ws }
     })
     check('A7 __waterAt озеро = 6.5', r.ws === 6.5, String(r.ws))
