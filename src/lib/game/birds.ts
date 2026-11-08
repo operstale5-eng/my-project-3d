@@ -19,7 +19,7 @@
 //  «бега боком» (как было у фауны до v47).
 // ============================================================
 import * as THREE from 'three'
-import { terrainHeight, ROAD_AXES } from './world'
+import { terrainHeight, ROAD_AXES, waterSurfaceAt } from './world'
 
 export type BirdKind = 'gull' | 'crow'
 export type BirdState = 'soar' | 'descend' | 'ground' | 'takeoff' | 'falling' | 'dead'
@@ -224,17 +224,20 @@ export class BirdSystem {
 
   // ---------- посадочная точка ----------
   private sampleLand(b: Bird): THREE.Vector3 {
-    // чайка — на воду (h < −0.8), ворона — на землю (h > 2, вне полотна)
+    // чайка — на воду (глубина > 0.8 — любого уровня: море И «ТИХОЕ»),
+    // ворона — на землю (h > 2, вне полотна; v56 — и не в воде озера:
+    // дно чаши +2.5 проходило порог — ворона села бы ПОД зеркало)
     for (let i = 0; i < 10; i++) {
       const a = this.rand() * Math.PI * 2
       const r = 6 + this.rand() * 16
       const x = b.anchor.x + Math.cos(a) * r
       const z = b.anchor.z + Math.sin(a) * r
       const h = terrainHeight(x, z)
+      const wsL = waterSurfaceAt(x, z)
       if (b.kind === 'gull') {
-        if (h < -0.8) return new THREE.Vector3(x, 0.18, z)
+        if (wsL !== null && wsL - h > 0.8) return new THREE.Vector3(x, wsL + 0.18, z)
       } else {
-        if (h > 2 && !onRoad(x, z)) return new THREE.Vector3(x, h, z)
+        if (wsL === null && h > 2 && !onRoad(x, z)) return new THREE.Vector3(x, h, z)
       }
     }
     return b.pos.clone() // не нашли — остаёмся в воздухе (nextT переназначится)
@@ -265,7 +268,9 @@ export class BirdSystem {
         b.tumble += dt * 6.5
         b.group.rotation.set(b.tumble, b.yaw, Math.sin(b.tumble * 0.7) * 0.8)
         const g = terrainHeight(b.pos.x, b.pos.z)
-        const floor = Math.max(g, -0.05)   // на воду тоже «ложится»
+        // на воду тоже «ложится» (v56: на МЕСТНОЕ зеркало — в «ТИХОМ»
+        // тушка плавает на 6.45, а не тонет на ложе 2.5)
+        const floor = Math.max(g, (waterSurfaceAt(b.pos.x, b.pos.z) ?? -0.05) - 0.05)
         if (b.pos.y <= floor + 0.1) {
           b.pos.y = floor + 0.08
           b.state = 'dead'; b.stateT = 0
@@ -317,11 +322,16 @@ export class BirdSystem {
         if (distP < scareR) { b.state = 'takeoff'; b.stateT = 0 }
         if (b.stateT > b.nextT) { b.state = 'takeoff'; b.stateT = 0 }
         if (b.kind === 'gull') {
-          // на воде: болтание на волнах + медленный дрейф
-          b.pos.y = 0.16 + Math.sin(t * 1.7 + b.phase) * 0.09
-          b.yaw += Math.sin(t * 0.35 + b.phase) * 0.25 * dt
-          b.pos.x += Math.sin(b.yaw) * 0.25 * dt
-          b.pos.z += Math.cos(b.yaw) * 0.25 * dt
+          // на воде: болтание на волнах + медленный дрейф.
+          // v56: уровень — МЕСТНЫЙ, и у кромки дрейф СТОП (иначе
+          // за 5-15 сидений чайку выносило на сухой пляж — «полупесок»)
+          const wsG = waterSurfaceAt(b.pos.x, b.pos.z)
+          if (wsG !== null) {
+            b.pos.y = wsG + 0.16 + Math.sin(t * 1.7 + b.phase) * 0.09
+            b.yaw += Math.sin(t * 0.35 + b.phase) * 0.25 * dt
+            b.pos.x += Math.sin(b.yaw) * 0.25 * dt
+            b.pos.z += Math.cos(b.yaw) * 0.25 * dt
+          }
           b.group.rotation.z = Math.sin(t * 1.1 + b.phase) * 0.06
         } else {
           // на земле: прыжки-пошажки + «клюёт»

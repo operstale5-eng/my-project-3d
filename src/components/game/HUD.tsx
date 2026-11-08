@@ -162,11 +162,13 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
               g.translate(vx, vy)
               g.rotate(Math.atan2(Math.cos(v.yaw), Math.sin(v.yaw)))
               // v10: катера — голубой ромб, машины — белый прямоугольник;
-              // v35 «ИСКАТЕЛЬ»: пикапы «БАРС» — армейская зелень, крупнее
+              // v35 «ИСКАТЕЛЬ»: пикапы «БАРС» — армейская зелень, крупнее.
+              // v56 «КЛЁВ»: вёсельная лодка — тёплая «деревянная»
               g.fillStyle = v.destroyed ? 'rgba(45,45,45,0.95)'
-                : v.kind === 'boat' ? 'rgba(140,200,255,0.95)'
-                  : v.kind === 'pickup' ? 'rgba(140,175,90,0.98)'
-                    : 'rgba(250,250,250,0.95)'
+                : v.kind === 'rowboat' ? 'rgba(230,200,140,0.98)'
+                  : v.kind === 'boat' ? 'rgba(140,200,255,0.95)'
+                    : v.kind === 'pickup' ? 'rgba(140,175,90,0.98)'
+                      : 'rgba(250,250,250,0.95)'
               g.strokeStyle = 'rgba(0,0,0,0.7)'
               g.lineWidth = 1
               const vw = v.kind === 'pickup' ? (big ? 12 : 9) : big ? 9 : 7

@@ -917,11 +917,11 @@ export class BotManager {
             const side = Math.random() < 0.5 ? 1 : -1
             let wx = bot.pos.x + sx / sl * 26 - sz / sl * side * 30
             let wz = bot.pos.z + sz / sl * 26 + sx / sl * side * 30
-            if (terrainHeight(wx, wz) < 1.5) {
+            if (terrainHeight(wx, wz) < 1.5 || waterSurfaceAt(wx, wz) !== null) {
               // тот бок — вода: пробуем противоположный
               wx = bot.pos.x + sx / sl * 26 + sz / sl * side * 30
               wz = bot.pos.z + sz / sl * 26 - sx / sl * side * 30
-              if (terrainHeight(wx, wz) < 1.5) { wx = safe.x; wz = safe.y }
+              if (terrainHeight(wx, wz) < 1.5 || waterSurfaceAt(wx, wz) !== null) { wx = safe.x; wz = safe.y }
             }
             bot.waypoint = new THREE.Vector3(wx, 0, wz)
             bot.stateTimer = 9
@@ -974,8 +974,9 @@ export class BotManager {
     const r = Math.sqrt(Math.random()) * this.zone.radius * 0.8
     let x = this.zone.center.x + Math.cos(ang) * r
     let z = this.zone.center.y + Math.sin(ang) * r
-    // не в воде
-    if (terrainHeight(x, z) < 1.5) {
+    // не в воде (v56: и в «ТИХОМ» — дно чаши +2.5 проходило
+    // морской порог 1.5, roam-боты столбили берег озера попусту)
+    if (terrainHeight(x, z) < 1.5 || waterSurfaceAt(x, z) !== null) {
       x = this.zone.center.x + Math.cos(ang) * this.zone.radius * 0.4
       z = this.zone.center.y + Math.sin(ang) * this.zone.radius * 0.4
     }
@@ -1057,8 +1058,13 @@ export class BotManager {
     const speed = 4.8
     let tx = bot.pos.x + (mvx + strafx) * speed * dt
     let tz = bot.pos.z + (mvz + strafz) * speed * dt
-    // v10: на мосту воюем свободно (палуба), воду не заходим
-    if (terrainHeight(tx, tz) > 0.3 || bridgeAt(tx, tz)) {
+    // v10: на мосту воюем свободно (палуба), воду не заходим.
+    // v56 БАГФИКС «бот воюет со дна «ТИХОГО»»: порог был
+    // террен-порогом (дно 0.3) — дно озера +2.5 его ПРОХОДИЛО:
+    // страфящий бот шаг за шагом заходил в чашу, опускался на ложе
+    // (floorHeight) и расстреливал игрока ИЗ-ПОД зеркала воды.
+    // Теперь — вода ЛЮБОГО уровня табу (мосты — как были)
+    if ((waterSurfaceAt(tx, tz) === null && terrainHeight(tx, tz) > 0.3) || bridgeAt(tx, tz)) {
       bot.pos.x = tx; bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
     }
@@ -1360,7 +1366,8 @@ export class BotManager {
     let wx = bot.pos.x + dx / d * 45
     let wz = bot.pos.z + dz / d * 45
     // не в воду и не наружу зоны — иначе бежим к центру зоны
-    if (terrainHeight(wx, wz) < 1.5 || this.zone.outside(wx, wz)) {
+    // (v56: вода — любого уровня, см. pickWaypoint)
+    if (terrainHeight(wx, wz) < 1.5 || waterSurfaceAt(wx, wz) !== null || this.zone.outside(wx, wz)) {
       const safe = this.zone.safePoint(bot.pos.x, bot.pos.z)
       wx = safe.x; wz = safe.y
     }

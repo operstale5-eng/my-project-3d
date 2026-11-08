@@ -14,7 +14,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { FISHING_SPOTS, type FishingSpot } from './world'
+import { FISHING_SPOTS, waterSurfaceAt, type FishingSpot } from './world'
 import type { PlayerController } from './player'
 import type { GameAudio } from './audio'
 import type { LootManager } from './loot'
@@ -29,6 +29,14 @@ export const FISH = {
   quitGrace: 1.0,       // F в первые секунды — не выход (случайно)
   trophyChance: 0.25,   // «трофей» — двойной улов
 }
+
+// v56 «КЛЁВ»: улов по типу воды — с пирса ГЭС/острова «КАРАСЬ»
+// клюёт ПРЕСНОВОДНАЯ рыба (зеркало «ТИХОГО» 6.5 — опознаём по
+// высоте поверхности в точке заброса), у моря — как раньше
+const FRESHWATER = ['КАРАСЬ', 'ЛЕЩ', 'ОКУНЬ', 'ЩУКА']
+const SEAWATER = ['КАМБАЛА', 'СЕЛЁДКА', 'КОРЮШКА']
+const FRESH_TROPHY = 'ЩУКА-ТРОФЕЙ'
+const SEA_TROPHY = 'КАМБАЛА-ТРОФЕЙ'
 
 type Phase = 'idle' | 'cast' | 'wait' | 'bite' | 'result'
 
@@ -118,6 +126,11 @@ export class FishingSystem {
   private loot: LootManager
   private castFrom = new THREE.Vector3()
   private castTo = new THREE.Vector3()
+  /** v56: уровень воды в точке заброса (море 0 / «ТИХОЕ» 6.5) —
+   *  поплавок/круги/поклёвка/рыбка живут НА МЕСТНОМ зеркале */
+  private surfY = 0
+  /** v56: вода пресная? (имена улова) */
+  private fresh = false
   private _v = new THREE.Vector3()
   private _q = new THREE.Quaternion()
 
@@ -201,7 +214,12 @@ export class FishingSystem {
     this.biteAt = FISH.biteMin + this.rng() * (FISH.biteMax - FISH.biteMin)
     player.driving = true          // руки заняты: без стрельбы/движения
     player.cancelActions()
-    player.yaw = spot.yaw          // лицом к воде
+    // v56 БАГФИКС «рыбак спиной к воде» (v46): yaw спота — это
+    // направление ЗАБРОСА в конвенции (sin, cos), а камера игрока
+    // смотрит по (−sin, −cos): yaw = spot.yaw разворачивал рыбака
+    // ЛИЦОМ ОТ воды — поплавок/поклёвка/круги были ЗА СПИНОЙ
+    // (леска проходила сквозь игрока). +π — лицом к забросу
+    player.yaw = spot.yaw + Math.PI
     player.pitch = 0
     // стой на месте, лицом к воде
     player.pos.set(spot.x, spot.y - 0.01, spot.z)
@@ -211,6 +229,13 @@ export class FishingSystem {
       0.02,
       spot.z + Math.cos(spot.yaw) * FISH.castDist,
     )
+    // v56: зеркало — МЕСТНОЕ. Раньше все Y были захардкожены под
+    // уровень моря: на «ТИХОМ» поплавок/круги/клёв ушли бы на 6.5 м
+    // ПОД воду (ripple — под поверхностью, поклёвка не видна).
+    // Заодно запоминаем тип воды — от него зависит улов
+    this.surfY = waterSurfaceAt(this.castTo.x, this.castTo.z) ?? 0
+    this.castTo.y = this.surfY + 0.02
+    this.fresh = this.surfY > 1
     this.rod.visible = true
     this.bobber.visible = false
     this.line.visible = false
@@ -246,11 +271,11 @@ export class FishingSystem {
         break
       }
       case 'wait': {
-        // поплавок покачивается на месте
-        this.bobber.position.set(this.castTo.x, 0.02 + Math.sin(this.t * 2.2) * 0.035, this.castTo.z)
+        // поплавок покачивается на месте (v56: на местном зеркале)
+        this.bobber.position.set(this.castTo.x, this.surfY + 0.02 + Math.sin(this.t * 2.2) * 0.035, this.castTo.z)
         // круги по воде каждые 2.4 с
         if (this.t % 2.4 < dt) {
-          this.ripple.position.set(this.castTo.x, 0.05, this.castTo.z)
+          this.ripple.position.set(this.castTo.x, this.surfY + 0.05, this.castTo.z)
           this.ripple.visible = true
           this.ripple.scale.set(1, 1, 1)
           ;(this.ripple.material as THREE.MeshBasicMaterial).opacity = 0.6
@@ -270,8 +295,8 @@ export class FishingSystem {
         break
       }
       case 'bite': {
-        // поплавок ныряет
-        this.bobber.position.set(this.castTo.x, -0.06 + Math.sin(this.t * 14) * 0.04, this.castTo.z)
+        // поплавок ныряет (v56: от местного зеркала)
+        this.bobber.position.set(this.castTo.x, this.surfY - 0.06 + Math.sin(this.t * 14) * 0.04, this.castTo.z)
         this.bobber.rotation.z = Math.sin(this.t * 14) * 0.4
         if (this.t > FISH.biteWindow) {
           // прозевали
@@ -286,7 +311,7 @@ export class FishingSystem {
         if (this.fishMesh.visible) {
           this.fishMesh.position.set(
             THREE.MathUtils.lerp(this.castTo.x, sp.x, k),
-            THREE.MathUtils.lerp(0.1, sp.y + 1.2, k) + Math.sin(k * Math.PI) * 1.1,
+            THREE.MathUtils.lerp(this.surfY + 0.1, sp.y + 1.2, k) + Math.sin(k * Math.PI) * 1.1,
             THREE.MathUtils.lerp(this.castTo.z, sp.z, k),
           )
           this.fishMesh.rotation.z = k * 4
@@ -340,6 +365,9 @@ export class FishingSystem {
     if (caught && this.spot) {
       const trophy = this.rng() < FISH.trophyChance
       const n = trophy ? 2 : 1
+      // v56 «КЛЁВ»: имя улова — по типу воды (пресная/морская)
+      const pool = this.fresh ? FRESHWATER : SEAWATER
+      const fishName = pool[Math.floor(this.rng() * pool.length)]
       for (let i = 0; i < n; i++) {
         this.loot.spawn(
           { kind: 'heal', id: 'fish', amount: 1 },
@@ -348,9 +376,13 @@ export class FishingSystem {
           this.spot.z - Math.cos(this.spot.yaw + Math.PI / 2) * (0.6 + i * 0.5),
         )
       }
-      this.message = trophy ? 'ТРОФЕЙ! ЩУКА · РЫБА ЖАРЕНАЯ ×2' : 'ПОЙМАЛИ! РЫБА ЖАРЕНАЯ'
+      this.message = trophy
+        ? `ТРОФЕЙ! ${this.fresh ? FRESH_TROPHY : SEA_TROPHY} · РЫБА ЖАРЕНАЯ ×2`
+        : `ПОЙМАЛИ! ${fishName} · РЫБА ЖАРЕНАЯ`
       this.fishMesh.visible = true
       this.fishMesh.scale.setScalar(trophy ? 1.5 : 1)
+      // цвет чешуи — пресная светлее/зеленее морской
+      ;(this.fishMesh.material as THREE.MeshLambertMaterial).color.setHex(this.fresh ? 0x9ab07a : 0x7a9ab0)
     }
     this.ripple.visible = false
   }
