@@ -37,6 +37,14 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
 
           // фон — карта
           g.clearRect(0, 0, size, size)
+          // v55 БАГФИКС «миникарта врёт у края мира»: v54-кламп окна
+          // остановил ФОН у границы картинки, но маркеры (зона/красная
+          // зона/машины/мины/аирдроп) и стрелка продолжали считать, что
+          // окно ЦЕНТРИРОВАНО на игроке — у шхер/маяка всё смещалось
+          // на величину клампа (до ~128 м / 76 px). Теперь единый
+          // источник истины — мировое начало заклампленного окна
+          let mapX0 = -MAP_SIZE / 2, mapZ0 = -MAP_SIZE / 2
+          const viewM = big ? MAP_SIZE : 320
           if (big) {
             g.drawImage(img, 0, 0, size, size)
             // сетка A-F
@@ -83,32 +91,28 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
             }
           } else {
             // малая карта: окно вокруг игрока
-            const viewM = 320
             const px = game.player.pos.x, pz = game.player.pos.z
             const srcS = img.width
             const srcPerM = srcS / MAP_SIZE
             // v54 БАГФИКС «пустая полоса у края мира»: у шхер/маяка
             // окно выборки выходило ЗА канвас карты (sx < 0) — по
-            // спецификации холст клипует source-rect, и треть
+            // спецификации холст клипирует source-rect, и треть
             // миникарты оставалась чёрной. Клампим окно в границы
             // картинки (у края карта «доезжает» до края экрана)
             const sx = Math.max(0, Math.min(img.width - viewM * srcPerM, (px + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM))
             const sy = Math.max(0, Math.min(img.height - viewM * srcPerM, (pz + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM))
             const sSize = viewM * srcPerM
             g.drawImage(img, sx, sy, sSize, sSize, 0, 0, size, size)
+            mapX0 = sx / srcPerM - MAP_SIZE / 2
+            mapZ0 = sy / srcPerM - MAP_SIZE / 2
           }
 
-          const toPx = (x: number, z: number): [number, number] => {
-            if (big) return [x / MAP_SIZE * size + size / 2, z / MAP_SIZE * size + size / 2]
-            // малая: игрок в центре
-            const px = game.player.pos.x, pz = game.player.pos.z
-            const viewM = 320
-            return [(x - px) / viewM * size + size / 2, (z - pz) / viewM * size + size / 2]
-          }
+          const toPx = (x: number, z: number): [number, number] =>
+            [(x - mapX0) / viewM * size, (z - mapZ0) / viewM * size]
 
           // зона
           const [zx, zy] = toPx(game.zone.center.x, game.zone.center.y)
-          const zr = game.zone.radius / (big ? MAP_SIZE : 320) * size
+          const zr = game.zone.radius / viewM * size
           g.strokeStyle = '#4da6ff'
           g.lineWidth = 2
           g.beginPath(); g.arc(zx, zy, Math.max(2, zr), 0, Math.PI * 2); g.stroke()
@@ -118,7 +122,7 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
           // следующая зона (белая)
           if (game.zone.nextRadius < game.zone.radius - 1) {
             const [nx, ny] = toPx(game.zone.nextCenter.x, game.zone.nextCenter.y)
-            const nr = game.zone.nextRadius / (big ? MAP_SIZE : 320) * size
+            const nr = game.zone.nextRadius / viewM * size
             g.strokeStyle = 'rgba(255,255,255,0.85)'
             g.lineWidth = 1.5
             g.beginPath(); g.arc(nx, ny, Math.max(2, nr), 0, Math.PI * 2); g.stroke()
@@ -127,7 +131,7 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
           // красная зона
           if (game.zone.redActive) {
             const [rx, ry] = toPx(game.zone.redCenter.x, game.zone.redCenter.y)
-            const rr = game.zone.redRadius / (big ? MAP_SIZE : 320) * size
+            const rr = game.zone.redRadius / viewM * size
             g.fillStyle = 'rgba(220,50,40,0.25)'
             g.strokeStyle = 'rgba(220,50,40,0.8)'
             g.lineWidth = 1.5
@@ -230,8 +234,9 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
             }
           }
 
-          // игрок — стрелка
-          const [plX, plY] = big ? toPx(game.player.pos.x, game.player.pos.z) : [size / 2, size / 2]
+          // игрок — стрелка (v55: и у края мира — через toPx от
+          // заклампленного окна, раньше — жёстко в центре)
+          const [plX, plY] = toPx(game.player.pos.x, game.player.pos.z)
           g.save()
           g.translate(plX, plY)
           // v48 БАГФИКС «СТРЕЛКА НАЗАД»: было rotate(-yaw + π) — формула

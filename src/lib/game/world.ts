@@ -12,6 +12,7 @@ import { MAP_SIZE, ISLAND_RADIUS, type LootTier } from './constants'
 import {
   makeBrickTexture, makePlankTexture, makePlasterTexture, makeMetalTexture,
   makeShingleTexture, makeConcreteTexture, makeGroundDetailTexture, applyWorldTexture,
+  makeWaterfallTexture,
 } from './textures'
 // v10 «МОСТЫ»: детекция переходов воды, геометрия мостов,
 // мосто-совместимая высота земли (пере-экспорт для player/vehicles/bots)
@@ -95,7 +96,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges'
 
 export interface Town {
   name: string
@@ -210,6 +211,60 @@ export function terrainHeight(x: number, z: number): number {
     if (d < isl.r * 1.8) {
       const w = d <= isl.r ? 1 : 1 - ss01((d - isl.r) / (isl.r * 0.8))
       h = h * (1 - w) + isl.h * w
+    }
+  }
+  // v55 «ПРИЛИВ»: ВОДОХРАНИЛИЩЕ «ТИХОЕ» — чашка в долине над
+  // эстуарием (после флаттенов городов — как карьер). Профиль:
+  // ложе bed у центра → rim у кромки (вода на 6.5 врезается в
+  // склон ЕСТЕСТВЕННОЙ береговой линией на ~0.83 полуосей);
+  // кольцо 0.25 — плавный бленд к природному рельефу. Изоляция
+  // чашки: до Фермы (flat 100) ≥105 м, до Р-16 ≥25 м, до Р-18
+  // ≥85 м, до Лугового (120) ≥290 м — зонд v55_site_probe
+  {
+    const R = RESERVOIR
+    const d = Math.hypot((x - R.cx) / R.rx, (z - R.cz) / R.rz)
+    if (d < 1.25) {
+      const prof = d <= 0.5 ? R.bed : R.bed + (R.rim - R.bed) * ss01((d - 0.5) / 0.5)
+      const w = d <= 1 ? 1 : 1 - ss01((d - 1) / 0.25)
+      h = h * (1 - w) + prof * w
+    }
+  }
+  // v55 «ПРИЛИВ»: ПОДХОДНЫЙ КАНАЛ водослива — иначе береговая
+  // кромка чашки отделяла бы воду от граней плотины на ~6 м
+  // (вода должна литься ПРЯМО из пролётов). Прямоугольник с
+  // блендом 6 м; к северу раскрывается в чашку
+  {
+    const G = GES
+    if (x > G.chX0 - 6 && x < G.chX1 + 6 && z > G.chZ0 - 8 && z < G.chZ1) {
+      const inX = Math.max(0, Math.max(G.chX0 - x, x - G.chX1))
+      const inZ = Math.max(0, Math.max(G.chZ0 - z, z - G.chZ1))
+      const w = Math.min(1 - inX / 6, 1 - inZ / 8)
+      if (w > 0) h = h * (1 - w) + G.chBed * w
+    }
+  }
+  // v55 «ПРИЛИВ»: площадка МАШИННОГО ЗАЛА у подошвы (восточнее
+  // водослива): ровная 1.2 + бленд 6 — зал стоит у самой воды
+  {
+    const G = GES
+    if (x > G.hallCx - G.hallW / 2 - 5 && x < G.hallCx + G.hallW / 2 + 5
+      && z > G.hallCz - G.hallD / 2 - 4 && z < G.hallCz + G.hallD / 2 + 5) {
+      const dx2 = Math.max(0, Math.max(G.hallCx - G.hallW / 2 - x, x - (G.hallCx + G.hallW / 2)))
+      const dz2 = Math.max(0, Math.max(G.hallCz - G.hallD / 2 - z, z - (G.hallCz + G.hallD / 2)))
+      const w = Math.max(0, 1 - Math.max(dx2 / 5, dz2 / 4))
+      if (w > 0) h = h * (1 - w) + G.hallFloor * w
+    }
+  }
+  // v55 «ПРИЛИВ»: ВОДОБОЙНЫЙ КОЛОДЕЦ — ковш у подошвы водослива
+  // (зеркало ниже уровня моря): восточный пролёт бил в СУХОЙ берег
+  // (террен 0.4..3.8 на z 206..211) — водопад «повисал», не доходя
+  // до воды. Классика гидростроительства: ковш гасит энергию струи
+  {
+    const G = GES
+    if (x > G.spillX0 - 3 && x < G.spillX1 + 3 && z > G.axisZ + 2 && z < G.axisZ + 11) {
+      const inX = Math.max(0, Math.max(G.spillX0 - 3 - x, x - (G.spillX1 + 3)))
+      const inZ = Math.max(0, Math.max(G.axisZ + 2 - z, z - (G.axisZ + 11)))
+      const w = Math.max(0, 1 - Math.max(inX / 5, inZ / 5))
+      if (w > 0) h = h * (1 - w) + (-1.6) * w
     }
   }
   // v41 «УЛИЦЫ»: пляж-апарель под пирсом санатория. Было: полка 3.2
@@ -429,6 +484,40 @@ export const ZIPLINE = {
   sag: 1.4,           // провис троса (м) — совпадает с cablePoint() в zipline.ts
 }
 
+// ------------------------------------------------------------
+// v55 «ПРИЛИВ»: ГЭС на реке, впадающей в юго-западный эстуарий.
+// Долина к северу от вершины бухты (z 110..205, между западным
+// проливом и фермским хребтом) — 25-я локация: ВОДОХРАНИЛИЩЕ
+// «ТИХОЕ» (чашка в рельефе, вода на 6.5 — второй водный уровень
+// острова), ПЛОТИНА с гребнем-променадом (10.0) и водосливом
+// (водопад 6.5 м в бухту), МАШИННЫЙ ЗАЛ у подошвы, БАШНЯ
+// УПРАВЛЕНИЯ на гребне (снайперская точка), деревянный ПИРС
+// с вёсельной лодкой на северном берегу. Гребень связывает
+// берега: короткий путь через долину + вид на озеро и бухту
+// ------------------------------------------------------------
+export const RESERVOIR = {
+  cx: -104, cz: 164,     // центр чашки (восточнее трассы Р-1: клиренс ≥ 20 м)
+  rx: 35, rz: 39,        // полуоси (м)
+  water: 6.5,            // уровень зеркала
+  bed: 2.5,              // ложе в центре
+  rim: 7.6,              // профиль у кромки (вода врезается в склон)
+}
+export const GES = {
+  axisZ: 203,            // ось плотины
+  x0: -158, x1: -58,     // от западного устоя до фермского холма (восточный конец врезан в гору ~10.4)
+  crest: 10.0,           // отметка гребня (дорожка 4.5 м + перила)
+  base: -2.0,            // подошва тела (врезано в перемёт)
+  spillX0: -139, spillX1: -111,  // два водосливных пролёта
+  spillCrest: 6.5,       // порог водослива = уровень воды
+  // подходный канал: подводит воду кромки к граням пролётов
+  chX0: -139, chX1: -111, chZ0: 186, chZ1: 202, chBed: 4.9,
+  // машинный зал (у подошвы, восточнее водослива)
+  hallCx: -84, hallCz: 218, hallW: 26, hallD: 13, hallH: 6.6, hallFloor: 1.2,
+  // пирс на северном берегу озера (к востоку от трассы Р-1;
+  // водолиния у x -96 — z 133.5: настил с 129 до 140 — над водой)
+  pierX: -96, pierZ: 133,
+}
+
 export interface TownLayout {
   name: string; x: number; z: number; flat: number; baseH: number
   tier: LootTier; buildingCount: number; radius: number; kind: TownKind
@@ -522,6 +611,13 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // 126, до Тюрьмы (92) = 194. Вода в 40 м к востоку — факел
   // отражается в бухте; грунтовка OILFIELD_PATH от Разъезда
   { name: 'НЕФТЕПРОМЫСЕЛ «ВЫМПЕЛ»', x: OILFIELD.x, z: OILFIELD.z, flat: 55, baseH: OILFIELD.baseH, tier: 'mid', buildingCount: 0, radius: 40, kind: 'oilfield' },
+  // v55 «ПРИЛИВ»: 25-я локация — ГЭС на реке в юго-западной долине:
+  // водохранилище «ТИХОЕ» (вода 6.5), плотина с гребнем-променадом,
+  // водослив-водопад в эстуарий, машинный зал у подошвы, пирс.
+  // flat 12 на оси (крошечный — вся геометрия вручную, чаша уже
+  // сделала берега). Изоляция флаттена: до Фермы (100) 112 м, до
+  // Лугового (120) 290, до Разъезда (95) 232 — чисто
+  { name: 'ГЭС «ПРИЛИВ»', x: -115, z: 205, flat: 12, baseH: 4.9, tier: 'mid', buildingCount: 0, radius: 30, kind: 'ges', navX: -110, navZ: 205, navR: 46 },
 ]
 
 // ------------------------------------------------------------
@@ -1121,7 +1217,26 @@ export const ROAD_LINKS: [number, number][] = [
 ]
 
 export function isWater(x: number, z: number): boolean {
-  return terrainHeight(x, z) <= 0.15
+  return waterSurfaceAt(x, z) !== null
+}
+
+/** v55 «ПРИЛИВ»: уровень водной поверхности в точке (м) или null,
+ *  если суша. Море — 0 (как всегда), водохранилище «ТИХОЕ» — 6.5
+ *  (чашка + подходный канал; дно чаши выше зеркала — берег).
+ *  ЕДИНЫЙ источник для: плавания игрока, избегания воды ботами/
+ *  фауной, спавна деревьев/лута/точек высадки, аирдропа и бомб
+ *  красной зоны. Суша у кромки (дно ≥ зеркало) — null */
+export function waterSurfaceAt(x: number, z: number): number | null {
+  const R = RESERVOIR
+  const d = Math.hypot((x - R.cx) / R.rx, (z - R.cz) / R.rz)
+  if (d < 0.99) {
+    return terrainHeight(x, z) < R.water - 0.15 ? R.water : null
+  }
+  const G = GES
+  if (x > G.chX0 && x < G.chX1 && z > G.chZ0 && z < G.chZ1 + 1) {
+    return terrainHeight(x, z) < R.water - 0.15 ? R.water : null
+  }
+  return terrainHeight(x, z) <= 0.15 ? 0 : null
 }
 
 // ------------------------------------------------------------
@@ -1600,6 +1715,29 @@ export function generateTowns(): Town[] {
       addB(21, 17, 4.5, 3.5, 2.6, 'shed', 2)   // гардероб-кладовая (юго-восток площадки, дверь к югу)
     }
   }
+  // v17 «БЕРЁЗА»: у аэродрома здания не «кольцом», а ФИКСИРОВАННО —
+  // ангары вдоль ВПП (воротами на полосу), КПП-штаб у дороги Р-14,
+  // сараи-склады. Случайное кольцо перекрывало бы полосу и рулёжку.
+  // v55 БАГФИКС «фантомные ангары на карте»: переопределение жило
+  // в buildWorld над СВОИМ экземпляром towns, а renderMinimap зовёт
+  // generateTowns() ЗАНОВО — на карте M рисовалось случайное кольцо
+  // из 5 «ангаров», которых в мире нет (настоящие — фиксированные
+  // координаты). Перенесено внутрь generateTowns — как у карьера
+  // (v24), обсерватории (v25) и санатория (v26): карта = мир
+  {
+    const air = towns.find(t => t.kind === 'airstrip')
+    if (air) {
+      air.buildings.length = 0
+      const addB = (dx: number, dz: number, w: number, d: number, h: number, type: BuildingType, doorSide: 0 | 1 | 2 | 3) => {
+        air.buildings.push({ cx: air.x + dx, cz: air.z + dz, w, d, h, rot: 0, doorSide, type })
+      }
+      addB(25, -60, 16, 11, 5.6, 'warehouse', 1)  // ангар 1 (ворота на восток — к ВПП)
+      addB(25, -25, 16, 11, 5.6, 'warehouse', 1)  // ангар 2
+      addB(-20, 20, 10, 8.5, 6.4, 'twostory', 2)  // штаб-КПП (дверь на юг, к дороге Р-14)
+      addB(25, 8, 4, 3.4, 2.6, 'shed', 1)         // склад ГСМ
+      addB(-20, -30, 4, 3.4, 2.6, 'shed', 2)      // сарай-склад
+    }
+  }
   return towns
 }
 
@@ -1686,6 +1824,13 @@ export interface WorldData {
     jacks: { beam: THREE.Object3D; crank: THREE.Object3D }[]
     flame: THREE.Group
     light: THREE.PointLight
+  }
+  /** v55 «ПРИЛИВ»: водослив ГЭС — полотнища водопада (текстура
+   *  бежит вниз) + «кипение» у подошвы (пульс) + точки спрея */
+  gesAnim: {
+    sheets: THREE.Mesh[]
+    foam: THREE.Mesh[]
+    emit: THREE.Vector3[]
   }
 }
 
@@ -2068,24 +2213,6 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // всё поверх — наращено этим проходом buildWorld
   if (BOAT_SPOTS.length > 4) BOAT_SPOTS.length = 4
 
-  // v17 «БЕРЁЗА»: у аэродрома здания не «кольцом», а ФИКСИРОВАННО —
-  // ангары вдоль ВПП (воротами на полосу), КПП-штаб у дороги Р-14,
-  // сараи-склады. Случайное кольцо перекрывало бы полосу и рулёжку.
-  {
-    const air = towns.find(t => t.kind === 'airstrip')
-    if (air) {
-      air.buildings.length = 0
-      const addB = (dx: number, dz: number, w: number, d: number, h: number, type: BuildingType, doorSide: 0 | 1 | 2 | 3) => {
-        air.buildings.push({ cx: air.x + dx, cz: air.z + dz, w, d, h, rot: 0, doorSide, type })
-      }
-      addB(25, -60, 16, 11, 5.6, 'warehouse', 1)  // ангар 1 (ворота на восток — к ВПП)
-      addB(25, -25, 16, 11, 5.6, 'warehouse', 1)  // ангар 2
-      addB(-20, 20, 10, 8.5, 6.4, 'twostory', 2)  // штаб-КПП (дверь на юг, к дороге Р-14)
-      addB(25, 8, 4, 3.4, 2.6, 'shed', 1)         // склад ГСМ
-      addB(-20, -30, 4, 3.4, 2.6, 'shed', 2)      // сарай-склад
-    }
-  }
-
   // сброс динамических состояний (новый матч)
   DOORS.length = 0
   dynamicColliders.length = 0
@@ -2196,6 +2323,31 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const x0 = RP[k], z0 = RP[k + 1]
       const x1 = RP[k + 3], z1 = RP[k + 4]
       if (Math.hypot(x1 - x0, z1 - z0) < 5) segs.push(x0, z0, x1, z1)
+    }
+    // v55 «ПРИЛИВ»: утончение у ГЭС — водолиния чашки (кольцо
+    // ~0.9 полуосей), берега канала и ось плотины: без этого хорды
+    // грубой сетки (9.1 м) перекрывали бы урез воды и гребень у
+    // восточного устоя (terrain 8..11 против гребня 10.4)
+    {
+      const R = RESERVOIR
+      const N = 56
+      let pvx = 0, pvz = 0
+      for (let i = 0; i <= N; i++) {
+        const a = i / N * Math.PI * 2
+        const nx = R.cx + Math.cos(a) * R.rx * 0.9
+        const nz = R.cz + Math.sin(a) * R.rz * 0.9
+        if (i > 0) segs.push(pvx, pvz, nx, nz)
+        pvx = nx; pvz = nz
+      }
+      segs.push(GES.x0 - 4, GES.axisZ, GES.x1 + 4, GES.axisZ)
+      segs.push(GES.chX0, GES.chZ0, GES.chX0, GES.chZ1)
+      segs.push(GES.chX1, GES.chZ0, GES.chX1, GES.chZ1)
+      segs.push(GES.chX0, GES.chZ0, GES.chX1, GES.chZ0)
+      segs.push(GES.hallCx - GES.hallW / 2 - 4, GES.hallCz, GES.hallCx + GES.hallW / 2 + 4, GES.hallCz)
+      // v55: водобойный ковш у подошвы — грубые хорды перекрыли бы
+      // зеркало ковша (бленд 5 м вокруг выемки в берег 0..3.8)
+      segs.push(GES.spillX0 - 3, GES.axisZ + 2, GES.spillX1 + 3, GES.axisZ + 2)
+      segs.push(GES.spillX0 - 3, GES.axisZ + 11, GES.spillX1 + 3, GES.axisZ + 11)
     }
     // пространственный хэш сегментов (ячейки 40 м, как ROAD_GRID)
     const segCell = 40
@@ -2629,6 +2781,26 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   waterMesh.position.y = 0.0
   scene.add(waterMesh)
 
+  // v55 «ПРИЛИВ»: водохранилище «ТИХОЕ» — ВТОРОЙ водный план
+  // (уровень 6.5), тот же материал — волны/блики едины с морем.
+  // Эллипс 0.96 + прямоугольник подходного канала до грани
+  // плотины (кромки уходит ПОД берег чашки — щелей нет);
+  // канал на 15 мм ниже — стык эллипса без z-файта
+  {
+    const lakeShape = new THREE.Shape()
+    lakeShape.absellipse(RESERVOIR.cx, -RESERVOIR.cz, RESERVOIR.rx * 0.96, RESERVOIR.rz * 0.96, 0, Math.PI * 2)
+    const lakeGeo = new THREE.ShapeGeometry(lakeShape, 48)
+    lakeGeo.rotateX(-Math.PI / 2)
+    const lakeMesh = new THREE.Mesh(lakeGeo, waterMat)
+    lakeMesh.position.y = RESERVOIR.water
+    scene.add(lakeMesh)
+    const chGeo = new THREE.PlaneGeometry(GES.chX1 - GES.chX0 + 2, GES.chZ1 - GES.chZ0 + 2)
+    chGeo.rotateX(-Math.PI / 2)
+    const chMesh = new THREE.Mesh(chGeo, waterMat)
+    chMesh.position.set((GES.chX0 + GES.chX1) / 2, RESERVOIR.water - 0.015, (GES.chZ0 + GES.chZ1) / 2)
+    scene.add(chMesh)
+  }
+
   // ---------- Небо-купол с градиентом + солнце ----------
   const skyUniforms = {
     topColor: { value: new THREE.Color(0x5f97cf) },
@@ -3029,7 +3201,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     'ПАРК «ЛУЧ»',
     // v54: выравнивание до 24 записей (метео #22 не имела короткого
     // имени — v33-класс бага «undefined» на щитах) + промысел #23
-    'ВЕЕР', 'ВЫМПЕЛ']
+    'ВЕЕР', 'ВЫМПЕЛ',
+    // v55: ГЭС #24 (щиты у машинного зала и пирса)
+    'ПРИЛИВ']
   // номера трасс (по индексу ROAD_LINKS)
   const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18', 'Р-19',
     'Р-20',   // v33 БАГФИКС: трасса тюрьмы (v31) рисовала «Р-1»
@@ -4480,6 +4654,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // качалки/резервуары/бытовка); бочки ставим СВОИ у резервуаров
     // (случайный разброс мог закинуть бочку внутрь цистерны)
     if (t.kind === 'oilfield') continue
+    // v55 «ПРИЛИВ»: ГЭС — весь реквизит вручную (плотина/зал/пирс);
+    // случайные бочки/развалины на гребне не в духе гидроузла
+    if (t.kind === 'ges') continue
     const rand2 = mulberry32(Math.floor((t.x + 1000) * 31 + t.z))
     const propsN = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 10 : 6
     for (let i = 0; i < propsN; i++) {
@@ -12718,7 +12895,364 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
+  // ============================================================
+  // v55 «ПРИЛИВ»: ГЭС — плотина с гребнем-променадом, водослив-
+  // водопад в эстуарий, машинный зал у подошвы, диспетчерская на
+  // восточном устое, западная лестница на гребень, пирс с вёсельной
+  // лодкой на водохранилище «ТИХОЕ». Вода озера — вторым планом
+  // (waterMesh ниже); чаша/канал — в terrainHeight выше
+  // ============================================================
+  const gesAnim: {
+    sheets: THREE.Mesh[]         // водяные полотнища водослива (текстура бежит вниз)
+    foam: THREE.Mesh[]           // «кипение» у подошвы (пульс масштаба)
+    emit: THREE.Vector3[]        // точки спрея для частиц (game.ts)
+  } = { sheets: [], foam: [], emit: [] }
+  {
+    const G = GES
+    const CXD = (G.x0 + G.x1) / 2
+    const hx0 = G.hallCx, hz0 = G.hallCz
+    // v55: бетон с фактурой (дороги уже так делают — applyWorldTexture
+    // с готовой makeConcreteTexture; VLM: «гладкие плоскости без
+    // потёков» — теперь шов/зерно читается на теле и грани)
+    const conc = lam(0x9a978f)
+    applyWorldTexture(conc, makeConcreteTexture(), 0.30, 0.42, 'triplanar')
+    const concDark = lam(0x82807a)
+    applyWorldTexture(concDark, makeConcreteTexture(), 0.34, 0.5, 'triplanar')
+    const steel = lam(0x8a8f94)
+    const steelDark = lam(0x565b60)
+    const rust = lam(0x8a4f30)
+    const wood = lam(0x6e5236)
+    const woodDark = lam(0x5a4229)
+    const dark = new THREE.MeshBasicMaterial({ color: 0x1c1a16 })
+    const CREST = G.crest + 0.4      // 10.4 — верх дорожки
+    const addBox = (mat: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, ry = 0) => {
+      const m = new THREE.Mesh(boxGeo, mat)
+      m.scale.set(sx, sy, sz)
+      m.position.set(x, y, z)
+      m.rotation.y = ry
+      m.castShadow = hi
+      m.receiveShadow = hi
+      staticRoot.add(m)
+      return m
+    }
+    const addCol = (mat: THREE.Material, x: number, y: number, z: number, sx: number, sy: number, sz: number, stair = false) => {
+      colliders.push({ kind: 'box', cx: x, cz: z, y0: y - sy / 2, y1: y + sy / 2, hx: sx / 2, hz: sz / 2, stair })
+    }
+
+    // ---- 1. ТЕЛО ПЛОТИНЫ (гравитационное, 95 м) ----
+    // z 200..206, подошва -2 (врезана в перемёт), верх 10.4
+    addBox(conc, CXD, (G.base + CREST) / 2, G.axisZ, G.x1 - G.x0, CREST - G.base, 6)
+    addCol(conc, CXD, (G.base + CREST) / 2, G.axisZ, G.x1 - G.x0, CREST - G.base, 6)
+    // низовой откос — ступени (кроме водосливного пролёта):
+    // классика гравитационной плотины, читается с воды бухты
+    for (const [x0, x1] of [[G.x0 - 1, G.spillX0 - 1], [G.spillX1 + 1, G.x1 + 1]] as [number, number][]) {
+      const w = x1 - x0, cx = (x0 + x1) / 2
+      const steps: [number, number][] = [[7.6, 2.2], [4.6, 3.0], [1.4, 3.8]]
+      for (const [sy, sz] of steps) {
+        const zc = G.axisZ + 3 + sz / 2
+        addBox(concDark, cx, sy / 2 + 0.2, zc, w, sy, sz)
+        addCol(concDark, cx, sy / 2 + 0.2, zc, w, sy, sz)
+      }
+    }
+    // верховой парапет-зуб в чашу (держит воду 6.5, верх 7.2 — с
+    // гребня видно озеро; в пролётах водослива — разрыв: вода
+    // уходит через ворота)
+    for (const [tx0, tx1] of [[G.x0 - 0.6, G.spillX0 + 0.5], [G.spillX1 - 0.5, G.x1 + 0.6]] as [number, number][]) {
+      const tw = tx1 - tx0
+      addBox(concDark, (tx0 + tx1) / 2, (G.base + 7.2) / 2, G.axisZ - 3.1, tw, 9.2, 0.5)
+      addCol(concDark, (tx0 + tx1) / 2, (G.base + 7.2) / 2, G.axisZ - 3.1, tw, 9.2, 0.5)
+    }
+    // ---- 2. ГРЕБЕНЬ-ПРОМЕНАД ----
+    // плита дорожки (4.6 м) — верх 10.4; перила-парапеты по кромкам
+    // (сквозной, включая павильон водосброса — стойки павильона ВНУТРИ
+    // линии; разрывы: запад — сход с лестницы, восток — выход на холм)
+    addBox(concDark, CXD, CREST - 0.2, G.axisZ, G.x1 - G.x0, 0.42, 4.6)
+    for (const ez of [G.axisZ - 2.3, G.axisZ + 2.3]) {
+      addWall((G.x0 + 3.5 + G.spillX1) / 2, CREST + 0.5, ez, G.spillX1 - G.x0 - 3.5, 1.0, 0.24, 0, concDark)
+      addWall((G.spillX1 + G.x1 - 4.5) / 2, CREST + 0.5, ez, G.x1 - 4.5 - G.spillX1, 1.0, 0.24, 0, concDark)
+    }
+    // ---- 3. ВОДОСЛИВ: ворота, полотнища-водопад, павильон ----
+    {
+      const gates: [number, number][] = [[-134, -128], [-122, -116]]
+      // водосливная грань (гладкая, «оги») — наклонная плита
+      for (const [gx0, gx1] of gates) {
+        const gxc = (gx0 + gx1) / 2
+        // грань темнее основного бетона: белые струи читаются
+        // (VLM-урок: на светлом бетоне «занавес» терялся)
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 10.4), lam(0x6b6963))
+        face.position.set(gxc, 3.8, G.axisZ + 3.45)
+        face.rotation.x = -0.32
+        face.receiveShadow = hi
+        staticRoot.add(face)
+        // ворота: тёмный проём в верховой грани + ребро-затвор
+        // (z 199.5 — ПЕРЕД «зубом» грани, без z-файта)
+        addBox(dark, gxc, 7.1, G.axisZ - 3.52, 5.6, 3.0, 0.2)
+        addBox(steel, gxc, 8.75, G.axisZ - 3.48, 5.6, 0.5, 0.34)
+        // ПОЛОТНИЩЕ водопада: вертикальная «вода» с бегущей
+        // текстурой. VLM-ДИЕТА v55 (3 ракурса «полоса сухого
+        // бетона под струёй»): наклон грани (0.32) БЫЛ круче
+        // наклона полотнища (0.22) — внизу грань выступала вперёд
+        // и ОККЛЮЗИРОВАЛА низ струи. Теперь полотнище наклонено
+        // не меньше грани и вынесено от неё на 0.3..0.6 м —
+        // струя на всю высоту ПЕРЕД бетоном, низ — в воде ковша
+        const sheet = new THREE.Mesh(
+          new THREE.PlaneGeometry(5.9, 10.8),
+          new THREE.MeshBasicMaterial({
+            map: makeWaterfallTexture(), transparent: true, opacity: 0.92,
+            depthWrite: false, side: THREE.DoubleSide,
+          }))
+        sheet.position.set(gxc, 3.4, G.axisZ + 4.0)
+        sheet.rotation.x = -0.30
+        staticRoot.add(sheet)
+        gesAnim.sheets.push(sheet)
+        // «кипение» у подошвы — белые пятна в бухте (VLM-урок:
+        // r 3.4/0.5 было незаметно — увеличиваем и усиливаем)
+        const foam = new THREE.Mesh(
+          new THREE.CircleGeometry(4.8, 14),
+          new THREE.MeshBasicMaterial({ color: 0xeef6f9, transparent: true, opacity: 0.8, depthWrite: false }))
+        foam.rotation.x = -Math.PI / 2
+        foam.position.set(gxc, 0.14, G.axisZ + 8.6)
+        staticRoot.add(foam)
+        gesAnim.foam.push(foam)
+        const foam2 = new THREE.Mesh(
+          new THREE.CircleGeometry(2.4, 10),
+          new THREE.MeshBasicMaterial({ color: 0xf6fbfd, transparent: true, opacity: 0.9, depthWrite: false }))
+        foam2.rotation.x = -Math.PI / 2
+        foam2.position.set(gxc, 0.16, G.axisZ + 6.9)
+        staticRoot.add(foam2)
+        gesAnim.foam.push(foam2)
+        gesAnim.emit.push(new THREE.Vector3(gxc, 7.9, G.axisZ - 3.2))
+        gesAnim.emit.push(new THREE.Vector3(gxc, 0.6, G.axisZ + 8.2))
+      }
+      // павильон водосброса НАД гребнем: стойки + кровля + подъёмные лебёдки
+      const PX0 = G.spillX0 - 1.5, PX1 = G.spillX1 + 1.5
+      for (const px of [PX0 + 0.6, PX1 - 0.6]) for (const pz of [G.axisZ - 2.0, G.axisZ + 2.0]) {
+        addBox(steel, px, CREST + 2.0, pz, 0.5, 4.0, 0.5)
+        addCol(steel, px, CREST + 2.0, pz, 0.5, 4.0, 0.5)
+      }
+      addBox(steelDark, (PX0 + PX1) / 2, CREST + 4.2, G.axisZ, PX1 - PX0 + 1.6, 0.34, 6.6)
+      addCol(steelDark, (PX0 + PX1) / 2, CREST + 4.2, G.axisZ, PX1 - PX0 + 1.6, 0.34, 6.6)
+      for (const gxc of [-131, -119]) {
+        addBox(rust, gxc, CREST + 4.75, G.axisZ, 2.4, 1.0, 1.6)
+        // трос лебёдки к затвору
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 3.4, 4), steelDark)
+        cable.position.set(gxc, CREST + 2.6, G.axisZ - 2.4)
+        staticRoot.add(cable)
+      }
+    }
+    // ---- 4. ЗАПАДНАЯ ЛЕСТНИЦА НА ГРЕБЕНЬ ----
+    // с берега перемёта (запад, ~2 м) на гребень 10.4: прямой марш
+    // вдоль верховой грани, 19 ступеней; наверху — площадка на гребень
+    {
+      const bx = G.x0 - 13.5, bz = G.axisZ - 4.4
+      const baseY = terrainHeight(bx, bz)
+      const n = 19, rise = (CREST - baseY) / n
+      for (let i = 0; i < n; i++) {
+        const sx = bx + (i + 0.5) * (13.2 / n)
+        const sz = bz + (i + 0.5) * (2.6 / n)
+        const sy = baseY + (i + 1) * rise
+        // ступень: проступь ~0.7 вдоль марша (X), ширина 2.0 (Z)
+        addBox(concDark, sx, sy - 0.09, sz, 0.95, 0.24, 2.0)
+        addCol(concDark, sx, sy - 0.09, sz, 0.95, 0.24, 2.0, true)
+      }
+      // косоуры-направляющие вдоль марша (визуал)
+      for (const off of [-1.05, 1.05]) {
+        const str = addBox(steelDark, bx + 6.6, (baseY + CREST) / 2, bz + 1.3 + off, 14.4, 0.2, 0.2, Math.atan2(2.6, 13.2))
+        str.position.y = (baseY + CREST) / 2 + 0.55
+      }
+      // площадка схода на гребень (стык с торцом устоя)
+      addBox(conc, G.x0 - 0.6, CREST - 0.2, G.axisZ - 3.3, 2.8, 0.42, 3.4)
+      addCol(conc, G.x0 - 0.6, CREST - 0.2, G.axisZ - 3.3, 2.8, 0.42, 3.4, true)
+    }
+    // ---- 5. МАШИННЫЙ ЗАЛ (у подошвы, восточнее водослива) ----
+    {
+      const hx = hx0, hz = hz0, W = G.hallW, D = G.hallD
+      const fy = G.hallFloor, top = fy + G.hallH   // 7.8
+      const wallMat = conc
+      // север (к плотине): сплошная + 2 пенетрации напорных труб
+      addWall(hx, fy + G.hallH / 2, hz - D / 2, W, G.hallH, 0.3, 0, wallMat)
+      // юг: главный проём ворот 8×4.6 по центру + два окна
+      const doorW = 8.0, doorH = 4.6
+      const segW = (W - doorW) / 2
+      addWall(hx - doorW / 2 - segW / 2, fy + G.hallH / 2, hz + D / 2, segW, G.hallH, 0.3, 0, wallMat)
+      addWall(hx + doorW / 2 + segW / 2, fy + G.hallH / 2, hz + D / 2, segW, G.hallH, 0.3, 0, wallMat)
+      addWall(hx, fy + (doorH + G.hallH) / 2, hz + D / 2, doorW, G.hallH - doorH, 0.3, 0, wallMat)
+      // ворота-ставни (открыты настежь, декор)
+      for (const s of [-1, 1]) {
+        const gate = addBox(rust, hx + s * (doorW / 2 + 0.9), fy + 2.3, hz + D / 2 + 1.1, 0.18, 4.6, 1.8)
+        gate.rotation.y = s * 0.5
+      }
+      // запад (глухая + окна) / восток (боковая дверь)
+      addWall(hx - W / 2, fy + G.hallH / 2, hz, 0.3, G.hallH, D, 0, wallMat)
+      const sdW = 1.1, sdH = 2.2
+      const eSeg = (D - sdW) / 2
+      addWall(hx + W / 2, fy + G.hallH / 2, hz - sdW / 2 - eSeg / 2, 0.3, G.hallH, eSeg, 0, wallMat)
+      addWall(hx + W / 2, fy + G.hallH / 2, hz + sdW / 2 + eSeg / 2, 0.3, G.hallH, eSeg, 0, wallMat)
+      addWall(hx + W / 2, fy + (sdH + G.hallH) / 2, hz, 0.3, G.hallH - sdH, sdW, 0, wallMat)
+      // окна-ленты по югу (над сплошными сегментами, не над проёмом) и западу
+      for (const [wx, wz, ww] of [[hx - 8.7, hz + D / 2 + 0.02, 3.4], [hx + 8.7, hz + D / 2 + 0.02, 3.4], [hx - W / 2 - 0.02, hz - 3, 3.4], [hx - W / 2 - 0.02, hz + 3, 3.4]] as [number, number, number][]) {
+        const wnd = new THREE.Mesh(boxGeo, dark)
+        wnd.scale.set(ww, 1.5, 0.1)
+        wnd.position.set(wx, fy + 5.0, wz)
+        staticRoot.add(wnd)
+      }
+      // пол + кровля (по ней ходят: парашют/соседние тропы)
+      addBox(concDark, hx, fy + 0.08, hz, W - 0.4, 0.2, D - 0.4)
+      addBox(steelDark, hx, top + 0.2, hz, W + 0.5, 0.4, D + 0.5)
+      addCol(steelDark, hx, top + 0.2, hz, W + 0.5, 0.4, D + 0.5)
+      // парапет кровли (по периметру: длинные стороны + торцы —
+      // VLM: без торцов силуэт читался «рваным» краем)
+      for (const pz of [hz - D / 2 - 0.25, hz + D / 2 + 0.25]) addWall(hx, top + 0.65, pz, W + 0.5, 0.5, 0.2, 0, concDark)
+      for (const pxx of [hx - W / 2 - 0.25, hx + W / 2 + 0.25]) addWall(pxx, top + 0.65, hz, 0.2, 0.5, D + 0.5, 0, concDark)
+      // напорные трубопроводы сквозь тело плотины (визуал)
+      for (const px of [hx - 6, hx + 6]) {
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 10.5, 10), steel)
+        pipe.rotation.x = Math.PI / 2 - 0.12
+        pipe.position.set(px, fy + 3.6, hz - D / 2 - 4.6)
+        pipe.castShadow = hi
+        staticRoot.add(pipe)
+      }
+      // агрегаты ×2: плита-фундамент, генератор-«бочка», возбудитель
+      for (const ax of [hx - 6, hx + 6]) {
+        addBox(concDark, ax, fy + 0.45, hz, 3.0, 0.9, 4.6)
+        addCol(concDark, ax, fy + 0.45, hz, 3.0, 0.9, 4.6)
+        const gen = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.15, 1.9, 14), steel)
+        gen.position.set(ax, fy + 1.85, hz - 0.6)
+        gen.castShadow = hi
+        staticRoot.add(gen)
+        colliders.push({ kind: 'cylinder', cx: ax, cz: hz - 0.6, y0: fy + 0.9, y1: fy + 2.8, r: 1.2 })
+        addBox(steelDark, ax, fy + 1.3, hz + 1.8, 1.1, 0.8, 1.4)
+        // турбинная шахта в полу
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.1, 10), dark)
+        shaft.position.set(ax, fy + 0.2, hz - 2.0)
+        staticRoot.add(shaft)
+      }
+      // щит управления вдоль западной стены + мостовой кран
+      for (let i = 0; i < 4; i++) {
+        addBox(steelDark, hx - W / 2 + 0.8, fy + 1.0, hz - 4 + i * 2.6, 0.7, 1.9, 1.9)
+        addCol(steelDark, hx - W / 2 + 0.8, fy + 1.0, hz - 4 + i * 2.6, 0.7, 1.9, 1.9)
+      }
+      for (const rz of [hz - 4.6, hz + 4.6]) {
+        addBox(rust, hx, fy + 5.6, rz, W - 1.5, 0.3, 0.3)
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.9, 6), steelDark)
+        col.position.set(hx + 2, fy + 5.1, rz)
+        staticRoot.add(col)
+      }
+      // лут машинного зала
+      lootSpots.push({ x: hx - 6, z: hz + 0.4, y: fy + 1.4, tier: 'mid', inside: true, guaranteed: true })
+      lootSpots.push({ x: hx + 6, z: hz + 0.4, y: fy + 1.4, tier: 'mid', inside: true })
+      lootSpots.push({ x: hx - W / 2 + 1.6, z: hz - 4, y: fy + 0.35, tier: 'mid', inside: true })
+      lootSpots.push({ x: hx, z: hz + 2.5, y: top + 0.55, tier: 'common', inside: false })
+    }
+    // ---- 6. ДИСПЕТЧЕРСКАЯ-ЩИТОВАЯ внутри зала (стеклянная перегородка
+    // в СВ углу) + радио-мачта на кровле. Отдельный домик на устое
+    // отклонён: восточный холм крут (10→14 м на 8 м) — врезка площадки
+    // дала бы клин-обрыв у стены
+    {
+      const dx = hx0 + 9.5, dz = hz0 - 3.6
+      const crW = 6.4, crD = 3.6, crH = 2.6
+      const fyC = G.hallFloor
+      // стеклянная перегородка с дверью (юг) и глухая север
+      const glassMat = lam(0x9fb6c2, { transparent: true, opacity: 0.45 })
+      for (const [wx, wz, sw, sd] of [
+        [dx, dz - crD / 2, crW, 0],
+        [dx - crW / 2, dz, crD, Math.PI / 2],
+        [dx + crW / 2, dz, crD, Math.PI / 2],
+      ] as [number, number, number, number][]) {
+        const swap = Math.abs(Math.sin(sd)) > 0.5
+        const glass = new THREE.Mesh(boxGeo, glassMat)
+        glass.scale.set(swap ? 0.08 : sw, crH - 0.1, swap ? sw : 0.08)
+        glass.position.set(wx, fyC + crH / 2 + 0.1, wz)
+        staticRoot.add(glass)
+        const mull = new THREE.Mesh(boxGeo, steelDark)
+        mull.scale.set(swap ? 0.12 : sw + 0.06, crH, swap ? sw + 0.06 : 0.12)
+        mull.position.set(wx, fyC + crH / 2 + 0.1, wz)
+        staticRoot.add(mull)
+      }
+      // пульт диспетчера + стеллажи + лампа
+      addBox(steelDark, dx - 1.6, fyC + 0.55, dz - 1.2, 2.4, 1.1, 0.8)
+      addCol(steelDark, dx - 1.6, fyC + 0.55, dz - 1.2, 2.4, 1.1, 0.8)
+      addBox(rust, dx + 2.2, fyC + 1.0, dz + 0.4, 0.7, 2.0, 1.6)
+      addCol(rust, dx + 2.2, fyC + 1.0, dz + 0.4, 0.7, 2.0, 1.6)
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.42, 0.22, 10), lam(0xf2ead2, { emissive: 0x665522 }))
+      lamp.position.set(dx, fyC + G.hallH - 0.35, dz)
+      staticRoot.add(lamp)
+      lootSpots.push({ x: dx + 0.6, z: dz + 0.9, y: fyC + 0.35, tier: 'mid', inside: true })
+      // радио-мачта на кровле зала (восточный конец)
+      const mx = hx0 + G.hallW / 2 - 1.2, mz = hz0 + 2
+      const topY = G.hallFloor + G.hallH + 0.4
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 6.2, 6), steelDark)
+      mast.position.set(mx, topY + 3.1, mz)
+      mast.castShadow = hi
+      staticRoot.add(mast)
+      colliders.push({ kind: 'cylinder', cx: mx, cz: mz, y0: topY, y1: topY + 6.2, r: 0.22 })
+      // щит-указатель у ворот зала (лицом к югу, к бухте)
+      addTownSign(hx0 + 2, hz0 + G.hallD / 2 + 7.5, Math.atan2(0.08, 1), 'ПРИЛИВ', 'ges')
+    }
+    // ---- 7. ПИРС НА «ТИХОМ» + вёсельная лодка ----
+    {
+      const px = G.pierX, pz = G.pierZ
+      // настил ВЫШЕ берега: вода+0.75 (у кромки берег 7.0 — при
+      // +0.45deck вход в настил был ПОД землёй и пирс прятался
+      // за береговым валом с северного ракурса)
+      const deckY = RESERVOIR.water + 0.75
+      // настил от берега (z pz-4) над водой (z pz+7)
+      const deck = addBox(wood, px, deckY, pz + 1.5, 2.2, 0.14, 11)
+      deck.receiveShadow = hi
+      colliders.push({ kind: 'box', cx: px, cz: pz + 1.5, y0: deckY - 0.07, y1: deckY + 0.07, hx: 1.1, hz: 5.5, stair: true })
+      // сваи (по 4 с каждой стороны, в ложе)
+      for (let i = 0; i < 4; i++) for (const s of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 5.4, 6), woodDark)
+        const pzx = px + s * 0.95, pzz = pz - 3.5 + i * 3.4
+        post.position.set(pzx, deckY - 2.6, pzz)
+        post.castShadow = hi
+        staticRoot.add(post)
+      }
+      // кнехты-кабестаны на конце + сход-лесенка к воде
+      for (const s of [-1, 1]) {
+        const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.32, 8), woodDark)
+        bollard.position.set(px + s * 0.85, deckY + 0.2, pz + 6.6)
+        staticRoot.add(bollard)
+      }
+      // ВЁСЕЛЬНАЯ ЛОДКА у пирса (декор; сидит на зеркале «ТИХОГО»)
+      {
+        const bx = px + 2.6, bz = pz + 4.9, by = RESERVOIR.water + 0.12
+        const hull = addBox(wood, bx, by, bz, 1.15, 0.5, 3.3)
+        hull.scale.set(1.15, 0.5, 3.3)
+        const bow = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.5, 3), wood)
+        bow.rotation.z = Math.PI / 2
+        bow.rotation.y = Math.PI / 6
+        bow.scale.set(1, 1, 1)
+        bow.position.set(bx, by + 0.06, bz - 1.95)
+        staticRoot.add(bow)
+        addBox(woodDark, bx, by + 0.34, bz, 0.85, 0.1, 2.6)          // слань-дно
+        for (const bz2 of [bz - 0.8, bz + 0.7]) addBox(wood, bx, by + 0.32, bz2, 1.05, 0.07, 0.3) // банки
+        for (const s of [-1, 1]) addBox(woodDark, bx + s * 0.58, by + 0.3, bz, 0.08, 0.12, 3.0)   // фальшборты
+        // весла
+        for (const s of [-1, 1]) {
+          const oar = addBox(wood, bx + s * 0.75, by + 0.35, bz - 0.3, 0.07, 0.07, 2.6, s * 0.3)
+          oar.rotation.z = 0.16
+        }
+        // якорь-канат к кабестану пирса
+        const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.2, 4), woodDark)
+        rope.rotation.z = Math.PI / 2 - 0.35
+        rope.position.set(bx - 1.15, by + 0.18, pz + 5.6)
+        staticRoot.add(rope)
+        colliders.push({ kind: 'box', cx: bx, cz: bz, y0: by - 0.3, y1: by + 0.42, hx: 0.65, hz: 1.9, stair: true })
+        lootSpots.push({ x: bx, z: bz, y: by + 0.5, tier: 'common', inside: false, guaranteed: true })
+      }
+      lootSpots.push({ x: px, z: pz - 3.2, y: terrainHeight(px, pz - 3.2) + 0.25, tier: 'common', inside: false })
+      // табличка у схода на пирс
+      addTownSign(px + 3.2, pz - 6.0, Math.atan2(-0.2, 0.98), 'ПРИЛИВ', 'ges')
+    }
+  }
+
   // ---------- Деревья (инстансинг: ели + лиственные) ----------
+  // v55 «ПРИЛИВ»: гидроузел — режимная зона: лес вырублен
+  // (плотина/зал/эстакада труб и подход к пирсу)
+  const onGesSite = (x: number, z: number): boolean =>
+    (x > -175 && x < -46 && z > 184 && z < 238)
+    || (x > -114 && x < -78 && z > 118 && z < 148)
   const coniferCount = ultra ? 1050 : hi ? 850 : 480
   const decidCount = ultra ? 470 : hi ? 380 : 200
   const trunkGeo = new THREE.CylinderGeometry(0.28, 0.4, 4.2, 5)
@@ -12802,6 +13336,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const z = (Math.random() - 0.5) * MAP_SIZE * 0.92
       const h = terrainHeight(x, z)
       if (h < 3 || h > 34) continue
+      // v55 «ПРИЛИВ»: вода — и в чашке/канале (дно 2.5..4.9 выше
+      // порога h<3!) — ель в воде невозможна
+      if (isWater(x, z)) continue
+      // v55: площадка ГЭС чиста — плотина/зал/подход к пирсу
+      if (onGesSite(x, z)) continue
       if (onRoadOrTown(x, z, 12)) continue
       // v41 «УЛИЦЫ»: ёлки не на «пятнах» хуторов — ровный двор без
       // деревьев сквозь дом/сарай (пятно накрывает и двор с сараем)
@@ -12880,6 +13419,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const z = (Math.random() - 0.5) * MAP_SIZE * 0.9
     const h = terrainHeight(x, z)
     if (h < 2.5) continue
+    // v55 «ПРИЛИВ»: кусты не в воде озера (дно чаши как раз
+    // 2.5-6.5 — выше старого порога!) и не на площадке ГЭС
+    if (isWater(x, z)) continue
+    if (onGesSite(x, z)) continue
     if (overlapsBuilding(x, z, 2.5)) continue
     if (onRunwayPad(x, z)) continue   // v17: кусты не растут на ВПП
     // v24: в котловане кустов нет
@@ -12933,6 +13476,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const z = (Math.random() - 0.5) * MAP_SIZE * 0.9
       const h = terrainHeight(x, z)
       if (h < 2.5 || h > 28) continue
+      // v55 «ПРИЛИВ»: трава не в воде озера и не на площадке ГЭС
+      if (isWater(x, z)) continue
+      if (onGesSite(x, z)) continue
       if (overlapsBuilding(x, z, 1.8)) continue
       if (onRunwayPad(x, z)) continue   // v17: трава не растёт на ВПП
       // v39: трава не растёт на ДОРОГАХ (асфальт + грунтовка) —
@@ -12975,6 +13521,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const z = (Math.random() - 0.5) * MAP_SIZE * 0.95
     const h = terrainHeight(x, z)
     if (h < 2.5) continue
+    // v55 «ПРИЛИВ»: валуны не в воде озера и не на площадке ГЭС
+    if (isWater(x, z)) continue
+    if (onGesSite(x, z)) continue
     let inTown = false
     for (const t of towns) {
       if (Math.hypot(x - t.x, z - t.z) < t.radius) { inTown = true; break }
@@ -13235,7 +13784,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return true
   })
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim }
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
 }
 
 // ------------------------------------------------------------
@@ -13494,6 +14043,56 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillText('ВЫМПЕЛ', ox + bw * 1.25, oz + bw * 0.9)
   }
 
+  // v55 «ПРИЛИВ»: ГЭС — вода «ТИХОГО» (эллипс 1.0 + канал, тон моря),
+  // ПЛОТИНА (толстая светлая линия поперёк долины), машинный зал
+  // (прямоугольник, +7 м к габариту — читается на 512 px) + подписи.
+  // VLM-урок: эллипс 0.84 и подпись В ЦЕНТРЕ делали озеро невидимым
+  // (9 px, накрыт текстом), «ГЭС «ПРИЛИВ»» наезжала на щит Р-16 —
+  // теперь подпись вынесена В БУХТУ под зал, «ТИХОЕ» — под овал
+  {
+    const lx = toPx(RESERVOIR.cx), lz = toPx(RESERVOIR.cz)
+    g.fillStyle = 'rgba(46,94,128,0.9)'
+    g.beginPath()
+    g.ellipse(lx, lz, RESERVOIR.rx * 1.02 / MAP_SIZE * size, RESERVOIR.rz * 1.02 / MAP_SIZE * size, 0, 0, Math.PI * 2)
+    g.fill()
+    // подходный канал + зеркало до грани плотины
+    g.fillRect(toPx(GES.chX0), toPx(GES.chZ0), (GES.chX1 - GES.chX0) / MAP_SIZE * size, (GES.chZ1 - GES.chZ0 + 2) / MAP_SIZE * size)
+    // плотина — двойная линия «бетон» через долину
+    g.strokeStyle = 'rgba(228,224,212,0.95)'
+    g.lineWidth = Math.max(2.6, size / 150)
+    g.lineCap = 'round'
+    g.beginPath()
+    g.moveTo(toPx(GES.x0), toPx(GES.axisZ))
+    g.lineTo(toPx(GES.x1), toPx(GES.axisZ))
+    g.stroke()
+    g.lineCap = 'butt'
+    // машинный зал — серый прямоугольник (+7 м — читаемость)
+    g.fillStyle = 'rgba(150,148,142,0.95)'
+    g.fillRect(toPx(GES.hallCx - GES.hallW / 2 - 4), toPx(GES.hallCz - GES.hallD / 2 - 3), (GES.hallW + 8) / MAP_SIZE * size, (GES.hallD + 6) / MAP_SIZE * size)
+    // водослив — две голубые точки на плотине
+    g.fillStyle = 'rgba(120,190,235,0.95)'
+    for (const gx of [(GES.spillX0 + GES.spillX1) / 2 - 6, (GES.spillX0 + GES.spillX1) / 2 + 6]) {
+      g.beginPath(); g.arc(toPx(gx), toPx(GES.axisZ), Math.max(1.6, size / 240), 0, Math.PI * 2); g.fill()
+    }
+    g.font = `bold ${Math.max(7, size / 72)}px Arial`
+    g.textAlign = 'center'
+    g.lineWidth = 2
+    g.strokeStyle = 'rgba(30,26,22,0.85)'
+    // «ТИХОЕ» — НАД овалом: снизу (z~225) наезжал на щит Р-16 (центр
+    // щита z 215, x -30 — полоса y_px 314..336 совпадала с текстом)
+    const ty = lz - RESERVOIR.rz * 1.02 / MAP_SIZE * size - 6
+    g.strokeText('ТИХОЕ', lx, ty)
+    g.fillStyle = 'rgba(220,238,250,0.95)'
+    g.fillText('ТИХОЕ', lx, ty)
+    // «ГЭС «ПРИЛИВ»» — в бухту ПОД зал (z 272: щит Р-16 кончается на
+    // z~225 — VLM-волны показали наезд при z 252)
+    g.font = `bold ${Math.max(8, size / 64)}px Arial`
+    const gy = toPx(GES.hallCz + 54)
+    g.strokeText('ГЭС «ПРИЛИВ»', toPx(GES.hallCx - 16), gy)
+    g.fillStyle = 'rgba(255,238,180,0.95)'
+    g.fillText('ГЭС «ПРИЛИВ»', toPx(GES.hallCx - 16), gy)
+  }
+
   // v31 «ЗАСОВ»: тюрьма — тёмный бетонный прямоугольник периметра
   // с белым контуром, точки-вышки по углам + подпись. Читается
   // как режимный объект (не как город)
@@ -13673,7 +14272,7 @@ export function renderMinimap(size: number): HTMLCanvasElement {
   // общий цикл подписывал их ПОВТОРНО полным именем («ТЮРЬМА» +
   // «ТЮРЬМА «ЮЖНАЯ»» в ~35 м друг от друга). Точку оставляем, имя —
   // только локациям без собственного блока
-  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield'])
+  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges'])
   for (const t of TOWNS_LAYOUT) {
     const px = toPx(t.x)
     const py = toPx(t.z)

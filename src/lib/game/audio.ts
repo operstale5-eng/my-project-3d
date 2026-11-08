@@ -476,6 +476,42 @@ export class GameAudio {
     this.rainNodes = null
   }
 
+  // ---------------- v55 «ПРИЛИВ»: водопад ГЭС «ПРИЛИВ» ----------------
+  // непрерывный шум потока: то же шумовое зерно, что дождь, но
+  // «тяжелее» (полоса 110..1100 Гц) и громкость — от дистанции
+  // до плотины (управляет game.ts каждый кадр; 0 = выкл/выгрузка)
+  private fallNodes: { src: AudioBufferSourceNode; gain: GainNode } | null = null
+
+  waterfallLevel(v: number) {
+    if (!this.ctx || !this.master) return
+    if (v <= 0.001) {
+      if (this.fallNodes) {
+        try { this.fallNodes.src.stop() } catch { /* noop */ }
+        try { this.fallNodes.src.disconnect() } catch { /* noop */ }
+        try { this.fallNodes.gain.disconnect() } catch { /* noop */ }
+        this.fallNodes = null
+      }
+      return
+    }
+    if (!this.fallNodes) {
+      const ctx = this.ctx
+      const src = ctx.createBufferSource()
+      src.buffer = this.noiseBuffer(3)
+      if (!src.buffer) return
+      src.loop = true
+      const hp = ctx.createBiquadFilter()
+      hp.type = 'highpass'; hp.frequency.value = 110
+      const lp = ctx.createBiquadFilter()
+      lp.type = 'lowpass'; lp.frequency.value = 1100
+      const g = ctx.createGain()
+      g.gain.value = 0
+      src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(this.master)
+      src.start()
+      this.fallNodes = { src, gain: g }
+    }
+    this.fallNodes.gain.gain.setTargetAtTime(Math.min(0.4, v), this.ctx.currentTime, 0.4)
+  }
+
   thunder(dist = 0) {
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime

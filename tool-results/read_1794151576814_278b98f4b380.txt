@@ -1,0 +1,802 @@
+     1→// ============================================================
+     2→// Транспорт: полноприводные джипы и багги. Езда по рельефу,
+     3→// столкновения, урон, взрыв, пыль из-под колёс, звук двигателя.
+     4→// v10 «МОСТЫ»: езда по палубам мостов (groundHeight) и КАТЕР
+     5→// «СТРИЖ» — плавсредство у порта и под мостами.
+     6→// Ориентация: нос модели смотрит в локальный +Z (как у ботов)
+     7→// ============================================================
+     8→
+     9→import * as THREE from 'three'
+    10→import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS } from './world'
+    11→import type { Collider, Town } from './world'
+    12→import type { PlayerController } from './player'
+    13→import type { Bot } from './bots'
+    14→import type { GameAudio } from './audio'
+    15→
+    16→export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck' | 'pickup'
+    17→
+    18→export interface Vehicle {
+    19→  id: number
+    20→  kind: VehicleKind
+    21→  mesh: THREE.Group
+    22→  pos: THREE.Vector3
+    23→  yaw: number
+    24→  speed: number          // м/с, + вперёд
+    25→  steerVis: number
+    26→  hp: number
+    27→  maxHp: number
+    28→  destroyed: boolean
+    29→  occupied: boolean      // игрок за рулём
+    30→  hitByPlayer: boolean
+    31→  wheels: THREE.Object3D[]
+    32→  frontSteer: THREE.Group[]
+    33→  collider: Collider
+    34→  maxSpeed: number
+    35→  accel: number
+    36→  steerRate: number
+    37→  smokeT: number
+    38→  dustT: number
+    39→  wheelR: number       // v16: радиус колеса (крутятся честно — у мото он другой)
+    40→  // v35 «ИСКАТЕЛЬ»: головка фары-искателя на крыше кабины (жирная
+    41→  // точка для SpotLight прожектора, работающего ночью)
+    42→  spotMesh?: THREE.Object3D
+    43→  // v19 «ПЕРЕКАТ»: бот-водитель (ИИ-руление к botTarget)
+    44→  botDriver: Bot | null
+    45→  botTarget: THREE.Vector3
+    46→  stuckT: number       // сек почти нулевой скорости (раскачка назад)
+    47→  unstuckT: number     // сколько ещё сдавать назад
+    48→  unstuckDir: number   // v19.1: руль при задном ходе (+1/-1), чередуем стороны
+    49→  runHitCd: number     // v20: кулдаун наезда на игрока (один удар за проезд)
+    50→}
+    51→
+    52→export interface VehicleHooks {
+    53→  onExplosion: (pos: THREE.Vector3, byPlayer: boolean) => void
+    54→  /** v19 «ПЕРЕКАТ»: водитель погиб вместе с машиной (взрыв в салоне) */
+    55→  onDriverDeath?: (bot: Bot) => void
+    56→  onParticles: (pos: THREE.Vector3, color: number, count: number, speed: number) => void
+    57→  /** v20 «РАЗБЕГ»: водитель-бот — для честного килл-фида при наезде */
+    58→  onRunOver: (bot: Bot, dmg: number, byPlayer: boolean, driverName: string | null) => void
+    59→  /** v20 «РАЗБЕГ»: машина сбила игрока (в т.ч. за рулём бот) —
+    60→   * урон, отброс, тряска; dirX/dirZ — курс машины в момент удара */
+    61→  onPlayerRunOver?: (dmg: number, killer: string, dirX: number, dirZ: number) => void
+    62→  /** v49 «ФОРМА»: машина на скорости задевает зверя — game.ts ищет
+    63→   *  животное, наносит урон (скоростной) и отбрасывает тушу.
+    64→   *  byPlayer — за рулём игрок (килл-фид/фраг) */
+    65→  onFaunaHit?: (x: number, z: number, y: number, speed: number, fwdX: number, fwdZ: number, byPlayer: boolean) => void
+    66→  onPlayerCrash: (dmg: number) => void
+    67→}
+    68→
+    69→const PAINTS = [0x5c6b4a, 0x8a7a56, 0x565a5e, 0x7a5a46, 0x4a5a62]
+    70→
+    71→// v19.1: переиспользуемые векторы для «усиков» ИИ-водителя
+    72→const _v1 = new THREE.Vector3()
+    73→const _v2 = new THREE.Vector3()
+    74→
+    75→// ------------------------------------------------------------
+    76→// Колесо (пневматик + ступица), ось вдоль локального X
+    77→// ------------------------------------------------------------
+    78→function makeWheel(radius: number, width: number, hi: boolean): THREE.Group {
+    79→  const g = new THREE.Group()
+    80→  const tire = new THREE.Mesh(
+    81→    new THREE.CylinderGeometry(radius, radius, width, 12),
+    82→    new THREE.MeshLambertMaterial({ color: 0x1f2022 }),
+    83→  )
+    84→  tire.rotation.z = Math.PI / 2
+    85→  tire.castShadow = hi
+    86→  g.add(tire)
+    87→  const hub = new THREE.Mesh(
+    88→    new THREE.CylinderGeometry(radius * 0.48, radius * 0.48, width + 0.03, 8),
+    89→    new THREE.MeshLambertMaterial({ color: 0x8f9296 }),
+    90→  )
+    91→  hub.rotation.z = Math.PI / 2
+    92→  g.add(hub)
+    93→  // болты-спицы на ступице
+    94→  const boltMat = new THREE.MeshLambertMaterial({ color: 0x3a3d40 })
+    95→  for (let i = 0; i < 4; i++) {
+    96→    const bolt = new THREE.Mesh(new THREE.BoxGeometry(width + 0.05, radius * 0.7, 0.05), boltMat)
+    97→    bolt.rotation.x = (i / 4) * Math.PI
+    98→    g.add(bolt)
+    99→  }
+   100→  return g
+   101→}
+   102→
+   103→// ------------------------------------------------------------
+   104→// Джип (открытый, в духе армейского «козлика»)
+   105→// ------------------------------------------------------------
+   106→function buildJeep(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+   107→  const g = new THREE.Group()
+   108→  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+   109→  const paintDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(paint).multiplyScalar(0.72) })
+   110→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2e3134 })
+   111→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x565b60 })
+   112→  const glassMat = new THREE.MeshLambertMaterial({ color: 0xa8c4d4, transparent: true, opacity: 0.45 })
+   113→  const seatMat = new THREE.MeshLambertMaterial({ color: 0x3a3d33 })
+   114→  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+   115→  const tailMat = new THREE.MeshLambertMaterial({ color: 0x8a2820, emissive: 0x40100a })
+   116→
+   117→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+   118→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+   119→    m.position.set(x, y, z)
+   120→    m.castShadow = hi
+   121→    m.receiveShadow = hi
+   122→    g.add(m)
+   123→    return m
+   124→  }
+   125→
+   126→  // рама
+   127→  box(0.14, 0.16, 3.7, darkMat, -0.42, 0.36, 0)
+   128→  box(0.14, 0.16, 3.7, darkMat, 0.42, 0.36, 0)
+   129→  // кузов-корыто
+   130→  box(1.74, 0.5, 2.95, paintMat, 0, 0.72, -0.3)
+   131→  // капот с боковинами
+   132→  box(1.62, 0.1, 1.2, paintMat, 0, 1.02, 1.5)
+   133→  box(0.12, 0.36, 1.2, paintDark, -0.78, 0.84, 1.5)
+   134→  box(0.12, 0.36, 1.2, paintDark, 0.78, 0.84, 1.5)
+   135→  // решётка + бамперы
+   136→  box(1.5, 0.42, 0.1, darkMat, 0, 0.88, 2.13)
+   137→  box(1.86, 0.16, 0.24, metalMat, 0, 0.5, 2.24)
+   138→  box(1.86, 0.16, 0.24, metalMat, 0, 0.5, -2.24)
+   139→  // крылья
+   140→  box(0.36, 0.42, 1.05, paintDark, -0.88, 0.78, 1.5)
+   141→  box(0.36, 0.42, 1.05, paintDark, 0.88, 0.78, 1.5)
+   142→  box(0.36, 0.36, 0.95, paintDark, -0.88, 0.74, -1.4)
+   143→  box(0.36, 0.36, 0.95, paintDark, 0.88, 0.74, -1.4)
+   144→  // фары
+   145→  for (const sx of [-0.55, 0.55]) {
+   146→    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 10), lightMat)
+   147→    hl.rotation.x = Math.PI / 2
+   148→    hl.position.set(sx, 0.98, 2.2)
+   149→    g.add(hl)
+   150→  }
+   151→  box(0.28, 0.14, 0.06, tailMat, -0.6, 0.86, -2.26)
+   152→  box(0.28, 0.14, 0.06, tailMat, 0.6, 0.86, -2.26)
+   153→  // салон: пол, сиденья, панель
+   154→  box(1.6, 0.08, 1.95, darkMat, 0, 0.9, -0.25)
+   155→  for (const sx of [-0.42, 0.42]) {
+   156→    box(0.64, 0.16, 0.58, seatMat, sx, 1.06, 0.18)
+   157→    const back = box(0.64, 0.6, 0.14, seatMat, sx, 1.42, -0.2)
+   158→    back.rotation.x = -0.14
+   159→  }
+   160→  box(1.58, 0.34, 0.28, paintDark, 0, 1.24, 1.05)
+   161→  // руль
+   162→  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.03, 8, 16), darkMat)
+   163→  sw.position.set(-0.42, 1.34, 0.72)
+   164→  sw.rotation.x = -0.55
+   165→  g.add(sw)
+   166→  // лобовое стекло
+   167→  box(1.56, 0.06, 0.06, metalMat, 0, 1.74, 1.02)
+   168→  for (const sx of [-0.78, 0.78]) {
+   169→    const post = box(0.07, 0.62, 0.07, metalMat, sx, 1.44, 1.06)
+   170→    post.rotation.x = -0.1
+   171→  }
+   172→  const ws = box(1.5, 0.56, 0.04, glassMat, 0, 1.46, 1.1)
+   173→  ws.rotation.x = -0.16
+   174→  // каркас безопасности (открытый верх)
+   175→  const post = (x: number, z: number, h: number, tilt = 0) => {
+   176→    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, h, 6), metalMat)
+   177→    c.position.set(x, 0.9 + h / 2, z)
+   178→    c.rotation.x = tilt
+   179→    c.castShadow = hi
+   180→    g.add(c)
+   181→  }
+   182→  post(-0.72, -0.75, 1.05, -0.08)
+   183→  post(0.72, -0.75, 1.05, -0.08)
+   184→  post(-0.72, -1.75, 0.82)
+   185→  post(0.72, -1.75, 0.82)
+   186→  for (const x of [-0.72, 0.72]) {
+   187→    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.05, 6), metalMat)
+   188→    rail.rotation.x = Math.PI / 2
+   189→    rail.position.set(x, 1.94, -1.25)
+   190→    g.add(rail)
+   191→  }
+   192→  const cross = (z: number, y: number) => {
+   193→    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.44, 6), metalMat)
+   194→    c.rotation.z = Math.PI / 2
+   195→    c.position.set(0, y, z)
+   196→    g.add(c)
+   197→  }
+   198→  cross(-0.75, 1.94)
+   199→  cross(-1.75, 1.7)
+   200→  // запаска сзади
+   201→  const spare = makeWheel(0.44, 0.3, hi)
+   202→  spare.rotation.y = Math.PI / 2
+   203→  spare.position.set(0, 0.98, -2.28)
+   204→  g.add(spare)
+   205→  // пороги
+   206→  box(0.16, 0.12, 2.2, metalMat, -0.95, 0.55, 0)
+   207→  box(0.16, 0.12, 2.2, metalMat, 0.95, 0.55, 0)
+   208→  // канистра на корме
+   209→  box(0.36, 0.42, 0.18, new THREE.MeshLambertMaterial({ color: 0x5a3a2a }), 0.55, 1.2, -1.95)
+   210→
+   211→  // колёса
+   212→  const wheels: THREE.Object3D[] = []
+   213→  const frontSteer: THREE.Group[] = []
+   214→  const layout: [number, number, boolean][] = [
+   215→    [-0.92, 1.32, true], [0.92, 1.32, true], [-0.92, -1.32, false], [0.92, -1.32, false],
+   216→  ]
+   217→  for (const [x, z, front] of layout) {
+   218→    const w = makeWheel(0.46, 0.36, hi)
+   219→    if (front) {
+   220→      const sg = new THREE.Group()
+   221→      sg.position.set(x, 0.46, z)
+   222→      w.position.set(0, 0, 0)
+   223→      sg.add(w)
+   224→      g.add(sg)
+   225→      frontSteer.push(sg)
+   226→    } else {
+   227→      w.position.set(x, 0.46, z)
+   228→      g.add(w)
+   229→    }
+   230→    wheels.push(w)
+   231→  }
+   232→  return { group: g, wheels, frontSteer }
+   233→}
+   234→
+   235→// ------------------------------------------------------------
+   236→// Багги (открытый карт cross-country)
+   237→// ------------------------------------------------------------
+   238→function buildBuggy(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+   239→  const g = new THREE.Group()
+   240→  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+   241→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2b2e30 })
+   242→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })
+   243→  const seatMat = new THREE.MeshLambertMaterial({ color: 0x35382e })
+   244→  const engMat = new THREE.MeshLambertMaterial({ color: 0x3a3f44 })
+   245→
+   246→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+   247→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+   248→    m.position.set(x, y, z)
+   249→    m.castShadow = hi
+   250→    m.receiveShadow = hi
+   251→    g.add(m)
+   252→    return m
+   253→  }
+   254→
+   255→  // днище и корпус
+   256→  box(1.42, 0.14, 2.5, darkMat, 0, 0.5, -0.1)
+   257→  box(1.5, 0.42, 2.2, paintMat, 0, 0.74, -0.15)
+   258→  // острый нос
+   259→  box(1.0, 0.3, 0.85, paintMat, 0, 0.66, 1.2)
+   260→  box(0.5, 0.22, 0.5, paintMat, 0, 0.6, 1.7)
+   261→  // боковые пороги-дуги
+   262→  box(0.18, 0.16, 1.9, metalMat, -0.78, 0.62, -0.2)
+   263→  box(0.18, 0.16, 1.9, metalMat, 0.78, 0.62, -0.2)
+   264→  // сиденье пилота (центральное)
+   265→  box(0.6, 0.18, 0.55, seatMat, 0, 1.0, 0.15)
+   266→  const back = box(0.6, 0.78, 0.16, seatMat, 0, 1.42, -0.22)
+   267→  back.rotation.x = -0.18
+   268→  box(0.66, 0.1, 0.62, seatMat, 0, 1.82, -0.16)
+   269→  // двигатель сзади
+   270→  box(0.95, 0.5, 0.75, engMat, 0, 1.0, -1.15)
+   271→  box(0.7, 0.2, 0.5, darkMat, 0, 1.32, -1.15)
+   272→  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.6, 8), metalMat)
+   273→  pipe.position.set(0.4, 1.6, -1.25)
+   274→  pipe.rotation.z = 0.12
+   275→  g.add(pipe)
+   276→  // руль
+   277→  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.028, 8, 16), darkMat)
+   278→  sw.position.set(0, 1.28, 0.68)
+   279→  sw.rotation.x = -0.6
+   280→  g.add(sw)
+   281→  // каркас безопасности
+   282→  const post = (x: number, z: number, h: number, tilt = 0) => {
+   283→    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, h, 6), metalMat)
+   284→    c.position.set(x, 0.95 + h / 2, z)
+   285→    c.rotation.x = tilt
+   286→    c.castShadow = hi
+   287→    g.add(c)
+   288→  }
+   289→  post(-0.62, 0.72, 1.0, -0.22)
+   290→  post(0.62, 0.72, 1.0, -0.22)
+   291→  post(-0.62, -0.62, 1.0, 0.18)
+   292→  post(0.62, -0.62, 1.0, 0.18)
+   293→  for (const x of [-0.62, 0.62]) {
+   294→    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.4, 6), metalMat)
+   295→    rail.rotation.x = Math.PI / 2
+   296→    rail.position.set(x, 1.9, 0.05)
+   297→    g.add(rail)
+   298→  }
+   299→  const cross = (z: number, y: number) => {
+   300→    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.24, 6), metalMat)
+   301→    c.rotation.z = Math.PI / 2
+   302→    c.position.set(0, y, z)
+   303→    g.add(c)
+   304→  }
+   305→  cross(0.7, 1.88)
+   306→  cross(-0.62, 1.88)
+   307→  // крылья-фендеры
+   308→  box(0.3, 0.3, 0.9, paintMat, -0.85, 0.86, 1.05)
+   309→  box(0.3, 0.3, 0.9, paintMat, 0.85, 0.86, 1.05)
+   310→  box(0.34, 0.34, 1.0, paintMat, -0.88, 0.95, -1.0)
+   311→  box(0.34, 0.34, 1.0, paintMat, 0.88, 0.95, -1.0)
+   312→  // фара-искатель на дуге
+   313→  const spot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.16, 10), new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 }))
+   314→  spot.rotation.x = Math.PI / 2
+   315→  spot.position.set(0, 1.98, 0.75)
+   316→  g.add(spot)
+   317→
+   318→  // колёса: передние меньше, задние большие
+   319→  const wheels: THREE.Object3D[] = []
+   320→  const frontSteer: THREE.Group[] = []
+   321→  const layout: [number, number, number, boolean][] = [
+   322→    [-0.85, 1.05, 0.44, true], [0.85, 1.05, 0.44, true],
+   323→    [-0.85, -1.0, 0.56, false], [0.85, -1.0, 0.56, false],
+   324→  ]
+   325→  for (const [x, z, r, front] of layout) {
+   326→    const w = makeWheel(r, front ? 0.34 : 0.42, hi)
+   327→    if (front) {
+   328→      const sg = new THREE.Group()
+   329→      sg.position.set(x, r, z)
+   330→      sg.add(w)
+   331→      g.add(sg)
+   332→      frontSteer.push(sg)
+   333→    } else {
+   334→      w.position.set(x, r, z)
+   335→      g.add(w)
+   336→    }
+   337→    wheels.push(w)
+   338→  }
+   339→  return { group: g, wheels, frontSteer }
+   340→}
+   341→
+   342→// ------------------------------------------------------------
+   343→// v10: Катер «Стриж» (алюминиевый прогулочный корпус)
+   344→// нос — локальный +Z; плавает на уровне воды, кильватерный след
+   345→// ------------------------------------------------------------
+   346→function buildBoat(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+   347→  const g = new THREE.Group()
+   348→  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+   349→  const paintDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(paint).multiplyScalar(0.7) })
+   350→  const hullMat = new THREE.MeshLambertMaterial({ color: 0x8f9499 })
+   351→  const deckMat = new THREE.MeshLambertMaterial({ color: 0xb8ab8f })
+   352→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2b2e30 })
+   353→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })
+   354→  const glassMat = new THREE.MeshLambertMaterial({ color: 0xa8c4d4, transparent: true, opacity: 0.45 })
+   355→  const seatMat = new THREE.MeshLambertMaterial({ color: 0x3a4038 })
+   356→  const redMat = new THREE.MeshBasicMaterial({ color: 0xd23c2e })
+   357→  const greenMat = new THREE.MeshBasicMaterial({ color: 0x2ea44f })
+   358→  const whiteMat = new THREE.MeshBasicMaterial({ color: 0xfff4d8 })
+   359→
+   360→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+   361→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+   362→    m.position.set(x, y, z)
+   363→    m.castShadow = hi
+   364→    m.receiveShadow = hi
+   365→    g.add(m)
+   366→    return m
+   367→  }
+   368→
+   369→  // корпус: корма-ванна + зауженная носовая половина
+   370→  box(1.9, 0.52, 2.6, paintMat, 0, 0.34, -0.9)      // кормовая часть
+   371→  box(1.54, 0.5, 1.5, paintMat, 0, 0.35, 0.55)      // середина (уже)
+   372→  box(1.0, 0.44, 1.05, paintMat, 0, 0.38, 1.55)     // нос (ещё уже)
+   373→  // острая форштевень-призма (треугольное сечение в плане, остриё вперёд)
+   374→  const bow = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.44, 3), paintDark)
+   375→  bow.scale.set(1, 1, 1.2)
+   376→  bow.position.set(0, 0.4, 2.16)
+   377→  bow.castShadow = hi
+   378→  g.add(bow)
+   379→  // привальный брус по борту
+   380→  box(0.1, 0.16, 2.6, paintDark, -0.95, 0.62, -0.9)
+   381→  box(0.1, 0.16, 2.6, paintDark, 0.95, 0.62, -0.9)
+   382→  box(0.08, 0.14, 1.5, paintDark, -0.77, 0.62, 0.55)
+   383→  box(0.08, 0.14, 1.5, paintDark, 0.77, 0.62, 0.55)
+   384→  // палуба-настил (видна сверху) + рундук на носу
+   385→  box(1.7, 0.07, 2.5, deckMat, 0, 0.6, -0.85)
+   386→  box(1.34, 0.07, 1.4, deckMat, 0, 0.61, 0.6)
+   387→  box(0.9, 0.3, 0.55, hullMat, 0, 0.78, 1.7)
+   388→  // cockpit: пол и банки-сиденья
+   389→  box(1.6, 0.06, 1.9, hullMat, 0, 0.63, -0.85)
+   390→  box(1.5, 0.16, 0.5, seatMat, 0, 0.7, -1.5)
+   391→  box(1.5, 0.16, 0.5, seatMat, 0, 0.7, 0.25)
+   392→  // консоль управления + ветровое стекло
+   393→  box(1.3, 0.5, 0.42, paintDark, 0, 0.92, 0.85)
+   394→  box(1.2, 0.06, 0.5, metalMat, 0, 1.18, 0.9)
+   395→  const ws = box(1.24, 0.5, 0.05, glassMat, 0, 1.4, 1.02)
+   396→  ws.rotation.x = -0.22
+   397→  // штурвал на консоли
+   398→  const sw = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.026, 8, 16), darkMat)
+   399→  sw.position.set(0, 1.06, 0.62)
+   400→  sw.rotation.x = -0.7
+   401→  g.add(sw)
+   402→  // кормовой рым + флагшток
+   403→  box(0.5, 0.1, 0.14, metalMat, 0, 0.66, -2.2)
+   404→  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.0, 6), metalMat)
+   405→  mast.position.set(0, 1.2, -2.12)
+   406→  g.add(mast)
+   407→  // навигационные огни: красный (левый борт), зелёный (правый), белый кормовой
+   408→  box(0.12, 0.1, 0.1, redMat, -0.72, 0.72, 1.35)
+   409→  box(0.12, 0.1, 0.1, greenMat, 0.72, 0.72, 1.35)
+   410→  box(0.1, 0.1, 0.1, whiteMat, 0, 1.72, -2.12)
+   411→  // подвесной мотор на транце
+   412→  box(0.42, 0.62, 0.34, metalMat, 0, 0.78, -2.3)
+   413→  box(0.16, 0.5, 0.12, darkMat, 0, 0.46, -2.44)
+   414→  box(0.3, 0.16, 0.2, darkMat, 0, 1.14, -2.3)
+   415→
+   416→  // колес нет — но интерфейс единый
+   417→  return { group: g, wheels: [], frontSteer: [] }
+   418→}
+   419→
+   420→// ------------------------------------------------------------
+   421→// v16 «ЗАПРАВКА»: Мотоцикл «ВЕПРЬ» (лёгкий и быстрый)
+   422→// нос — локальный +Z; низкий силуэт, глушитель, фара
+   423→// ------------------------------------------------------------
+   424→function buildMoto(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+   425→  const g = new THREE.Group()
+   426→  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+   427→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x26282c })
+   428→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })
+   429→  const chromeMat = new THREE.MeshLambertMaterial({ color: 0x8f949a })
+   430→  const rubberMat = new THREE.MeshLambertMaterial({ color: 0x1a1b1d })
+   431→  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+   432→
+   433→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+   434→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+   435→    m.position.set(x, y, z)
+   436→    m.castShadow = hi
+   437→    g.add(m)
+   438→    return m
+   439→  }
+   440→
+   441→  // рама: две продольные балки
+   442→  box(0.07, 0.09, 1.15, darkMat, -0.13, 0.52, 0.05)
+   443→  box(0.07, 0.09, 1.15, darkMat, 0.13, 0.52, 0.05)
+   444→  // двигатель-блок между рамой
+   445→  box(0.34, 0.30, 0.38, metalMat, 0, 0.55, 0.1)
+   446→  box(0.38, 0.08, 0.30, darkMat, 0, 0.72, 0.1)
+   447→  // бензобак (каплевидный)
+   448→  box(0.30, 0.20, 0.42, paintMat, 0, 0.82, 0.18)
+   449→  box(0.20, 0.10, 0.22, paintMat, 0, 0.91, 0.1)
+   450→  const cap2 = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 8), chromeMat)
+   451→  cap2.position.set(0, 0.99, 0.06)
+   452→  g.add(cap2)
+   453→  // сиденье двухместное
+   454→  box(0.26, 0.09, 0.52, darkMat, 0, 0.80, -0.36)
+   455→  box(0.24, 0.16, 0.14, darkMat, 0, 0.86, -0.62) // задний "бублик"
+   456→  // заднее крыло
+   457→  box(0.24, 0.06, 0.34, paintMat, 0, 0.72, -0.72)
+   458→  box(0.16, 0.16, 0.05, darkMat, 0, 0.86, -0.86) // стоп-сигнал
+   459→  // переднее крыло над колесом
+   460→  box(0.18, 0.06, 0.40, paintMat, 0, 0.62, 0.78)
+   461→
+   462→  // вилка передняя (две трубы под углом) + фара
+   463→  for (const sx of [-0.09, 0.09]) {
+   464→    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.62, 8), chromeMat)
+   465→    tube.position.set(sx, 0.60, 0.68)
+   466→    tube.rotation.x = 0.42
+   467→    tube.castShadow = hi
+   468→    g.add(tube)
+   469→  }
+   470→  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.12, 0.14, 10), lightMat)
+   471→  head.rotation.x = Math.PI / 2 - 0.42
+   472→  head.position.set(0, 0.86, 0.62)
+   473→  g.add(head)
+   474→  // руль: поперечная труба + грипсы + зеркала
+   475→  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 8), chromeMat)
+   476→  bar.rotation.z = Math.PI / 2
+   477→  bar.position.set(0, 0.98, 0.44)
+   478→  bar.castShadow = hi
+   479→  g.add(bar)
+   480→  for (const sx of [-0.27, 0.27]) {
+   481→    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), rubberMat)
+   482→    grip.rotation.z = Math.PI / 2
+   483→    grip.position.set(sx, 0.98, 0.44)
+   484→    g.add(grip)
+   485→  }
+   486→
+   487→  // глушитель — толстая труба вдоль правого борта вверх
+   488→  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.055, 0.85, 8), chromeMat)
+   489→  exhaust.rotation.x = Math.PI / 2 - 0.28
+   490→  exhaust.position.set(0.18, 0.5, -0.28)
+   491→  exhaust.castShadow = hi
+   492→  g.add(exhaust)
+   493→  // багажник-часть сзади
+   494→  box(0.22, 0.05, 0.2, metalMat, 0, 0.95, -0.55)
+   495→
+   496→  // колёса: переднее в поворотной группе, заднее на оси
+   497→  const mkMotoWheel = (): THREE.Group => {
+   498→    const wg = new THREE.Group()
+   499→    const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.12, 14), rubberMat)
+   500→    tire.rotation.z = Math.PI / 2
+   501→    tire.castShadow = hi
+   502→    wg.add(tire)
+   503→    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 8), chromeMat)
+   504→    hub.rotation.z = Math.PI / 2
+   505→    wg.add(hub)
+   506→    // спицы
+   507→    for (let i = 0; i < 3; i++) {
+   508→      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.6, 0.02), metalMat)
+   509→      spoke.rotation.x = (i / 3) * Math.PI
+   510→      wg.add(spoke)
+   511→    }
+   512→    return wg
+   513→  }
+   514→  const wheels: THREE.Object3D[] = []
+   515→  const frontSteer: THREE.Group[] = []
+   516→  {
+   517→    const sg = new THREE.Group()
+   518→    sg.position.set(0, 0.33, 0.80)
+   519→    const w = mkMotoWheel()
+   520→    sg.add(w)
+   521→    g.add(sg)
+   522→    frontSteer.push(sg)
+   523→    wheels.push(w)
+   524→  }
+   525→  {
+   526→    const w = mkMotoWheel()
+   527→    w.position.set(0, 0.33, -0.72)
+   528→    g.add(w)
+   529→    wheels.push(w)
+   530→  }
+   531→  return { group: g, wheels, frontSteer }
+   532→}
+   533→
+   534→// ------------------------------------------------------------
+   535→// v24 «ГЛУБИНА»: самосвал «БЕГЕМОТ» — карьерный грузовик.
+   536→// Высокая кабина с решёткой, самосвальный кузов с бортами
+   537→// и горкой щебня, 6 колёс (2 передних поворотные, две задние
+   538→// тележки), противопылевой козырёк над кабиной. Тяжёлый и
+   539→// медленный, зато сносит заборы и ботов
+   540→// ------------------------------------------------------------
+   541→function buildTruck(paint: number, hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+   542→  const g = new THREE.Group()
+   543→  const paintMat = new THREE.MeshLambertMaterial({ color: paint })
+   544→  const paintDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(paint).multiplyScalar(0.72) })
+   545→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2e3134 })
+   546→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x565b60 })
+   547→  const glassMat = new THREE.MeshLambertMaterial({ color: 0xa8c4d4, transparent: true, opacity: 0.45 })
+   548→  const rubberMat = new THREE.MeshLambertMaterial({ color: 0x1f2022 })
+   549→  const gravelMat = new THREE.MeshLambertMaterial({ color: 0x7d786e })
+   550→  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+   551→
+   552→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+   553→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+   554→    m.position.set(x, y, z)
+   555→    m.castShadow = hi
+   556→    m.receiveShadow = hi
+   557→    g.add(m)
+   558→    return m
+   559→  }
+   560→
+   561→  // рама (лонжероны)
+   562→  box(0.14, 0.22, 6.0, darkMat, -0.55, 0.62, 0)
+   563→  box(0.14, 0.22, 6.0, darkMat, 0.55, 0.62, 0)
+   564→  box(1.3, 0.12, 5.6, darkMat, 0, 0.58, 0)
+   565→  // передний бампер + ступеньки доступа в кабину
+   566→  box(2.5, 0.5, 0.3, metalMat, 0, 0.62, 3.05)
+   567→  box(0.9, 0.1, 0.5, metalMat, 0, 0.5, 2.5)
+   568→  box(0.9, 0.1, 0.5, metalMat, 0, 0.95, 2.2)
+   569→
+   570→  // ---- кабина (высокая, над двигателем) ----
+   571→  const cab = new THREE.Group()
+   572→  cab.position.set(0, 0, 2.1)
+   573→  // нижняя «юбка» кабины (пороги/крылья)
+   574→  const skirt = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.55, 2.1), paintMat)
+   575→  skirt.position.set(0, 1.0, 0)
+   576→  skirt.castShadow = hi
+   577→  cab.add(skirt)
+   578→  const cabBody = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.05, 2.0), paintMat)
+   579→  cabBody.position.set(0, 1.55, 0)
+   580→  cabBody.castShadow = hi; cabBody.receiveShadow = hi
+   581→  cab.add(cabBody)
+   582→  // лобовое стекло + боковые
+   583→  const ws = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.7, 0.06), glassMat)
+   584→  ws.position.set(0, 1.75, 1.02)
+   585→  cab.add(ws)
+   586→  for (const sx of [-1.18, 1.18]) {
+   587→    const sw = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, 1.2), glassMat)
+   588→    sw.position.set(sx, 1.75, 0.2)
+   589→    cab.add(sw)
+   590→  }
+   591→  // крыша с козырьком-противопыльным
+   592→  const roofP = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 2.2), paintMat)
+   593→  roofP.position.set(0, 2.12, 0)
+   594→  roofP.castShadow = hi
+   595→  cab.add(roofP)
+   596→  const brow = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.06, 0.5), paintDark)
+   597→  brow.position.set(0, 2.2, 1.0)
+   598→  brow.rotation.x = 0.3
+   599→  cab.add(brow)
+   600→  // двери (швы) + ручки
+   601→  for (const sx of [-1.16, 1.16]) {
+   602→    const seam = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.85, 0.03), paintDark)
+   603→    seam.position.set(sx, 1.55, 0.85)
+   604→    cab.add(seam)
+   605→    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.18), darkMat)
+   606→    handle.position.set(sx, 1.35, 0.55)
+   607→    cab.add(handle)
+   608→  }
+   609→  // зеркала на кронштейнах
+   610→  for (const sx of [-1.35, 1.35]) {
+   611→    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.05), darkMat)
+   612→    arm.position.set(sx * 0.82, 1.95, 0.9)
+   613→    cab.add(arm)
+   614→    const mir = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.2), metalMat)
+   615→    mir.position.set(sx, 1.85, 0.9)
+   616→    cab.add(mir)
+   617→  }
+   618→  // фары + габариты
+   619→  for (const sx of [-0.85, 0.85]) {
+   620→    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.1, 10), lightMat)
+   621→    hl.rotation.x = Math.PI / 2
+   622→    hl.position.set(sx, 1.15, 1.05)
+   623→    cab.add(hl)
+   624→  }
+   625→  // выхлопная труба-стояк за кабиной
+   626→  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.075, 2.0, 8), metalMat)
+   627→  stack.position.set(-1.05, 1.6, -1.05)
+   628→  stack.castShadow = hi
+   629→  g.add(stack)
+   630→  const stackCap = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.1, 8), darkMat)
+   631→  stackCap.position.set(-1.05, 2.62, -1.05)
+   632→  g.add(stackCap)
+   633→  // «кенгурятник»-решётка перед кабиной
+   634→  for (let i = 0; i < 4; i++) {
+   635→    const bar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 0.06), metalMat)
+   636→    bar.position.set(0, 0.85 + i * 0.24, 3.16)
+   637→    g.add(bar)
+   638→  }
+   639→  g.add(cab)
+   640→
+   641→  // ---- самосвальный кузов ----
+   642→  const bed = new THREE.Group()
+   643→  bed.position.set(0, 0, -1.55)
+   644→  // дно (уже сверху рамы)
+   645→  const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.14, 3.7), paintDark)
+   646→  bedFloor.position.set(0, 1.1, 0)
+   647→  bedFloor.castShadow = hi; bedFloor.receiveShadow = hi
+   648→  bed.add(bedFloor)
+   649→  // борта: передний щит выше (карман), продольные и задний откидной
+   650→  const mkBoard = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+   651→    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), paintMat)
+   652→    b.position.set(x, y, z)
+   653→    b.castShadow = hi
+   654→    bed.add(b)
+   655→  }
+   656→  mkBoard(2.45, 0.75, 0.1, 0, 1.55, 1.8)   // передний щит
+   657→  mkBoard(0.1, 0.6, 3.7, -1.18, 1.45, 0)   // левый борт
+   658→  mkBoard(0.1, 0.6, 3.7, 1.18, 1.45, 0)    // правый борт
+   659→  mkBoard(2.45, 0.6, 0.1, 0, 1.45, -1.8)   // задний борт
+   660→  // рёбра-подкрышки кузова
+   661→  for (let i = 0; i < 4; i++) {
+   662→    const rib = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.08, 0.12), paintDark)
+   663→    rib.position.set(0, 0.98, -1.4 + i * 0.95)
+   664→    bed.add(rib)
+   665→  }
+   666→  // горка щебня в кузове (конус)
+   667→  const gravel = new THREE.Mesh(new THREE.ConeGeometry(0.85, 0.55, 8), gravelMat)
+   668→  gravel.position.set(0, 1.45, -0.2)
+   669→  gravel.castShadow = hi
+   670→  bed.add(gravel)
+   671→  // надставные борта над кабиной (карман самосвала)
+   672→  mkBoard(2.45, 0.35, 0.08, 0, 1.95, 1.84)
+   673→  g.add(bed)
+   674→  // козырёк над кабиной — отсыпной щиток
+   675→  const shield = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.06, 0.6), paintDark)
+   676→  shield.position.set(0, 2.28, 1.35)
+   677→  shield.rotation.x = -0.5
+   678→  g.add(shield)
+   679→
+   680→  // ---- колёса: 2 передних (поворот) + 4 задних (тележка) ----
+   681→  const wheels: THREE.Object3D[] = []
+   682→  const frontSteer: THREE.Group[] = []
+   683→  const mkTruckWheel = (r: number): THREE.Group => {
+   684→    const wg = new THREE.Group()
+   685→    const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.42, 14), rubberMat)
+   686→    tire.rotation.z = Math.PI / 2
+   687→    tire.castShadow = hi
+   688→    wg.add(tire)
+   689→    const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, 0.46, 8), metalMat)
+   690→    hub.rotation.z = Math.PI / 2
+   691→    wg.add(hub)
+   692→    // протектор-грунтозацепы
+   693→    for (let i = 0; i < 6; i++) {
+   694→      const lug = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.06), rubberMat)
+   695→      lug.rotation.x = (i / 6) * Math.PI
+   696→      wg.add(lug)
+   697→    }
+   698→    return wg
+   699→  }
+   700→  for (const sx of [-1.12, 1.12]) {
+   701→    const sg = new THREE.Group()
+   702→    sg.position.set(sx, 0.62, 2.25)
+   703→    const w = mkTruckWheel(0.62)
+   704→    sg.add(w)
+   705→    g.add(sg)
+   706→    frontSteer.push(sg)
+   707→    wheels.push(w)
+   708→  }
+   709→  for (const az of [-0.95, -2.25]) {
+   710→    for (const sx of [-1.12, 1.12]) {
+   711→      const w = mkTruckWheel(0.62)
+   712→      w.position.set(sx, 0.62, az)
+   713→      g.add(w)
+   714→      wheels.push(w)
+   715→    }
+   716→  }
+   717→  // грязевые щитки над задней тележкой
+   718→  for (const sx of [-1.25, 1.25]) {
+   719→    const fender = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, 2.6), paintDark)
+   720→    fender.position.set(sx, 1.32, -1.6)
+   721→    g.add(fender)
+   722→  }
+   723→  return { group: g, wheels, frontSteer }
+   724→}
+   725→
+   726→// ------------------------------------------------------------
+   727→// v35 «ИСКАТЕЛЬ»: армейский пикап «БАРС» 4×4 — глухая кабина,
+   728→// кунг-тент над кузовом, бугель-бар и ФАРА-ИСКАТЕЛЬ на крыше
+   729→// (единственная машина с ночным прожектором — светит куда
+   730→// смотрит водитель, но выдаёт позицию)
+   731→// ------------------------------------------------------------
+   732→function buildPickup(hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[]; spotMesh: THREE.Object3D } {
+   733→  const g = new THREE.Group()
+   734→  const paintMat = new THREE.MeshLambertMaterial({ color: 0x5c6b4a })   // армейский зелёный
+   735→  const paintDark = new THREE.MeshLambertMaterial({ color: 0x46533a })
+   736→  const darkMat = new THREE.MeshLambertMaterial({ color: 0x2e3134 })
+   737→  const metalMat = new THREE.MeshLambertMaterial({ color: 0x565b60 })
+   738→  const glassMat = new THREE.MeshLambertMaterial({ color: 0x9ab8c8, transparent: true, opacity: 0.42 })
+   739→  const tarpMat = new THREE.MeshLambertMaterial({ color: 0x4a5340 })    // тент кунга
+   740→  const lightMat = new THREE.MeshLambertMaterial({ color: 0xf7ecc0, emissive: 0x6a6448 })
+   741→  const tailMat = new THREE.MeshLambertMaterial({ color: 0x8a2820, emissive: 0x40100a })
+   742→
+   743→  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+   744→    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+   745→    m.position.set(x, y, z)
+   746→    m.castShadow = hi
+   747→    m.receiveShadow = hi
+   748→    g.add(m)
+   749→    return m
+   750→  }
+   751→
+   752→  // рама + широкие пороги
+   753→  box(0.14, 0.18, 4.5, darkMat, -0.5, 0.4, 0)
+   754→  box(0.14, 0.18, 4.5, darkMat, 0.5, 0.4, 0)
+   755→  box(0.22, 0.1, 2.6, metalMat, -1.0, 0.62, -0.4)
+   756→  box(0.22, 0.1, 2.6, metalMat, 1.0, 0.62, -0.4)
+   757→  // ---- кабина с ГЛУХОЙ крышей (в отличие от открытого джипа) ----
+   758→  box(1.86, 0.66, 1.9, paintMat, 0, 0.98, 1.25)          // низ кабины
+   759→  box(1.86, 0.62, 1.86, paintMat, 0, 1.62, 1.22)         // верх кабины
+   760→  const ws = box(1.72, 0.5, 0.05, glassMat, 0, 1.62, 2.18)
+   761→  ws.rotation.x = -0.12                                   // лобовое
+   762→  box(0.05, 0.42, 1.5, glassMat, -0.93, 1.6, 1.2)         // боковые стёкла
+   763→  box(0.05, 0.42, 1.5, glassMat, 0.93, 1.6, 1.2)
+   764→  box(1.9, 0.09, 2.0, paintDark, 0, 1.96, 1.22)            // крыша
+   765→  // бугель-«кенгурятник»: решётка + боковые стойки к бамперу + крюк-лебёдка
+   766→  // (v35.1 по VLM: горизонтальные прутья висели без крепления по краям)
+   767→  box(1.9, 0.14, 0.2, metalMat, 0, 0.82, 2.42)
+   768→  for (let i = 0; i < 3; i++) box(1.9, 0.05, 0.05, metalMat, 0, 0.5 + i * 0.32, 2.5)
+   769→  for (const sx of [-0.9, 0.9]) {
+   770→    const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.75, 0.06), metalMat)
+   771→    post.position.set(sx, 0.68, 2.46)
+   772→    g.add(post)
+   773→  }
+   774→  const hook = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.03, 6, 10), metalMat)
+   775→  hook.position.set(0, 0.6, 2.62)
+   776→  hook.rotation.y = Math.PI / 2
+   777→  g.add(hook)
+   778→  // фары (спереди) + габариты (v35.1 БАГФИКС по VLM: стояли в СЕРЕДИНЕ
+   779→  // кузова z=0.26 — не видны с кормы; v35.2 по VLM: у нижних углов их
+   780→  // закрывала запаска/канистра и они терялись — теперь КРУПНЕЕ, СВЕТЛЕЕ,
+   781→  // на ВЕРХНИХ углах заднего клапана, с усиленным emissive)
+   782→  for (const sx of [-0.62, 0.62]) {
+   783→    const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 10), lightMat)
+   784→    hl.rotation.x = Math.PI / 2
+   785→    hl.position.set(sx, 1.06, 2.24)
+   786→    g.add(hl)
+   787→  }
+   788→  const tailBright = new THREE.MeshLambertMaterial({ color: 0xb03024, emissive: 0x70160c })
+   789→  box(0.3, 0.16, 0.06, tailBright, -0.72, 1.78, -2.53)
+   790→  box(0.3, 0.16, 0.06, tailBright, 0.72, 1.78, -2.53)
+   791→  // ---- ФАРА-ИСКАТЕЛЬ: стойка над ПЕРЕДНЕЙ кромкой крыши, корпус крупный
+   792→  // (v35.1 по VLM: головка была мелкой и «тонула» за крышей; стойка
+   793→  // стояла в середине крыши и читалась как труба СКВОЗЬ кузов)
+   794→  const spotPole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.38, 8), metalMat)
+   795→  spotPole.position.set(0, 2.17, 1.55)
+   796→  spotPole.castShadow = hi
+   797→  g.add(spotPole)
+   798→  // подкос от крыши к верху стойки (треугольник жёсткости)
+   799→  const brace = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.42), metalMat)
+   800→  brace.position.set(0, 2.34, 1.77)
+
+[showing lines 1-800 of 1791; use offset=801 with limit to continue reading]
