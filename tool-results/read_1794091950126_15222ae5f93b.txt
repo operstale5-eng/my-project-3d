@@ -1,0 +1,1017 @@
+     1→// ============================================================
+     2→// Игрок: контроллер FPP, инвентарь, стрельба, лечение, гранаты
+     3→// ============================================================
+     4→
+     5→import * as THREE from 'three'
+     6→import { WEAPONS, HEALS, VESTS, HELMETS, ATTACHMENTS, NV } from './constants'
+     7→import type { AmmoType, WeaponDef, AttachId } from './constants'
+     8→import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders } from './world'
+     9→import type { GameAudio } from './audio'
+    10→import type { LootEntity, LootItem, LootManager } from './loot'
+    11→import { buildWeaponModel, applyAttachments } from './weapons3d'
+    12→
+    13→export interface WeaponSlot {
+    14→  weaponId: string | null
+    15→  mag: number
+    16→  att: string[]     // надетые модули
+    17→}
+    18→
+    19→// Эффективные параметры оружия с учётом модулей и стойки
+    20→export interface EffStats {
+    21→  mag: number          // ёмкость магазина
+    22→  adsZoom: number
+    23→  spreadMul: number    // множитель разброса (модули)
+    24→  recoilMul: number    // множитель отдачи
+    25→  reload: number       // время перезарядки
+    26→  silenced: boolean    // глушитель (встроенный или модуль)
+    27→  scope: boolean       // сетка оптики при ADS
+    28→  stanceMul: number    // множитель разброса от стойки
+    29→  hearRadius: number   // радиус слуха ботов на выстрел (м)
+    30→}
+    31→
+    32→export interface PlayerInventory {
+    33→  slots: [WeaponSlot, WeaponSlot, WeaponSlot, WeaponSlot] // 1,2 основные | 3 пистолет | 4 кулаки
+    34→  activeSlot: number
+    35→  ammo: Record<AmmoType, number>
+    36→  heals: Record<string, number>
+    37→  grenades: number
+    38→  smokes: number
+    39→  molotovs: number
+    40→  flashes: number        // v13 «ЗАРЯ»: светошумовые
+    41→  mines: number         // v37 «ЗАПАДНЯ»: осколочные мины «ЛЕПЕСТОК»
+    42→  pnv: boolean          // v38 «СОВА»: прибор ночного видения надет (в рюкзаке)
+    43→  pnvCharge: number     // v38: остаток батареи, с
+    44→  vestLevel: number   // 0..3
+    45→  helmetLevel: number
+    46→}
+    47→
+    48→export interface PlayerStats {
+    49→  kills: number
+    50→  damage: number
+    51→  survivedTime: number
+    52→  shotsFired: number
+    53→  shotsHit: number
+    54→  headshots: number
+    55→}
+    56→
+    57→export type PlayerState = 'plane' | 'freefall' | 'parachute' | 'ground' | 'dead' | 'won'
+    58→
+    59→// ОПТИМИЗАЦИЯ v9: позиции viewmodel — предсозданные векторы
+    60→// (раньше здесь аллоцировалось 2 Vector3 каждый кадр — мусор для GC)
+    61→const VM_POS_ADS = new THREE.Vector3(0.001, -0.148, -0.30)
+    62→const VM_POS_HIP = new THREE.Vector3(0.16, -0.20, -0.38)
+    63→
+    64→export class PlayerController {
+    65→  pos = new THREE.Vector3(0, 400, 0)      // ноги
+    66→  vel = new THREE.Vector3()
+    67→  yaw = 0
+    68→  pitch = 0
+    69→  hp = 100
+    70→  boost = 0
+    71→  state: PlayerState = 'plane'
+    72→  crouched = false
+    73→  prone = false            // позиция «лёжа» (Z)
+    74→  sprinting = false
+    75→  grounded = true
+    76→  eyeH = 1.62
+    77→  private eyeCur = 1.62   // текущая высота глаз (плавная смена стойки)
+    78→  driving = false   // за рулём транспорта
+    79→  /** v45 «ПРОКАТ»: на аттракционе парка (кабинка колеса/лошадка
+    80→   *  карусели) — движение заблокировано, позицию синхронизирует
+    81→   *  RideSystem; СТРЕЛЬБА РАЗРЕШЕНА (верх колеса — снайперское
+    82→   *  гнездо 29 м), лечение/перезарядка — как обычно */
+    83→  riding = false
+    84→  /** v36 «КАРАУЛ»: за станковым пулемётом «УТЁС» (движение
+    85→   *  заблокировано, взгляд = наводка ствола; огонь — через
+    86→   *  onTurretFire, всё хозяйство — в game.ts) */
+    87→  manning = false
+    88→
+    89→  // v15 «ШТУРМ» — ВЫНОСЛИВОСТЬ: спринт расходует запас (9/с),
+    90→  // восстановление — 7/с на ходу, 11/с стоя, 14/с сидя/лёжа;
+    91→  // при 0 — «сдох»: спринт блокируется до 25% (чтобы нельзя было
+    92→  // «пульсировать» на нулевой выносливости)
+    93→  stamina = 100
+    94→  private sprintLock = false
+    95→
+    96→  // v17 «ШТОРМА» — ЗАГЛЯДЫВАНИЕ (Q/E): корпус остаётся за укрытием,
+    97→  // голова выносится вбок. Стена ограничивает вынос (рейкаст).
+    98→  leanTarget = 0        // -1 влево · +1 вправо (желаемое)
+    99→  leanCur = 0           // сглаженное 0..±1 (для камеры и глаз)
+   100→
+   101→  // v22 «ПОЛДЕНЬ» — СВОБОДНЫЙ ОБЗОР (удерж. ALT): голова вертится,
+   102→  // корпус НЕТ — движение и стрельба остаются по основному курсу
+   103→  // (как в PUBG). Пока голова свёрнута — стрелять/бросать нельзя,
+   104→  // прицел скрыт. Отпустил ALT — голова плавно возвращается
+   105→  freeLook = false
+   106→  freeYaw = 0           // смещение взгляда по горизонтали (±2.4 рад)
+   107→  freePitch = 0         // по вертикали (±1.05 рад)
+   108→
+   109→  inv: PlayerInventory = {
+   110→    slots: [
+   111→      { weaponId: null, mag: 0, att: [] },
+   112→      { weaponId: null, mag: 0, att: [] },
+   113→      { weaponId: null, mag: 0, att: [] },
+   114→      { weaponId: 'fists', mag: 0, att: [] },
+   115→    ],
+   116→    activeSlot: 3,
+   117→    // v25: + '545' — патроны АКС-74У «КСЮХА»
+   118→    ammo: { '9mm': 0, '45acp': 0, '556': 0, '545': 0, '762': 0, '12g': 0, '300mag': 0, '939': 0, 'rocket': 0, 'bolt': 0 },
+   119→    heals: { bandage: 0, firstaid: 0, medkit: 0, energy: 0, painkiller: 0 },
+   120→    grenades: 0,
+   121→    smokes: 0,
+   122→    molotovs: 0,
+   123→    flashes: 0,
+   124→    mines: 0, // v37 «ЗАПАДНЯ»
+   125→    pnv: false,       // v38 «СОВА»
+   126→    pnvCharge: 0,     // v38: заряд батареи, с
+   127→    vestLevel: 0,
+   128→    helmetLevel: 0,
+   129→  }
+   130→
+   131→  stats: PlayerStats = { kills: 0, damage: 0, survivedTime: 0, shotsFired: 0, shotsHit: 0, headshots: 0 }
+   132→
+   133→  // таймеры
+   134→  reloadTimer = 0
+   135→  healTimer = 0
+   136→  healItemId: string | null = null
+   137→  fireCooldown = 0
+   138→  switchTimer = 0
+   139→
+   140→  // ввод
+   141→  keys: Record<string, boolean> = {}
+   142→  mouseDown = false
+   143→  ads = false
+   144→  firing = false
+   145→
+   146→  audio: GameAudio
+   147→  sensitivity = 1.0
+   148→  fovBase = 75
+   149→
+   150→  // viewmodel: детализированное оружие + руки
+   151→  viewModel = new THREE.Group()
+   152→  private vmGun = new THREE.Group()
+   153→  private weaponModels = new Map<string, THREE.Group>()
+   154→  private vmArms = new THREE.Group()
+   155→  private vmFlash: THREE.Mesh | null = null
+   156→  private vmRecoil = 0
+   157→  private stepDist = 0
+   158→  private vmCurrentId = ''
+   159→  private vmAttsKey = ''   // ключ набора модулей (пере-применение только при смене)
+   160→
+   161→  onShot?: (w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3, eff: EffStats) => void
+   162→  onMelee?: () => void
+   163→  /** v36 «КАРАУЛ»: ЛКМ за станковым «УТЁСом» — очередь (логика
+   164→   *  ленты/перегрева в game.ts; здесь только делегирование) */
+   165→  onTurretFire?: () => void
+   166→  onStateChange?: (s: PlayerState) => void
+   167→  /** v12 «ПАДЕНИЕ»: сильный удар о землю (вызывается при приземлении
+   168→   *  со скоростью выше безопасной; killed — упал насмерть) */
+   169→  onFallDamage?: (dmg: number, killed: boolean) => void
+   170→
+   171→  /** v12: 0..1 — плавный признак «игрок движется» (для динамического прицела) */
+   172→  moveBlend = 0
+   173→
+   174→  constructor(audio: GameAudio) {
+   175→    this.audio = audio
+   176→
+   177→    // руки viewmodel (в тактических перчатках, держат оружие)
+   178→    const gloveMat = new THREE.MeshLambertMaterial({ color: 0x3a3d33 })
+   179→    const sleeveMat = new THREE.MeshLambertMaterial({ color: 0x5a6b48 })
+   180→    const cuffMat = new THREE.MeshLambertMaterial({ color: 0x26241e })
+   181→    // левая рука (согнута, поддерживает цевьё)
+   182→    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.26), sleeveMat)
+   183→    armL.position.set(-0.055, -0.075, -0.16)
+   184→    armL.rotation.set(0.6, 0, 0.25)
+   185→    const handL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.075, 0.1), gloveMat)
+   186→    handL.position.set(-0.035, -0.03, -0.24)
+   187→    const cuffL = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.082, 0.035), cuffMat)
+   188→    cuffL.position.set(-0.045, -0.045, -0.185)
+   189→    cuffL.rotation.set(0.6, 0, 0.25)
+   190→    this.vmArms.add(armL, handL, cuffL)
+   191→    // часы на левом запястье
+   192→    const watch = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.028, 0.035), new THREE.MeshLambertMaterial({ color: 0x1a1a1a }))
+   193→    watch.position.set(-0.052, -0.06, -0.17)
+   194→    watch.rotation.set(0.6, 0, 0.25)
+   195→    this.vmArms.add(watch)
+   196→    // правая рука (на рукояти)
+   197→    const armR = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.22), sleeveMat)
+   198→    armR.position.set(0.06, -0.10, 0.02)
+   199→    armR.rotation.set(0.5, 0, -0.2)
+   200→    const handR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.08, 0.09), gloveMat)
+   201→    handR.position.set(0.03, -0.055, -0.08)
+   202→    const cuffR = new THREE.Mesh(new THREE.BoxGeometry(0.083, 0.086, 0.035), cuffMat)
+   203→    cuffR.position.set(0.05, -0.075, -0.02)
+   204→    cuffR.rotation.set(0.5, 0, -0.2)
+   205→    this.vmArms.add(armR, handR, cuffR)
+   206→    this.vmGun.add(this.vmArms)
+   207→    this.viewModel.add(this.vmGun)
+   208→    this.rebuildWeaponModel('fists')
+   209→  }
+   210→
+   211→  /** Построить модель активного оружия и показать её */
+   212→  private rebuildWeaponModel(id: string) {
+   213→    if (this.vmCurrentId === id) return
+   214→    // скрыть прошлые
+   215→    for (const m of this.weaponModels.values()) m.visible = false
+   216→    let model = this.weaponModels.get(id)
+   217→    if (!model) {
+   218→      model = buildWeaponModel(id)
+   219→      this.weaponModels.set(id, model)
+   220→      this.vmGun.add(model)
+   221→    }
+   222→    model.visible = true
+   223→    this.vmArms.visible = id !== 'fists'
+   224→    const fl = model.getObjectByName('flash')
+   225→    this.vmFlash = fl instanceof THREE.Mesh ? fl : null
+   226→    this.vmCurrentId = id
+   227→  }
+   228→
+   229→  setState(s: PlayerState) {
+   230→    if (this.state === s) return
+   231→    this.state = s
+   232→    this.onStateChange?.(s)
+   233→  }
+   234→
+   235→  activeWeapon(): WeaponDef {
+   236→    const slot = this.inv.slots[this.inv.activeSlot]
+   237→    return WEAPONS[slot.weaponId ?? 'fists'] ?? WEAPONS.fists
+   238→  }
+   239→
+   240→  activeSlotData(): WeaponSlot {
+   241→    return this.inv.slots[this.inv.activeSlot]
+   242→  }
+   243→
+   244→  /** Стойка: для HUD и заметности ботами */
+   245→  stance(): 'stand' | 'crouch' | 'prone' {
+   246→    if (this.prone) return 'prone'
+   247→    if (this.crouched) return 'crouch'
+   248→    return 'stand'
+   249→  }
+   250→
+   251→  // -----------------------------------------------------------
+   252→  // Эффективные параметры активного оружия (модули + стойка)
+   253→  // -----------------------------------------------------------
+   254→  effectiveStats(): EffStats {
+   255→    const w = this.activeWeapon()
+   256→    const atts = this.activeSlotData().att ?? []
+   257→    const eff: EffStats = {
+   258→      mag: w.magSize,
+   259→      adsZoom: w.adsZoom,
+   260→      spreadMul: 1,
+   261→      recoilMul: 1,
+   262→      reload: w.reloadTime,
+   263→      silenced: !!w.silenced,
+   264→      scope: !!w.scoped,
+   265→      stanceMul: this.prone ? 0.5 : this.crouched ? 0.75 : 1,
+   266→      hearRadius: w.cls === 'launcher' ? 320 : w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : w.cls === 'crossbow' ? 24 : 90,
+   267→    }
+   268→    for (const id of atts) {
+   269→      if (id === 'extmag') eff.mag = Math.round(w.magSize * 1.5)
+   270→      else if (id === 'scope4x') { eff.adsZoom = Math.max(4, w.adsZoom); eff.scope = true }
+   271→      else if (id === 'reddot') eff.spreadMul *= 0.8
+   272→      else if (id === 'compensator') eff.recoilMul *= 0.65
+   273→      else if (id === 'suppressor') eff.silenced = true
+   274→    }
+   275→    if (eff.silenced) eff.hearRadius = 24
+   276→    return eff
+   277→  }
+   278→
+   279→  /** Надеть модуль на совместимое оружие (приоритет — активный слот) */
+   280→  attachModule(attId: string): string | null {
+   281→    const def = ATTACHMENTS[attId as AttachId]
+   282→    if (!def) return null
+   283→    const order = [this.inv.activeSlot, 0, 1, 2, 3].filter((v, i, arr) => arr.indexOf(v) === i)
+   284→    for (const i of order) {
+   285→      const s = this.inv.slots[i]
+   286→      const w = WEAPONS[s.weaponId ?? '']
+   287→      if (!w || w.cls === 'melee') continue
+   288→      if (!def.classes.includes(w.cls)) continue
+   289→      if (attId === 'suppressor' && w.silenced) continue // глушитель уже встроен
+   290→      if (s.att.includes(attId)) continue
+   291→      s.att.push(attId)
+   292→      return `${def.name} → ${w.name}`
+   293→    }
+   294→    return null
+   295→  }
+   296→
+   297→  toggleProne() {
+   298→    // v48: + riding — на колесе обозрения «лечь» нельзя (глаз
+   299→    // проваливался в кабинку, HUD врал prone)
+   300→    // v49: + manning — за «УТЁСОМ» тоже нельзя: камера тонула в
+   301→    // настиле вышки (0.45 м), а стелс-множитель 0.55 работал даже
+   302→    // с очередями 12,7 мм — турель + «невидимка» одновременно
+   303→    if (this.state !== 'ground' || this.driving || this.riding || this.manning) return
+   304→    this.prone = !this.prone
+   305→    if (this.prone) this.crouched = false
+   306→    this.audio.click()
+   307→  }
+   308→
+   309→  // ------------------------------------------------------------
+   310→  // Ввод мыши
+   311→  // ------------------------------------------------------------
+   312→  onMouseMove(dx: number, dy: number) {
+   313→    const sens = this.sensitivity * 0.0022 * (this.ads ? 0.55 : 1)
+   314→    // v22: свободный обзор — мышь крутит ГОЛОВУ (камеру),
+   315→    // корпус/прицеливание не трогаем
+   316→    if (this.freeLook) {
+   317→      this.freeYaw = Math.max(-2.4, Math.min(2.4, this.freeYaw - dx * sens))
+   318→      this.freePitch = Math.max(-1.05, Math.min(1.05, this.freePitch - dy * sens))
+   319→      return
+   320→    }
+   321→    this.yaw -= dx * sens
+   322→    this.pitch -= dy * sens
+   323→    this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch))
+   324→  }
+   325→
+   326→  /** v22: угол камеры с учётом свободного обзора (голова + корпус) */
+   327→  viewYaw(): number { return this.yaw + this.freeYaw }
+   328→
+   329→  /** v22: наклон камеры с учётом свободного обзора */
+   330→  viewPitch(): number {
+   331→    return Math.max(-1.45, Math.min(1.45, this.pitch + this.freePitch))
+   332→  }
+   333→
+   334→  lookDir(): THREE.Vector3 {
+   335→    // v12 БАГФИКС «ПЕРЕВЁРНУТАЯ ВЕРТИКАЛЬ ПРИЦЕЛА»: раньше весь вектор
+   336→    // негировался (.negate()), из-за чего вертикаль была ИНВЕРТИРОВАНА
+   337→    // относительно камеры — камера смотрит вверх, а пуля летит вниз
+   338→    // (и наоборот). Проверено живым тестом: при pitch=+0.5 камера +0.479,
+   339→    // lookDir −0.479. Теперь направление СОВПАДАЕТ с камерой:
+   340→    // forward = (−sin(yaw)·cos(pitch), sin(pitch), −cos(yaw)·cos(pitch))
+   341→    return new THREE.Vector3(
+   342→      -Math.sin(this.yaw) * Math.cos(this.pitch),
+   343→      Math.sin(this.pitch),
+   344→      -Math.cos(this.yaw) * Math.cos(this.pitch),
+   345→    ).normalize()
+   346→  }
+   347→
+   348→  /** v17: вектор «право» от взгляда (для выноса глаз при заглядывании) */
+   349→  private rightVec(): THREE.Vector3 {
+   350→    return new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
+   351→  }
+   352→
+   353→  /** v17: текущий вынос −1..1 (для крена камеры и индикатора HUD) */
+   354→  get lean(): number { return this.leanCur }
+   355→
+   356→  eyePos(): THREE.Vector3 {
+   357→    // v17 «ШТОРМА»: при заглядывании глаза выносятся вбок (до 0.42 м)
+   358→    // и чуть опускаются — стрельба идёт ИЗ-ЗА угла, а не сквозь стену
+   359→    const eyeH2 = (this.crouched || this.prone) ? this.eyeCur : this.eyeH
+   360→    const p = new THREE.Vector3(this.pos.x, this.pos.y + eyeH2 - Math.abs(this.leanCur) * 0.08, this.pos.z)
+   361→    if (this.leanCur !== 0) p.addScaledVector(this.rightVec(), this.leanCur * 0.42)
+   362→    return p
+   363→  }
+   364→
+   365→  // ------------------------------------------------------------
+   366→  // Обновление (земля)
+   367→  // ------------------------------------------------------------
+   368→  update(dt: number, canMove: boolean) {
+   369→    this.fireCooldown = Math.max(0, this.fireCooldown - dt)
+   370→    this.switchTimer = Math.max(0, this.switchTimer - dt)
+   371→    this.stats.survivedTime += dt
+   372→
+   373→    // перезарядка
+   374→    if (this.reloadTimer > 0) {
+   375→      this.reloadTimer -= dt
+   376→      if (this.reloadTimer <= 0) this.finishReload()
+   377→    }
+   378→
+   379→    // лечение
+   380→    if (this.healTimer > 0 && this.healItemId) {
+   381→      this.healTimer -= dt
+   382→      if (this.healTimer <= 0) this.finishHeal()
+   383→    }
+   384→
+   385→    // буст-реген
+   386→    if (this.boost > 0) {
+   387→      const drain = Math.min(this.boost, dt * 0.9)
+   388→      this.boost -= drain
+   389→      if (this.hp < 100) this.hp = Math.min(100, this.hp + drain * (this.boost > 60 ? 1.4 : this.boost > 30 ? 0.9 : 0.5))
+   390→    }
+   391→
+   392→    if (this.state === 'ground' && canMove) this.updateGround(dt)
+   393→    if (this.state === 'freefall') this.updateFreefall(dt)
+   394→    if (this.state === 'parachute') this.updateParachute(dt)
+   395→
+   396→    // плавная смена высоты глаз (стоя → сидя → лёжа)
+   397→    const targetEye = this.prone ? 0.45 : this.crouched ? 1.05 : this.eyeH
+   398→    this.eyeCur += (targetEye - this.eyeCur) * Math.min(1, dt * 7)
+   399→
+   400→    // v17: сглаживание выноса заглядывания (возврат к 0 — тоже плавно);
+   401→    // за рулём/в падении вынос мгновенно гасится
+   402→    const wantLean = this.state === 'ground' && !this.driving ? this.leanTarget : 0
+   403→    this.leanCur += (wantLean - this.leanCur) * Math.min(1, dt * 9)
+   404→    if (Math.abs(this.leanCur) < 0.003) this.leanCur = 0
+   405→
+   406→    // v22: возврат головы после свободного обзора — плавный (~0.15 с),
+   407→    // не дёргает камеру рывком
+   408→    if (!this.freeLook) {
+   409→      if (this.freeYaw !== 0) {
+   410→        this.freeYaw *= Math.exp(-dt * 15)
+   411→        if (Math.abs(this.freeYaw) < 0.002) this.freeYaw = 0
+   412→      }
+   413→      if (this.freePitch !== 0) {
+   414→        this.freePitch *= Math.exp(-dt * 15)
+   415→        if (Math.abs(this.freePitch) < 0.002) this.freePitch = 0
+   416→      }
+   417→    }
+   418→
+   419→    // viewmodel анимация
+   420→    this.updateViewModel(dt)
+   421→  }
+   422→
+   423→  private updateGround(dt: number) {
+   424→    // за рулём позицию синхронизирует транспорт; v36: за станковым
+   425→    // «УТЁСом» игрок стоит на месте — наводка только взглядом;
+   426→    // v45: на аттракционе — позицию держит RideSystem (катание)
+   427→    if (this.driving || this.manning || this.riding) return
+   428→    const k = this.keys
+   429→    let mx = 0, mz = 0
+   430→    if (k['KeyW']) mz += 1
+   431→    if (k['KeyS']) mz -= 1
+   432→    if (k['KeyA']) mx -= 1
+   433→    if (k['KeyD']) mx += 1
+   434→
+   435→    this.crouched = !!k['KeyC'] && !this.prone
+   436→    // v15: спринт требует выносливости; блок до 25% после полного
+   437→    // исчерпания — бег становится ресурсом, а не «зажал Shift и forgot».
+   438→    // Порог > 0 (а не > 1): иначе у нуля возникало бы «дрожание»
+   439→    // спринт↔реген и блокировка никогда не включалась
+   440→    if (this.sprintLock && this.stamina >= 25) this.sprintLock = false
+   441→    const wantSprint = !!k['ShiftLeft'] && mz > 0 && !this.crouched && !this.prone && !this.ads
+   442→    this.sprinting = wantSprint && !this.sprintLock && this.stamina > 0
+   443→    if (this.sprinting) {
+   444→      this.stamina = Math.max(0, this.stamina - dt * 9)
+   445→      if (this.stamina <= 0) { this.stamina = 0; this.sprintLock = true; this.sprinting = false }
+   446→    } else {
+   447→      // буст > 30 — как энергетик: дыхание восстанавливается быстрее
+   448→      const moving = mz !== 0 || mx !== 0
+   449→      const regen = (this.crouched || this.prone) ? 14 : moving ? 7 : 11
+   450→      this.stamina = Math.min(100, this.stamina + dt * regen * (this.boost > 30 ? 1.4 : 1))
+   451→    }
+   452→
+   453→    const boostSpeed = this.boost > 50 ? 1.08 : 1
+   454→    let speed = this.prone ? 1.6 : this.crouched ? 3.1 : this.sprinting ? 8.6 : 5.5
+   455→    if (this.ads) speed *= 0.6
+   456→    if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.65
+   457→    // в воде плывём медленнее (на мосту — как на суше: v10 groundHeight;
+   458→    // v12 — с учётом высоты ног: ПОД мостом тоже вода, а не «суша-палуба»)
+   459→    const waterTh = groundHeight(this.pos.x, this.pos.z, this.pos.y)
+   460→    if (waterTh < 0.2) speed *= 0.52
+   461→    speed *= boostSpeed
+   462→
+   463→    const len = Math.hypot(mx, mz)
+   464→    let moveX = 0, moveZ = 0
+   465→    if (len > 0) {
+   466→      mx /= len; mz /= len
+   467→      const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw)
+   468→      // вперёд = -Z в локальных координатах
+   469→      moveX = (mx * cos - mz * sin)
+   470→      moveZ = (-mx * sin - mz * cos)
+   471→      // движение подтактами (≤0.22 м за такт): стены нельзя «проскочить»
+   472→      // ни на каком FPS, коллизия решается на каждом подтакте
+   473→      const dist = speed * dt
+   474→      const steps = Math.max(1, Math.min(24, Math.ceil(dist / 0.22)))
+   475→      for (let s = 0; s < steps; s++) {
+   476→        this.pos.x += moveX * dist / steps
+   477→        this.pos.z += moveZ * dist / steps
+   478→        resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+   479→      }
+   480→      // шаги
+   481→      this.stepDist += speed * dt
+   482→      const stepLen = this.sprinting ? 2.6 : this.crouched ? 3.4 : 2.0
+   483→      if (this.stepDist > stepLen) {
+   484→        this.stepDist = 0
+   485→        this.audio.footstep(this.sprinting)
+   486→      }
+   487→    }
+   488→
+   489→    // v12: динамический прицел — плавный признак движения
+   490→    this.moveBlend += ((len > 0 ? 1 : 0) - this.moveBlend) * Math.min(1, dt * 7)
+   491→
+   492→    // v17 «ШТОРМА» — ЗАГЛЯДЫВАНИЕ Q/E (hold): цель выноса, стена
+   493→    // ограничивает (рейкаст от глаз вправо/влево на 0.6 м)
+   494→    {
+   495→      let want = 0
+   496→      if (k['KeyQ']) want -= 1
+   497→      if (k['KeyE']) want += 1
+   498→      if (want !== 0) {
+   499→        const base = new THREE.Vector3(this.pos.x, this.pos.y + (this.crouched ? this.eyeCur : this.eyeH) - 0.1, this.pos.z)
+   500→        const dir = this.rightVec().multiplyScalar(want)
+   501→        const hit = raycastColliders(base, dir, 0.62)
+   502→        if (hit && hit.dist < 0.55) {
+   503→          // до стены — максимум 85% дистанции, но не меньше нуля
+   504→          want = Math.sign(want) * Math.max(0, (hit.dist - 0.1) / 0.45)
+   505→        }
+   506→      }
+   507→      this.leanTarget = want
+   508→    }
+   509→
+   510→    // гравитация и прыжок (лёжа не встаём в прыжок)
+   511→    const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
+   512→    if (this.grounded && k['Space'] && !this.crouched && !this.prone) {
+   513→      this.vel.y = 5.8
+   514→      this.grounded = false
+   515→    }
+   516→    if (!this.grounded) {
+   517→      // v12 «НОСОМ В ВОДУ»: вход в воду гасит вертикальную скорость —
+   518→      // иначе падение в залив «разгонялось» до дна и при выходе
+   519→      // на берег игрок получал удар несуществующей скорости
+   520→      const inWater = terrainHeight(this.pos.x, this.pos.z) < 0.2 && this.pos.y < 0.8
+   521→      if (inWater && this.vel.y < -3) this.vel.y = -3
+   522→      this.vel.y -= 16 * dt
+   523→      this.pos.y += this.vel.y * dt
+   524→      // v11: приземление только при ПАДЕНИИ (vel.y ≤ 0) — прыжок под
+   525→      // низким потолком не «прилипает» к полу сверху. Пол выше ног
+   526→      // не более чем на 0.7 (правило floorHeight), так что приземление
+   527→      // рядом со ступенью/кромкой — честный шаг на неё, а не телепорт
+   528→      if (this.vel.y <= 0 && this.pos.y <= floorY) {
+   529→        // v12 «ПАДЕНИЕ»: урон от удара о землю. Безопасно до ~4.5 м
+   530→        // (12 м/с); вода (пол < 0.2) гасит скорость — с моста можно нырять
+   531→        const impactV = -this.vel.y
+   532→        if (impactV > 12 && floorY > 0.2) {
+   533→          const dmg = (impactV - 12) * 4
+   534→          this.hp -= dmg
+   535→          const killed = this.hp <= 0
+   536→          if (killed) { this.hp = 0; this.setState('dead') }
+   537→          this.onFallDamage?.(dmg, killed)
+   538→        }
+   539→        this.pos.y = floorY
+   540→        this.vel.y = 0
+   541→        this.grounded = true
+   542→      }
+   543→    } else {
+   544→      // v11 «ВЫСОТА»: прилипание к полу.
+   545→      // Вверх (ступень ≤ 0.55) — МГНОВЕННО: раньше плавное подтягивание
+   546→      // (dt·18) отставало от шага — ступень впереди «прорастала» в стену,
+   547→      // подъём дёргался, а между верхней ступенью и перекрытием
+   548→      // можно было провалиться насквозь.
+   549→      // Вниз до 0.65 м — тоже мгновенно (плавный спуск по лестнице
+   550→      // и пандусу), глубже — отрываемся от пола (крыша, обрыв).
+   551→      const dy = floorY - this.pos.y
+   552→      if (dy >= -0.65) {
+   553→        this.pos.y = floorY
+   554→      } else {
+   555→        this.grounded = false
+   556→        this.vel.y = 0
+   557→      }
+   558→    }
+   559→
+   560→    // коллизии
+   561→    resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+   562→
+   563→    // вода — плаваем: тело погружено, глаза над поверхностью
+   564→    const th = terrainHeight(this.pos.x, this.pos.z)
+   565→    if (th < 0.2 && this.pos.y < 0.5) {
+   566→      this.pos.y = Math.max(this.pos.y, -1.25)
+   567→    }
+   568→  }
+   569→
+   570→  private updateFreefall(dt: number) {
+   571→    const k = this.keys
+   572→    // управление падением
+   573→    const dir = this.lookDir()
+   574→    const speed = 34
+   575→    let mx = 0, mz = 0
+   576→    if (k['KeyW']) { mx += dir.x; mz += dir.z }
+   577→    if (k['KeyS']) { mx -= dir.x; mz -= dir.z }
+   578→    if (k['KeyA']) { mx += dir.z; mz -= dir.x }
+   579→    if (k['KeyD']) { mx -= dir.z; mz += dir.x }
+   580→    const len = Math.hypot(mx, mz)
+   581→    if (len > 0) {
+   582→      this.pos.x += mx / len * speed * dt
+   583→      this.pos.z += mz / len * speed * dt
+   584→    }
+   585→    const dive = this.pitch < -0.6 ? 1.6 : 1
+   586→    this.pos.y -= 48 * dive * dt
+   587→    // v49 БАГФИКС «приводнение на дно»: свободное падение над глубокой
+   588→    // водой «приземлялось» по ДНУ (terrainHeight −5..−8): под куполом
+   589→    // камера погружалась на 1–2 с. Теперь встреча с зеркалом воды —
+   590→    // уже посадка в режим плавания (глаза у поверхности)
+   591→    const thW = terrainHeight(this.pos.x, this.pos.z)
+   592→    if (thW < 0.2 && this.pos.y <= 0.02) {
+   593→      this.pos.y = Math.max(thW, -1.25)
+   594→      this.vel.set(0, 0, 0)
+   595→      this.land()
+   596→      return
+   597→    }
+   598→    // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия;
+   599→    // v12 — с учётом высоты (падаем именно на палубу, не «подсасываемся»)
+   600→    const th = groundHeight(this.pos.x, this.pos.z, this.pos.y)
+   601→    if (this.pos.y < th + 85) {
+   602→      // авто-парашют
+   603→      this.openParachute()
+   604→    }
+   605→    const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
+   606→    if (this.pos.y <= floorY) {
+   607→      this.pos.y = floorY
+   608→      this.land()
+   609→    }
+   610→  }
+   611→
+   612→  private updateParachute(dt: number) {
+   613→    const dir = this.lookDir()
+   614→    // v48 БАГФИКС «СНОС ПОД КУПОЛОМ»: раньше mx = dir.x (+ W: dir.x*1.5)
+   615→    // нормализовался — с W и без W вектор ОДИНАКОВЫЙ, и игрока ВСЕГДА
+   616→    // сносило 9 м/с по взгляду даже с отпущенными клавишами. Теперь:
+   617→    // без клавиш — тихий дрейф 4 м/с, [W] — ход 10 м/с, [A]/[D] — бочовая
+   618→    // тяга 4.5 м/с (управление куполом как в десанте).
+   619→    const len = Math.hypot(dir.x, dir.z) || 1
+   620→    const fwd = this.keys['KeyW'] === true ? 10 : 4
+   621→    let vx = dir.x / len * fwd
+   622→    let vz = dir.z / len * fwd
+   623→    const side = (this.keys['KeyD'] === true ? 1 : 0) - (this.keys['KeyA'] === true ? 1 : 0)
+   624→    if (side !== 0) {
+   625→      vx += -dir.z / len * side * 4.5
+   626→      vz += dir.x / len * side * 4.5
+   627→    }
+   628→    this.pos.x += vx * dt
+   629→    this.pos.z += vz * dt
+   630→    this.pos.y -= 6.2 * dt
+   631→    // v49 БАГФИКС: купол над глубокой водой опускался ПОД поверхность
+   632→    // до самого дна — теперь приводнение = посадка в плавание
+   633→    const thW = terrainHeight(this.pos.x, this.pos.z)
+   634→    if (thW < 0.2 && this.pos.y <= 0.02) {
+   635→      this.pos.y = Math.max(thW, -1.25)
+   636→      this.land()
+   637→      return
+   638→    }
+   639→    // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия
+   640→    const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
+   641→    if (this.pos.y <= floorY) {
+   642→      this.pos.y = floorY
+   643→      this.land()
+   644→    }
+   645→  }
+   646→
+   647→  openParachute() {
+   648→    if (this.state === 'freefall') {
+   649→      this.setState('parachute')
+   650→      this.audio.parachute()
+   651→    }
+   652→  }
+   653→
+   654→  private land() {
+   655→    this.setState('ground')
+   656→    this.grounded = true
+   657→    this.vel.set(0, 0, 0)
+   658→  }
+   659→
+   660→  // ------------------------------------------------------------
+   661→  // Стрельба (вызывается из game.ts при ЛКМ)
+   662→  // ------------------------------------------------------------
+   663→  tryFire(): boolean {
+   664→    // v22: голова свёрнута свободным обзором — стрелять нельзя
+   665→    // (ствол смотрит по корпусу, прицел скрыт)
+   666→    if (this.freeLook) return false
+   667→    if (this.state !== 'ground' || this.driving) return false
+   668→    // v36 «КАРАУЛ»: за станковым «УТЁСом» — очередь через делегат
+   669→    // (лента/перегрев/наведение — в game.ts). freeLook выше уже
+   670→    // отсёк случай «голова свёрнута» — пули не летят против взгляда
+   671→    if (this.manning) {
+   672→      this.onTurretFire?.()
+   673→      return true
+   674→    }
+   675→    if (this.fireCooldown > 0 || this.reloadTimer > 0 || this.switchTimer > 0 || this.healTimer > 0) return false
+   676→    const w = this.activeWeapon()
+   677→    const slot = this.activeSlotData()
+   678→    // v25 «ЗЕНИТ»: бинокль — предмет наблюдателя: не стреляет и не
+   679→    // «клацает» пустым (весь смысл — ПКМ: 9х оптика). Смена оружия — клавишей
+   680→    if (w.cls === 'binocular') return false
+   681→    if (w.cls === 'melee') {
+   682→      this.fireCooldown = w.rof
+   683→      this.vmRecoil = 1
+   684→      this.onMelee?.()
+   685→      return true
+   686→    }
+   687→    if (slot.mag <= 0) {
+   688→      this.audio.click()
+   689→      this.fireCooldown = 0.3
+   690→      this.tryReload()
+   691→      return false
+   692→    }
+   693→    slot.mag--
+   694→    this.fireCooldown = w.rof
+   695→    this.vmRecoil = Math.min(2, this.vmRecoil + 1)
+   696→    this.stats.shotsFired++
+   697→    const eff = this.effectiveStats()
+   698→    // v23 БАГФИКС «выстрел выше прицела»: направление выстрела считалось
+   699→    // ПОСЛЕ подброса отдачи — каждый одиночный выстрел уходил выше
+   700→    // перекрестия на 1.3×отдачи (РПГ на 25 м — на 1.8 м, снайперка —
+   701→    // на 0.7 м). Теперь пуля/ракета летит по прицелу НА МОМЕНТ клика,
+   702→    // а подброс камеры влияет на СЛЕДУЮЩИЙ выстрел (как в жанре:
+   703→    // очередь «лестницей», одиночный — точный)
+   704→    const dir = this.lookDir()
+   705→    // v49 БАГФИКС «прицел врал игроку»: полоса движения (moveBlend)
+   706→    // раздувала ДИНАМИЧЕСКОЕ ПЕРЕКРЕСТИЕ до +90% (game.ts spreadNow),
+   707→    // но в реальный разброс не входила — бег-и-стрельба была лазерной,
+   708→    // а честно остановившийся игрок зря «страдал» визуально. Теперь
+   709→    // HUD и пуля считают по ОДНОЙ формуле (движение + спринт + стойка)
+   710→    const spread = w.spread * eff.spreadMul * eff.stanceMul * (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1) * (1 + this.moveBlend * 0.9)
+   711→    // v49 БАГФИКС «двойной конус дробовика»: базовый джиттер применялся
+   712→    // и к дробовикам, а fireHitscan ДОБАВЛЯЛ per-pellet ×2.5 — конус
+   713→    // размазывался вдвое, и все 9 дробин несли ОДИН общий сдвиг от
+   714→    // точки прицеливания. Для pellets>1 джиттер живёт ТОЛЬКО в
+   715→    // fireHitscan — девять НЕЗАВИСИМЫХ дробин
+   716→    if ((w.pellets ?? 1) <= 1) {
+   717→      dir.x += (Math.random() - 0.5) * spread * 2
+   718→      dir.y += (Math.random() - 0.5) * spread * 2
+   719→      dir.z += (Math.random() - 0.5) * spread * 2
+   720→      dir.normalize()
+   721→    }
+   722→    // подброс камеры (компенсатор гасит отдачу) — уже ПОСЛЕ выстрела
+   723→    this.pitch += w.recoil * eff.recoilMul * (0.7 + Math.random() * 0.6)
+   724→    this.yaw += (Math.random() - 0.5) * w.recoil * eff.recoilMul * 0.4
+   725→    // v51 БАГФИКС «пуля выше прицела в длинной очереди»: кламп ±1.45
+   726→    // жил только в onMouseMove/viewPitch — мышь ре-клампит при ДВИЖЕНИИ,
+   727→    // а в очереди без движения камеры pitch от отдачи уходил выше —
+   728→    // камера замирала у «потолка», а lookDir() (пули!) продолжал
+   729→    // задираться выше перекрестия. Клампим сразу после сложения
+   730→    this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch))
+   731→    this.onShot?.(w, dir, this.eyePos(), eff)
+   732→    // v23 «ГОРН»: у РПГ свой звук запуска (в game.fireRocket) —
+   733→    // обычный выстрел не играем
+   734→    if (w.cls !== 'launcher') this.audio.gunshot(w.cls, 0, 0, eff.silenced)
+   735→    // вспышка на дуле активной модели (глушитель — слабая и короткая)
+   736→    if (this.vmFlash) {
+   737→      const fm = this.vmFlash.material as THREE.MeshBasicMaterial
+   738→      fm.opacity = eff.silenced ? 0.28 : 0.95
+   739→      this.vmFlash.scale.setScalar(eff.silenced ? 0.4 : 0.8 + Math.random() * 0.8)
+   740→    }
+   741→    return true
+   742→  }
+   743→
+   744→  tryReload() {
+   745→    const w = this.activeWeapon()
+   746→    if (w.cls === 'melee' || !w.ammo) return false
+   747→    const slot = this.activeSlotData()
+   748→    const eff = this.effectiveStats()
+   749→    if (slot.mag >= eff.mag) return false
+   750→    if (this.inv.ammo[w.ammo] <= 0) return false
+   751→    if (this.reloadTimer > 0) return false
+   752→    this.reloadTimer = eff.reload
+   753→    this.audio.reload()
+   754→    return true
+   755→  }
+   756→
+   757→  private finishReload() {
+   758→    const w = this.activeWeapon()
+   759→    const slot = this.activeSlotData()
+   760→    if (!w.ammo) return
+   761→    const eff = this.effectiveStats()
+   762→    const need = eff.mag - slot.mag
+   763→    const take = Math.min(need, this.inv.ammo[w.ammo])
+   764→    slot.mag += take
+   765→    this.inv.ammo[w.ammo] -= take
+   766→  }
+   767→
+   768→  switchSlot(n: number) {
+   769→    if (n < 0 || n > 3) return
+   770→    if (this.inv.slots[n].weaponId === null) return
+   771→    if (this.inv.activeSlot === n) return
+   772→    this.inv.activeSlot = n
+   773→    this.reloadTimer = 0
+   774→    this.switchTimer = 0.45
+   775→    this.audio.click()
+   776→  }
+   777→
+   778→  // ------------------------------------------------------------
+   779→  // Лечение
+   780→  // ------------------------------------------------------------
+   781→  useHeal(id: string): boolean {
+   782→    if (this.healTimer > 0) return false
+   783→    if (this.state !== 'ground') return false
+   784→    // v13 БАГФИКС: за рулём не лечимся (как и не стреляем) — сначала выйди
+   785→    if (this.driving) return false
+   786→    const h = HEALS[id]
+   787→    if (!h || (this.inv.heals[id] ?? 0) <= 0) return false
+   788→    if (h.kind === 'hp') {
+   789→      const cap = h.hpCap ?? 100
+   790→      if (this.hp >= cap) return false
+   791→      // v48: убрана недостижимая строка `hp>=100 && medkit` — cap
+   792→      // медпакета и так 100, первая проверка уже отсекает
+   793→    } else {
+   794→      if (this.boost >= 100) return false
+   795→    }
+   796→    this.healTimer = h.useTime
+   797→    this.healItemId = id
+   798→    this.audio.eat()
+   799→    return true
+   800→  }
+   801→
+   802→  private finishHeal() {
+   803→    const id = this.healItemId
+   804→    this.healItemId = null
+   805→    if (!id) return
+   806→    const h = HEALS[id]
+   807→    if (!h || (this.inv.heals[id] ?? 0) <= 0) return
+   808→    this.inv.heals[id]--
+   809→    if (h.kind === 'hp') {
+   810→      const cap = h.hpCap ?? 100
+   811→      this.hp = Math.min(cap, this.hp + h.value)
+   812→      if (id === 'medkit') this.hp = 100
+   813→    } else {
+   814→      this.boost = Math.min(100, this.boost + h.value)
+   815→    }
+   816→  }
+   817→
+   818→  cancelActions() {
+   819→    this.healTimer = 0
+   820→    this.healItemId = null
+   821→    this.reloadTimer = 0
+   822→  }
+   823→
+   824→  // ------------------------------------------------------------
+   825→  // Урон
+   826→  // ------------------------------------------------------------
+   827→  takeDamage(dmg: number, headshot: boolean): number {
+   828→    const red = headshot ? [0, 0.3, 0.4, 0.55][this.inv.helmetLevel] : [0, 0.3, 0.4, 0.55][this.inv.vestLevel]
+   829→    const actual = dmg * (1 - red)
+   830→    this.hp -= actual
+   831→    if (this.hp <= 0) {
+   832→      this.hp = 0
+   833→      this.setState('dead')
+   834→    }
+   835→    return actual
+   836→  }
+   837→
+   838→  zoneDamage(dps: number, dt: number) {
+   839→    this.hp -= dps * dt
+   840→    if (this.hp <= 0) { this.hp = 0; this.setState('dead') }
+   841→  }
+   842→
+   843→  // ------------------------------------------------------------
+   844→  // Лут: подбор
+   845→  // ------------------------------------------------------------
+   846→  pickup(e: LootEntity, loot: LootManager): string | null {
+   847→    const item = e.item
+   848→    switch (item.kind) {
+   849→      case 'weapon': {
+   850→        const w = WEAPONS[item.id]
+   851→        if (!w) return null
+   852→        // куда кладём
+   853→        let slotIdx: number
+   854→        if (w.cls === 'pistol') slotIdx = 2
+   855→        else if (w.cls === 'melee') slotIdx = 3
+   856→        else {
+   857→          // основная: в пустой слот или активный
+   858→          if (this.inv.slots[0].weaponId === null) slotIdx = 0
+   859→          else if (this.inv.slots[1].weaponId === null) slotIdx = 1
+   860→          else slotIdx = this.inv.activeSlot <= 1 ? this.inv.activeSlot : 0
+   861→        }
+   862→        const oldWeapon = this.inv.slots[slotIdx]
+   863→        // если там было оружие — выбрасываем его вместе с модулями
+   864→        if (oldWeapon.weaponId && oldWeapon.weaponId !== 'fists') {
+   865→          const oldW = WEAPONS[oldWeapon.weaponId]
+   866→          // v15 БАГФИКС «бесконечные магазины»: раньше выброшенное
+   867→          // оружие теряло патроны в стволе, а подбираемое — всегда
+   868→          // давало ПОЛНЫЙ магазин: меняй-подбирай → бесконечные
+   869→          // патроны без тренчкота. Теперь магазин сохраняется в луте
+   870→          // v48 БАГФИКС «ИСПАРИВШИЕСЯ ПАТРОНЫ»: с «Удлинённым магазином»
+   871→          // ствол заряжался до 1.5×magSize, при выбросе лут нёс mag=45,
+   872→          // а при обратном подборе клампился к 30 — 15 РЕАЛЬНО взятых
+   873→          // из запаса патронов исчезали. Теперь излишек при выбросе
+   874→          // возвращается в запас, лут несёт только базовую ёмкость.
+   875→          let dropMag = oldWeapon.mag ?? 0
+   876→          if (dropMag > oldW.magSize) {
+   877→            if (oldW.ammo) this.inv.ammo[oldW.ammo] += dropMag - oldW.magSize
+   878→            dropMag = oldW.magSize
+   879→          }
+   880→          loot.spawn({ kind: 'weapon', id: oldWeapon.weaponId, amount: 0, weaponDef: oldW, mag: dropMag }, this.pos.x + 0.8, this.pos.y + 0.2, this.pos.z + 0.8)
+   881→          for (const att of oldWeapon.att) {
+   882→            loot.spawn({ kind: 'attach', id: att, amount: 0 }, this.pos.x + 1.4, this.pos.y + 0.2, this.pos.z + (Math.random() - 0.5))
+   883→          }
+   884→        }
+   885→        // v15: подбираем СВОЙ магазин (сколько было в стволе),
+   886→        // свежий с земли — полный (mag не задан)
+   887→        this.inv.slots[slotIdx] = { weaponId: item.id, mag: Math.max(0, Math.min(w.magSize, item.mag ?? w.magSize)), att: [] }
+   888→        if (this.inv.activeSlot === 3 || (this.inv.activeSlot <= 1 && slotIdx <= 1)) {
+   889→          this.inv.activeSlot = slotIdx
+   890→          // v49 БАГФИКС «перезарядка из прошлого ствола»: смена слота
+   891→          // ПОДХВАТОМ не сбрасывала reloadTimer — недоигранный цикл
+   892→          // РПК (остаток ~0.3 с) доигрывал уже на КАРА-98: мгновенный
+   893→          // полный магазин без своих 4 с. Плюс задержка экипировки,
+   894→          // как у обычной смены оружия (switchSlot)
+   895→          this.reloadTimer = 0
+   896→          this.switchTimer = 0.45
+   897→        }
+   898→        return w.name
+   899→      }
+   900→      case 'ammo': {
+   901→        const t = item.id as AmmoType
+   902→        this.inv.ammo[t] += item.amount
+   903→        return `+${item.amount} патр.`
+   904→      }
+   905→      case 'vest': {
+   906→        const v = VESTS.find(x => x.id === item.id)
+   907→        if (!v || v.level <= this.inv.vestLevel) return null
+   908→        // v18: старый бронежилет не исчезает — падает под ноги
+   909→        // (можно вернуться за ним, если новый оказался хуже)
+   910→        const oldV = VESTS.find(x => x.level === this.inv.vestLevel)
+   911→        if (oldV) loot.spawn({ kind: 'vest', id: oldV.id, amount: 0 }, this.pos.x - 0.8, this.pos.y + 0.2, this.pos.z + 0.8)
+   912→        this.inv.vestLevel = v.level
+   913→        return v.name
+   914→      }
+   915→      case 'helmet': {
+   916→        const h = HELMETS.find(x => x.id === item.id)
+   917→        if (!h || h.level <= this.inv.helmetLevel) return null
+   918→        // v18: старый шлем — тоже под ноги, а не «в никуда»
+   919→        const oldH = HELMETS.find(x => x.level === this.inv.helmetLevel)
+   920→        if (oldH) loot.spawn({ kind: 'helmet', id: oldH.id, amount: 0 }, this.pos.x - 0.8, this.pos.y + 0.2, this.pos.z - 0.8)
+   921→        this.inv.helmetLevel = h.level
+   922→        return h.name
+   923→      }
+   924→      case 'heal': {
+   925→        this.inv.heals[item.id] = (this.inv.heals[item.id] ?? 0) + item.amount
+   926→        return `${HEALS[item.id]?.name} +${item.amount}`
+   927→      }
+   928→      case 'grenade': {
+   929→        this.inv.grenades += item.amount
+   930→        return `Граната +${item.amount}`
+   931→      }
+   932→      case 'smoke': {
+   933→        this.inv.smokes += item.amount
+   934→        return `Дымовая +${item.amount}`
+   935→      }
+   936→      case 'molotov': {
+   937→        this.inv.molotovs += item.amount
+   938→        return `Молотов +${item.amount}`
+   939→      }
+   940→      case 'flash': {
+   941→        this.inv.flashes += item.amount
+   942→        return `«ЗАРЯ» +${item.amount}`
+   943→      }
+   944→      case 'mine': {
+   945→        this.inv.mines += item.amount
+   946→        return `Мина +${item.amount}`
+   947→      }
+   948→      // v38 «СОВА»: ПНВ — единственный (как броня: вторая пара
+   949→      // не нужна — null, остаётся на земле для другого беглеца)
+   950→      case 'pnv': {
+   951→        if (this.inv.pnv) return null
+   952→        this.inv.pnv = true
+   953→        this.inv.pnvCharge = NV.batterySec
+   954→        return `ПНВ «СОВА» · БАТАРЕЯ ${NV.batterySec} с`
+   955→      }
+   956→      case 'attach': {
+   957→        const label = this.attachModule(item.id)
+   958→        return label // null — не подошло ни к одному стволу
+   959→      }
+   960→    }
+   961→  }
+   962→
+   963→  // ------------------------------------------------------------
+   964→  // Viewmodel
+   965→  // ------------------------------------------------------------
+   966→  attachViewModel(camera: THREE.Camera) {
+   967→    camera.add(this.viewModel)
+   968→    this.viewModel.position.set(0.22, -0.22, -0.45)
+   969→  }
+   970→
+   971→  updateViewModel(dt: number) {
+   972→    const ads = this.ads && this.state === 'ground'
+   973→    const w = this.activeWeapon()
+   974→    // модель под активное оружие (+ его модули, только при смене набора)
+   975→    this.rebuildWeaponModel(w.id)
+   976→    if (w.cls !== 'melee') {
+   977→      const att = this.activeSlotData().att
+   978→      const attKey = w.id + '|' + att.join(',')
+   979→      if (attKey !== this.vmAttsKey) {
+   980→        const model = this.weaponModels.get(w.id)
+   981→        if (model) applyAttachments(model, att)
+   982→        this.vmAttsKey = attKey
+   983→      }
+   984→    }
+   985→    // масштаб по классу (длинные — компактнее в руках);
+   986→    // бинокль наоборот крупнее — он маленький, а в руках должен читаться
+   987→    const scale = w.cls === 'binocular' ? 1.7 : w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : w.cls === 'launcher' ? 0.72 : w.cls === 'crossbow' ? 0.95 : 0.88
+   988→    this.vmGun.scale.setScalar(scale)
+   989→    // положение: у лица / от бедра (без аллокаций в кадре)
+   990→    this.viewModel.position.lerp(ads ? VM_POS_ADS : VM_POS_HIP, Math.min(1, dt * 10))
+   991→    // отдача
+   992→    this.vmRecoil = Math.max(0, this.vmRecoil - dt * 6)
+   993→    this.vmGun.position.z = this.vmRecoil * 0.06
+   994→    this.vmGun.position.y = -this.vmRecoil * 0.015
+   995→    // перезарядка опускает пушку
+   996→    if (this.reloadTimer > 0 || this.healTimer > 0) {
+   997→      this.vmGun.rotation.x = Math.min(0.9, this.vmGun.rotation.x + dt * 4)
+   998→    } else {
+   999→      this.vmGun.rotation.x = Math.max(0, this.vmGun.rotation.x - dt * 4)
+  1000→    }
+  1001→    // покачивание при ходьбе
+  1002→    const bob = Math.sin(performance.now() * 0.008) * (this.sprinting ? 0.012 : 0.005)
+  1003→    this.viewModel.position.y += bob
+  1004→    // вспышка гаснет
+  1005→    if (this.vmFlash) {
+  1006→      const fm = this.vmFlash.material as THREE.MeshBasicMaterial
+  1007→      if (fm.opacity > 0) fm.opacity = Math.max(0, fm.opacity - dt * 14)
+  1008→    }
+  1009→  }
+  1010→
+  1011→  get ammoInMag(): number { return this.activeSlotData().mag }
+  1012→  get ammoReserve(): number {
+  1013→    const w = this.activeWeapon()
+  1014→    return w.ammo ? this.inv.ammo[w.ammo] : 0
+  1015→  }
+  1016→}
+  1017→
