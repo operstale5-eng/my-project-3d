@@ -23,10 +23,10 @@ import {
 // v11 «ВЫСОТА»: физика коллизий — в чистом модуле physics.ts
 // (без DOM — юнит-тесты лестниц/пандусов гоняются в bun headless)
 import {
-  dynamicColliders, buildColliderGrid, collidersNear, resolveCollisions, floorHeight, raycastColliders,
+  dynamicColliders, buildColliderGrid, collidersNear, resolveCollisions, floorHeight, raycastColliders, __rcDbg,
 } from './physics'
 import type { Collider, RayHit } from './physics'
-export { dynamicColliders, resolveCollisions, floorHeight, raycastColliders, collidersNear } from './physics'
+export { dynamicColliders, resolveCollisions, floorHeight, raycastColliders, collidersNear, __rcDbg } from './physics'
 export type { Collider, RayHit } from './physics'
 
 export { bridgeAt, groundHeight, roadSurfaceY, BRIDGES, BOAT_SPOTS, type BridgeInfo } from './bridges'
@@ -95,7 +95,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'meteo'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield'
 
 export interface Town {
   name: string
@@ -392,6 +392,27 @@ export const METEO = {
 }
 
 // ------------------------------------------------------------
+// v54 «ВЫМПЕЛ»: НЕФТЕПРОМЫСЕЛ на полуострове над южной бухтой
+// (60,360, плато 8.3). Буровая вышка с пожарной лестницей-
+// змейкой на верхнюю площадку (+21.5, военный лут — награда за
+// подъём), ГАЗОВЫЙ ФАКЕЛ с живым огнём (ориентир днём/ночью,
+// свет на воду бухты), 2 качалки-насоса (анимация), 2 резервуара,
+// бытовка оператора, насосная-щитовая. Грунтовка от Разъезда
+// «ПОЛДЕНЬ» (OILFIELD_PATH, ~120 м по сухому гребню)
+// ------------------------------------------------------------
+export const OILFIELD = {
+  x: 60, z: 360, baseH: 8.3,
+  derrickTop: 21.5,   // высота верхней площадки над землёй
+  flareH: 15,         // труба факела
+}
+
+// v54: грунтовка Разъезд «ПОЛДЕНЬ» → промысел (по сухому гребню
+// между южной бухтой и распадком; высоты 6.5→9.5, без воды)
+export const OILFIELD_PATH: [number, number][] = [
+  [-44, 412], [-20, 405], [0, 398], [16, 390], [32, 380], [46, 372], [56, 365],
+]
+
+// ------------------------------------------------------------
 // v52 «СТРЕЛА»: ТРОСОВЫЙ СПУСК МЕТЕО → ЛУГОВОЕ. Старт — смотровая
 // башня на краю плато «ВЕЕР» (винт-лестница вокруг ствола, палуба-
 // кольцо +6 м, вылет-консоль с анкером), финиш — приёмные столбы
@@ -411,6 +432,12 @@ export const ZIPLINE = {
 export interface TownLayout {
   name: string; x: number; z: number; flat: number; baseH: number
   tier: LootTier; buildingCount: number; radius: number; kind: TownKind
+  /** v54: центр/радиус ДЛЯ НАВИГАТОРА «МЕСТО ·» — если реальная
+   *  геометрия локации разошлась с layout-центром флаттена
+   *  (санаторий: v27-уворот дороги унёс корпуса на 14 м к югу,
+   *  пирс вообще за radius 44 — на нём показывало
+   *  «САНАТОРИЙ «СОСНОВЫЙ» · ~104 М» внутри самой локации) */
+  navX?: number; navZ?: number; navR?: number
 }
 
 export const TOWNS_LAYOUT: TownLayout[] = [
@@ -458,7 +485,7 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // baseH 5.5 ≈ уровень въезда ЖЕЛЕЗНОГО моста (Р-4) — без «ямы».
   // v27: центр (145,178) — Р-18 приходит С СЕВЕРА, зазор до
   // корпуса/лестниц ≈ 6 м (при z=192 дорога шла СКВОЗЬ корпус!)
-  { name: 'САНАТОРИЙ «СОСНОВЫЙ»', x: 145, z: 178, flat: 56, baseH: 5.5, tier: 'mid', buildingCount: 0, radius: 44, kind: 'sanatorium' },
+  { name: 'САНАТОРИЙ «СОСНОВЫЙ»', x: 145, z: 178, flat: 56, baseH: 5.5, tier: 'mid', buildingCount: 0, radius: 44, kind: 'sanatorium', navX: 160, navZ: 195, navR: 62 },
   // v30 «ВЕТЕР»: ветропарк на северном полуострове — 5 турбин
   // вдоль гребня (12→13 м плато), ЛЭП к обсерватории, мастерская,
   // подстанция. Флагманская турбина — винтовая лестница на СКЛАДНУЮ
@@ -489,6 +516,12 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // meteoAnim): чашки крутятся быстрее в дождь, флюгер держит ветер.
   // Лут: домик наблюдателя (mid/common) + щит АКБ (mid)
   { name: 'МЕТЕОСТАНЦИЯ «ВЕЕР»', x: METEO.x, z: METEO.z, flat: 30, baseH: METEO.baseH, tier: 'mid', buildingCount: 0, radius: 16, kind: 'meteo' },
+  // v54 «ВЫМПЕЛ»: 24-я локация — нефтегазовый промысел на
+  // полуострове над южной бухтой. flat 55: флаттен-запас до
+  // Разъезда (95) = 44 м, до Парка (62) = 81, до Фермы (100) =
+  // 126, до Тюрьмы (92) = 194. Вода в 40 м к востоку — факел
+  // отражается в бухте; грунтовка OILFIELD_PATH от Разъезда
+  { name: 'НЕФТЕПРОМЫСЕЛ «ВЫМПЕЛ»', x: OILFIELD.x, z: OILFIELD.z, flat: 55, baseH: OILFIELD.baseH, tier: 'mid', buildingCount: 0, radius: 40, kind: 'oilfield' },
 ]
 
 // ------------------------------------------------------------
@@ -1109,6 +1142,10 @@ export const ROAD_AXES: { ax: number; az: number; bx: number; bz: number; hw: nu
   ...DIRT_ROAD_PTS.slice(0, -1).map((p, i) => ({
     ax: p[0], az: p[1], bx: DIRT_ROAD_PTS[i + 1][0], bz: DIRT_ROAD_PTS[i + 1][1], hw: 4.25,
   })),
+  // v54 «ВЫМПЕЛ»: грунтовка промысла — как карьерная (лента 8.5 м)
+  ...OILFIELD_PATH.slice(0, -1).map((p, i) => ({
+    ax: p[0], az: p[1], bx: OILFIELD_PATH[i + 1][0], bz: OILFIELD_PATH[i + 1][1], hw: 4.25,
+  })),
   ...ARTESIAN_PATH.slice(0, -1).map((p, i) => ({
     ax: p[0], az: p[1], bx: ARTESIAN_PATH[i + 1][0], bz: ARTESIAN_PATH[i + 1][1], hw: 1.6,
   })),
@@ -1252,6 +1289,16 @@ export const HAMLET_PADS: { x: number; z: number; hw: number; hd: number; h: num
     // террасу въезда держит спираль; 10 м > радиуса бленда 8.5 м,
     // коридор грунтовки не задирает её полотно
     const sp = curve.getSpacedPoints(n).filter(p => spiralNearest(p.x, p.z).d2 > 100)
+    carvePolyline(sp.map(p => p.x), sp.map(p => p.z), false)
+  }
+  // v54 «ВЫМПЕЛ»: грунтовка промысла — сплайн по гребню от Разъезда
+  // (профиль 6.5→9.5 м, весь по суше; флаттен-бленды промысла
+  // подхватят последние 15 м у площадки)
+  {
+    const curve = new THREE.CatmullRomCurve3(
+      OILFIELD_PATH.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'catmullrom', 0.3)
+    const n = Math.max(8, Math.ceil(curve.getLength() / STEP))
+    const sp = curve.getSpacedPoints(n)
     carvePolyline(sp.map(p => p.x), sp.map(p => p.z), false)
   }
   ROAD_PTS = new Float32Array(pts)
@@ -1632,6 +1679,13 @@ export interface WorldData {
     vane: THREE.Object3D
     windsock: THREE.Group
     windsockCone: THREE.Object3D
+  }
+  /** v54 «ВЫМПЕЛ»: механизмы промысла — качалки-насосы (балансир
+   *  качает, кривошип крутится) и газовый факел (пламя + свет) */
+  oilAnim: {
+    jacks: { beam: THREE.Object3D; crank: THREE.Object3D }[]
+    flame: THREE.Group
+    light: THREE.PointLight
   }
 }
 
@@ -2972,7 +3026,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // тюрьме рисовались «Р-1» (fallback!) и буквально «undefined»
     'ТЮРЬМА «ЮЖНАЯ»', 'АРТЕЗИАН',
     // v44: парк — короткое имя для щита Р-21 (влезает в шапку)
-    'ПАРК «ЛУЧ»']
+    'ПАРК «ЛУЧ»',
+    // v54: выравнивание до 24 записей (метео #22 не имела короткого
+    // имени — v33-класс бага «undefined» на щитах) + промысел #23
+    'ВЕЕР', 'ВЫМПЕЛ']
   // номера трасс (по индексу ROAD_LINKS)
   const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18', 'Р-19',
     'Р-20',   // v33 БАГФИКС: трасса тюрьмы (v31) рисовала «Р-1»
@@ -3101,6 +3158,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           : kind === 'windfarm' ? 'ВЕТРОЭНЕРГЕТИЧЕСКИЙ ПАРК'  // v30
           : kind === 'prison' ? 'ИСПРАВИТЕЛЬНАЯ КОЛОНИЯ · РЕЖИМНЫЙ ОБЪЕКТ'  // v31 «ЗАСОВ»
           : kind === 'park' ? 'ПАРК КУЛЬТУРЫ И ОТДЫХА'  // v44 «ЛУЧ»
+          : kind === 'oilfield' ? 'НЕФТЕГАЗОВЫЙ ПРОМЫСЕЛ · ОПАСНО: ГАЗ'  // v54 «ВЫМПЕЛ»
           : 'НАСЕЛЁННЫЙ ПУНКТ',
         w / 2, 24,
       )
@@ -4418,6 +4476,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v49 «ВЕЕР»: метеостанция — научный пост: весь реквизит вручную
     // (мачта/будка/домик/щит — блок ниже), случайные бочки не в духе
     if (t.kind === 'meteo') continue
+    // v54 «ВЫМПЕЛ»: промысел — весь реквизит вручную (вышка/факел/
+    // качалки/резервуары/бытовка); бочки ставим СВОИ у резервуаров
+    // (случайный разброс мог закинуть бочку внутрь цистерны)
+    if (t.kind === 'oilfield') continue
     const rand2 = mulberry32(Math.floor((t.x + 1000) * 31 + t.z))
     const propsN = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 10 : 6
     for (let i = 0; i < propsN; i++) {
@@ -5147,6 +5209,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       if (t.kind === 'watertower') continue
       // v49 «ВЕЕР»: у метеостанции бочек нет — приборный пост, не склад
       if (t.kind === 'meteo') continue
+      // v54 «ВЫМПЕЛ»: у промысла — свои бочки у резервуаров (ручные,
+      // см. блок ниже: без пересечений с цистернами/качалками)
+      if (t.kind === 'oilfield') continue
       // сколько бочек даёт локация
       const n = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 5
         : t.kind === 'sawmill' ? 4
@@ -12053,6 +12118,606 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     lootSpots.push({ x: ZIPLINE.bx + Math.cos(yaw) * 2.0 + Math.sin(yaw) * 1.0, z: ZIPLINE.bz + Math.sin(yaw) * 2.0 + Math.cos(yaw) * 1.0, y: gy + 0.3, tier: 'common', inside: false })
   }
 
+  // ============================================================
+  // v54 «ВЫМПЕЛ»: живые механизмы промысла (объявлены до блока —
+  // качалки/факел/свет анимируются в game.ts, как meteoAnim)
+  const oilAnim: {
+    jacks: { beam: THREE.Object3D; crank: THREE.Object3D }[]
+    flame: THREE.Group
+    light: THREE.PointLight
+  } = {
+    jacks: [],
+    flame: new THREE.Group(),
+    light: new THREE.PointLight(0xff8a33, 0, 0),
+  }
+
+  // ============================================================
+  // v54 «ВЫМПЕЛ»: НЕФТЕПРОМЫСЕЛ на полуострове над южной бухтой.
+  // 24-я локация острова: буровая ВЫШКА с пожарной лестницей-
+  // змейкой (6 маршей × 11 ступеней + 5 промежуточных площадок,
+  // верхняя палуба +21.5 с военным лутом — награда за подъём),
+  // ГАЗОВЫЙ ФАКЕЛ с живым огнём (конус-пламя + PointLight —
+  // ориентир днём и ночью, отсвет на воду бухты), 2 КАЧАЛКИ-
+  // НАСОСА (живая анимация в game.ts: балансир качает, кривошип
+  // крутится), 2 РЕЗЕРВУАРА-цистерны, труба-нефтепровод на
+  // опорах, БЫТОВКА оператора (common лут), НАСОСНАЯ-ЩИТОВАЯ
+  // (mid + военный щит АКБ). Грунтовка от Разъезда «ПОЛДЕНЬ» —
+  // OILFIELD_PATH (лента-митровка как у карьерной, ниже).
+  // Физика: ступени/площадки — stair-флаг (паттерн v53 «ПОДЪЁМ»),
+  // резервуары — высокие цилиндры (стены), трубы на опорах —
+  // тонкие боксы (перешагиваются), оголовок кронблока —
+  // «тонкий потолок» (голове мягко)
+  // ============================================================
+  {
+    const of_ = towns.find(t => t.kind === 'oilfield')
+    if (of_) {
+      const DX = OILFIELD.x, DZ = OILFIELD.z
+      const gy = OILFIELD.baseH
+      const P = (dx: number, dz: number) => [DX + dx, DZ + dz] as [number, number]
+      const steelMat = lam(0x8a8f94)
+      const steel2Mat = lam(0x565b60)
+      const rustMat = lam(0x8a4f30)
+      const rust2Mat = lam(0x743f28)
+      const concMat = lam(0x8f8b84)
+      const warnMat = lam(0xd9a020)
+      const darkMat = new THREE.MeshBasicMaterial({ color: 0x1c1a16 })
+
+      // ---- 1. ГРУНТОВКА (митрованная лента, паттерн карьерной) ----
+      {
+        const curve = new THREE.CatmullRomCurve3(
+          OILFIELD_PATH.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'catmullrom', 0.3)
+        const NSEG = Math.max(8, Math.ceil(curve.getLength() / 3))
+        const rpts = curve.getSpacedPoints(NSEG)
+        const HW = 4.25
+        const L: number[][] = [], R: number[][] = []
+        for (let i = 0; i <= NSEG; i++) {
+          const p0 = rpts[Math.max(0, i - 1)], p1 = rpts[Math.min(NSEG, i + 1)]
+          let dx = p1.x - p0.x, dz = p1.z - p0.z
+          const dl = Math.hypot(dx, dz) || 1e-6
+          dx /= dl; dz /= dl
+          L.push([rpts[i].x - dz * HW, rpts[i].z + dx * HW])
+          R.push([rpts[i].x + dz * HW, rpts[i].z - dx * HW])
+        }
+        const pos: number[] = [], nrm: number[] = []
+        const pushQuad = (a: number[], b: number[], c: number[], d: number[]) => {
+          const yA = terrainHeight(a[0], a[1]) + 0.22
+          const yB = terrainHeight(b[0], b[1]) + 0.22
+          const yC = terrainHeight(c[0], c[1]) + 0.22
+          const yD = terrainHeight(d[0], d[1]) + 0.22
+          pos.push(a[0], yA, a[1], b[0], yB, b[1], c[0], yC, c[1],
+            a[0], yA, a[1], c[0], yC, c[1], d[0], yD, d[1])
+          const u = new THREE.Vector3(c[0] - a[0], (yC + yD - yA - yB) / 2, c[1] - a[1])
+          const v = new THREE.Vector3(b[0] - a[0], yB - yA, b[1] - a[1])
+          const nn = new THREE.Vector3().crossVectors(u, v).normalize()
+          if (nn.y < 0) nn.multiplyScalar(-1)
+          for (let k = 0; k < 6; k++) nrm.push(nn.x, nn.y, nn.z)
+        }
+        for (let i = 0; i < NSEG; i++) pushQuad(L[i], R[i], R[i + 1], L[i + 1])
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+        g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3))
+        const road = new THREE.Mesh(g, lam(0x6e6046))
+        road.receiveShadow = hi
+        staticRoot.add(road)
+        // колеи: тёмный пунктир по обеим сторонам (читается как
+        // укатанная грунтовка, как у карьерной)
+        const trk = lam(0x5c5240)
+        for (let i = 0; i < NSEG; i += 2) {
+          for (const s of [-1, 1]) {
+            const mx = (rpts[i].x + rpts[i + 1].x) / 2 + (rpts[i + 1].z - rpts[i].z) / (Math.hypot(rpts[i + 1].x - rpts[i].x, rpts[i + 1].z - rpts[i].z) || 1) * 1.7 * s
+            const mz = (rpts[i].z + rpts[i + 1].z) / 2 - (rpts[i + 1].x - rpts[i].x) / (Math.hypot(rpts[i + 1].x - rpts[i].x, rpts[i + 1].z - rpts[i].z) || 1) * 1.7 * s
+            const rut = new THREE.Mesh(boxGeo, trk)
+            rut.scale.set(0.9, 0.06, 2.4)
+            rut.position.set(mx, terrainHeight(mx, mz) + 0.27, mz)
+            rut.rotation.y = Math.atan2(rpts[i + 1].x - rpts[i].x, rpts[i + 1].z - rpts[i].z)
+            rut.receiveShadow = hi
+            staticRoot.add(rut)
+          }
+        }
+      }
+
+      // ---- 2. БУРОВАЯ ВЫШКА (решётчатая, 21.5 м) ----
+      // ноги: 4 наклонных ствола от ±3.4 (земля) к ±2.3 (верх);
+      // лестница-змейка 6-ю маршами по ЮЖНОЙ грани в ДВУХ ДОРОЖКАХ
+      // (запад x=59.0 — нечётные марши на север; восток x=61.1 —
+      // чётные на юг): дорожки разведены по X, вертикальный ШАГ
+      // дорожки 7.04 м — головной клиренс как в здании (пробой
+      // v54-debug: одно-дорожечная змейка держала над головой
+      // «потолочные» ступени в 1.6 м — подъём запирался на 3-й
+      // ступени). Палуба +21.5 с военным лутом
+      {
+        const TOP = OILFIELD.derrickTop
+        // бетонный фундамент-плита
+        const pad = new THREE.Mesh(boxGeo, concMat)
+        pad.scale.set(9.4, 0.3, 9.4)
+        pad.position.set(DX, gy + 0.15, DZ)
+        pad.receiveShadow = hi
+        staticRoot.add(pad)
+        colliders.push({ kind: 'box', cx: DX, cz: DZ, y0: gy, y1: gy + 0.3, hx: 4.7, hz: 4.7, stair: true })
+        // ноги: визуал — наклонные стволы (кватернион), физика —
+        // 2 яруса вертикальных цилиндров (низ у базовых углов,
+        // верх у вершинных ±2.3 — дорожки лестницы x 58.35..61.75
+        // между ними не задевают)
+        const LEG_BASE = 3.4, LEG_TOP = 2.3
+        for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as [number, number][]) {
+          const bx = DX + sx * LEG_BASE, bz = DZ + sz * LEG_BASE
+          const tx2 = DX + sx * LEG_TOP, tz2 = DZ + sz * LEG_TOP
+          const dy = TOP
+          const len = Math.hypot(tx2 - bx, dy, tz2 - bz)
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, len, 7), steelMat)
+          leg.position.set((bx + tx2) / 2, gy + dy / 2, (bz + tz2) / 2)
+          leg.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            new THREE.Vector3((tx2 - bx) / len, dy / len, (tz2 - bz) / len))
+          leg.castShadow = hi
+          staticRoot.add(leg)
+          // коллайдеры: нижний ярус у базы, верхний — у вершины
+          colliders.push({ kind: 'cylinder', cx: bx, cz: bz, y0: gy, y1: gy + TOP / 2 + 1, r: 0.17 })
+          colliders.push({ kind: 'cylinder', cx: tx2, cz: tz2, y0: gy + TOP / 2, y1: gy + TOP, r: 0.13 })
+        }
+        // обвязка-ригели и раскосы на 4 ярусах (визуал); конус
+        // сужения ±3.4 → ±2.3 согласован с коллайдерами ног
+        const lvl = (k: number) => gy + TOP * k / 4
+        const half = (k: number) => 3.4 - 1.1 * k / 4
+        for (let k = 1; k <= 3; k++) {
+          const h2 = half(k), y = lvl(k)
+          for (const [x1, z1, x2, z2] of [[-h2, -h2, h2, -h2], [h2, -h2, h2, h2], [h2, h2, -h2, h2], [-h2, h2, -h2, -h2]] as [number, number, number, number][]) {
+            const [ax, az] = P(x1, z1), [bx, bz] = P(x2, z2)
+            const len = Math.hypot(bx - ax, bz - az)
+            const girt = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, len, 5), steel2Mat)
+            girt.position.set((ax + bx) / 2, y, (az + bz) / 2)
+            girt.rotation.y = Math.PI / 2 - Math.atan2(bz - az, bx - ax)
+            girt.rotation.z = Math.PI / 2
+            staticRoot.add(girt)
+          }
+          // диагонали на гранях (Х-раскос — читается решёткой)
+          for (const [x1, z1, x2, z2] of [[-h2, -h2, h2, -h2], [h2, -h2, h2, h2], [h2, h2, -h2, h2], [-h2, h2, -h2, -h2]] as [number, number, number, number][]) {
+            const [ax, az] = P(x1, z1), [bx, bz] = P(x2, z2)
+            const dy = TOP / 4
+            const len = Math.hypot(bx - ax, dy, bz - az)
+            const br = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, len, 5), steel2Mat)
+            br.position.set((ax + bx) / 2, y - dy / 2, (az + bz) / 2)
+            br.quaternion.setFromUnitVectors(
+              new THREE.Vector3(0, 1, 0),
+              new THREE.Vector3((bx - ax) / len, dy / len, (bz - az) / len))
+            staticRoot.add(br)
+          }
+        }
+        // лестница-змейка: 6 МАРШЕЙ × 11 ступеней (0.32 м) = 21.12 м
+        // + 0.3 плиты = 21.42, палуба 21.5 (выход в уровень). 5 проме-
+        // жуточных площадок на ТЕ ЖЕ уровни, что верхи маршей (без
+        // «ступеньки на площадке»). Паттерн: марш (n) → северная
+        // площадка → марш (s) → южная → … сменяя направление
+        // площадка-промежутка (сталь, stair-флаг)
+        const flight = (fx: number, fz: number, baseY: number, steps: number, dirN: boolean) => {
+          for (let i = 0; i < steps; i++) {
+            const y1 = baseY + 0.32 * (i + 1)
+            const off = 0.25 + i * 0.5
+            const px = fx, pz = fz + (dirN ? -off : off)
+            const st = new THREE.Mesh(boxGeo, steel2Mat)
+            st.scale.set(1.3, 0.07, 0.5)
+            st.position.set(px, y1 - 0.035, pz)
+            st.castShadow = hi; st.receiveShadow = hi
+            staticRoot.add(st)
+            colliders.push({ kind: 'box', cx: px, cz: pz, y0: y1 - 0.32, y1, hx: 0.65, hz: 0.25, stair: true })
+          }
+          // косоур (тетива) под ступенями + поручень над ними
+          const len = steps * 0.5 + 0.3
+          const slope = Math.atan2(0.32 * steps, steps * 0.5)
+          const sy = baseY + 0.32 * steps / 2 + 0.1
+          const sz = fz + (dirN ? -1 : 1) * (steps * 0.5) / 2
+          const stringer = new THREE.Mesh(boxGeo, rustMat)
+          stringer.scale.set(0.16, 0.24, len / Math.cos(slope))
+          stringer.position.set(fx - 0.72, sy - 0.14, sz)
+          stringer.rotation.x = dirN ? -slope : slope
+          staticRoot.add(stringer)
+          const stringer2 = stringer.clone()
+          stringer2.position.x = fx + 0.72
+          staticRoot.add(stringer2)
+          const rail = new THREE.Mesh(boxGeo, warnMat)
+          rail.scale.set(0.07, 0.07, len / Math.cos(slope))
+          rail.position.set(fx + 0.78, sy + 0.95, sz)
+          rail.rotation.x = dirN ? -slope : slope
+          staticRoot.add(rail)
+          for (let i = 0; i <= steps; i += 3) {
+            const post = new THREE.Mesh(boxGeo, warnMat)
+            post.scale.set(0.07, 1.05, 0.07)
+            post.position.set(fx + 0.78, baseY + 0.32 * i + 0.5, fz + (dirN ? -1 : 1) * (0.25 + i * 0.5))
+            staticRoot.add(post)
+          }
+        }
+        // площадка-промежутка (сталь с рифлением, stair-флаг)
+        const platform = (px: number, pz: number, py: number, w: number, d: number) => {
+          const pl = new THREE.Mesh(boxGeo, steel2Mat)
+          pl.scale.set(w, 0.14, d)
+          pl.position.set(px, py - 0.07, pz)
+          pl.castShadow = hi; pl.receiveShadow = hi
+          staticRoot.add(pl)
+          colliders.push({ kind: 'box', cx: px, cz: pz, y0: py - 0.14, y1: py, hx: w / 2, hz: d / 2, stair: true })
+        }
+        // марши: ДВЕ ДОРОЖКИ (запад x=59.0 — нечётные, на север;
+        // восток x=61.1 — чётные, на юг). Высоты маршей:
+        // 0.3 → 3.82 → 7.34 → 10.86 → 14.38 → 17.9 (по 3.52 на
+        // марш); палуба 21.5 — выход «в уровень» с последней
+        // ступенью (21.42). Дорожки разведены по X на 2.1 м —
+        // головной клиренс 7.04 м (одно-дорожечная схема билась
+        // головой в «потолочные» ступени — проба v54-debug)
+        const LANE_W = 59.0, LANE_E = 61.1
+        flight(LANE_W, DZ + 5.6, gy + 0.3, 11, true)     // марш 1 (вход с плиты, запад)
+        platform(DX, DZ - 0.9, gy + 3.82, 2.6, 2.6)      // северная А
+        flight(LANE_E, DZ - 1.2, gy + 3.82, 11, false)   // марш 2 (восток)
+        platform(DX, DZ + 5.3, gy + 7.34, 2.6, 2.6)      // южная Б
+        flight(LANE_W, DZ + 5.6, gy + 7.34, 11, true)    // марш 3
+        platform(DX, DZ - 0.9, gy + 10.86, 2.6, 2.6)     // северная В
+        flight(LANE_E, DZ - 1.2, gy + 10.86, 11, false)  // марш 4
+        platform(DX, DZ + 5.3, gy + 14.38, 2.6, 2.6)     // южная Г
+        flight(LANE_W, DZ + 5.6, gy + 14.38, 11, true)   // марш 5
+        platform(DX, DZ - 0.9, gy + 17.9, 2.6, 2.6)      // северная Д
+        flight(LANE_E, DZ - 1.2, gy + 17.9, 11, false)   // марш 6 → палуба
+        // ВЕРХНЯЯ ПАЛУБА +21.5: настил с перилами по 3 сторонам
+        // (север/запад/восток; юг — приход марша 6), кронблок
+        const deckY = gy + TOP
+        platform(DX, DZ + 1.2, deckY, 4.6, 5.8)
+        // перила: стойки + 2 прогона, КОЛЛАЙДЕР — низкая стенка
+        // (север/запад/восток; юг — открыт, там приход марша 6)
+        for (const [rx, rz, rw, rd] of [
+          [DX, DZ - 1.7, 4.6, 0.1], [DX - 2.3, DZ + 1.2, 0.1, 5.8], [DX + 2.3, DZ + 1.2, 0.1, 5.8],
+        ] as [number, number, number, number][]) {
+          colliders.push({ kind: 'box', cx: rx, cz: rz, y0: deckY, y1: deckY + 1.05, hx: rw / 2, hz: rd / 2 })
+          const segN = Math.max(2, Math.floor(Math.max(rw, rd) / 0.9))
+          for (let i = 0; i <= segN; i++) {
+            const t = i / segN
+            const post = new THREE.Mesh(boxGeo, warnMat)
+            post.scale.set(0.08, 1.1, 0.08)
+            post.position.set(rx + (rw > rd ? (t - 0.5) * rw : 0), deckY + 0.55, rz + (rd > rw ? (t - 0.5) * rd : 0))
+            staticRoot.add(post)
+          }
+          for (const ry of [deckY + 0.62, deckY + 1.08]) {
+            const rail = new THREE.Mesh(boxGeo, warnMat)
+            rail.scale.set(rw > rd ? rw : 0.08, 0.08, rd > rw ? rd : 0.08)
+            rail.position.set(rx, ry, rz)
+            staticRoot.add(rail)
+          }
+        }
+        // кронблок над головой (тонкий потолок ≤0.25 — мягкий)
+        const crown = new THREE.Mesh(boxGeo, steel2Mat)
+        crown.scale.set(1.6, 0.22, 1.2)
+        crown.position.set(DX, deckY + 3.1, DZ)
+        crown.castShadow = hi
+        staticRoot.add(crown)
+        colliders.push({ kind: 'box', cx: DX, cz: DZ, y0: deckY + 3.0, y1: deckY + 3.22, hx: 0.8, hz: 0.6 })
+        // талевый блок на канате (визуал) под кронблоком
+        const line = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.6, 5), steel2Mat)
+        line.position.set(DX, deckY + 1.8, DZ)
+        staticRoot.add(line)
+        const tblock = new THREE.Mesh(boxGeo, rustMat)
+        tblock.scale.set(0.5, 0.6, 0.4)
+        tblock.position.set(DX, deckY + 0.62, DZ)
+        tblock.castShadow = hi
+        staticRoot.add(tblock)
+        // ведро-«ведро» у плиты (визуальный реквизит) + лут на палубе:
+        // военный ящик (награда за 21.5 м подъёма) + mid у перил
+        lootSpots.push({ x: DX - 1.0, z: DZ + 0.6, y: deckY + 0.3, tier: 'military', inside: false, guaranteed: true })
+        lootSpots.push({ x: DX + 1.3, z: DZ + 2.0, y: deckY + 0.3, tier: 'mid', inside: false })
+        // привал на северной площадке В (+10.9 м — половина подъёма)
+        lootSpots.push({ x: DX, z: DZ - 0.9, y: gy + 10.86 + 0.3, tier: 'mid', inside: false })
+      }
+
+      // ---- 3. ГАЗОВЫЙ ФАКЕЛ (труба 15 м + живое пламя) ----
+      {
+        const [fx, fz] = P(0, -26)
+        const stackH = OILFIELD.flareH
+        const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.5, stackH, 10), steel2Mat)
+        stack.position.set(fx, gy + stackH / 2, fz)
+        stack.castShadow = hi
+        staticRoot.add(stack)
+        colliders.push({ kind: 'cylinder', cx: fx, cz: fz, y0: gy, y1: gy + stackH, r: 0.5 })
+        // юбка-обжига и площадка обслуживания внизу
+        const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 0.5, 10), concMat)
+        skirt.position.set(fx, gy + 0.25, fz)
+        skirt.receiveShadow = hi
+        staticRoot.add(skirt)
+        colliders.push({ kind: 'cylinder', cx: fx, cz: fz, y0: gy, y1: gy + 0.5, r: 1.0 })
+        // скобы-лестница на трубе (визуал) и оголовок-сопло
+        for (let i = 0; i < 18; i++) {
+          const rung = new THREE.Mesh(boxGeo, steelMat)
+          rung.scale.set(0.5, 0.05, 0.05)
+          rung.position.set(fx, gy + 1.2 + i * 0.75, fz + 0.42)
+          staticRoot.add(rung)
+        }
+        const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 0.8, 8), rustMat)
+        tip.position.set(fx, gy + stackH + 0.4, fz)
+        staticRoot.add(tip)
+        // ПЛАМЯ: 3 конуса — КРУПНЫЕ (настоящие факелы видны за
+        // километры) с ГЛУБОКИМИ оранжевыми цветами (проба v54:
+        // бледно-жёлтый внутренний конус через тонмаппинг выцветал
+        // до БЕЛОГО пятна, оранжевые слои не читались); группа в
+        // SCENE — живёт анимацией в game.ts
+        const flame = new THREE.Group()
+        flame.position.set(fx, gy + stackH + 1.35, fz)
+        const flameIn = new THREE.Mesh(
+          new THREE.ConeGeometry(0.72, 3.4, 8),
+          new THREE.MeshBasicMaterial({ color: 0xffb14a, transparent: true, opacity: 0.98, fog: false }))
+        flameIn.position.y = 1.5
+        flame.add(flameIn)
+        const flameMid = new THREE.Mesh(
+          new THREE.ConeGeometry(1.15, 4.6, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff7a1e, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }))
+        flameMid.position.y = 1.9
+        flame.add(flameMid)
+        const flameOut = new THREE.Mesh(
+          new THREE.ConeGeometry(1.7, 6.4, 8),
+          new THREE.MeshBasicMaterial({ color: 0xff4a10, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }))
+        flameOut.position.y = 2.4
+        flame.add(flameOut)
+        scene.add(flame)
+        const light = new THREE.PointLight(0xff8a33, 3.2, 170, 1.7)
+        light.position.set(fx, gy + stackH + 2.0, fz)
+        scene.add(light)
+        // GLOW-спрайт: радиальный градиент — читается пятном огня
+        // с любой дистанции (конусы на 50+ м мелкие/бледные)
+        {
+          const gc = document.createElement('canvas')
+          gc.width = 64; gc.height = 64
+          const gg = gc.getContext('2d')!
+          const grad = gg.createRadialGradient(32, 32, 2, 32, 32, 32)
+          grad.addColorStop(0, 'rgba(255,190,90,0.95)')
+          grad.addColorStop(0.35, 'rgba(255,120,40,0.55)')
+          grad.addColorStop(1, 'rgba(255,80,20,0)')
+          gg.fillStyle = grad
+          gg.fillRect(0, 0, 64, 64)
+          const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: new THREE.CanvasTexture(gc),
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            fog: false,
+          }))
+          glow.scale.set(9, 11, 1)
+          // позиция — ОТНОСИТЕЛЬНО группы flame (центр чуть выше конусов)
+          glow.position.set(0, 1.25, 0)
+          flame.add(glow)
+        }
+        oilAnim.flame = flame
+        oilAnim.light = light
+        lootSpots.push({ x: fx + 2.2, z: fz + 1.2, y: gy + 0.3, tier: 'common', inside: false })
+      }
+
+      // ---- 4. КАЧАЛКИ-НАСОСЫ ×2 (анимация балансира) ----
+      const jackAt = (jx: number, jz: number, face: number) => {
+        // фундамент + А-стойка + балансир с конской головой и
+        // противовесом + кривошип-диск; physics: стойка + плита
+        const base = new THREE.Mesh(boxGeo, concMat)
+        base.scale.set(4.4, 0.3, 3.2)
+        base.position.set(jx, gy + 0.15, jz)
+        base.receiveShadow = hi
+        staticRoot.add(base)
+        colliders.push({ kind: 'box', cx: jx, cz: jz, y0: gy, y1: gy + 0.3, hx: 2.2, hz: 1.6, stair: true })
+        // А-образная стойка: 2 наклонные пластины ПОЩЕ (v54-фикс
+        // читаемости: тонкие «парили») + бетонный цоколь под осью
+        for (const s of [-1, 1]) {
+          const legA = new THREE.Mesh(boxGeo, steelMat)
+          legA.scale.set(0.3, 3.4, 0.42)
+          legA.position.set(jx + s * 0.78, gy + 1.75, jz - s * 0.4 * face)
+          legA.rotation.x = s * 0.24 * face
+          legA.castShadow = hi
+          staticRoot.add(legA)
+        }
+        const pedestal = new THREE.Mesh(boxGeo, concMat)
+        pedestal.scale.set(1.1, 1.6, 0.9)
+        pedestal.position.set(jx, gy + 0.8, jz)
+        pedestal.castShadow = hi
+        staticRoot.add(pedestal)
+        colliders.push({ kind: 'box', cx: jx, cz: jz, y0: gy + 0.3, y1: gy + 1.6, hx: 0.55, hz: 0.45 })
+        colliders.push({ kind: 'cylinder', cx: jx, cz: jz, y0: gy, y1: gy + 3.3, r: 0.32 })
+        // БАЛАНСИР: группа в SCENE (анимация rotation.z) — коромысло
+        // с конской головой (перед) и противовесом (зад)
+        const beam = new THREE.Group()
+        beam.position.set(jx, gy + 3.3, jz)
+        const beamM = new THREE.Mesh(boxGeo, steel2Mat)
+        beamM.scale.set(5.6, 0.3, 0.34)
+        beamM.castShadow = hi
+        beam.add(beamM)
+        const head = new THREE.Mesh(boxGeo, rustMat)
+        head.scale.set(0.9, 1.1, 0.5)
+        head.position.set(-2.9, -0.35, 0)
+        head.rotation.z = 0.5
+        beam.add(head)
+        const cw = new THREE.Mesh(boxGeo, rust2Mat)
+        cw.scale.set(1.4, 1.5, 0.6)
+        cw.position.set(2.6, -0.2, 0)
+        beam.add(cw)
+        scene.add(beam)
+        // кривошип-диск (крутится) + шатун к заднему концу
+        const crank = new THREE.Group()
+        crank.position.set(jx + 2.6 * 0.99, gy + 1.1, jz + 0.35)
+        const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.16, 14), steel2Mat)
+        disc.rotation.x = Math.PI / 2
+        disc.castShadow = hi
+        crank.add(disc)
+        const pin = new THREE.Mesh(boxGeo, warnMat)
+        pin.scale.set(0.16, 0.5, 0.16)
+        pin.position.set(0, 0.62, 0)
+        crank.add(pin)
+        scene.add(crank)
+        oilAnim.jacks.push({ beam, crank })
+        // сальник-труба у передней головы (визуал) + лут
+        const well = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.1, 8), rustMat)
+        well.position.set(jx - 3.1, gy + 0.55, jz)
+        staticRoot.add(well)
+        colliders.push({ kind: 'cylinder', cx: jx - 3.1, cz: jz, y0: gy, y1: gy + 1.1, r: 0.22 })
+        lootSpots.push({ x: jx + 0.4, z: jz + 2.4, y: gy + 0.3, tier: 'common', inside: false })
+      }
+      jackAt(...P(-26, 18), 1)
+      jackAt(...P(26, 18), -1)
+
+      // ---- 5. РЕЗЕРВУАРЫ ×2 + нефтепровод ----
+      {
+        const tanks: [number, number][] = [P(-30, -15), P(-18, -26)]
+        for (const [tx2, tz2] of tanks) {
+          const tank = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 4.4, 18), rustMat)
+          tank.position.set(tx2, gy + 2.2, tz2)
+          tank.castShadow = hi; tank.receiveShadow = hi
+          staticRoot.add(tank)
+          colliders.push({ kind: 'cylinder', cx: tx2, cz: tz2, y0: gy, y1: gy + 4.4, r: 3.1 })
+          // крышка- купол + лаз + вышка-лестница (визуал)
+          const lid = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 0.3, 18), rust2Mat)
+          lid.position.set(tx2, gy + 4.5, tz2)
+          staticRoot.add(lid)
+          const hatch = new THREE.Mesh(boxGeo, steel2Mat)
+          hatch.scale.set(0.8, 0.3, 0.8)
+          hatch.position.set(tx2 + 1.1, gy + 4.7, tz2 + 0.6)
+          staticRoot.add(hatch)
+          for (let i = 0; i < 10; i++) {
+            const rung = new THREE.Mesh(boxGeo, steelMat)
+            rung.scale.set(0.6, 0.05, 0.05)
+            rung.position.set(tx2 + 3.0, gy + 0.5 + i * 0.42, tz2)
+            staticRoot.add(rung)
+          }
+        }
+        // нефтепровод: вышка → резервуар 1 → резервуар 2 → факел
+        // (трубы на низких опорах; коллайдер тонкий — перешагивается)
+        const pipeSeg = (x1: number, z1: number, x2: number, z2: number) => {
+          const len = Math.hypot(x2 - x1, z2 - z1)
+          const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, len, 7), steelMat)
+          pipe.position.set((x1 + x2) / 2, gy + 0.52, (z1 + z2) / 2)
+          pipe.rotation.y = Math.PI / 2 - Math.atan2(z2 - z1, x2 - x1)
+          pipe.rotation.z = Math.PI / 2
+          pipe.castShadow = hi
+          staticRoot.add(pipe)
+          colliders.push({ kind: 'box', cx: (x1 + x2) / 2, cz: (z1 + z2) / 2, y0: gy + 0.4, y1: gy + 0.62, hx: Math.abs(x2 - x1) / 2 + 0.12, hz: Math.abs(z2 - z1) / 2 + 0.12, stair: true })
+          for (let t = 0.15; t < 0.9; t += 0.28) {
+            const st = new THREE.Mesh(boxGeo, steel2Mat)
+            st.scale.set(0.16, 0.5, 0.16)
+            st.position.set(x1 + (x2 - x1) * t, gy + 0.25, z1 + (z2 - z1) * t)
+            staticRoot.add(st)
+          }
+        }
+        const [f1x, f1z] = P(0, -26)
+        pipeSeg(DX - 4.2, DZ - 4.2, tanks[0][0] + 3.0, tanks[0][1])
+        pipeSeg(tanks[0][0] - 2.2, tanks[0][1] - 2.2, tanks[1][0] + 2.9, tanks[1][1] + 0.8)
+        pipeSeg(tanks[1][0] + 2.9, tanks[1][1] - 0.9, f1x - 0.8, f1z + 0.8)
+        // СВОИ взрывные бочки у резервуаров (промзона!)
+        barrelSpots.push({ x: tanks[0][0] + 4.6, z: tanks[0][1] - 2.6 })
+        barrelSpots.push({ x: tanks[0][0] + 5.6, z: tanks[0][1] - 1.4 })
+        barrelSpots.push({ x: tanks[1][0] - 4.4, z: tanks[1][1] + 1.8 })
+        barrelSpots.push({ x: tanks[1][0] - 3.6, z: tanks[1][1] + 3.0 })
+        barrelSpots.push({ x: DX + 6.4, z: DZ + 3.2 })
+        lootSpots.push({ x: (tanks[0][0] + tanks[1][0]) / 2 + 1.4, z: (tanks[0][1] + tanks[1][1]) / 2 + 1.6, y: gy + 0.3, tier: 'common', inside: false })
+      }
+
+      // ---- 6. БЫТОВКА ОПЕРАТОРА (контейнер 6×2.9) ----
+      {
+        const [hx, hz] = P(26, -12)
+        const W3 = 6.0, D3 = 2.9, H3 = 2.5, T3 = 0.12
+        const contMat = lam(0x7d8a6a)
+        const doorW = 0.95, doorH = 2.05
+        // стены: дверь — запад, окно — юг
+        const sides: [number, number, number, number, boolean][] = [
+          [0, -D3 / 2, W3, T3, false],   // север
+          [0, D3 / 2, W3, T3, false],    // юг (окно режем визуально)
+          [W3 / 2, 0, T3, D3, false],    // восток
+          [-W3 / 2, 0, T3, D3, true],    // запад — дверь
+        ]
+        for (const [dx, dz, sx, sz, door] of sides) {
+          const wx = hx + dx, wz = hz + dz
+          if (door) {
+            const segW = (D3 - doorW) / 2
+            addWall(wx, gy + H3 / 2, wz - (doorW / 2 + segW / 2), T3, H3, segW, 0, contMat)
+            addWall(wx, gy + H3 / 2, wz + (doorW / 2 + segW / 2), T3, H3, segW, 0, contMat)
+            addWall(wx, gy + (doorH + H3) / 2, wz, T3, H3 - doorH, doorW, 0, contMat)
+          } else {
+            addWall(wx, gy + H3 / 2, wz, sx, H3, sz, 0, contMat)
+          }
+        }
+        // окно на юге (тёмное + рама)
+        {
+          const wnd = new THREE.Mesh(boxGeo, darkMat)
+          wnd.scale.set(1.5, 0.8, 0.06)
+          wnd.position.set(hx + 0.8, gy + 1.5, hz + D3 / 2 + 0.02)
+          staticRoot.add(wnd)
+          const frame = new THREE.Mesh(boxGeo, steel2Mat)
+          frame.scale.set(1.62, 0.92, 0.05)
+          frame.position.set(hx + 0.8, gy + 1.5, hz + D3 / 2 - 0.01)
+          staticRoot.add(frame)
+        }
+        // пол + плоская крыша с бортиком (пара­шют-collider)
+        const fl = new THREE.Mesh(boxGeo, steel2Mat)
+        fl.scale.set(W3 - 0.2, 0.1, D3 - 0.2)
+        fl.position.set(hx, gy + 0.06, hz)
+        fl.receiveShadow = hi
+        staticRoot.add(fl)
+        const roof = new THREE.Mesh(boxGeo, rust2Mat)
+        roof.scale.set(W3 + 0.3, 0.16, D3 + 0.3)
+        roof.position.set(hx, gy + H3 + 0.08, hz)
+        roof.castShadow = hi
+        staticRoot.add(roof)
+        colliders.push({ kind: 'box', cx: hx, cz: hz, y0: gy + H3, y1: gy + H3 + 0.16, hx: W3 / 2 + 0.15, hz: D3 / 2 + 0.15 })
+        // крылечко-ступень у двери (запад)
+        const step = new THREE.Mesh(boxGeo, concMat)
+        step.scale.set(0.8, 0.18, doorW + 0.4)
+        step.position.set(hx - W3 / 2 - 0.35, gy + 0.09, hz)
+        step.receiveShadow = hi
+        staticRoot.add(step)
+        colliders.push({ kind: 'box', cx: hx - W3 / 2 - 0.35, cz: hz, y0: gy, y1: gy + 0.18, hx: 0.4, hz: (doorW + 0.4) / 2 })
+        lootSpots.push({ x: hx - 1.6, z: hz - 0.6, y: gy + 0.3, tier: 'common', inside: true })
+        lootSpots.push({ x: hx + 1.8, z: hz + 0.5, y: gy + 0.3, tier: 'common', inside: true })
+        lootSpots.push({ x: hx + 0.2, z: hz + 0.8, y: gy + 0.3, tier: 'mid', inside: true, guaranteed: true })
+      }
+
+      // ---- 7. НАСОСНАЯ-ЩИТОВАЯ (домик 3.4×2.6 + щит АКБ) ----
+      {
+        const [sx, sz] = P(-26, 6)
+        const W4 = 3.4, D4 = 2.6, H4 = 2.2, T4 = 0.12
+        const shedMat = lam(0x9aa0a6)
+        const doorW = 0.9, doorH = 1.9
+        // дверь — восток (к вышке)
+        const sides: [number, number, number, number, boolean][] = [
+          [0, -D4 / 2, W4, T4, false],
+          [0, D4 / 2, W4, T4, false],
+          [W4 / 2, 0, T4, D4, true],    // восток — дверь
+          [-W4 / 2, 0, T4, D4, false],
+        ]
+        for (const [dx, dz, sxw, szw, door] of sides) {
+          const wx = sx + dx, wz = sz + dz
+          if (door) {
+            const segW = (D4 - doorW) / 2
+            addWall(wx, gy + H4 / 2, wz - (doorW / 2 + segW / 2), T4, H4, segW, 0, shedMat)
+            addWall(wx, gy + H4 / 2, wz + (doorW / 2 + segW / 2), T4, H4, segW, 0, shedMat)
+            addWall(wx, gy + (doorH + H4) / 2, wz, T4, H4 - doorH, doorW, 0, shedMat)
+          } else {
+            addWall(wx, gy + H4 / 2, wz, sxw, H4, szw, 0, shedMat)
+          }
+        }
+        const roof = new THREE.Mesh(boxGeo, rust2Mat)
+        roof.scale.set(W4 + 0.25, 0.14, D4 + 0.25)
+        roof.position.set(sx, gy + H4 + 0.07, sz)
+        roof.castShadow = hi
+        staticRoot.add(roof)
+        colliders.push({ kind: 'box', cx: sx, cz: sz, y0: gy + H4, y1: gy + H4 + 0.14, hx: W4 / 2 + 0.12, hz: D4 / 2 + 0.12 })
+        // ЩИТ АКБ (военный лут) внутри + батарейный стеллаж
+        const cab = new THREE.Mesh(boxGeo, steel2Mat)
+        cab.scale.set(1.1, 1.5, 0.5)
+        cab.position.set(sx - 0.8, gy + 0.75, sz - 0.5)
+        cab.castShadow = hi
+        staticRoot.add(cab)
+        lootSpots.push({ x: sx - 0.4, z: sz - 0.4, y: gy + 0.3, tier: 'military', inside: true, guaranteed: true })
+        lootSpots.push({ x: sx + 0.8, z: sz + 0.6, y: gy + 0.3, tier: 'mid', inside: true })
+      }
+
+      // ---- 8. ЩИТ-ТАБЛИЦА У ВЪЕЗДА (лицом к грунтовке) ----
+      addTownSign(DX - 10, DZ + 6.5, Math.atan2(-0.78, -0.63), 'ВЫМПЕЛ', 'oilfield')
+      // веха-ограждение вдоль въезда (столбики с полосой)
+      for (let i = 0; i < 5; i++) {
+        const [bx, bz] = [46 - i * 8.5, 372 - i * 5.2]
+        const post = new THREE.Mesh(boxGeo, warnMat)
+        post.scale.set(0.12, 1.0, 0.12)
+        post.position.set(bx - 4.6, gy + 0.5, bz + 2.6)
+        post.castShadow = hi
+        staticRoot.add(post)
+      }
+    }
+  }
+
   // ---------- Деревья (инстансинг: ели + лиственные) ----------
   const coniferCount = ultra ? 1050 : hi ? 850 : 480
   const decidCount = ultra ? 470 : hi ? 380 : 200
@@ -12570,7 +13235,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return true
   })
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim }
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim }
 }
 
 // ------------------------------------------------------------
@@ -12790,6 +13455,45 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillText('ВЕТРОПАРК', lx, lz + 4)
   }
 
+  // v54 «ВЫМПЕЛ»: промысел — БУРОВАЯ ВЫШКА (силуэт-треугольник с
+  // перекладиной), 2 цистерны-круга, ФАКЕЛ (оранжевая точка с
+  // ореолом) + подпись (вынесена на ВОСТОК — к воде, чтобы не
+  // тесниться с ПОЛДЕНЬ/Р-16). Читается как промзона у бухты
+  {
+    const ox = toPx(OILFIELD.x), oz = toPx(OILFIELD.z)
+    // цистерны
+    g.strokeStyle = 'rgba(140,80,50,0.95)'
+    g.lineWidth = Math.max(1.4, size / 340)
+    for (const [dx, dz] of [[-30, -15], [-18, -26]] as [number, number][]) {
+      const tx = toPx(OILFIELD.x + dx), tz = toPx(OILFIELD.z + dz)
+      g.fillStyle = 'rgba(120,66,40,0.85)'
+      g.beginPath(); g.arc(tx, tz, Math.max(3.5, size / 128), 0, Math.PI * 2); g.fill(); g.stroke()
+    }
+    // вышка: треугольник + перекладины (масштаб крупнее — как
+    // пиктограммы спец-локаций тюрьмы/парка)
+    g.strokeStyle = 'rgba(245,245,240,0.95)'
+    g.lineWidth = Math.max(1.6, size / 260)
+    const bw = Math.max(7, size / 58)
+    g.beginPath()
+    g.moveTo(ox - bw, oz + bw * 0.7)
+    g.lineTo(ox, oz - bw * 1.1)
+    g.lineTo(ox + bw, oz + bw * 0.7)
+    g.closePath()
+    g.stroke()
+    g.beginPath(); g.moveTo(ox - bw * 0.55, oz + bw * 0.1); g.lineTo(ox + bw * 0.55, oz + bw * 0.1); g.stroke()
+    g.beginPath(); g.moveTo(ox - bw * 0.28, oz - bw * 0.5); g.lineTo(ox + bw * 0.28, oz - bw * 0.5); g.stroke()
+    // факел: оранжевая точка с ореолом (к югу от вышки)
+    const flx = toPx(OILFIELD.x), flz = toPx(OILFIELD.z - 26)
+    g.fillStyle = 'rgba(255,140,50,0.30)'
+    g.beginPath(); g.arc(flx, flz, Math.max(3.4, size / 120), 0, Math.PI * 2); g.fill()
+    g.fillStyle = '#ff8a33'
+    g.beginPath(); g.arc(flx, flz, Math.max(1.6, size / 260), 0, Math.PI * 2); g.fill()
+    g.font = `bold ${Math.max(8, size / 64)}px Arial`
+    g.fillStyle = 'rgba(255,214,150,0.95)'
+    g.textAlign = 'left'
+    g.fillText('ВЫМПЕЛ', ox + bw * 1.25, oz + bw * 0.9)
+  }
+
   // v31 «ЗАСОВ»: тюрьма — тёмный бетонный прямоугольник периметра
   // с белым контуром, точки-вышки по углам + подпись. Читается
   // как режимный объект (не как город)
@@ -12964,11 +13668,18 @@ export function renderMinimap(size: number): HTMLCanvasElement {
   }
 
   // подписи локаций
+  // v54 БАГФИКС «двойные подписи»: спец-локации (ветропарк/тюрьма/
+  // водокачка/парк) рисуют свою пиктограмму с именем ВЫШЕ по коду —
+  // общий цикл подписывал их ПОВТОРНО полным именем («ТЮРЬМА» +
+  // «ТЮРЬМА «ЮЖНАЯ»» в ~35 м друг от друга). Точку оставляем, имя —
+  // только локациям без собственного блока
+  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield'])
   for (const t of TOWNS_LAYOUT) {
     const px = toPx(t.x)
     const py = toPx(t.z)
     g.fillStyle = t.tier === 'military' ? '#e0b040' : 'rgba(255,255,255,0.85)'
     g.beginPath(); g.arc(px, py, t.tier === 'military' ? 5 : 3.5, 0, Math.PI * 2); g.fill()
+    if (SKIP_NAMES.has(t.kind)) continue
     g.font = `${t.tier === 'military' ? 'bold ' : ''}${Math.max(8, size / 56)}px Arial`
     g.fillStyle = 'rgba(255,255,255,0.95)'
     g.textAlign = 'center'

@@ -87,8 +87,13 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
             const px = game.player.pos.x, pz = game.player.pos.z
             const srcS = img.width
             const srcPerM = srcS / MAP_SIZE
-            const sx = (px + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM
-            const sy = (pz + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM
+            // v54 БАГФИКС «пустая полоса у края мира»: у шхер/маяка
+            // окно выборки выходило ЗА канвас карты (sx < 0) — по
+            // спецификации холст клипует source-rect, и треть
+            // миникарты оставалась чёрной. Клампим окно в границы
+            // картинки (у края карта «доезжает» до края экрана)
+            const sx = Math.max(0, Math.min(img.width - viewM * srcPerM, (px + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM))
+            const sy = Math.max(0, Math.min(img.height - viewM * srcPerM, (pz + MAP_SIZE / 2) * srcPerM - (viewM / 2) * srcPerM))
             const sSize = viewM * srcPerM
             g.drawImage(img, sx, sy, sSize, sSize, 0, 0, size, size)
           }
@@ -189,6 +194,38 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
               g.lineTo(-mw * 0.8, mw * 0.65)
               g.closePath()
               g.fill(); g.stroke()
+              g.restore()
+            }
+          }
+
+          // v54 БАГФИКС «аирдропа нет на карте»: ключевой BR-объект
+          // (топ-лут + красный луч) не рисовался ни на миникарте, ни
+          // на большой карте — игрок узнавал о пропущенном ящике
+          // постфактум, хотя боты получали alert(380). Жёлтый ромб с
+          // точкой: спуск — с «куполом» (пульс), на земле — статичный
+          if (game.airdrop && !game.airdrop.opened) {
+            const [dx2, dy2] = toPx(game.airdrop.pos.x, game.airdrop.pos.z)
+            if (dx2 > -14 && dx2 < size + 14 && dy2 > -14 && dy2 < size + 14) {
+              g.save()
+              g.translate(dx2, dy2)
+              const pulse = game.airdrop.landed ? 1 : 0.8 + 0.25 * Math.sin(performance.now() / 180)
+              const aw = (big ? 16 : 10) * pulse
+              g.fillStyle = 'rgba(255,190,40,0.98)'
+              g.strokeStyle = 'rgba(60,30,0,0.9)'
+              g.lineWidth = big ? 2 : 1.5
+              g.beginPath()
+              g.moveTo(0, -aw); g.lineTo(aw * 0.75, 0); g.lineTo(0, aw); g.lineTo(-aw * 0.75, 0)
+              g.closePath()
+              g.fill(); g.stroke()
+              // точка-груз в центре; при спуске — «стропы» вверх
+              g.fillStyle = 'rgba(60,30,0,0.95)'
+              g.beginPath(); g.arc(0, 0, big ? 3 : 2, 0, Math.PI * 2); g.fill()
+              if (!game.airdrop.landed) {
+                g.strokeStyle = 'rgba(255,235,180,0.9)'
+                g.beginPath()
+                g.moveTo(-aw * 0.5, -aw * 0.8); g.lineTo(0, -aw * 1.9); g.lineTo(aw * 0.5, -aw * 0.8)
+                g.stroke()
+              }
               g.restore()
             }
           }

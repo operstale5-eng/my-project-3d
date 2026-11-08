@@ -9,7 +9,7 @@ import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
 import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid } from './world'
 import type { Collider } from './world'
-import { raycastVehicle } from './vehicles'
+import { raycastVehicle, pointInVehicle } from './vehicles'
 import type { Vehicle, VehicleManager } from './vehicles'
 import type { ExplosiveBarrel } from './barrels'
 import type { GameAudio } from './audio'
@@ -342,6 +342,9 @@ export class BotManager {
   audio: GameAudio
   difficulty: DifficultyDef
   playerPos: THREE.Vector3
+  // v54: ник игрока — чтобы отличать ЕГО урон от чужого при агре
+  // (раньше любой раненый бот телепортировал lastSeenPos к игроку)
+  playerNick = ''
   playerAlive: boolean
 
   onKillFeed?: (killer: string, victim: string, weapon: string) => void
@@ -1393,6 +1396,27 @@ export class BotManager {
   private los(a: THREE.Vector3, b: THREE.Vector3): boolean {
     if (!lineOfSight(a, b, this.colliders)) return false
     if (this.smokeZones.length > 0 && smokeBlocked(a, b, this.smokeZones)) return false
+    // v54 БАГФИКС «взгляд сквозь машину»: пули ботов честно бились об
+    // OBB техники (v13), а ЛИНИЯ ВЗГЛЯДА машины пропускала — бот
+    // «видел» игрока за грузовиком, noLosT не рос и он НИКОГДА не
+    // выходил из боя: расстреливал укрытие-машину до детонации у ног
+    // игрока. Теперь техника закрывает и взгляд (как стены)
+    if (this.vehicleMgr) {
+      const dir = b.clone().sub(a)
+      const len = dir.length()
+      if (len > 0.5) {
+        dir.divideScalar(len)
+        for (const veh of this.vehicleMgr.vehicles) {
+          if (veh.destroyed) continue
+          // цель ВНУТРИ этой машины (водитель/пассажир) — её не
+          // считаем укрытием: боты видят едущего игрока и бьют по
+          // машине (пули честно попадают в OBB — v13)
+          if (pointInVehicle(veh, b)) continue
+          const vt = raycastVehicle(veh, a, dir)
+          if (vt !== null && vt < len - 0.6) return false
+        }
+      }
+    }
     return true
   }
 
@@ -1434,16 +1458,24 @@ export class BotManager {
     const actual = damage * (1 - red)
     bot.hp -= actual
     bot.healT = 0 // перевязку прерывает попадание — бот отвечает огнём
-    // агримся на игрока
-    if (bot.target === null) {
+    // агримся на игрока — только если урон ДЕЙСТВИТЕЛЬНО от него
+    // v54 БАГФИКС «вотхак после чужой перестрелки»: раньше любой
+    // источник (граната ДРУГОГО бота, взрыв бочки от его пули,
+    // наезд бота-водителя, бомбардировка) агрил жертву на игрока
+    // и выдавал ей ТОЧНУЮ позицию игрока (lastSeenPos = playerPos,
+    // марши сквозь стены). Теперь чужой урон бота лишь «беспокоит»
+    const fromPlayer = killerName === this.playerNick
+    if (fromPlayer && bot.target === null) {
       bot.target = 'player'
       bot.state = 'combat'
       bot.stateTimer = 10
       bot.reactTimer = this.difficulty.reaction * 0.5
     }
-    // знают, откуда прилетело: обновляют последнюю позицию игрока
-    bot.lastSeenPos.copy(this.playerPos)
-    bot.noLosT = 0
+    if (fromPlayer) {
+      // знают, откуда прилетело: обновляют последнюю позицию игрока
+      bot.lastSeenPos.copy(this.playerPos)
+      bot.noLosT = 0
+    }
     if (bot.hp <= 0) {
       this.killBot(bot, killerName, weaponLabel)
       return { killed: true, actual }

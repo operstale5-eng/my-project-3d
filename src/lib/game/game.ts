@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -606,6 +606,11 @@ export class Game {
   // v37 «ЗАПАДНЯ»: поставленные мины (public — миникарта рисует маркеры)
   mines: MineEntity[] = []
   private mineCd = 0
+  // v54: кулдаун метательных — удержание/автоповтор клавиши не должен
+  // выбрасывать весь запас «кластером» (одна точка — стопка взрывов)
+  private throwCd = 0
+  // v54: финал без наблюдателя зафиксирован (блокирует повторный колбэк)
+  private concluded = false
   mineBoomCount = 0 // для тестов: сколько мин сработало
   private sunLight!: THREE.DirectionalLight
   private ambientLight!: THREE.HemisphereLight
@@ -802,6 +807,8 @@ export class Game {
       // v53: коллайдеры вокруг точки — живая дефектовка лестниц
       ;(window as unknown as { __cn?: (x: number, z: number) => unknown[] }).__cn = collidersNear
       ;(window as unknown as { __rc2?: (p: THREE.Vector3, r: number, h: number, fy: number) => unknown }).__rc2 = (p, r, h, fy) => resolveCollisions(p, r, h, fy)
+      // v54-DEBUG (временный): кто толкнул — для живых проб лестницы
+      ;(window as unknown as { __rcDbg?: unknown[] }).__rcDbg = __rcDbg
       ;(window as unknown as { __gh?: (x: number, z: number, fy: number) => number }).__gh = groundHeight
       ;(window as unknown as { __fh?: (x: number, z: number, fy: number) => number }).__fh = floorHeight
       ;(window as unknown as { __dc?: unknown[] }).__dc = dynamicColliders
@@ -1081,6 +1088,9 @@ export class Game {
     this.player.sensitivity = settings.sensitivity
     this.player.fovBase = settings.fov
     this.playerNick = (settings.nick ?? '').trim() || 'ВЫ'
+    // v54: урон от игрока отличаем от чужого по нику (атрибуция агрессии
+    // в damageBot — после чужого взрыва бот больше не получает позицию игрока)
+    this.bots.playerNick = this.playerNick
     this.player.attachViewModel(this.camera)
     this.scene.add(this.camera)
 
@@ -1378,11 +1388,37 @@ export class Game {
   }
 
   private checkMatchEnd() {
-    if (this.phase === 'over') return
+    if (this.phase === 'over') {
+      // v54 БАГФИКС «матч без наблюдателя не кончается»: если игрок
+      // умер и НЕ нажал «НАБЛЮДАТЬ», боты доигрывали бой, а дальше
+      // RAF-цикл вечно гонял мир (зона/боты/рендер) вхолостую —
+      // result.winner не проставлялся НИКОГДА. Фиксируем победителя
+      // и отдаём итоговый экран (onSpectateEnd показывает его и без
+      // режима наблюдения)
+      if (!this.spectating && !this.concluded && this.player.state === 'dead' && this.bots.aliveCount() <= 1) {
+        this.concluded = true
+        const last = this.bots.bots.find(b => b.alive)
+        if (this.result) this.result = { ...this.result, winner: last?.name ?? undefined }
+        audio.stopRain()
+        this.callbacks.onSpectateEnd?.(last?.name ?? null)
+      }
+      return
+    }
     const alive = this.bots.aliveCount() + (this.player.state === 'dead' ? 0 : 1)
     if (alive <= 1 && this.player.state !== 'dead') {
       this.endMatch(true)
     }
+  }
+
+  /** v54: ESC в режиме наблюдателя — выход с показом итога
+   *  (HUD обещал «ESC — ВЫЙТИ», раньше клавиша открывала ПАУЗУ
+   *  и выйти из наблюдения было нельзя вообще) */
+  exitSpectate() {
+    if (!this.spectating) return
+    const alive = this.bots.bots.filter(b => b.alive
+      && b.state !== 'inplane' && b.state !== 'freefall' && b.state !== 'parachute')
+    const last = alive.length ? alive[alive.length - 1] : null
+    this.stopSpectate(last?.name ?? null)
   }
 
   // ------------------------------------------------------------
@@ -1397,12 +1433,19 @@ export class Game {
     // попадания/хедшота на нажатие спуска
     let pullHit = false
     let pullHead = false
+    // v54 БАГФИКС «дробовик без ADS-механики»: конус дроби джиттерился
+    // только базовым w.spread — прицеливание (×0.35), присед (×0.75),
+    // коллиматор (×0.8), бег/спринт для дробовиков НЕ СУЩЕСТВОВАЛИ,
+    // хотя прицел HUD честно сжимался. Теперь дробь считает по той же
+    // полной формуле, что одиночные стволы (eff передаётся из tryFire;
+    // турель без eff — базовый разброс как раньше)
+    const pelletSpread = eff ? w.spread * eff.spreadMul * eff.stanceMul * eff.spreadDyn : w.spread
     for (let i = 0; i < pellets; i++) {
       const d = dir.clone()
       if (pellets > 1) {
-        d.x += (Math.random() - 0.5) * w.spread * 2.5
-        d.y += (Math.random() - 0.5) * w.spread * 2.5
-        d.z += (Math.random() - 0.5) * w.spread * 2.5
+        d.x += (Math.random() - 0.5) * pelletSpread * 2.5
+        d.y += (Math.random() - 0.5) * pelletSpread * 2.5
+        d.z += (Math.random() - 0.5) * pelletSpread * 2.5
         d.normalize()
       }
       const maxDist = w.range * 2.2
@@ -1670,6 +1713,13 @@ export class Game {
     const origin = this.player.eyePos()
     const dir = this.player.lookDir()
     audio.meleeSwing(w.id === 'machete')
+    // v54 БАГФИКС «замах доставался дичи, а не бойцу»: три цикла
+    // (фауна → птицы → боты) с ранними return били ПЕРВОГО прошедшего
+    // проверку — заяц в 2.5 м «съедал» замах мачете, даже когда
+    // вражеский бот стоял в 1 м прямо по центру прицела. Теперь
+    // собираем ВСЕХ кандидатов и бьём БЛИЖАЙШЕГО (как у пуль)
+    type MeleeCand = { kind: 'fauna' | 'bird' | 'bot'; dist: number; animal?: Animal; bird?: Bird; bot?: Bot }
+    let best: MeleeCand | null = null
     // v42 «ФАУНА»: мачете добывает дичь не хуже пули (охота без
     // выстрела — шум распугивает стада на 130 м)
     for (const a of this.fauna.animals) {
@@ -1683,27 +1733,7 @@ export class Game {
         if (ang < 1.0) {
           const wall = raycastColliders(origin, d, dist)
           if (wall && wall.dist < dist - 0.6) continue
-          const res = this.fauna.damage(a, w.damage * 1.5)
-          this.player.stats.damage += res.actual
-          audio.hitmarker()
-          audio.bodyHit()
-          this.hitMarkerT = 0.3
-          this.hitDmgVal = Math.round(res.actual)
-          this.hitKillFlag = res.killed
-          this.hitSeqVal++
-          if (res.killed) {
-            const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-            const n = a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
-            for (let i = 0; i < n; i++) {
-              const ang2 = this.rand() * Math.PI * 2
-              this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
-                a.pos.x + Math.cos(ang2) * (a.kind === 'hare' ? 0.7 : 1.15),
-                Math.max(a.pos.y + 0.12, 0.35),
-                a.pos.z + Math.sin(ang2) * (a.kind === 'hare' ? 0.7 : 1.15), 'common')
-            }
-            this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
-          }
-          return
+          if (!best || dist < best.dist) best = { kind: 'fauna', dist, animal: a }
         }
       }
     }
@@ -1717,20 +1747,7 @@ export class Game {
         if (ang < 1.0) {
           const wall = raycastColliders(origin, d, dist)
           if (wall && wall.dist < dist - 0.6) continue
-          const res = this.birds.damage(bd, w.damage * 1.5)
-          this.player.stats.damage += res.actual
-          audio.hitmarker()
-          audio.bodyHit()
-          this.hitMarkerT = 0.3
-          this.hitDmgVal = Math.round(res.actual)
-          this.hitKillFlag = res.killed
-          this.hitSeqVal++
-          this.spawnParticles(bd.pos, 0xe8e4dc, 9, 1.1)
-          if (res.killed) {
-            const label = bd.kind === 'gull' ? 'ЧАЙКА' : 'ВОРОНА'
-            this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
-          }
-          return
+          if (!best || dist < best.dist) best = { kind: 'bird', dist, bird: bd }
         }
       }
     }
@@ -1748,18 +1765,64 @@ export class Game {
           // БАГФИКС v9: кулаки больше не бьют сквозь стены и закрытые двери
           const wall = raycastColliders(origin, d, dist)
           if (wall && wall.dist < dist - 0.6) continue
-          const res = this.bots.damageBot(b, w.damage, false, this.pn(), w.name)
-          this.player.stats.damage += res.actual
-          if (res.killed) this.notePlayerKill(b.name, false)
-          audio.hitmarker()
-          audio.bodyHit()
-          this.hitMarkerT = 0.3
-          this.hitDmgVal = Math.round(res.actual)
-          this.hitKillFlag = res.killed
-          this.hitSeqVal++
-          return
+          if (!best || dist < best.dist) best = { kind: 'bot', dist, bot: b }
         }
       }
+    }
+    if (!best) return
+    // ---- удар по БЛИЖАЙШЕМУ кандидату ----
+    if (best.kind === 'fauna' && best.animal) {
+      const a = best.animal
+      const res = this.fauna.damage(a, w.damage * 1.5)
+      this.player.stats.damage += res.actual
+      audio.hitmarker()
+      audio.bodyHit()
+      this.hitMarkerT = 0.3
+      this.hitDmgVal = Math.round(res.actual)
+      this.hitKillFlag = res.killed
+      this.hitSeqVal++
+      if (res.killed) {
+        const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+        const n = a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
+        for (let i = 0; i < n; i++) {
+          const ang2 = this.rand() * Math.PI * 2
+          this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
+            a.pos.x + Math.cos(ang2) * (a.kind === 'hare' ? 0.7 : 1.15),
+            Math.max(a.pos.y + 0.12, 0.35),
+            a.pos.z + Math.sin(ang2) * (a.kind === 'hare' ? 0.7 : 1.15), 'common')
+        }
+        this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
+      }
+      return
+    }
+    if (best.kind === 'bird' && best.bird) {
+      const bd = best.bird
+      const res = this.birds.damage(bd, w.damage * 1.5)
+      this.player.stats.damage += res.actual
+      audio.hitmarker()
+      audio.bodyHit()
+      this.hitMarkerT = 0.3
+      this.hitDmgVal = Math.round(res.actual)
+      this.hitKillFlag = res.killed
+      this.hitSeqVal++
+      this.spawnParticles(bd.pos, 0xe8e4dc, 9, 1.1)
+      if (res.killed) {
+        const label = bd.kind === 'gull' ? 'ЧАЙКА' : 'ВОРОНА'
+        this.callbacks.onKillFeed?.({ killer: this.pn(), victim: label, weapon: w.name, t: performance.now() })
+      }
+      return
+    }
+    if (best.bot) {
+      const b = best.bot
+      const res = this.bots.damageBot(b, w.damage, false, this.pn(), w.name)
+      this.player.stats.damage += res.actual
+      if (res.killed) this.notePlayerKill(b.name, false)
+      audio.hitmarker()
+      audio.bodyHit()
+      this.hitMarkerT = 0.3
+      this.hitDmgVal = Math.round(res.actual)
+      this.hitKillFlag = res.killed
+      this.hitSeqVal++
     }
   }
 
@@ -2011,17 +2074,17 @@ export class Game {
       const dirN = segLen > 1e-6 ? seg.divideScalar(segLen) : seg.set(0, 0, -1)
 
       // ---- стены/двери/стволы: болт ЗАЛИПАЕТ → лут ----
+      // v54 БАГФИКС «болт втыкался в стену СКВОЗЬ бота»: стена
+      // проверялась ПЕРВОЙ с безусловным continue — бот, стоящий
+      // ближе дерева/угла/двери, не получал урона от арбалета ВООБЩЕ
+      // (хитскан наоборот: побеждает ближайший кандидат). Теперь
+      // дистанция стены сравнивается с ботами/дичью/птицами
       const wallHit = raycastColliders(prev, dirN, segLen)
-      if (wallHit) {
-        this.stickBolt(wallHit.point.clone().addScaledVector(wallHit.normal, 0.12))
-        this.effects.impact(wallHit.point, wallHit.normal, 'wall')
-        this.removeBolt(i)
-        continue
-      }
+      const wallT = wallHit ? wallHit.dist : Infinity
       // ---- боты: сферы тела/головы по сегменту (как хитскан) ----
       let hitBot: Bot | null = null
       let head = false
-      let hitAt = segLen
+      let hitAt = Infinity
       for (const b of this.bots.bots) {
         if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
         const bodyC = new THREE.Vector3(b.pos.x, b.pos.y + 1.1, b.pos.z)
@@ -2033,7 +2096,7 @@ export class Game {
         else if (bodyT >= 0) { t = bodyT }
         if (t >= 0 && t < hitAt) { hitAt = t; hitBot = b; head = isHead }
       }
-      if (hitBot) {
+      if (hitBot && hitAt < wallT) {
         const hitP = prev.clone().addScaledVector(dirN, hitAt)
         this.player.stats.shotsHit++
         if (head) this.player.stats.headshots++
@@ -2054,7 +2117,7 @@ export class Game {
       }
       // ---- v42 «ФАУНА»: болт бьёт и дичь (тихая охота арбалетом) ----
       {
-        const fa = this.fauna.raycastHit(prev, dirN, segLen)
+        const fa = this.fauna.raycastHit(prev, dirN, Math.min(segLen, wallT))
         if (fa) {
           const hitP = prev.clone().addScaledVector(dirN, fa.dist)
           this.player.stats.shotsHit++
@@ -2086,7 +2149,7 @@ export class Game {
       }
       // ---- v47 «СТАЯ»: болт бьёт и птицу (снайпер по чайке) ----
       {
-        const bb = this.birds.raycastHit(prev, dirN, segLen)
+        const bb = this.birds.raycastHit(prev, dirN, Math.min(segLen, wallT))
         if (bb) {
           const hitP = prev.clone().addScaledVector(dirN, bb.dist)
           this.player.stats.shotsHit++
@@ -2107,11 +2170,18 @@ export class Game {
           continue
         }
       }
+      // ---- стена ближе всех живых целей: залипаем ----
+      if (wallHit) {
+        this.stickBolt(wallHit.point.clone().addScaledVector(wallHit.normal, 0.12))
+        this.effects.impact(wallHit.point, wallHit.normal, 'wall')
+        this.removeBolt(i)
+        continue
+      }
       // ---- транспорт: щепки и вмятина, болт отскакивает в траву ----
       let hitVeh = false
       for (const v of this.vehicles.vehicles) {
         const t = raycastVehicle(v, prev, dirN)
-        if (t !== null && t < segLen) {
+        if (t !== null && t < Math.min(segLen, wallT)) {
           const hitP = prev.clone().addScaledVector(dirN, t)
           this.vehicles.damage(v, 22, true)
           this.effects.impact(hitP, dirN.clone().negate(), 'metal')
@@ -2286,7 +2356,8 @@ export class Game {
   // ------------------------------------------------------------
   throwGrenade() {
     // v22: свободный обзор — бросаем по корпусу, не по взгляду: нельзя
-    if (this.player.freeLook || this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
+    if (this.player.freeLook || this.throwCd > 0 || this.player.inv.grenades <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
+    this.throwCd = 0.8
     this.player.inv.grenades--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, this.safeSpawnDist(this.player.eyePos(), dir, 0.6))
@@ -2305,7 +2376,8 @@ export class Game {
 
   // Дымовая граната: жестяная банка, после замедлителя — завеса
   throwSmoke() {
-    if (this.player.freeLook || this.player.inv.smokes <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
+    if (this.player.freeLook || this.throwCd > 0 || this.player.inv.smokes <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
+    this.throwCd = 0.8
     this.player.inv.smokes--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, this.safeSpawnDist(this.player.eyePos(), dir, 0.6))
@@ -2325,7 +2397,8 @@ export class Game {
 
   // Коктейль Молотова: бутылка с тряпкой, разбивается при ударе о землю/стену
   throwMolotov() {
-    if (this.player.freeLook || this.player.inv.molotovs <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
+    if (this.player.freeLook || this.throwCd > 0 || this.player.inv.molotovs <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
+    this.throwCd = 0.8
     this.player.inv.molotovs--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, this.safeSpawnDist(this.player.eyePos(), dir, 0.6))
@@ -2362,7 +2435,8 @@ export class Game {
   // v13 «ЗАРЯ»: светошумовая граната
   // ------------------------------------------------------------
   throwFlash() {
-    if (this.player.freeLook || this.player.inv.flashes <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
+    if (this.player.freeLook || this.throwCd > 0 || this.player.inv.flashes <= 0 || this.player.state !== 'ground' || this.player.driving || this.player.manning) return
+    this.throwCd = 0.8
     this.player.inv.flashes--
     const dir = this.player.lookDir()
     const origin = this.player.eyePos().addScaledVector(dir, this.safeSpawnDist(this.player.eyePos(), dir, 0.6))
@@ -2403,9 +2477,22 @@ export class Game {
       if (dirTo.lengthSq() > 0.01) {
         dirTo.normalize()
         const facing = Math.max(0, dirTo.dot(this.player.lookDir())) // спиной не слепит
+        // v54 БАГФИКС «ЗАРЯ слепила сквозь стены»: у осколочных
+        // гранат LOS-гашение есть с v14 (fragBlocked), у вспышки
+        // проверки НЕ БЫЛО — детонация за бетонной стеной/перекрытием
+        // слепила в полную силу. Проверяем луч «точка вспышки → глаза»
+        const losDir = eye.clone().sub(at)
+        const losLen = losDir.length()
+        let blocked = false
+        if (losLen > 0.4) {
+          const w = raycastColliders(at, losDir.normalize(), losLen)
+          blocked = !!w && w.dist < losLen - 0.3
+        }
+        // v54: спиной (facing=0) — вообще не слепит (раньше 30% силы)
+        const faceMul = facing > 0 ? 0.3 + 0.7 * facing : 0
         // v38 «СОВА»: через ЭОП вспышка бьёт сильнее — усилитель
         // честно усиливает и то, что жжёт сетчатку (×1.6)
-        const power = Math.min(1, (1 - d / 22) * (0.3 + 0.7 * facing) * (this.nvOn ? NV.flashMul : 1))
+        const power = blocked ? 0 : Math.min(1, (1 - d / 22) * faceMul * (this.nvOn ? NV.flashMul : 1))
         if (power > 0.1) {
           // вспышка рядом и в лицо → «белым бело» до ~3.8 с
           // v14 БАГФИКС: вторая (слабее) «ЗАРЯ» ЗАТИРАЛА остаток
@@ -2679,6 +2766,7 @@ export class Game {
 
   private updateMines(dt: number) {
     if (this.mineCd > 0) this.mineCd -= dt
+    if (this.throwCd > 0) this.throwCd -= dt
     const r2 = MINE.triggerR * MINE.triggerR
     const rv2 = MINE.triggerVehR * MINE.triggerVehR
     const now = performance.now() / 1000
@@ -3346,6 +3434,26 @@ export class Game {
           ma.windsockCone.rotation.z = -sag
         }
       }
+      // v54 «ВЫМПЕЛ»: промысел ЖИВОЙ — качалки-насосы качают
+      // (балансир ±12° с кривошипом, такт ~3.7 с, у второй сдвиг
+      // фазы — не в унисон), газовый факел горит рвано (двойной
+      // синус пламени + мерцание света; отсвет на воду бухты)
+      {
+        const oa = this.world.oilAnim
+        for (let i = 0; i < oa.jacks.length; i++) {
+          const ph = this.matchTime * 1.7 + i * 2.1
+          oa.jacks[i].beam.rotation.z = Math.sin(ph) * 0.21
+          oa.jacks[i].crank.rotation.z = ph % (Math.PI * 2)
+        }
+        if (oa.flame) {
+          const f = 0.85 + Math.sin(this.matchTime * 11.0) * 0.1 + Math.sin(this.matchTime * 23.0 + 1.7) * 0.05
+          oa.flame.scale.set(f, f * (1.08 + Math.sin(this.matchTime * 7.3) * 0.12), f)
+          oa.flame.rotation.y = Math.sin(this.matchTime * 0.9) * 0.12
+        }
+        if (oa.light) {
+          oa.light.intensity = 2.1 + Math.sin(this.matchTime * 9.0) * 0.5 + Math.sin(this.matchTime * 21.0) * 0.25
+        }
+      }
       // v45 «ПРОКАТ»: пассажир колеса/карусели едет с кабинкой
       this.rides.update(this.player)
       // v45: утки ТИР — цикл поднят/спрятан + падение сбитых
@@ -3353,6 +3461,17 @@ export class Game {
     }
 
     // ---- игрок ----
+    // v54 БАГФИКС «темп автоогня квантован 50 мс»: автоогонь жил в
+    // setInterval(50) в React-слое — оружие с rof, не кратным 50 мс,
+    // теряло до 34% темпа (БИЗОН 15.2 → 10 в/с). Теперь спусковой
+    // крючок обрабатывается в КАДРЕ: кулдаун dt-based честно отсчитывает
+    // межпульный интервал (anyUi в GameShell гасит player.firing —
+    // за экранами интерфейса очереди не идут)
+    if (this.player.firing && this.phase === 'playing') {
+      const w = this.player.activeWeapon()
+      const auto = w.cls === 'smg' || w.cls === 'ar' || w.cls === 'lmg' || w.cls === 'melee'
+      if (auto) this.player.tryFire()
+    }
     const playerGrounded = this.player.state === 'ground'
     this.player.update(dt, this.phase === 'playing' || this.phase === 'plane')
 
@@ -3522,8 +3641,13 @@ export class Game {
     this.bots.update(dt, focus, this.player.state !== 'dead', dmgFn)
 
     // ---- v42 «ФАУНА»: стада пасутся/бегут, кабаны таранят ----
+    // v54 БАГФИКС «кабан сквозь этажи»: дистанция тарана считалась
+    // ТОЛЬКО по XZ, без высоты — зверь под вышкой/палубой бил игрока
+    // на 6-метровой площадке (22 урона каждые 3 с сквозь пол).
+    // Проверку Y делаем в fauna.ts по переданной позиции; заодно
+    // аттракционы/канатка (riding) тоже делают игрока недосягаемым
     this.fauna.update(dt, this.player.pos, this.player.state !== 'dead',
-      this.player.state === 'ground' && !this.player.driving)
+      this.player.state === 'ground' && !this.player.driving && !this.player.riding)
 
     // ---- v47 «СТАЯ»: птицы кружат/садятся, бабочки порхают ----
     this.birds.update(dt, this.player.pos)
@@ -3591,6 +3715,12 @@ export class Game {
       // в момент, когда он над точкой (сам момент — в update ниже)
       this.cargoPlane = new CargoFlyover(this.scene, ax, az, this.rand)
       this.pendingDrop = { x: ax, z: az }
+      // v54 БАГФИКС «тихий аирдроп»: сброс никак не анонсировался —
+      // игрок узнавал о пропущенном ящике постфактум (боты при этом
+      // получали alert). Теперь — тост + глухой бас транспортника;
+      // на миникарте/большой карте ящик рисуется жёлтым ромбом
+      this.callbacks.onEventToast?.('АИРДРОП', 'транспортник заходит на остров')
+      audio.airdropCue()
     }
     if (this.cargoPlane) {
       const res = this.cargoPlane.update(dt)
@@ -3614,6 +3744,9 @@ export class Game {
       // бросают лут/кемп и идут к ящику (стычки за топовый лут)
       if (!wasLanded && this.airdrop.landed) {
         this.bots.alertAirdrop(this.airdrop.pos, 380)
+        // v54: и игроку — тот же информационный уровень, что ботам
+        this.callbacks.onEventToast?.('АИРДРОП', 'ящик на земле — жёлтый ромб на карте')
+        audio.airdropCue()
       }
     }
 
@@ -3946,8 +4079,13 @@ export class Game {
         let bestName = ''
         let bestR = 0
         for (const t of TOWNS_LAYOUT) {
-          const d = Math.hypot(this.player.pos.x - t.x, this.player.pos.z - t.z)
-          if (d < bestD) { bestD = d; bestName = t.name; bestR = t.radius }
+          // v54: навигатор — по «своему» центру локации, если он
+          // разошся с layout-центром флаттена (санаторий: пирс и
+          // южный променад показывали «· ~104 м» ВНУТРИ локации)
+          const nx = t.navX ?? t.x
+          const nz = t.navZ ?? t.z
+          const d = Math.hypot(this.player.pos.x - nx, this.player.pos.z - nz)
+          if (d < bestD) { bestD = d; bestName = t.name; bestR = t.navR ?? t.radius }
         }
         place = bestD < bestR ? bestName : `${bestName} · ${Math.round(bestD)} м`
       }
@@ -4099,6 +4237,28 @@ export class Game {
     audio.stopNVHum() // v38 «СОВА»: гул ЭОП не должен пережить матч
     this.vehicles.dispose()
     this.cable.dispose()
+    // v54: фауна/птицы/бабочки — полный диспоуз (материалы систем
+    // никто не освобождал: +~42 материала в GPU на каждый матч)
+    this.fauna.dispose()
+    this.birds.dispose()
+    this.butterflies.dispose()
+    // v54 «ВЫМПЕЛ»: факел/качки живут в scene (не staticRoot) —
+    // геометрию снимет traverse ниже, а вот уникальные материалы
+    // пламени и PointLight надо освободить явно
+    {
+      const oa = this.world.oilAnim
+      if (oa) {
+        this.scene.remove(oa.flame)
+        oa.flame.traverse(o => {
+          const mesh = o as THREE.Mesh
+          const mm = mesh.material as THREE.Material | undefined
+          mm?.dispose?.()
+        })
+        oa.light.dispose?.()
+        for (const j of oa.jacks) { this.scene.remove(j.beam, j.crank) }
+        oa.jacks.length = 0
+      }
+    }
     // v46: дрезина + удочки
     this.drezina.dispose()
     this.trike.dispose()
@@ -4120,6 +4280,7 @@ export class Game {
     for (const m of this.mines) this.removeGrenade(m.mesh)
     this.mines.length = 0
     this.mineCd = 0
+    this.throwCd = 0
     this.mineBoomCount = 0
     // v18: транспортник аирдропа + снаряды красной зоны
     this.cargoPlane?.dispose(this.scene)
@@ -4178,7 +4339,13 @@ function raySphere(origin: THREE.Vector3, dir: THREE.Vector3, center: THREE.Vect
   if (t < 0) return -1
   const d2 = oc.lengthSq() - t * t
   if (d2 > radius * radius) return -1
-  return t - Math.sqrt(radius * radius - d2)
+  const s = Math.sqrt(radius * radius - d2)
+  // v54 БАГФИКС «выстрел в упор летит сквозь бота»: если начало луча
+  // (глаз) ВНУТРИ хитбокса, t − s < 0 → «промах» → очередь в упор
+  // (особенно присев: глаз 1.05 против центра тела 1.1) уходила в
+  // стену за спиной бота. Возвращаем ДАЛЬНЮЮ точку выхода — как в
+  // raySphereT тира (там исключение было с v31)
+  return t - s < 0 ? t + s : t - s
 }
 
 function raycastTerrain(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): { point: THREE.Vector3; dist: number } | null {

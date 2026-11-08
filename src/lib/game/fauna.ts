@@ -29,7 +29,7 @@
 // В_kill-фид попадают как «ОЛЕНЬ»/«КАБАН»/«ЗАЯЦ» — фраг не считается.
 // ============================================================
 import * as THREE from 'three'
-import { terrainHeight, ROAD_AXES, TOWNS_LAYOUT } from './world'
+import { terrainHeight, ROAD_AXES, TOWNS_LAYOUT, resolveCollisions } from './world'
 
 export type AnimalKind = 'deer' | 'boar' | 'hare'
 export type AnimalState = 'graze' | 'wander' | 'flee' | 'charge' | 'retreat' | 'dead'
@@ -91,7 +91,9 @@ const DEER_HERDS: { x: number; z: number }[] = [
   { x: -600, z: -80 },  // лес северо-западного полуострова (за Маяком)
   { x: -90, z: -300 },  // v49: луг под вышкой (-150,-325) — 65 м
   { x: 190, z: -45 },   // v49: восточный луг под вышкой (200,75) — 120 м (запас 16 м от r+25 Щита при життере ±9)
-  { x: 40, z: 400 },    // южный лес меж Фермой и Разъездом (вышка (0,500) — 108 м)
+  { x: 60, z: 560 },   // v54: южный луг над Тюрьмой (было (40,400) —
+                        // западное стадо накрыл НЕФТЕПРОМЫСЕЛ «ВЫМПЕЛ»
+                        // r+25; вышка (0,500) — 85 м, театр охоты сохранён)
 ]
 /** кабаны-одиночки */
 const BOAR_SPOTS: { x: number; z: number }[] = [
@@ -507,7 +509,10 @@ export class FaunaSystem {
       } else if (a.kind === 'hare') {
         if (playerAlive && distP < 15 && a.state !== 'flee') { a.state = 'flee'; a.stateT = 0; a.zigT = 0 }
       } else if (a.state !== 'charge') {
-        if (playerAlive && playerVulnerable && distP < 9 && a.chargeCd <= 0) { a.state = 'charge'; a.stateT = 0 }
+        // v54: агрессия — только на «своём уровне» по высоте (не сквозь
+        // вышку/палубу): |Δy| > 2 м — кабан игрока не замечает
+        const sameLevel = Math.abs(a.pos.y - playerPos.y) < 2
+        if (playerAlive && playerVulnerable && sameLevel && distP < 9 && a.chargeCd <= 0) { a.state = 'charge'; a.stateT = 0 }
       }
 
       a.stateT += dt
@@ -573,7 +578,8 @@ export class FaunaSystem {
             tgt = new THREE.Vector3(playerPos.x + dxp / L * 3.5, 0, playerPos.z + dzp / L * 3.5)
           }
           // контакт: удар и отход
-          if (distP < 1.9 && playerVulnerable && a.chargeCd <= 0) {
+          // v54: удар — только на одном уровне по Y (таранил сквозь пол вышки)
+          if (distP < 1.9 && Math.abs(a.pos.y - playerPos.y) < 1.5 && playerVulnerable && a.chargeCd <= 0) {
             const dx = playerPos.x - a.pos.x, dz = playerPos.z - a.pos.z
             const L = Math.hypot(dx, dz) || 1
             this.onPlayerDamaged?.(22, dx / L, dz / L, 'КАБАН')
@@ -630,6 +636,17 @@ export class FaunaSystem {
             a.pos.x = nx
             a.pos.z = nz
             a.pos.y = terrainHeight(nx, nz)
+            // v54 БАГФИКС «призрачные звери»: фауна вообще не
+            // резолвила коллизии — подранок-олень уходил «напрямую"
+            // СКВОЗЬ стену коровника/забор, кабан проносился сквозь
+            // изгородь, туши телепортировались внутрь геометрии.
+            // Проверяем шаг тем же резолвером, что ботов (животных
+            // мало — дёшево); упёрлись — плавный доворот
+            const rc = resolveCollisions(a.pos, 0.45, 1.0, a.pos.y)
+            if (rc.hit) {
+              a.yaw += (a.zigDir || 1) * 1.8 * dt
+              a.speed *= 0.6
+            }
             if (slow < 1) a.speed *= slow
           }
         }
@@ -772,6 +789,29 @@ export class FaunaSystem {
       //     наружу для уха на стороне sgn — знак −sgn
       ear.rotation.z += ((-tgtX - scan + twitch) - ear.rotation.z) * k
     }
+  }
+
+  /** v54: полный диспоуз фауны — scene.traverse в game.dispose()
+   *  видит только ГЕОМЕТРИЮ мешей в сцене, а материалы this.mats
+   *  (и геометрия снятых со сцены туш) оставались в GPU при каждой
+   *  смене матча — та же утечка, что у лута в v48 */
+  dispose() {
+    const geos = new Set<THREE.BufferGeometry>()
+    const mats = new Set<THREE.Material>()
+    const sweep = (o: THREE.Object3D) => {
+      o.traverse(m => {
+        const mesh = m as THREE.Mesh
+        if (mesh.geometry) geos.add(mesh.geometry)
+        const mm = mesh.material as THREE.Material | THREE.Material[] | undefined
+        if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
+        else if (mm) mats.add(mm)
+      })
+      this.scene.remove(o)
+    }
+    for (const a of this.animals) sweep(a.group)
+    for (const g of geos) g.dispose()
+    for (const m of mats) m.dispose()
+    for (const m of Object.values(this.mats)) m.dispose()
   }
 }
 

@@ -144,9 +144,18 @@ export class ZoneManager {
       if (this.timer <= 0) {
         this.center.copy(this.nextCenter)
         this.radius = this.nextRadius
+        // v54 БАГФИКС «мёртвая 8-я фаза»: инкремент ДО проверки
+        // «последняя ли» убивал саму фазу №7 (wait 10 + shrink 10 +
+        // radiusMul 0.001, dps 24): как только phaseIndex ДОСТИГАЛ
+        // 7, state сразу становился 'final' — зона навсегда
+        // останавливалась на радиусе 9.57 м, «коллапс в точку»
+        // не играл НИКОГДА (матч висел в кружке 9.6 м). Теперь
+        // терминальное состояние ставится только когда ЗАВЕРШИЛАСЬ
+        // последняя фаза (radiusMul 0.001 → честная точка)
+        const finishedPhase = this.phaseIndex
         this.phaseIndex = Math.min(this.phaseIndex + 1, ZONE_PHASES.length - 1)
-        // v14: последняя фаза отыграна — стоп (не крутим её по кругу)
-        if (this.phaseIndex >= ZONE_PHASES.length - 1) {
+        // v14: последняя фаза ОТЫГРАНА — стоп (не крутим по кругу)
+        if (finishedPhase >= ZONE_PHASES.length - 1) {
           this.state = 'final'
           this.timer = 0
           this.nextWallMesh.visible = false
