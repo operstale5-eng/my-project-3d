@@ -931,6 +931,12 @@ export class Game {
     // v15: в тумане боты замечают игрока/друг друга заметно хуже
     this.bots.detectMul = this.weather.foggy ? 0.45 : 1
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
+    // v60 «ПЛАВНОСТЬ»: техника отсекается по той же дальности тумана
+    // (900+ м — неразличимые точки; каждая машина ~15-20 draw calls)
+    if (this.scene.fog instanceof THREE.Fog) {
+      const vd = Math.max(300, this.scene.fog.far * 0.95)
+      this.vehicles.cullDistSq = vd * vd
+    }
     // v24 «ГЛУБИНА»: карьерные самосвалы «БЕГЕМОТ» — на берме у
     // серпантина и на съезде с Р-7 (медленные, но живучие)
     for (const ts of TRUCK_SPOTS) this.vehicles.spawnAt('truck', ts.x, ts.z, ts.yaw, this.rand)
@@ -1176,12 +1182,16 @@ export class Game {
       streamer.visible = false
       this.playerChute.add(streamer)
       // стропы: от кромок ячеек к подвесной (плечи на +1.5)
+      // v60 «ПЛАВНОСТЬ»: 8 строп одним LineSegments — 1 draw call
+      // вместо 8 (каждая THREE.Line — отдельный вызов драйверу GPU)
       const lineMat = new THREE.LineBasicMaterial({ color: 0x333333 })
+      const linePts: number[] = []
       for (const [lx, lz] of [[-3.1, -1.25], [3.1, -1.25], [-3.1, 1.25], [3.1, 1.25], [-1.6, -1.25], [1.6, -1.25], [-1.6, 1.25], [1.6, 1.25]] as [number, number][]) {
-        const pts = [new THREE.Vector3(lx * 0.28, 1.5, lz * 0.28), new THREE.Vector3(lx, 4.2, lz)]
-        const lg = new THREE.BufferGeometry().setFromPoints(pts)
-        this.playerChute.add(new THREE.Line(lg, lineMat))
+        linePts.push(lx * 0.28, 1.5, lz * 0.28, lx, 4.2, lz)
       }
+      const lg = new THREE.BufferGeometry()
+      lg.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3))
+      this.playerChute.add(new THREE.LineSegments(lg, lineMat))
     }
     this.playerChute.visible = false
     this.scene.add(this.playerChute)
@@ -4193,6 +4203,45 @@ export class Game {
     this.ambientLight.groundColor.copy(day.ambGround)
     this._dayAmbI = day.ambI
     this.world.skyMesh.position.copy(this.camera.position)
+
+    // ---- v60 «ПЛАВНОСТЬ»: дистанционное отсечение чанков статики ----
+    // Карта 1.8 км, туман «съедает» мир уже к ~950 м — но far-плоскость
+    // камеры 3000 м, и.renderer рисовал ВЕСЬ мир каждый кадр (замер:
+    // 730k треугольников, 2/3 из них — полностью в «молоке» тумана).
+    // Чанк 320×320 м скрываем целиком, когда его центр дальше
+    // (туман + полудиагональ + запас): за туманом объекты неразличимы,
+    // коллайдеры/баллистика живут отдельно от мешей — геймплей не меняется.
+    {
+      const camX = this.camera.position.x
+      const camZ = this.camera.position.z
+      const fogFar = this.scene.fog instanceof THREE.Fog ? this.scene.fog.far : 950
+      for (const ch of this.world.staticMeshes) {
+        const u = ch.userData as { cx?: number; cz?: number; cr2?: number }
+        if (u.cx === undefined) {
+          // центр и радиус чанка — один раз (геометрия запечена в мире)
+          if (!ch.geometry.boundingSphere) ch.geometry.computeBoundingSphere()
+          const bs = ch.geometry.boundingSphere
+          if (bs) {
+            u.cx = bs.center.x
+            u.cz = bs.center.z
+            const reach = bs.radius + 40 // запас на высокие объекты у кромки
+            u.cr2 = (fogFar + reach) * (fogFar + reach)
+          } else { u.cx = 0; u.cz = 0; u.cr2 = 1e18 } // сферы нет — не скрываем
+        }
+        const dx = u.cx! - camX
+        const dz = u.cz! - camZ
+        ch.visible = dx * dx + dz * dz < u.cr2!
+      }
+      // v60: те же пороги — для стационарных НЕзапечённых групп
+      // (вышки/турели/дворы: замер чистой комнаты — 683 вызова на них)
+      for (const gc of this.world.staticGroupCull) {
+        const dx = gc.cx - camX
+        const dz = gc.cz - camZ
+        const rr = fogFar + gc.rr + 40
+        gc.obj.visible = dx * dx + dz * dz < rr * rr
+      }
+    }
+
     // v33: диск — по «сырому» солнцу (без лунной передачи света)
     this.world.sunGroup.position.copy(this.camera.position).addScaledVector(day.sunRawDir, 1250)
     this.world.sunGroup.lookAt(this.camera.position)

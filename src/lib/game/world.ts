@@ -1859,6 +1859,11 @@ export interface WorldData {
   clouds: THREE.Group
   /** v17 «БЕРЁЗА»: стаи чаек — живой фон у побережий (кружат) */
   birds: THREE.Group[]
+  /** v60 «ПЛАВНОСТЬ»: стационарные НЕзапечённые группы мира
+   * (вышки/турели/дворы/парк/промысел…) — для дистанционного
+   * отсечения за туманом в game.ts (как bake-чанки). Анимированные
+   * и камера-следящие корни сюда НЕ попадают (см. сборку) */
+  staticGroupCull: { obj: THREE.Object3D; cx: number; cz: number; rr: number }[]
   /** v21 «РУМБ»: вращающиеся лучи маяка (анимация в game.ts) */
   beacons: THREE.Group[]
   /** v30 «ВЕТЕР»: вращающиеся роторы турбин (userData.spin, рад/с) */
@@ -2250,9 +2255,60 @@ export function planFence(
 
 interface BakeBucket { mat: THREE.Material; cast: boolean; recv: boolean; geos: THREE.BufferGeometry[] }
 
-function bakeStaticRoot(root: THREE.Group, scene: THREE.Scene): THREE.Mesh[] {
+// v60 «ПЛАВНОСТЬ» БАГФИКС «счётчик ФПС 100 → 40-70»: ключ бакета
+// был material.uuid — а в мире ~1300 ОТДЕЛЬНЫХ экземпляров почти
+// одинаковых Lambert/Basic материалов (ламповые кэши не везде):
+// каждый со своим uuid → синглтон-чанки → 1877 мешей-чанков и
+// ~2000+ draw calls на кадр (замер renderer.info: 3024 вызова
+// в пике десанта, ~1000 в покое). Теперь склейка идёт по СИГНАТУРЕ
+// материала (тип+цвет+эмиссив+текстура+прозрачность+сторона…),
+// одинаковые по отрисовке материалы сливаются в один чанк.
+// Материалы, которые мутируют ПО ХОДУ МАТЧА (фонари/маяки/
+// светопятна — передаются в noMerge), склейке не подлежат.
+function materialSignature(m: THREE.Material): string {
+  const any = m as unknown as Record<string, unknown>
+  const col = any.color && (any.color as THREE.Color).getHexString ? (any.color as THREE.Color).getHexString() : '-'
+  const emi = any.emissive && (any.emissive as THREE.Color).getHexString ? (any.emissive as THREE.Color).getHexString() : '-'
+  const map = any.map ? (any.map as THREE.Texture).uuid : '-'
+  const alphaMap = any.alphaMap ? (any.alphaMap as THREE.Texture).uuid : '-'
+  return `${m.type}|${col}|${emi}|${map}|${alphaMap}|${m.vertexColors ? 1 : 0}`
+    + `|${m.transparent ? 1 : 0}|${m.opacity ?? 1}|${m.side}`
+    + `|${m.blending}|${m.depthWrite ? 1 : 0}|${m.alphaTest ?? 0}|${(any.fog === false) ? 'nf' : 'f'}`
+}
+
+function bakeStaticRoot(root: THREE.Group, scene: THREE.Scene, noMerge: Set<THREE.Material>): THREE.Mesh[] {
   root.updateMatrixWorld(true)
   const CH = 320
+  // v60 «ПЛАВНОСТЬ» ВЕРТЕКС-ЦВЕТНАЯ СКЛЕЙКА: все одноцветные
+  // НЕпрозрачные Lambert/Basic материалы мира сливаются в ОДИН
+  // общий материал с vertexColors — цвет каждого меша запекается
+  // в атрибут цвета вершин. Раньше ~277 оттенков палитры × ~5
+  // клеток карты = ~1340 чанков (замер live-прубы), теперь один
+  // VC-материал на тип × клетки: ~64-100 чанков на весь мир.
+  // Гарантии паритета: Lambert/Basic умножают diffuse на цвет
+  // вершины — идентичная математика освещения; цвет берём из
+  // mat.color (уже в linear-пространстве, как требует шейдер).
+  // НЕ склеиваем: материалы с текстурой/эмиссивом/прозрачностью/
+  // polygonOffset/DoubleSide/vertexColors/fog:false и всё, что
+  // мутирует по ходу матча (noMerge — фонари/маяки/светопятна).
+  const vcLambert = new THREE.MeshLambertMaterial({ vertexColors: true })
+  const vcBasic = new THREE.MeshBasicMaterial({ vertexColors: true })
+  const canVertexColor = (mat: THREE.Material): boolean => {
+    if (noMerge.has(mat)) return false
+    const any = mat as unknown as Record<string, unknown>
+    if (mat.type !== 'MeshLambertMaterial' && mat.type !== 'MeshBasicMaterial') return false
+    if (any.map || any.alphaMap) return false
+    if (mat.transparent || (mat.opacity !== undefined && mat.opacity !== 1)) return false
+    if (mat.vertexColors) return false
+    if (mat.blending !== THREE.NormalBlending || !mat.depthWrite) return false
+    if (mat.side !== THREE.FrontSide) return false
+    if (mat.alphaTest) return false
+    if (any.polygonOffset) return false
+    if (any.fog === false) return false
+    if (any.emissive && (any.emissive as THREE.Color).getHex() !== 0) return false
+    if (!(any.color instanceof THREE.Color)) return false
+    return true
+  }
   const buckets = new Map<string, BakeBucket>()
   const meshes: THREE.Mesh[] = []
   root.traverse(o => {
@@ -2268,16 +2324,49 @@ function bakeStaticRoot(root: THREE.Group, scene: THREE.Scene): THREE.Mesh[] {
     const e = m.matrixWorld.elements
     const ci = (Math.floor(e[12] / CH) + 8) * 64 + (Math.floor(e[14] / CH) + 8)
     const mat = m.material as THREE.Material
-    const key = `${mat.uuid}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${ci}`
+    let key: string
+    let bucketMat: THREE.Material
+    if (canVertexColor(mat)) {
+      // запекаем цвет материала в атрибут вершин — и все такие
+      // меши падают в один бакет (единый VC-материал на клетку)
+      // v60-страховка: mix атрибутов валит mergeGeometries (null →
+      // бакет молча исчез бы) — нормали доводим всем геометриям
+      if (!geo.attributes.normal) geo.computeVertexNormals()
+      const c = (mat as unknown as { color: THREE.Color }).color
+      const arr = new Float32Array(n * 3)
+      for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b }
+      geo.setAttribute('color', new THREE.BufferAttribute(arr, 3))
+      const isLam = mat.type === 'MeshLambertMaterial'
+      key = `VC${isLam ? 'L' : 'B'}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${ci}`
+      bucketMat = isLam ? vcLambert : vcBasic
+    } else {
+      // v60: сигнатура вместо uuid + флаг атрибутного набора геометрии
+      // (в одном бакете — только совместимые для merge наборы)
+      const attrs = Object.keys(geo.attributes).sort().join('+')
+      key = `${noMerge.has(mat) ? 'x' + mat.uuid : materialSignature(mat)}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${ci}|${attrs}`
+      bucketMat = mat
+    }
     let b = buckets.get(key)
-    if (!b) { b = { mat, cast: m.castShadow, recv: m.receiveShadow, geos: [] }; buckets.set(key, b) }
+    if (!b) { b = { mat: bucketMat, cast: m.castShadow, recv: m.receiveShadow, geos: [] }; buckets.set(key, b) }
     b.geos.push(geo)
   }
   const out: THREE.Mesh[] = []
   for (const b of buckets.values()) {
     if (!b.geos.length) continue
     const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false)
-    if (!merged) continue
+    if (!merged) {
+      // v60-страховка: несовместимые атрибуты — НИЧЕГО не теряем,
+      // геометрии бакета выходят по отдельности (как до склейки)
+      for (const g of b.geos) {
+        const mesh = new THREE.Mesh(g, b.mat)
+        mesh.castShadow = b.cast
+        mesh.receiveShadow = b.recv
+        mesh.matrixAutoUpdate = false
+        scene.add(mesh)
+        out.push(mesh)
+      }
+      continue
+    }
     const mesh = new THREE.Mesh(merged, b.mat)
     mesh.castShadow = b.cast
     mesh.receiveShadow = b.recv
@@ -14627,7 +14716,52 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- СКЛЕЙКА СТАТИКИ (главная оптимизация ФПС) ----------
   // Тысячи отдельных мешей мира → десятки слитых по материалу и
   // чанку 320×320 м. Frustum culling работает по чанкам.
-  const staticMeshes = bakeStaticRoot(staticRoot, scene)
+  // v60: + дедупликация материалов по сигнатуре (см. bakeStaticRoot)
+  const noMergeMats = new Set<THREE.Material>(lampGlowMats as THREE.Material[])
+  noMergeMats.add(lampPoolMat)
+  for (const bm of beaconMats) noMergeMats.add(bm)
+  const staticMeshes = bakeStaticRoot(staticRoot, scene, noMergeMats)
+
+  // ---------- v60 «ПЛАВНОСТЬ»: дистанционное отсечение стационарных групп ----------
+  // НЕзапечённые структуры (вышки/турели/дворы/охотничьи вышки…)
+  // в замере чистой комнаты давали 683 draw calls — вся карта в кадре.
+  // Группа скрывается ЦЕЛИКОМ за туманом (как bake-чанки). Исключены
+  // камера-следящие (небо/солнце/луна/звёзды/облака/вода/рельеф),
+  // анимированные на месте корни (аттракционы/метео/промысел/ГЭС/
+  // маяки/турбины) и прожекторы (их visible переключает game.ts
+  // по сумеркам — не должны драться с куллом).
+  const staticGroupCull: { obj: THREE.Object3D; cx: number; cz: number; rr: number }[] = []
+  {
+    const noCull = new Set<THREE.Object3D>()
+    const keep = (o: THREE.Object3D | null | undefined) => { if (o) noCull.add(o) }
+    keep(skyMesh); keep(sunGroup); keep(moonGroup); keep(stars); keep(milky); keep(clouds)
+    keep(terrainMesh); keep(waterMesh)
+    for (const b of beacons) keep(b)
+    for (const t of turbines) keep(t)
+    for (const s of searchlights) keep(s.group)
+    keep(parkAnim.wheel); keep(parkAnim.carousel)
+    keep(parkAnim.jet); keep(parkAnim.balloons); keep(parkAnim.towerSock)
+    keep(meteoAnim.anemometer); keep(meteoAnim.vane); keep(meteoAnim.windsock)
+    for (const j of oilAnim.jacks) { keep(j.beam); keep(j.crank) }
+    keep(oilAnim.flame)
+    for (const s of gesAnim.sheets) keep(s)
+    for (const f of gesAnim.foam) keep(f)
+    scene.updateMatrixWorld(true)
+    const box = new THREE.Box3()
+    for (const c of scene.children) {
+      if ((c as THREE.Mesh).isMesh || noCull.has(c)) continue
+      let hasMesh = false
+      c.traverse(o => { if ((o as THREE.Mesh).isMesh) hasMesh = true })
+      if (!hasMesh) continue
+      box.setFromObject(c)
+      if (box.isEmpty()) continue
+      const cx = (box.min.x + box.max.x) / 2
+      const cz = (box.min.z + box.max.z) / 2
+      // высоту НЕ учитываем: срез по XZ; +30 м запас на габарит
+      const rr = Math.max(10, Math.hypot(box.max.x - box.min.x, box.max.z - box.min.z) / 2) + 30
+      staticGroupCull.push({ obj: c, cx, cz, rr })
+    }
+  }
 
   // ---------- Карта (миникарта изображение) ----------
   const minimapImage = renderMinimap(512)
@@ -14647,7 +14781,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return true
   })
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
 }
 
 // ------------------------------------------------------------

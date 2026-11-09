@@ -1,0 +1,42 @@
+{
+ "drop": {
+  "calls": 273,
+  "tris": 264801,
+  "frames": 8
+ },
+ "structure": {
+  "chunks": 248,
+  "vcMats": 2,
+  "otherMats": 34,
+  "groups": 83
+ },
+ "clean": {
+  "calls": 1207,
+  "tris": 673616
+ },
+ "cull": {
+  "center": {
+   "chunks": 228,
+   "groups": 79
+  },
+  "corner": {
+   "chunks": 49,
+   "groups": 14
+  },
+  "farVehHidden": true,
+  "nearVehShown": true
+ },
+ "func": {
+  "nan": false,
+  "lootFound": true,
+  "lootVis": true,
+  "botsAlive": 29
+ },
+ "lamp": {
+  "before": 6972496,
+  "after": 16757852
+ },
+ "errs": 0,
+ "pass": 16,
+ "fail": 0
+}

@@ -331,11 +331,16 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
   canopy.position.y = 5.6
   chute.add(canopy)
   const lineMat = new THREE.LineBasicMaterial({ color: 0x2a2a2a })
+  // v60 «ПЛАВНОСТЬ»: стропы одним LineSegments — 4 линии = 1 draw call
+  // вместо 4 (на десанте 29 ботов × 4 стропы = 116 вызовов только
+  // стропами; каждая Line — отдельный вызов драйверу GPU)
+  const linePts: number[] = []
   for (const [lx, lz] of [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8]] as [number, number][]) {
-    const pts = [new THREE.Vector3(lx * 0.12, 1.5, lz * 0.12), new THREE.Vector3(lx, 5.0, lz)]
-    const lg = new THREE.BufferGeometry().setFromPoints(pts)
-    chute.add(new THREE.Line(lg, lineMat))
+    linePts.push(lx * 0.12, 1.5, lz * 0.12, lx, 5.0, lz)
   }
+  const lg = new THREE.BufferGeometry()
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3))
+  chute.add(new THREE.LineSegments(lg, lineMat))
   chute.visible = false
   g.add(chute)
 

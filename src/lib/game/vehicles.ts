@@ -1178,6 +1178,9 @@ export class VehicleManager {
   private hi: boolean
   private nextId = 1
   private time = 0 // для качки катера на волнах
+  // v60 «ПЛАВНОСТЬ»: радиус отсечения техники по дистанции
+  // (как у ботов — привязка к туману из game.ts)
+  cullDistSq = 700 * 700
 
   constructor(scene: THREE.Scene, rand: () => number, towns: Town[], audio: GameAudio, quality: 'low' | 'high' | 'ultra') {
     this.scene = scene
@@ -1719,6 +1722,15 @@ export class VehicleManager {
       }
 
       // ---- визуал: наклон корпуса по рельефу / качка на волнах ----
+      // v60 «ПЛАВНОСТЬ» БАГФИКС «ФПС 100 → 40-70»: техника НИКОГДА не
+      // отсекалась по дистанции — каждая машина = ~15-20 draw calls,
+      // из парка «ЛУЧ» в кадре висело 251 вызов только на джипы/
+      // мото/велик. Дальняя техника — неразличимые точки, рисуем
+      // только в радиусе кулла (как боты; машина игрока — всегда)
+      const pvx = v.pos.x - player.pos.x
+      const pvz = v.pos.z - player.pos.z
+      const vehVis = v.occupied || pvx * pvx + pvz * pvz < this.cullDistSq
+      v.mesh.visible = vehVis
       const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
       if (isWatercraft(v.kind)) {
         // лёгкая качка + дифферент на разгон + крен в повороте
@@ -1785,7 +1797,8 @@ export class VehicleManager {
       for (const sg of v.frontSteer) sg.rotation.y = v.steerVis
 
       // ---- пыль из-под колёс (у лодок — след в updateBoat) ----
-      if (!isWatercraft(v.kind) && Math.abs(v.speed) > 7) {
+      // v60: пыль/дым дальней техники не спавним — мёртвые спрайты
+      if (vehVis && !isWatercraft(v.kind) && Math.abs(v.speed) > 7) {
         v.dustT -= dt
         if (v.dustT <= 0) {
           v.dustT = 0.13
@@ -1799,7 +1812,7 @@ export class VehicleManager {
 
       // ---- дым: повреждена / горит ----
       v.smokeT -= dt
-      if (v.smokeT <= 0) {
+      if (vehVis && v.smokeT <= 0) {
         if (v.destroyed && v.kind !== 'bike') {
           v.smokeT = 0.3
           this.hooks?.onParticles(v.pos.clone().add(new THREE.Vector3(0, 1.4, 0.6)), 0x2a2a2a, 3, 1.1)
