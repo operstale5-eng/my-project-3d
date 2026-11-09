@@ -148,6 +148,15 @@ export class LootManager {
       // (бинокль «ЗЕНИТ-10» на галерее обсерватории).
       // v26 «СОСНА»: + медикаменты — фирменный МЕДПАКЕТ санатория
       if (s.forceId) {
+        // v61 «ЗАРНИЦА»: forceKind='ammo' — фирменные ПАТРОНЫ под
+        // фирменное оружие: id 'flare' есть и в WEAPONS, и в AMMO_PACKS,
+        // без явного указания ветка оружия «съедала» бы патроны
+        // (так уже сделано для болтов арбалета — их id уникален)
+        if (s.forceKind === 'ammo') {
+          const fadef = AMMO_PACKS[s.forceId as AmmoType]
+          if (fadef) this.spawn({ kind: 'ammo', id: s.forceId, amount: fadef[1] } as LootItem, s.x, s.y, s.z, s.tier)
+          continue
+        }
         const wdef = WEAPONS[s.forceId]
         if (wdef) {
           this.spawn({ kind: 'weapon', id: s.forceId, amount: 0, weaponDef: wdef, mag: wdef.magSize } as LootItem, s.x, s.y, s.z, s.tier)

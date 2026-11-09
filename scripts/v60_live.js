@@ -113,8 +113,13 @@ async function main() {
     await wait()
     const corner = { chunks: g.world.staticMeshes.filter(c => c.visible).length, groups: g.world.staticGroupCull.filter(c => c.obj.visible).length }
     // техника: далёкая скрыта; телепорт к конкретной — станет видна
+    // v61-фикс теста: порог 600 м был «погодным» — в ясный день fog.far
+    // ~950 → cullDist ~902 м, и техника в 600–900 м ЗАКОННО видима
+    // (проба v61_probe_veh: 0 нарушений правила). Берём фактический
+    // cullDist + запас — за ним машина обязана быть скрыта
+    const cullR = Math.sqrt(g.vehicles.cullDistSq)
     const vehAny = g.vehicles.vehicles.find(v => !v.destroyed && !v.occupied)
-    const vehFar = g.vehicles.vehicles.find(v => !v.destroyed && !v.occupied && Math.hypot(v.pos.x + 780, v.pos.z + 780) > 600)
+    const vehFar = g.vehicles.vehicles.find(v => !v.destroyed && !v.occupied && Math.hypot(v.pos.x + 780, v.pos.z + 780) > cullR + 60)
     const farVehHidden = vehFar ? !vehFar.mesh.visible : null
     let nearVehShown = null
     if (vehAny) {

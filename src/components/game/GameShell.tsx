@@ -47,6 +47,8 @@ export default function GameShell() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [gameKey, setGameKey] = useState(0)
   const [mouseLocked, setMouseLocked] = useState(false)
+  // v61 «ПУСК»: сбой создания движка (WebGL/GPU) — вместо белого экрана
+  const [engineError, setEngineError] = useState<string | null>(null)
 
   useEffect(() => {
     window.__gameRef = gameRef
@@ -108,7 +110,15 @@ export default function GameShell() {
     let nick = 'ВЫ'
     try { nick = (window.localStorage.getItem('br_nick') ?? '').trim().toUpperCase() || 'ВЫ' } catch { /* noop */ }
     const s: GameSettings = { ...st0.settings, nick }
-    const game = new Game(canvasRef.current, s, {
+    // v61 «ПУСК»: ЛЮБАЯ ошибка создания мира (WebGL недоступен,
+    // сбой GPU/драйвера, OOM на слабой машине, битые настройки
+    // после стрима превью в чате) раньше роняла ВЕСЬ React-апгрейд
+    // до белого экрана «игра не запускается». Теперь — экран ошибки
+    // с кнопкой «в меню»: пользователь может попробовать снова
+    // (например, после перезапуска превью) вместо вечной загрузки
+    let game: Game | null = null
+    try {
+      game = new Game(canvasRef.current, s, {
       onHUD: h => setHUD(h),
       onKillFeed: e => addKill(e),
       // v15 БАГФИКС «невидимый курсор на экране смерти»: раньше замок
@@ -129,8 +139,22 @@ export default function GameShell() {
         if (g?.result) setResult(g.result)
       },
     })
-    gameRef.current = game
-    game.start()
+    } catch (err) {
+      console.error('[СТАЛЬНОЙ РЕВЕРС] не удалось создать движок:', err)
+      setEngineError(String((err as Error)?.message ?? err ?? 'неизвестная ошибка'))
+      return
+    }
+    const game1 = game
+    gameRef.current = game1
+    game1.start()
+
+    // v61 «ПУСК»: исключение в кадре (граничный случай физики, битые
+    // настройки после сбоя стрима-превью, OOM посреди матча) раньше
+    // убивало RAF-цикл НАВСЕГДА — картинка замирала в «игра не
+    // запускается» без единого сообщения. Теперь: единичный кадр падает —
+    // логируем и живём дальше; ЛАВИНА (120 подряд, ~2 с) — движок
+    // останавливаем и честно показываем панель сбоя
+    let frameErrors = 0
 
     const loop = () => {
       const g = gameRef.current
@@ -151,7 +175,20 @@ export default function GameShell() {
         // гранаты жили при открытом меню паузы — игрока могли убить
         // «во время паузы». Пауза теперь ДЕЙСТВИТЕЛЬНО замораживает
         // матч (инвентарь и карта, как в PUBG, игру НЕ ставят)
-        if (!st.paused) g.update()
+        if (!st.paused) {
+          try {
+            g.update()
+            frameErrors = 0
+          } catch (err) {
+            console.error('[СТАЛЬНОЙ РЕВЕРС] кадр упал:', err)
+            if (++frameErrors > 120) {
+              setEngineError(String((err as Error)?.message ?? err ?? 'движок упал в кадре'))
+              try { g.dispose() } catch { /* уже мёртв — просто отпускаем */ }
+              gameRef.current = null
+              return
+            }
+          }
+        }
         // v22: свободный обзор гасим при любом UI (залипание ALT)
         if (anyUi) g.player.freeLook = false
       }
@@ -449,6 +486,34 @@ export default function GameShell() {
             ref={canvasRef}
             className="absolute inset-0 w-full h-full block cursor-crosshair"
           />
+
+          {/* v61 «ПУСК»: сбой движка (WebGL/GPU/OOM/лавина ошибок кадра) —
+              вместо белого/вечно-загружающегося экрана честная панель */}
+          {engineError && (
+            <div className="absolute inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center font-mono p-4">
+              <div className="bg-neutral-900/95 border border-red-500/40 rounded-lg p-6 w-[26rem] max-w-full text-white space-y-4 text-center">
+                <h2 className="text-lg font-bold text-red-300 tracking-widest">СБОЙ ДВИЖКА</h2>
+                <p className="text-xs text-white/60 leading-relaxed">
+                  WebGL не смог создать или вести мир матча. Обычно это перегруженный
+                  GPU после превью в чате («качественная печать» делит видеочип) или
+                  севшая память браузера. Закройте тяжёлые вкладки и повторите запуск.
+                </p>
+                <p className="text-[10px] text-white/40 break-words">{engineError}</p>
+                <button
+                  onClick={() => { setEngineError(null); startMatch() }}
+                  className="w-full py-2.5 bg-yellow-500 hover:bg-yellow-400 text-black font-bold rounded text-sm tracking-wider"
+                >
+                  ПОВТОРИТЬ ЗАПУСК
+                </button>
+                <button
+                  onClick={() => { setEngineError(null); exitToLobby() }}
+                  className="w-full py-2.5 bg-black/50 border border-white/20 hover:border-red-400/60 text-white/80 font-bold rounded text-sm tracking-wider"
+                >
+                  В МЕНЮ
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Подсказка захвата мыши */}
           {!mouseLocked && !paused && !inventoryOpen && !mapOpen && !result && (
