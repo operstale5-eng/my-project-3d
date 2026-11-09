@@ -3,8 +3,8 @@
 // Оригинальная игра в жанре battle royale (офлайн, с ботами)
 // ============================================================
 
-export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket' | 'bolt'
-export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular' | 'crossbow'
+export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket' | 'bolt' | 'flare'
+export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular' | 'crossbow' | 'flare'
 export type FireMode = 'single' | 'auto' | 'bolt'
 export type LootTier = 'common' | 'mid' | 'military'
 export type ThrowableKind = 'grenade' | 'smoke' | 'molotov' | 'flash'
@@ -184,6 +184,16 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 72, headMul: 2.2, rof: 1.15, magSize: 1, reloadTime: 2.4,
     bulletSpeed: 62, adsZoom: 1.8, spread: 0.006, recoil: 0.018, range: 120, tier: 'military',
   },
+  // v61 «ЗАРНИЦА»: сигнальный пистолет — не боевое, а ТАКТИЧЕСКОЕ
+  // оружие: яркая ракета с шлейфом и светом вызывает транспортник
+  // со снабжением в точку падения (1 вызов за матч). Попадание
+  // горящей звездой жжёт 45. Магазин — 1 патрон, перезарядка —
+  // откинуть ствол/вставить патрон (2,6 с)
+  flare: {
+    id: 'flare', name: 'РСП «ЗАРНИЦА»', cls: 'flare', ammo: 'flare',
+    damage: 45, headMul: 1, rof: 2.0, magSize: 1, reloadTime: 2.6,
+    bulletSpeed: 68, adsZoom: 1.15, spread: 0.01, recoil: 0.045, range: 40, tier: 'mid',
+  },
   // v25 «ЗЕНИТ»: БИНОКЛЬ «ЗЕНИТ-10» — оптика наблюдателя.
   // НЕ стреляет: оружие-«предмет». ПКМ — 9-кратное приближение
   // со «стеклянной» сеткой (как снайперская, но с дальномерной
@@ -200,12 +210,14 @@ export const AMMO_NAMES: Record<AmmoType, string> = {
   '545': 'Патроны 5.45', '762': 'Патроны 7.62', '12g': 'Патроны 12к', '300mag': 'Патроны .300',
   '939': 'Патроны 9х39 СП-5', 'rocket': 'Ракеты ПГ-7В',
   'bolt': 'Болты для арбалета', // v31 «ЗАСОВ»
+  'flare': 'Сигнальные патроны 26,5мм', // v61 «ЗАРНИЦА»
 }
 
 export const AMMO_COLORS: Record<AmmoType, number> = {
   '9mm': 0xd9c56a, '45acp': 0xb8a04a, '556': 0x7fb069, '545': 0x74a684, '762': 0xc98247, '12g': 0xa33d3d, '300mag': 0xd06060,
   '939': 0x8a9ac0, 'rocket': 0xd85818,
   'bolt': 0x9a7a4a, // v31 «ЗАСОВ»: болт — древко + сталь
+  'flare': 0xff5a30, // v61 «ЗАРНИЦА»: сигнальный — алый корпус
 }
 
 // ------------------------------------------------------------
@@ -457,6 +469,8 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'scope4x', weight: 4 },
   ],
   military: [
+    { kind: 'weapon', id: 'flare', weight: 5 }, // v61 «ЗАРНИЦА»: тактическая вызывная ракета
+    { kind: 'ammo', id: 'flare', weight: 4 },  // v61: патроны к ней
     { kind: 'weapon', id: 'm416', weight: 16 },
     { kind: 'weapon', id: 'akm', weight: 14 },
     { kind: 'weapon', id: 'bizon', weight: 9 },
@@ -503,6 +517,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
 export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
   '9mm': [12, 30], '45acp': [10, 25], '556': [10, 30], '545': [10, 30], '762': [10, 30], '12g': [4, 12], '300mag': [5, 10], '939': [10, 20], 'rocket': [1, 2],
   'bolt': [3, 8], // v31 «ЗАСОВ»
+  'flare': [1, 2], // v61 «ЗАРНИЦА»: пачка — 1-2 сигнальных патрона
 }
 
 // Цвета предметов для миникарты лута

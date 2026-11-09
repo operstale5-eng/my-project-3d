@@ -343,6 +343,41 @@ export class GameAudio {
     this.release(j, bp, jg)
   }
 
+  /** v61 «ЗАРНИЦА»: выстрел сигнальной ракеты — глухой широкий
+   *  хлопок пустого ствола 26,5 мм + восходящий свист звезды,
+   *  который затухает в высоте (её слышно на полкарты) */
+  flareShot() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    // хлопок (широкополосный, короче и мягче боевого)
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.3)
+    if (!src.buffer) return
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'
+    bp.frequency.setValueAtTime(500, t)
+    bp.frequency.exponentialRampToValueAtTime(120, t + 0.25)
+    bp.Q.value = 0.9
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.6, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3)
+    src.connect(bp); bp.connect(g); g.connect(this.master)
+    src.start(t); src.stop(t + 0.32)
+    // свист звезды: частота ВЗЛЕТАЕТ (пиротехника воет на подъёме)
+    const osc = ctx.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(600, t + 0.04)
+    osc.frequency.exponentialRampToValueAtTime(1400, t + 0.9)
+    const og = ctx.createGain()
+    og.gain.setValueAtTime(0.0001, t)
+    og.gain.exponentialRampToValueAtTime(0.12, t + 0.12)
+    og.gain.exponentialRampToValueAtTime(0.001, t + 1.1)
+    osc.connect(og); og.connect(this.master)
+    osc.start(t + 0.04); osc.stop(t + 1.15)
+    this.release(src, bp, g)
+    osc.onended = () => { try { og.disconnect(); osc.disconnect() } catch { /* noop */ } }
+  }
+
   reload() {
     this.tone(500, 0.05, 0.15, 'square')
     this.later(140, () => this.tone(350, 0.06, 0.15, 'square'))

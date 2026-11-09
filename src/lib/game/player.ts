@@ -299,7 +299,7 @@ export class PlayerController {
       scope: !!w.scoped,
       stanceMul: this.prone ? 0.5 : this.crouched ? 0.75 : 1,
       spreadDyn: (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1) * (1 + this.moveBlend * 0.9),
-      hearRadius: w.cls === 'launcher' ? 320 : w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : w.cls === 'crossbow' ? 24 : 90,
+      hearRadius: w.cls === 'launcher' ? 320 : w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : w.cls === 'crossbow' ? 24 : w.cls === 'flare' ? 140 : 90,
     }
     for (const id of atts) {
       if (id === 'extmag') eff.mag = Math.round(w.magSize * 1.5)
@@ -1024,8 +1024,9 @@ export class PlayerController {
     this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch))
     this.onShot?.(w, dir, this.eyePos(), eff)
     // v23 «ГОРН»: у РПГ свой звук запуска (в game.fireRocket) —
-    // обычный выстрел не играем
-    if (w.cls !== 'launcher') this.audio.gunshot(w.cls, 0, 0, eff.silenced)
+    // обычный выстрел не играем; v61 «ЗАРНИЦА»: у сигнальной — свой
+    // (audio.flareShot в game.fireFlare)
+    if (w.cls !== 'launcher' && w.cls !== 'flare') this.audio.gunshot(w.cls, 0, 0, eff.silenced)
     // вспышка на дуле активной модели (глушитель — слабая и короткая)
     if (this.vmFlash) {
       const fm = this.vmFlash.material as THREE.MeshBasicMaterial
@@ -1278,7 +1279,7 @@ export class PlayerController {
     }
     // масштаб по классу (длинные — компактнее в руках);
     // бинокль наоборот крупнее — он маленький, а в руках должен читаться
-    const scale = w.cls === 'binocular' ? 1.7 : w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : w.cls === 'launcher' ? 0.72 : w.cls === 'crossbow' ? 0.95 : 0.88
+    const scale = w.cls === 'binocular' ? 1.7 : w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : w.cls === 'launcher' ? 0.72 : w.cls === 'crossbow' ? 0.95 : w.cls === 'flare' ? 1.0 : 0.88
     this.vmGun.scale.setScalar(scale)
     // положение: у лица / от бедра (без аллокаций в кадре)
     this.viewModel.position.lerp(ads ? VM_POS_ADS : VM_POS_HIP, Math.min(1, dt * 10))
