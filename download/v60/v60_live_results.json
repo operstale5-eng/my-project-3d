@@ -1,7 +1,7 @@
 {
  "drop": {
-  "calls": 273,
-  "tris": 264801,
+  "calls": 270,
+  "tris": 147748,
   "frames": 8
  },
  "structure": {
@@ -11,8 +11,8 @@
   "groups": 83
  },
  "clean": {
-  "calls": 1207,
-  "tris": 673616
+  "calls": 1225,
+  "tris": 670792
  },
  "cull": {
   "center": {

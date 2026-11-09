@@ -11,7 +11,7 @@ import { WEAPONS, HEALS, AMMO_NAMES, ATTACHMENTS } from '@/lib/game/constants'
 import type { AmmoType } from '@/lib/game/constants'
 import type { Game } from '@/lib/game/game'
 
-const AMMO_ORDER: AmmoType[] = ['9mm', '45acp', '556', '545', '762', '12g', '300mag', '939', 'rocket', 'bolt'] // v25: + '545' · v31: + 'bolt'
+const AMMO_ORDER: AmmoType[] = ['9mm', '45acp', '556', '545', '762', '12g', '300mag', '939', 'rocket', 'bolt', 'flare'] // v25: + '545' · v31: + 'bolt' · v61: + 'flare'
 // v49 БАГФИКС «мёртвый предмет»: «Дичь жареная» (охота) и «Рыба жареная»
 // (рыбалка) подбирались в heals, но НЕ отображались в TAB и не имели
 // хоткея — весь цикл охоты/ужения давал «мёртвый» лут. Теперь видны
@@ -112,7 +112,7 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
                       {w.cls === 'melee' || w.cls === 'binocular' ? '—' : `${s.mag} / ${inv.ammo[w.ammo ?? '9mm']}`}
                     </div>
                     <div className="text-[10px] text-white/40 mt-1">
-                      {w.cls === 'melee' ? '' : w.cls === 'binocular' ? 'ОПТИКА ×10 · наблюдение' : w.cls === 'crossbow' ? 'урон 72 · болт · бесшумный · болты подбираются' : `урон ${w.damage} · ${w.ammo === '9mm' ? '9мм' : w.ammo === '45acp' ? '.45' : w.ammo === '556' ? '5.56' : w.ammo === '545' ? '5.45' : w.ammo === '762' ? '7.62' : w.ammo === '12g' ? '12к' : w.ammo === '939' ? '9х39' : w.ammo === 'rocket' ? 'ПГ-7В' : w.ammo === 'bolt' ? 'болт' : '.300'}`}
+                      {w.cls === 'melee' ? '' : w.cls === 'binocular' ? 'ОПТИКА ×10 · наблюдение' : w.cls === 'crossbow' ? 'урон 72 · болт · бесшумный · болты подбираются' : w.cls === 'flare' ? 'урон 45 · сигн. 26,5 · выстрел полкарты слышит · вызывает снабжение · 1 вызов за матч' : `урон ${w.damage} · ${w.ammo === '9mm' ? '9мм' : w.ammo === '45acp' ? '.45' : w.ammo === '556' ? '5.56' : w.ammo === '545' ? '5.45' : w.ammo === '762' ? '7.62' : w.ammo === '12g' ? '12к' : w.ammo === '939' ? '9х39' : w.ammo === 'rocket' ? 'ПГ-7В' : w.ammo === 'bolt' ? 'болт' : w.ammo === 'flare' ? 'сигн.' : '.300'}`}
                     </div>
                     {s.att.length > 0 && (
                       <div className="mt-1.5 space-y-0.5">

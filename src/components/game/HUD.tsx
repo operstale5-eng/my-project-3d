@@ -236,6 +236,66 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
             }
           }
 
+          // v61 «ЗАРНИЦА»: ВЫЗЫВНОЙ ящик №2 — алый ромб (зрительно
+          // отличим от жёлтого фазового: это «ваш вызов», а не
+          // случайный дар небес); спуск — пульс, на земле — статичный
+          if (game.airdrop2box && !game.airdrop2box.opened) {
+            const [dx3, dy3] = toPx(game.airdrop2box.pos.x, game.airdrop2box.pos.z)
+            if (dx3 > -14 && dx3 < size + 14 && dy3 > -14 && dy3 < size + 14) {
+              g.save()
+              g.translate(dx3, dy3)
+              const pulse3 = game.airdrop2box.landed ? 1 : 0.8 + 0.25 * Math.sin(performance.now() / 180)
+              const aw3 = (big ? 16 : 10) * pulse3
+              g.fillStyle = 'rgba(255,90,48,0.98)'
+              g.strokeStyle = 'rgba(40,10,0,0.9)'
+              g.lineWidth = big ? 2 : 1.5
+              g.beginPath()
+              g.moveTo(0, -aw3); g.lineTo(aw3 * 0.75, 0); g.lineTo(0, aw3); g.lineTo(-aw3 * 0.75, 0)
+              g.closePath()
+              g.fill(); g.stroke()
+              g.fillStyle = 'rgba(40,10,0,0.95)'
+              g.beginPath(); g.arc(0, 0, big ? 3 : 2, 0, Math.PI * 2); g.fill()
+              if (!game.airdrop2box.landed) {
+                g.strokeStyle = 'rgba(255,200,180,0.9)'
+                g.beginPath()
+                g.moveTo(-aw3 * 0.5, -aw3 * 0.8); g.lineTo(0, -aw3 * 1.9); g.lineTo(aw3 * 0.5, -aw3 * 0.8)
+                g.stroke()
+              }
+              g.restore()
+            }
+          }
+
+          // v61 «ЗАРНИЦА»: горящие сигнальные ракеты — алая пульсирующая
+          // точка (маяк видно с полкарты; в полёте — крошечная, на земле —
+          // с ореолом). Пиротехника дрожит — потому маркер «дышит»
+          if (game.flares && game.flares.length > 0) {
+            const now = performance.now() / 140
+            for (const fl of game.flares) {
+              const [fx, fy] = toPx(fl.mesh.position.x, fl.mesh.position.z)
+              if (fx < -12 || fx > size + 12 || fy < -12 || fy > size + 12) continue
+              const flying = fl.burnT < 0
+              const rr = flying ? (big ? 3 : 2) : (big ? 4 : 3) + Math.sin(now) * (big ? 1.5 : 1)
+              g.save()
+              g.translate(fx, fy)
+              // «дышащий» ореол маяка
+              g.fillStyle = 'rgba(255,90,48,0.35)'
+              g.beginPath(); g.arc(0, 0, rr * 2.2, 0, Math.PI * 2); g.fill()
+              g.fillStyle = 'rgba(255,220,180,0.98)'
+              g.strokeStyle = 'rgba(200,40,20,0.9)'
+              g.lineWidth = 1
+              g.beginPath(); g.arc(0, 0, Math.max(1.6, rr), 0, Math.PI * 2); g.fill(); g.stroke()
+              // в полёте — короткий хвост шлейфа (звезда летит)
+              if (flying) {
+                g.strokeStyle = 'rgba(255,150,90,0.85)'
+                g.lineWidth = big ? 2 : 1.4
+                g.beginPath()
+                g.moveTo(-rr * 2.4, -rr * 2.4); g.lineTo(0, 0)
+                g.stroke()
+              }
+              g.restore()
+            }
+          }
+
           // игрок — стрелка (v55: и у края мира — через toPx от
           // заклампленного окна, раньше — жёстко в центре)
           const [plX, plY] = toPx(game.player.pos.x, game.player.pos.z)

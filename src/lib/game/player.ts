@@ -150,7 +150,7 @@ export class PlayerController {
     ],
     activeSlot: 3,
     // v25: + '545' — патроны АКС-74У «КСЮХА»
-    ammo: { '9mm': 0, '45acp': 0, '556': 0, '545': 0, '762': 0, '12g': 0, '300mag': 0, '939': 0, 'rocket': 0, 'bolt': 0 },
+    ammo: { '9mm': 0, '45acp': 0, '556': 0, '545': 0, '762': 0, '12g': 0, '300mag': 0, '939': 0, 'rocket': 0, 'bolt': 0, 'flare': 0 }, // v61 «ЗАРНИЦА»: + сигнальные
     heals: { bandage: 0, firstaid: 0, medkit: 0, energy: 0, painkiller: 0 },
     grenades: 0,
     smokes: 0,

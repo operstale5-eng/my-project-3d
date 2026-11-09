@@ -531,6 +531,7 @@ export const WEAPON_COLORS: Record<string, number> = {
   aks74u: 0x5a4a3a, // v25 «ЗЕНИТ»
   binoc: 0x3a4a5a, // v25 «ЗЕНИТ»
   crossbow: 0x5a4a3a, // v31 «ЗАСОВ»
+  flare: 0xb03418, // v61 «ЗАРНИЦА»: фирменная алая рукоять — видна в луте
 }
 
 export const RARITY_COLORS: Record<LootTier, string> = {

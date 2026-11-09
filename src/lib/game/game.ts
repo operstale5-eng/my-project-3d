@@ -487,6 +487,12 @@ class CargoFlyover {
     scene.add(this.mesh)
   }
 
+  /** Точка сброса (центр маршрута) — v61: узнаёт ящик вызывного
+   *  снабжения, когда дроп пропущен по dt-скачку */
+  dropTarget(): { x: number; z: number } {
+    return { x: (this.from.x + this.to.x) / 2, z: (this.from.y + this.to.y) / 2 }
+  }
+
   /** Пролёт: { dropped } — один раз, когда самолёт над точкой сброса;
    * { done } — путь пройден, самолёт можно убрать */
   update(dt: number): { dropped: boolean; done: boolean } {
@@ -530,6 +536,28 @@ interface FireZone { pos: THREE.Vector3; r: number; t: number; dur: number; crac
 interface RocketEntity { mesh: THREE.Group; vel: THREE.Vector3; life: number; fromPlayer: boolean; smokeT: number }
 // v31 «ЗАСОВ»: болт арбалета — снаряд с гравитацией, залипает в препятствиях
 interface BoltEntity { mesh: THREE.Group; vel: THREE.Vector3; life: number }
+// v61 «ЗАРНИЦА»: сигнальная ракета — баллистическая звезда с шлейфом,
+// светом и дымовым хвостом; после падения горит маяком и ВЫЗЫВАЕТ
+// транспортник со снабжением в свою точку (прицельный аирдроп)
+// v61: public — миникарта HUD рисует маркеры горящих маяков
+export interface FlareEntity {
+  mesh: THREE.Group        // корпус звезды + сноп искр
+  light: THREE.PointLight // яркий точечный источник, едет с звездой
+  vel: THREE.Vector3
+  smokeT: number           // таймер порций шлейфа
+  life: number             // до сгорания в полёте (сек)
+  fromPlayer: boolean
+  // фаза горения на земле (маяк): <0 — ещё в полёте
+  burnT: number            // остаток горения маяка после падения
+  burnMax: number
+}
+// v61 «ЗАРНИЦА»: ответный вызывной аирдроп — второй транспортник.
+// Летит по своему маршруту к точке ракеты и сбрасывает ящик №2;
+// далее бокс живёт в airdrop2box до вскрытия/конца матча
+interface CargoFlyover61 {
+  fly: CargoFlyover
+  spawned: boolean          // ящик уже выпал из транспортника
+}
 // v37 «ЗАПАДНЯ»: поставленная мина «ЛЕПЕСТОК». Взвод 1.2 с (armT),
 // потом ЛЮБОЙ пехотный/техника в радиусе — подрыв. LED мигает
 // (мигающий material переиспользуем через ссылку ledMat)
@@ -612,6 +640,16 @@ export class Game {
   private rockets: RocketEntity[] = []
   // v31 «ЗАСОВ»: летящие болты арбалета «ЕГЕРЬ»
   private bolts: BoltEntity[] = []
+  // v61 «ЗАРНИЦА»: летящие сигнальные ракеты + горящие маяки
+  // (public — HUD рисует их на миникарте, как свои мины)
+  flares: FlareEntity[] = []
+  // v61: вызывной (прицельный) аирдроп №2 — только по ракете игрока,
+  // не чаще 1 раза за матч (квота хранится здесь, не в LootManager)
+  private airdrop2: CargoFlyover61 | null = null
+  // v61: ящик вызывного снабжения (живёт до вскрытия — параллельно
+  // обычному this.airdrop; отдельное поле, чтобы не затирались)
+  airdrop2box: Airdrop | null = null
+  private flareAirdropUsed = false
   // v37 «ЗАПАДНЯ»: поставленные мины (public — миникарта рисует маркеры)
   mines: MineEntity[] = []
   private mineCd = 0
@@ -1297,6 +1335,15 @@ export class Game {
         this.bots.alertFromShot(origin, eff.hearRadius)
         return
       }
+      // v61 «ЗАРНИЦА»: сигнальный пистолет — тоже не хитскан: звезда
+      // с баллистикой/шлейфом/светом. Выстрел «в небо» виден/слышен
+      // на ПОЛКАРТЫ (радиус слуха 140 м + свет) — демаскирует, как
+      // в жизни: вспышку видят все, кто под ней
+      if (w.cls === 'flare') {
+        this.fireFlare(origin, dir)
+        this.bots.alertFromShot(origin, eff.hearRadius)
+        return
+      }
       this.fireHitscan(w, dir, origin, true, eff)
       // радиус уже учтён в effectiveStats: глушитель сжимает его до ~24 м
       this.bots.alertFromShot(origin, eff.hearRadius)
@@ -1343,13 +1390,46 @@ export class Game {
     }
 
     window.addEventListener('resize', this.onResize)
+    // v61 «ПУСК»: потеря WebGL-контекста (свёрнутое окно/долгая
+    // блокировка GPU/сброс драйвера/стриминговый кодек превью в чате,
+    // который делит GPU) раньше вешала КАДРОВЫЙ ЦИКЛ НАВСЕГДА:
+    // три-джи молча переставал рисовать, «игра не запускается»/
+    // «чёрный экран». Теперь — флаг: кадры пропускаем (RAF живёт),
+    // и при восстановлении контекста пересоздаём размеры/аспект
+    this.canvasEl = canvas
+    canvas.addEventListener('webglcontextlost', this.onCtxLost)
+    canvas.addEventListener('webglcontextrestored', this.onCtxRestored)
+  }
+
+  // v61 «ПУСК»: канвас, потерявший контекст (см. конструктор)
+  private canvasEl: HTMLCanvasElement | null = null
+  /** true — WebGL-контекст потерян: кадры не рисуем, мир ждёт */
+  contextLost = false
+
+  private onCtxLost = (e: Event) => {
+    e.preventDefault() // по спецификации — мы САМИ восстановимся
+    this.contextLost = true
+  }
+
+  private onCtxRestored = () => {
+    this.contextLost = false
+    // размеры/аспект могли «протухнуть» за время потери — пересчёт
+    this.onResize()
   }
 
   private onResize = () => {
-    this.camera.aspect = window.innerWidth / window.innerHeight
+    // v61 «ПУСК»: окно 0×0 (сворачивание/стрим-превью/деление экрана
+    // в некоторых режимах) давало aspect NaN — камера ломалась до
+    // конца матча. Нулевые размеры просто игнорируем; v61-фикс по
+    // итогам живого теста: НЕ-ЧИСЛА (undefined/NaN — встраивание в
+    // чужие фреймы, экзотические браузеры) тоже отсекаем, иначе
+    // aspect = NaN/NaN ломал камеру так же необратимо
+    const w = window.innerWidth, h = window.innerHeight
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return
+    this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
-    this.renderer.setSize(window.innerWidth, window.innerHeight)
-    this.composer?.setSize(window.innerWidth, window.innerHeight)
+    this.renderer.setSize(w, h)
+    this.composer?.setSize(w, h)
     this.applyRenderScale()
   }
 
@@ -2419,6 +2499,228 @@ export class Game {
     this.bolts.splice(idx, 1)
   }
 
+  // ------------------------------------------------------------
+  // v61 «ЗАРНИЦА»: сигнальная ракета. Выстрел «в небо» (обычно
+  // ~60-70° вверх) — звезда с шлейфом и светом летит по честной
+  // баллистике (стартовая скорость пониже боевой, гравитация
+  // та же), приземляется где-то в поле и горит дымно-алым
+  // маяком. В точку падения ЗА СВОЙ счёт вызывается транспортник
+  // со снабжением — как ответ базы на сигнал бедствия.
+  // ------------------------------------------------------------
+  private fireFlare(origin: THREE.Vector3, dir: THREE.Vector3) {
+    const g = new THREE.Group()
+    // корпус звезды (алая гильза 26,5 мм)
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 8), new THREE.MeshLambertMaterial({ color: 0xc84020 }))
+    body.rotation.x = Math.PI / 2
+    g.add(body)
+    // сноп искр вокруг (3 «лепестка» аддитивного пламени)
+    for (let i = 0; i < 3; i++) {
+      const s = new THREE.Mesh(
+        new THREE.ConeGeometry(0.05, 0.4, 6),
+        new THREE.MeshBasicMaterial({ color: i === 0 ? 0xff6a30 : 0xffc860, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+      )
+      s.rotation.x = Math.PI / 2
+      s.rotation.z = i * Math.PI / 3
+      s.position.z = 0.2
+      s.name = 'spark'
+      g.add(s)
+    }
+    // ориентация по курсу (нос в -Z, как у всех снарядов игры)
+    g.position.copy(origin).addScaledVector(dir, this.safeSpawnDist(origin, dir, 0.6))
+    g.rotation.set(0, Math.atan2(-dir.x, -dir.z), 0, 'YXZ')
+    g.rotation.x = Math.asin(Math.max(-1, Math.min(1, dir.y)))
+    this.scene.add(g)
+    // яркий точечный свет едет со звездой (светит и ночью, и днём)
+    const light = new THREE.PointLight(0xff7a40, 90, 150, 1.8)
+    light.position.copy(g.position)
+    this.scene.add(light)
+    this.flares.push({
+      mesh: g, light, vel: dir.clone().multiplyScalar(68),
+      smokeT: 0, life: 9, fromPlayer: true, burnT: -1, burnMax: 10,
+    })
+    audio.flareShot()
+    // дымный пыж у дула
+    this.spawnParticles(origin.clone().addScaledVector(dir, 0.6), 0xd0d0c8, 6, 3)
+  }
+
+  /** Полёт/горение сигнальной ракеты: баллистика → шлейф →
+   * падение (рельеф/вода/крыша) → маяк 10 с → вызов снабжения.
+   * Горящая звезда жжёт при касании (45) — огонь по сущностям */
+  private updateFlares(dt: number) {
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const fl = this.flares[i]
+      // ---- фаза МАЯКА на земле ----
+      if (fl.burnT >= 0) {
+        fl.burnT -= dt
+        // мерцание света/искры маяка (пиротехника дрожит)
+        const k = Math.max(0, fl.burnT / fl.burnMax)
+        fl.light.intensity = 60 + 40 * Math.sin(this.matchTime * 23) * k
+        fl.light.distance = 120 + 40 * k
+        fl.smokeT -= dt
+        if (fl.smokeT <= 0) {
+          fl.smokeT = 0.14
+          // столб дыма над маяком
+          this.spawnParticles(fl.mesh.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xb8b4ac, 1, 0.9)
+        }
+        // звезда подгорает — искры конусом затухают
+        fl.mesh.traverse(o => {
+          const s = o as THREE.Mesh
+          if (s.name === 'spark') {
+            const sm = s.material as THREE.MeshBasicMaterial
+            sm.opacity = 0.25 + 0.65 * k
+          }
+        })
+        // догорел — убираем и свет
+        if (fl.burnT <= 0) { this.removeFlare(i); continue }
+        continue
+      }
+      // ---- фаза ПОЛЁТА ----
+      fl.life -= dt
+      if (fl.life <= 0) {
+        // сгорела в воздухе высоко (почти вертикальный выстрел):
+        // снабжение всё равно приходит — в точку ПОД сгоранием,
+        // ведь сигнал база увидела. Маяк не жжём — сразу вызов
+        this.triggerSupplyDrop(fl.mesh.position.clone(), fl.fromPlayer)
+        this.removeFlare(i)
+        continue
+      }
+      const prev = fl.mesh.position.clone()
+      fl.vel.y -= 9.8 * dt
+      const next = prev.clone().addScaledVector(fl.vel, dt)
+      const seg = next.clone().sub(prev)
+      const segLen = seg.length()
+      const dirN = segLen > 1e-6 ? seg.divideScalar(segLen) : seg.set(0, 0, -1)
+
+      // шлейф: порции оранжево-белого дыма вдоль траектории
+      fl.smokeT -= dt
+      if (fl.smokeT <= 0) {
+        fl.smokeT = 0.035
+        this.spawnParticles(prev.clone(), 0xffd8a0, 1, 0.35)
+        this.spawnParticles(prev.clone(), 0xf0f0ea, 1, 0.25)
+      }
+      // свет едет со звездой; искры подрагивают
+      fl.light.position.copy(prev)
+      fl.light.intensity = 90 + 25 * Math.sin(this.matchTime * 31)
+      fl.mesh.traverse(o => {
+        const s = o as THREE.Mesh
+        if (s.name === 'spark') {
+          s.scale.setScalar(0.85 + Math.random() * 0.35)
+        }
+      })
+
+      // ---- стена/крыша: звезда отскакивает и падает рядом ----
+      const wallHit = raycastColliders(prev, dirN, segLen)
+      if (wallHit) {
+        // сбить вертикальную скорость, столкнуть в сторону от стены
+        fl.vel.multiplyScalar(0.3)
+        fl.vel.addScaledVector(wallHit.normal, 8)
+        fl.mesh.position.copy(prev)
+        this.spawnParticles(wallHit.point, 0xffc860, 5, 3)
+        continue
+      }
+      // ---- касание бота: ожог 45 + поджог — звезда продолжает путь ----
+      for (const b of this.bots.bots) {
+        if (!b.alive || b.state === 'inplane' || b.state === 'freefall' || b.state === 'parachute') continue
+        const c = new THREE.Vector3(b.pos.x, b.pos.y + 1.0, b.pos.z)
+        const t = raySphere(prev, dirN, c, 0.8)
+        if (t >= 0 && t <= segLen) {
+          if (fl.fromPlayer) {
+            this.player.stats.shotsHit++
+            const res = this.bots.damageBot(b, WEAPONS.flare.damage, false, this.pn(), WEAPONS.flare.name)
+            this.player.stats.damage += res.actual
+            if (res.killed) this.notePlayerKill(b.name, false)
+            this.hitMarkerT = 0.3
+            this.hitDmgVal = Math.round(res.actual)
+            this.hitKillFlag = res.killed
+            this.hitSeqVal++
+          }
+          this.spawnParticles(prev.clone().addScaledVector(dirN, t), 0xff6a30, 6, 2.5)
+          // лёгкий рикошет звезды
+          fl.vel.multiplyScalar(0.6)
+          break
+        }
+      }
+      // ---- рельеф: падение → МАЯК + ВЫЗОВ СНАБЖЕНИЯ ----
+      const nextGroundY = terrainHeight(next.x, next.z)
+      if (next.y <= nextGroundY + 0.1 && !inTunnelVoid(next.x, next.y, next.z)) {
+        const hitP = new THREE.Vector3(next.x, Math.max(nextGroundY + 0.12, 0.35), next.z)
+        fl.mesh.position.copy(hitP)
+        // v61-фикс (поймал живой пробой камеры): звезда наследовала
+        // наклон траектории и втыкалась НОСОМ В ЗЕМЛЮ — сноп искр
+        // уходил под рельеф, и маяк не было видно днём. Ставим звезду
+        // СТОЙМЯ (нос вверх, сноп искр над землёй) и укрупняем ×2.2:
+        // маяк обязан быть различим с дистанции, как обещает дизайн
+        fl.mesh.rotation.set(-Math.PI / 2, 0, 0)
+        fl.mesh.scale.setScalar(2.2)
+        fl.light.position.copy(hitP).add(new THREE.Vector3(0, 1.5, 0))
+        fl.burnT = fl.burnMax
+        fl.smokeT = 0
+        this.spawnParticles(hitP, 0xffd8a0, 10, 4)
+        this.triggerSupplyDrop(hitP, fl.fromPlayer)
+        continue
+      }
+      // ---- вода: сигнальная гаснет — снабжение ПРИХОДИТ НА БЕРЕГ ----
+      // (v61: точка не теряется — транспортник ищет сушу рядом,
+      // «до 90 м к центру острова», как у обычного аирдропа)
+      {
+        const wsF = waterSurfaceAt(next.x, next.z)
+        if (wsF !== null && next.y < wsF + 0.05) {
+          this.spawnParticles(new THREE.Vector3(next.x, wsF + 0.25, next.z), 0xd6e8f2, 8, 3)
+          this.triggerSupplyDrop(new THREE.Vector3(next.x, wsF, next.z), fl.fromPlayer)
+          this.removeFlare(i)
+          continue
+        }
+      }
+      fl.mesh.position.copy(next)
+      const vl = fl.vel.length()
+      fl.mesh.rotation.set(0, Math.atan2(-fl.vel.x, -fl.vel.z), 0, 'YXZ')
+      fl.mesh.rotation.x = Math.asin(Math.max(-1, Math.min(1, fl.vel.y / Math.max(1e-6, vl))))
+    }
+  }
+
+  /** v61 «ЗАРНИЦА»: сигнал получен — транспортник со снабжением
+   *  выходит к точке ракеты. Вызывной ящик — не «халява»: содержимое
+   *  обычного аирдропа, но 1 вызов за матч, и ПОЛКАРТЫ слышит/видит
+   *  вашу вспышку — за маяком придут и враги */
+  private triggerSupplyDrop(at: THREE.Vector3, fromPlayer: boolean) {
+    // сигналы ботов (если когда-нибудь появятся) снабжения не зовут —
+    // только игрок со «ЗАРНИЦЕЙ» задаёт темп матчу
+    if (!fromPlayer) return
+    if (this.flareAirdropUsed || this.phase === 'over') return
+    this.flareAirdropUsed = true
+    // суша рядом с точкой падения (как v59-фолбэк: шаги к центру)
+    let ax = at.x, az = at.z
+    if (waterSurfaceAt(ax, az) !== null || terrainHeight(ax, az) <= 1.5
+      || floorHeight(ax, az, 9999) - terrainHeight(ax, az) > 1.2) {
+      const cx = this.zone.center.x, cz = this.zone.center.y
+      for (let s = 0; s < 90; s++) {
+        const dc = Math.max(1, Math.hypot(cx - ax, cz - az))
+        ax += (cx - ax) / dc * 15
+        az += (cz - az) / dc * 15
+        if (waterSurfaceAt(ax, az) === null && terrainHeight(ax, az) > 1.5
+          && floorHeight(ax, az, 9999) - terrainHeight(ax, az) <= 1.2) break
+      }
+    }
+    this.airdrop2 = { fly: new CargoFlyover(this.scene, ax, az, this.rand), spawned: false }
+    this.callbacks.onEventToast?.('СНАБЖЕНИЕ', 'транспортник вышел на сигнал «ЗАРНИЦА»')
+    audio.airdropCue()
+  }
+
+  private removeFlare(idx: number) {
+    const fl = this.flares[idx]
+    this.scene.remove(fl.mesh)
+    this.scene.remove(fl.light)
+    fl.mesh.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!(m as unknown as { isMesh?: boolean }).isMesh) return
+      m.geometry?.dispose()
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      for (const mm of mats) mm?.dispose()
+    })
+    fl.light.dispose()
+    this.flares.splice(idx, 1)
+  }
+
   private spawnParticles(at: THREE.Vector3, color: number, count: number, speed: number) {
     for (let i = 0; i < count; i++) {
       // из пула — без аллокаций геометрий/материалов на лету
@@ -3299,6 +3601,19 @@ export class Game {
         return 'АИРДРОП ОТКРЫТ'
       }
     }
+    // v61 «ЗАРНИЦА»: вызывной ящик №2 — тот же ритуал вскрытия
+    if (this.airdrop2box && this.airdrop2box.landed && !this.airdrop2box.opened) {
+      const d2 = Math.hypot(this.player.pos.x - this.airdrop2box.pos.x, this.player.pos.z - this.airdrop2box.pos.z)
+      if (d2 < 2.6) {
+        this.airdrop2box.opened = true
+        for (const item of this.airdrop2box.contents) {
+          this.loot.spawn(item, this.airdrop2box.pos.x + (Math.random() - 0.5) * 2.5, this.airdrop2box.pos.y - 0.45, this.airdrop2box.pos.z + (Math.random() - 0.5) * 2.5, 'military')
+        }
+        this.airdrop2box.dispose(this.scene)
+        this.airdrop2box = null
+        return 'ВЫЗЫВНОЙ ЯЩИК ОТКРЫТ'
+      }
+    }
     const e = this.loot.nearest(this.player.pos.x, this.player.pos.z, 2.6, this.player.pos.y + 1)
     if (e) {
       const label = this.player.pickup(e, this.loot)
@@ -3509,6 +3824,11 @@ export class Game {
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
       && Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z) < 2.6) {
       return 'ОТКРЫТЬ АИРДРОП'
+    }
+    // v61 «ЗАРНИЦА»: вызывной ящик №2
+    if (this.airdrop2box && this.airdrop2box.landed && !this.airdrop2box.opened
+      && Math.hypot(this.player.pos.x - this.airdrop2box.pos.x, this.player.pos.z - this.airdrop2box.pos.z) < 2.6) {
+      return 'ОТКРЫТЬ ВЫЗЫВНОЙ ЯЩИК'
     }
     const e = this.loot.nearest(this.player.pos.x, this.player.pos.z, 2.6, this.player.pos.y + 1)
     if (!e) {
@@ -4017,6 +4337,8 @@ export class Game {
     this.updateGrenades(dt)
     this.updateRockets(dt)
     this.updateBolts(dt)
+    // v61 «ЗАРНИЦА»: сигнальные ракеты (баллистика/шлейф/маяк/вызов)
+    this.updateFlares(dt)
     this.updateRedZoneBombs(dt)
     this.updateFireZones(dt)
     // ---- v37 «ЗАПАДНЯ»: мины (взвод/LED/срабатывание) ----
@@ -4113,6 +4435,33 @@ export class Game {
         this.bots.alertAirdrop(this.airdrop.pos, 380)
         // v54: и игроку — тот же информационный уровень, что ботам
         this.callbacks.onEventToast?.('АИРДРОП', 'ящик на земле — жёлтый ромб на карте')
+        audio.airdropCue()
+      }
+    }
+
+    // ---- v61 «ЗАРНИЦА»: вызывной транспортник №2 + его ящик ----
+    if (this.airdrop2) {
+      const res = this.airdrop2.fly.update(dt)
+      // ящик выпадает, когда борт над точкой сигнала; страховка на
+      // dt-скачок: если борт дошёл до конца, а дропа не было — дропаем
+      if ((res.dropped || res.done) && !this.airdrop2.spawned) {
+        this.airdrop2.spawned = true
+        const p = this.airdrop2.fly.dropTarget()
+        this.airdrop2box = new Airdrop(this.scene, p.x, p.z, terrainHeight(p.x, p.z), this.rand, 240)
+      }
+      if (res.done) {
+        this.airdrop2.fly.dispose(this.scene)
+        this.airdrop2 = null
+      }
+    }
+    // ящик №2 спускается/лежит — тот же цикл посадки, что у №1
+    if (this.airdrop2box) {
+      const wasLanded = this.airdrop2box.landed
+      this.airdrop2box.update(dt, floorHeight(this.airdrop2box.pos.x, this.airdrop2box.pos.z, this.airdrop2box.pos.y + 1))
+      // «ПРИМАНКА» для №2: боты в радиусе 380 м идут к вызывному
+      if (!wasLanded && this.airdrop2box.landed) {
+        this.bots.alertAirdrop(this.airdrop2box.pos, 380)
+        this.callbacks.onEventToast?.('СНАБЖЕНИЕ', 'вызывной ящик на земле — ромб на карте')
         audio.airdropCue()
       }
     }
@@ -4428,7 +4777,10 @@ export class Game {
       this.callbacks.onLootPrompt?.(this.interactLabel())
     }
 
-    if (!this.debugSkipRender) {
+    if (!this.debugSkipRender && !this.contextLost) {
+      // v61 «ПУСК»: без контекста НЕ рендерим (молчаливые ошибки
+      // three-джи и «вечная пауза»); RAF живёт — при восстановлении
+      // картинка вернётся сама
       if (this.composer) this.composer.render(dt)
       else this.renderer.render(this.scene, this.camera)
     }
@@ -4654,6 +5006,13 @@ export class Game {
   dispose() {
     this.disposed = true
     window.removeEventListener('resize', this.onResize)
+    // v61 «ПУСК»: слушатели потери контекста снимаем (иначе — утечка
+    // на каждый матч + события могли прийти к «мертворождённому» экз.)
+    if (this.canvasEl) {
+      this.canvasEl.removeEventListener('webglcontextlost', this.onCtxLost)
+      this.canvasEl.removeEventListener('webglcontextrestored', this.onCtxRestored)
+      this.canvasEl = null
+    }
     // v51: IBL-кубмап — см. комментарий у PMREMGenerator (не плыл
     // через pmrem.dispose())
     if (this.envRT) { this.envRT.dispose(); this.envRT = null; this.scene.environment = null }
@@ -4728,6 +5087,13 @@ export class Game {
       })
     }
     this.rockets.length = 0
+    // v61 «ЗАРНИЦА»: сигнальные ракеты/маяки + вызывное снабжение
+    while (this.flares.length > 0) this.removeFlare(0)
+    this.airdrop2?.fly.dispose(this.scene)
+    this.airdrop2 = null
+    this.airdrop2box?.dispose(this.scene)
+    this.airdrop2box = null
+    this.flareAirdropUsed = false
     // v48: материалы лута (геометрию снимает traverse ниже, а вот
     // mats/ringMats LootManager'а никто не освобождал — GPU-утечка
     // при каждой смене матча)

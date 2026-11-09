@@ -93,6 +93,9 @@ export interface LootSpot {
   guaranteed?: boolean
   /** v25: фиксированный предмет (фирменный лут: бинокль обсерватории) */
   forceId?: string
+  /** v61 «ЗАРНИЦА»: форс именно ПАТРОНОВ (id 'flare' есть и в WEAPONS,
+   * и в AMMO_PACKS — без флага ветка оружия «съест» пачку) */
+  forceKind?: 'ammo'
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
@@ -10054,6 +10057,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         lootSpots.push({ x: TX - 10.6, z: TZ - 1.6, y: gy2 + H2 + 0.3, tier: 'mid', inside: false })
         lootSpots.push({ x: TX - 7.4, z: TZ - 1.8, y: gy2 + H2 + 0.12, tier: 'mid', inside: false, guaranteed: true, forceId: 'energy' })
         lootSpots.push({ x: TX + 6.2, z: TZ - 1.4, y: gy2 + H1 + 0.3, tier: 'common', inside: false })
+        // v61 «ЗАРНИЦА»: фирменный сигнальный пистолет РСП — на БОЕВОЙ
+        // площадке вышки (с неё и прыгать, и снабжение звать: выстрел
+        // в небо виден полкарты, транспортник приходит к звезде) +
+        // гарантированная пачка сигнальных 26,5 мм рядом
+        lootSpots.push({ x: TX - 9.2, z: TZ - 1.9, y: gy2 + H2 + 0.12, tier: 'mid', inside: false, guaranteed: true, forceId: 'flare' })
+        lootSpots.push({ x: TX - 8.0, z: TZ + 0.9, y: gy2 + H2 + 0.12, tier: 'mid', inside: false, guaranteed: true, forceId: 'flare', forceKind: 'ammo' })
       }
 
       // ---- v59 «СТРЕЛА-2»: ВЕЛОПРОКАТ у аллеи (стойка + щит;
