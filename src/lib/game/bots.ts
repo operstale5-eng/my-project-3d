@@ -580,32 +580,51 @@ export class BotManager {
     }
   }
 
-  // Прыжок из самолёта (когда самолёт ближе к точке) — с задней рампы
-  jumpIfClose(bot: Bot, planeX: number, planeZ: number, exit: THREE.Vector3, planeT: number) {
+  // Прыжок из самолёта (когда борт ДОГОНЯЕТ точку по трассе) — с задней рампы
+  // v62 «РАССЫПКА» БАГФИКС «21 бот в одной точке»: триггер был по
+  // ЕВКЛИДОВОЙ дистанции d < jumpDist (85..150 м) — точки ДАЛЬШЕ 150 м
+  // СБОКУ от трассы не срабатывали вовсе (кратчайшая дистанция борта
+  // до точки = боковое удаление); к t>0.82 все непристроенные
+  // вылетали у выхода и перенацеливались на ОДИН nearestDryLand(exit)
+  // ±8 м — живая проба v62_probe: 21/29 ботов кучей <25 м, min
+  // дистанция 1 м (репорт игрока: «боты примерно 20 спавнятся в одном
+  // месте»). Теперь: (1) прыжок по ВДОЛЬ-ТРАССОВОЙ проекции — бот
+  // прыгает «над» своей точкой при любом боковом удалении; (2) слишком
+  // боковые (>320 м — купол не донесёт) точки подтягиваются к сухой
+  // проекции на трассе; (3) аварийный выброс у t>0.82 рассыпается
+  // ПОБОТНО (случайный веер 12–67 м от суши — была одна точка на всех)
+  jumpIfClose(bot: Bot, planeX: number, planeZ: number, dirX: number, dirZ: number, exit: THREE.Vector3, planeT: number) {
     if (bot.state !== 'inplane') return
-    const d = Math.hypot(planeX - bot.landingSpot.x, planeZ - bot.landingSpot.z)
-    if (d < bot.jumpDist || planeT > 0.82) {
-      // v57 БАГФИКС «десант в море»: маршрут — хорда через центр с
-      // концами в океане (±1100 м); на planeT > 0.82 непристроенные
-      // боты выбрасывались у кромки острова — часто ПРЯМО В МОРЕ.
-      // Дальше: приводнение → 30 с гребли к далёкому городу →
-      // «ВОДА → …» в фиде. Лобби молча теряло 2–4 бота без единого
-      // выстрела (поймано большим прогоном v56_bigtest: 3 мокрых
-      // десантника плывут z −306→−235, фид «ВОДА → Рысь»).
-      // Теперь при выбросе: если точка десанта недостижима с купола
-      // (>280 м от выхода), перенацеливаем на ближайшую СУХУЮ точку
-      // по курсу к центру острова — бот сажает парашют на берег
-      if (planeT > 0.82 && d >= bot.jumpDist) {
-        const dExit = Math.hypot(exit.x - bot.landingSpot.x, exit.z - bot.landingSpot.z)
-        if (dExit > 280) {
-          const dry = this.nearestDryLand(exit.x, exit.z)
-          if (dry) {
-            bot.landingSpot.set(
-              dry.x + (Math.random() - 0.5) * 16,
-              terrainHeight(dry.x, dry.z),
-              dry.z + (Math.random() - 0.5) * 16,
-            )
-          }
+    const relX = bot.landingSpot.x - planeX
+    const relZ = bot.landingSpot.z - planeZ
+    // вдоль трассы: сколько до «над точкой» (вперёд по курсу)
+    const s = relX * dirX + relZ * dirZ
+    // поперечное удаление точки от линии курса
+    const lateral = Math.abs(relX * -dirZ + relZ * dirX)
+    if (s < bot.jumpDist || planeT > 0.82) {
+      if (planeT > 0.82 && s >= bot.jumpDist) {
+        // аварийный выброс у выхода: v57 «десант в море» — суша вместо
+        // кромки (хорда через центр, концы в океане); v62 «рассыпка» —
+        // каждому боту СВОЙ случайный веер вокруг ближайшей суши
+        const dry = this.nearestDryLand(exit.x, exit.z)
+        const bx = dry ? dry.x : exit.x, bz = dry ? dry.z : exit.z
+        const ang = Math.random() * Math.PI * 2
+        const off = 12 + Math.random() * 55
+        let nx = bx + Math.cos(ang) * off, nz = bz + Math.sin(ang) * off
+        if (terrainHeight(nx, nz) < 2 || waterSurfaceAt(nx, nz) !== null) { nx = bx; nz = bz }
+        bot.landingSpot.set(nx, terrainHeight(nx, nz), nz)
+      } else if (lateral > 320) {
+        // точка слишком сбоку от трассы — купол не донесёт; сажаем
+        // к сухой точке у ПРОЕКЦИИ на трассу (бот как раз над ней)
+        const projX = planeX + dirX * s
+        const projZ = planeZ + dirZ * s
+        const dry = this.nearestDryLand(projX, projZ)
+        if (dry) {
+          const ang = Math.random() * Math.PI * 2
+          const off = Math.random() * 40
+          let nx = dry.x + Math.cos(ang) * off, nz = dry.z + Math.sin(ang) * off
+          if (terrainHeight(nx, nz) < 2 || waterSurfaceAt(nx, nz) !== null) { nx = dry.x; nz = dry.z }
+          bot.landingSpot.set(nx, terrainHeight(nx, nz), nz)
         }
       }
       bot.state = 'freefall'

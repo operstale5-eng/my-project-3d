@@ -3908,7 +3908,11 @@ export class Game {
       this.callbacks.onPlaneUpdate?.(this.plane.t, p.x, p.z)
       // боты прыгают с рампы, когда самолёт ближе к их точке
       const exit = this.plane.rampExit()
-      for (const b of this.bots.bots) this.bots.jumpIfClose(b, p.x, p.z, exit, this.plane.t)
+      // v62 «РАССЫПКА»: передаём КУРС борта — прыжок считается по
+      // вдоль-трассовой проекции точки (евклидова дистанция копила
+      // непристроенных ботов в кучу у выхода)
+      const pd62 = this.plane.dir()
+      for (const b of this.bots.bots) this.bots.jumpIfClose(b, p.x, p.z, pd62.x, pd62.y, exit, this.plane.t)
       // камера ВНУТРИ грузового отсека, пока игрок не прыгнул
       // v22: обзор по голове (ALT крутит камеру по салону)
       if (this.phase === 'plane' && !this.planeJumped) {
