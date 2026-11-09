@@ -838,6 +838,12 @@ export const PARK = {
   hedgeR: 46,
   // v45: фонтан в центре плазы (струя пульсирует — parkAnim.jet)
   fountainR: 2.9,
+  // v58 «ДЕСАНТ»: ВЫШКА ДЕСАНТА «ПРЫЖОК» на юго-восточном газоне:
+  // марш 1 (юг, на восток) → учебная площадка 12.2 м → марш 2
+  // (север, на запад) → боевая 24.3 м с прыжковым проёмом на юг.
+  // Прыжок — честное свободное падение v58 (автораскрытие 110 м
+  // срабатывает сразу → купол → фларе). Мишень — на газоне к югу
+  jumpTowerX: 148, jumpTowerZ: 522,
 }
 
 // ------------------------------------------------------------
@@ -1861,6 +1867,11 @@ export interface WorldData {
     /** v45: струя фонтана (пульс масштабом) и связка шаров
      *  у портала (качание) — анимируются в game.ts */
     jet: THREE.Mesh | null; balloons: THREE.Group | null
+    /** v58 «ДЕСАНТ»: ветровой конус на боевой площадке вышки
+     *  «ПРЫЖОК» — живой, по тому же островному ветру, что конус
+     *  ВПП «БЕРЁЗА» и флюгер «ВЕЕРА» (единая погода карты) */
+    towerSock: THREE.Group | null
+    towerSockCone: THREE.Object3D | null
   }
   /** v49 «ВЕЕР»: приборы метеостанции — анемометр (чашки крутятся
    *  по ветру, быстрее в дождь) и флюгер (держит направление);
@@ -9376,11 +9387,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     carousel: THREE.Group; horses: THREE.Group[]; horseBaseY: number[]
     wheelSpin: number; carouselSpin: number
     jet: THREE.Mesh | null; balloons: THREE.Group | null
+    towerSock: THREE.Group | null; towerSockCone: THREE.Object3D | null
   } = {
     wheel: new THREE.Group(), gondolas: [],
     carousel: new THREE.Group(), horses: [], horseBaseY: [],
     wheelSpin: PARK.wheelSpin, carouselSpin: PARK.carouselSpin,
     jet: null, balloons: null,
+    towerSock: null, towerSockCone: null,
   }
   // (meteoAnim объявлен выше — у блока аэродрома «БЕРЁЗА», см. v51:
   //  ветровой конус ВПП заполняет его раньше метеостанции)
@@ -9684,6 +9697,188 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         lootSpots.push({ x: sx, z: sz, y: gy + 0.55, tier: 'common', inside: false })
       }
 
+      // ---- v58 «ДЕСАНТ»: ВЫШКА ДЕСАНТА «ПРЫЖОК» ----
+      // Парашютная вышка на юго-восточном газоне. Подъём паттерном
+      // радиовышки v13: марш 1 СНАРУЖИ вдоль южной стороны (восток),
+      // марш 2 СНАРУЖИ вдоль северной (запад) — лестница не проходит
+      // под перекрытиями. Учебная площадка 12.2 м, боевая 24.3 м с
+      // ПРЫЖКОВЫМ ПРОЁМОМ на юг (низкая перекладина, как у реальных
+      // прыжковых вышек). Прыжок = свободное падение v58 → купол
+      // (автораскрытие срабатывает сразу — 24 м < 110 м) → фларе.
+      // На газоне к югу — песчаная мишень посадки и 2 мата
+      {
+        const TX = PARK.jumpTowerX, TZ = PARK.jumpTowerZ
+        const gy2 = terrainHeight(TX, TZ)          // 9.2 — всё на плато
+        const H1 = 12.16, H2 = 24.32               // 38×0.32 и 76×0.32
+        const deckMat = lam(0x8a6a42)              // деревянный настил
+        const steel2 = lam(0x4a5054)
+
+        // площадки (учебная L1 — восточная, боевая P2 — западная)
+        const mkPlat = (cx: number, cz: number, w: number, d: number, topY: number) => {
+          const plat = new THREE.Mesh(boxGeo, deckMat)
+          plat.scale.set(w, 0.22, d)
+          plat.position.set(cx, topY - 0.11, cz)
+          plat.castShadow = hi; plat.receiveShadow = hi
+          staticRoot.add(plat)
+          colliders.push({ kind: 'box', cx, cz, y0: topY - 0.22, y1: topY, hx: w / 2, hz: d / 2 })
+        }
+        mkPlat(TX + 7.5, TZ + 0.5, 6.4, 6.0, gy2 + H1)   // L1 «учебная» (155.5, 522.5)
+        mkPlat(TX - 9.0, TZ, 6.2, 6.2, gy2 + H2)          // P2 «боевая» (139, 522)
+
+        // перила: планка-поручень + коллайдер. ГЕОМЕТРИЯ ПРОЁМОВ
+        // (живые пробы v58, 3 итерации): марш 1 идёт по z 526.3 —
+        // СНАРУЖИ южной кромки L1 (525.5): подъём «изнутри» площадки
+        // выталкивал игрока коллайдером плиты (голова ниже y0+1.25);
+        // теперь марш приходит СНАРУЖИ и входит через проём в периле
+        // (x 155.5..157.5). Север L1 прикрыт маршем 2 + угловым стабом,
+        // у P2 север открыт — приход марша 2 (падение = прыжок, фича)
+        const mkRail = (cx: number, cz: number, len: number, alongX: boolean, topY: number, hgt = 1.0) => {
+          const r = new THREE.Mesh(boxGeo, steel2)
+          r.scale.set(alongX ? len : 0.08, hgt, alongX ? 0.08 : len)
+          r.position.set(cx, topY + hgt / 2, cz)
+          r.castShadow = hi
+          staticRoot.add(r)
+          colliders.push({ kind: 'box', cx, cz, y0: topY, y1: topY + hgt, hx: alongX ? len / 2 : 0.04, hz: alongX ? 0.04 : len / 2 })
+        }
+        // L1 «учебная» (плато x 152.3..158.7, z 519.5..525.5):
+        mkRail(151.45, TZ + 3.4, 8.1, true, gy2 + H1)   // юг — с проёмом прихода марша
+        mkRail(158.1, TZ + 3.4, 1.2, true, gy2 + H1)
+        mkRail(158.25, TZ - 2.4, 0.7, true, gy2 + H1)   // СВ-угол (север прикрыт маршем 2)
+        mkRail(152.34, TZ + 0.5, 6.0, false, gy2 + H1)  // запад
+        mkRail(158.66, TZ + 0.5, 6.0, false, gy2 + H1)  // восток
+        // P2 «боевая» (плато x 135.9..142.1, z 518.9..525.1):
+        // юг — ПРЫЖКОВЫЙ ПРОЁМ 2.6 м с низкой перекладиной (0.45,
+        // перекатывается шаг-апом); север — открыт (приход марша 2)
+        mkRail(136.6, TZ + 3.1, 1.4, true, gy2 + H2)
+        mkRail(141.0, TZ + 3.1, 2.2, true, gy2 + H2)
+        mkRail(138.6, TZ + 3.1, 2.6, true, gy2 + H2, 0.45)  // перекладина проёма
+        mkRail(135.94, TZ, 6.2, false, gy2 + H2)          // запад P2
+        mkRail(142.06, TZ, 6.2, false, gy2 + H2)          // восток P2
+
+        // марши: марш 1 — СНАРУЖИ южной кромки L1 (z 526.3), вход на
+        // площадку через проём перила; марш 2 — вдоль северной кромки
+        // L1 (z 519.0), низ стыкуется с площадкой, верх — в P2
+        addStairs(TX - 10.0, TZ + 4.3, gy2, 38, 'e')
+        addStairs(TX + 9.5, TZ - 3.0, gy2 + H1, 38, 'w')
+
+        // ноги: 4 под боевой (до 24.6) + 4 под учебной (до 12.4)
+        for (const [lx, lz, lh] of [
+          [TX - 11.5, TZ - 2.5, H2], [TX - 6.5, TZ - 2.5, H2],
+          [TX - 11.5, TZ + 2.5, H2], [TX - 6.5, TZ + 2.5, H2],
+          [TX + 5.0, TZ - 2.0, H1], [TX + 10.2, TZ - 2.0, H1],
+          [TX + 5.0, TZ + 2.5, H1], [TX + 10.2, TZ + 2.5, H1],
+        ] as [number, number, number][]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.17, lh + 0.3, 8), steel2)
+          leg.position.set(lx, gy2 + (lh + 0.3) / 2, lz)
+          leg.castShadow = hi
+          staticRoot.add(leg)
+          colliders.push({ kind: 'cylinder', cx: lx, cz: lz, y0: gy2, y1: gy2 + lh + 0.3, r: 0.19 })
+        }
+        // стойки под маршами (визуальные опоры, паттерн радиовышки)
+        for (const fx of [143, 148, 153, 156.5]) {
+          const i = Math.round((fx - TX + 10.0 - 0.25) / 0.5)
+          const sh = Math.max(0.5, 0.32 * (i + 1))
+          const sup = new THREE.Mesh(boxGeo, steel2)
+          sup.scale.set(0.14, sh, 0.14)
+          sup.position.set(fx, gy2 + sh / 2, TZ + 4.3)
+          staticRoot.add(sup)
+        }
+        for (const fx of [152, 147, 142]) {
+          const i = Math.round((TX + 9.5 - 0.25 - fx) / 0.5)
+          const sh = H1 + Math.max(0.5, 0.32 * (i + 1))
+          const sup = new THREE.Mesh(boxGeo, steel2)
+          sup.scale.set(0.14, sh, 0.14)
+          sup.position.set(fx, gy2 + sh / 2, TZ - 3.0)
+          staticRoot.add(sup)
+        }
+
+        // ВЕТРОВОЙ КОНУС на боевой площадке — ЖИВОЙ (game.ts, общий
+        // островной ветер с конусом ВПП и флюгером; урок v52: в scene,
+        // НЕ в staticRoot — иначе «замороженная копия» после клея)
+        {
+          const wx = TX - 7.0, wz = TZ + 2.0
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.5, 8), whiteMat)
+          pole.position.set(wx, gy2 + H2 + 0.75, wz)
+          staticRoot.add(pole)
+          const sock = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.1, 8, 1, true), lam(0xd8642a))
+          sock.rotation.z = -Math.PI / 2
+          sock.position.set(1.05, 0, 0)
+          const hinge = new THREE.Group()
+          hinge.position.set(0.25, 0, 0)
+          hinge.add(sock)
+          for (const off of [-0.7, 0.25]) {
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.04, 6, 10), lam(0xe8e4da))
+            ring.rotation.y = Math.PI / 2
+            ring.position.set(1.05 + off, 0, 0)
+            hinge.add(ring)
+          }
+          const wsGroup = new THREE.Group()
+          wsGroup.position.set(wx, gy2 + H2 + 1.45, wz)
+          wsGroup.rotation.y = 0.9
+          wsGroup.add(hinge)
+          scene.add(wsGroup)
+          parkAnim.towerSock = wsGroup
+          parkAnim.towerSockCone = hinge
+        }
+
+        // песчаная мишень посадки на газоне + 2 мата
+        {
+          const sx = TX - 9.0, sz = TZ + 11.0
+          const sand = new THREE.Mesh(new THREE.CircleGeometry(4.2, 22), lam(0xd8c8a0))
+          sand.rotation.x = -Math.PI / 2
+          sand.position.set(sx, gy2 + 0.05, sz)
+          sand.receiveShadow = hi
+          staticRoot.add(sand)
+          const bull = new THREE.Mesh(new THREE.CircleGeometry(1.5, 18), lam(0xe8e4d4))
+          bull.rotation.x = -Math.PI / 2
+          bull.position.set(sx, gy2 + 0.07, sz)
+          staticRoot.add(bull)
+          for (const [mxp, mzp] of [[sx - 4.5, sz - 2], [sx + 4.5, sz - 2]] as [number, number][]) {
+            const mat = new THREE.Mesh(boxGeo, lam(0xc8a86a))
+            mat.scale.set(2.4, 0.55, 1.6)
+            mat.position.set(mxp, gy2 + 0.275, mzp)
+            mat.castShadow = hi; mat.receiveShadow = hi
+            staticRoot.add(mat)
+            colliders.push({ kind: 'box', cx: mxp, cz: mzp, y0: gy2, y1: gy2 + 0.55, hx: 1.2, hz: 0.8 })
+          }
+        }
+
+        // щит «ВЫШКА ДЕСАНТА» у основания марша 1 (лицом на запад — к аллее)
+        {
+          const px = TX - 11.0, pz = TZ + 6.0
+          const py = terrainHeight(px, pz)
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.6, 8), steel2)
+          pole.position.set(px, py + 1.3, pz)
+          pole.castShadow = hi
+          staticRoot.add(pole)
+          const panel = textPanel(3.6, 1.15, (gc, w, h) => {
+            gc.fillStyle = '#2e5a8a'
+            gc.fillRect(0, 0, w, h)
+            gc.strokeStyle = '#ffe9a8'
+            gc.lineWidth = 5
+            gc.strokeRect(7, 7, w - 14, h - 14)
+            gc.fillStyle = '#ffe9a8'
+            gc.font = 'bold 30px Arial'
+            gc.textAlign = 'center'
+            gc.textBaseline = 'middle'
+            gc.fillText('ВЫШКА ДЕСАНТА «ПРЫЖОК»', w / 2, h / 2 - 14)
+            gc.font = 'bold 17px Arial'
+            gc.fillStyle = '#ffffff'
+            gc.fillText('ПРЫЖОК НА МИШЕНЬ · ПРОБЕЛ — ФЛАРЕ', w / 2, h / 2 + 18)
+          })
+          panel.position.set(px + 0.06, py + 2.25, pz)
+          panel.rotation.y = -Math.PI / 2
+          staticRoot.add(panel)
+          colliders.push({ kind: 'box', cx: px, cz: pz, y0: py, y1: py + 2.6, hx: 0.15, hz: 0.15 })
+        }
+
+        // лут: коробка ДСЭ на боевой (mid + энергетик — « перед прыжком»),
+        // на учебной — common
+        lootSpots.push({ x: TX - 10.6, z: TZ - 1.6, y: gy2 + H2 + 0.3, tier: 'mid', inside: false })
+        lootSpots.push({ x: TX - 7.4, z: TZ - 1.8, y: gy2 + H2 + 0.12, tier: 'mid', inside: false, guaranteed: true, forceId: 'energy' })
+        lootSpots.push({ x: TX + 6.2, z: TZ - 1.4, y: gy2 + H1 + 0.3, tier: 'common', inside: false })
+      }
+
       // ---- БИЛЕТНАЯ БУДКА + ЛАРЬКИ ----
       {
         // будка: окошко к дороге (северо-запад), навес в полоску
@@ -9808,9 +10003,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           const a = k * Math.PI / 8 + Math.PI / 16
           let da = Math.abs(a - roadA)
           if (da > Math.PI) da = Math.PI * 2 - da
-          if (da < 0.42) continue // проём под дорогу (ширина ~38 м)
           const hx = PARK.x + Math.cos(a) * PARK.hedgeR
           const hz = PARK.z + Math.sin(a) * PARK.hedgeR
+          // v58 «ДЕСАНТ»: второй проём — к вышке десанта (юго-восток):
+          // изгородь не лезет под площадки/марши конструкции
+          if (Math.hypot(hx - PARK.jumpTowerX, hz - PARK.jumpTowerZ) < 15) continue
+          if (da < 0.42) continue // проём под дорогу (ширина ~38 м)
           // v44: внешний обвод плато местами на бленде/дорожном плече —
           // каждый блок сэмплирует СВОЙ рельеф (не gy), низ чуть заглублён
           const hy = terrainHeight(hx, hz) - 0.06
@@ -14495,6 +14693,30 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillStyle = 'rgba(255,238,180,0.95)'
     g.textAlign = 'center'
     g.fillText('ПАРК', toPx(PARK.x), toPx(PARK.z + 14) + 4)
+  }
+
+  // v58 «ДЕСАНТ»: ВЫШКА «ПРЫЖОК» на карте парка — трапеция-вышка
+  // с перекладиной-площадкой, точка-мишень у подножия + подпись
+  // (голубой «десантный» цвет — отличается от жёлтых аттракционов)
+  {
+    const px = toPx(PARK.jumpTowerX), pz = toPx(PARK.jumpTowerZ)
+    const hIc = Math.max(7, size / 55)
+    g.strokeStyle = 'rgba(120,200,255,0.95)'
+    g.lineWidth = Math.max(1.6, size / 280)
+    g.beginPath()
+    g.moveTo(px - hIc * 0.42, pz + hIc * 0.5)
+    g.lineTo(px - hIc * 0.2, pz - hIc * 0.5)
+    g.lineTo(px + hIc * 0.2, pz - hIc * 0.5)
+    g.lineTo(px + hIc * 0.42, pz + hIc * 0.5)
+    g.closePath()
+    g.stroke()
+    g.beginPath(); g.moveTo(px - hIc * 0.34, pz - hIc * 0.5); g.lineTo(px + hIc * 0.34, pz - hIc * 0.5); g.stroke()
+    g.fillStyle = 'rgba(230,200,140,0.95)'
+    g.beginPath(); g.arc(px, pz + hIc * 0.75, Math.max(1.6, size / 240), 0, Math.PI * 2); g.fill()
+    g.font = `bold ${Math.max(8, size / 64)}px Arial`
+    g.fillStyle = 'rgba(190,230,255,0.95)'
+    g.textAlign = 'center'
+    g.fillText('ВЫШКА', px, pz + hIc * 0.5 + 12)
   }
 
   // здания

@@ -797,11 +797,30 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
-      {/* ------- Высота (падение) ------- */}
+      {/* ------- Высота (падение) — v58 «ДЕСАНТ»: авиапанель ------- */}
       {(hud.state === 'freefall' || hud.state === 'parachute') && (
         <div className="absolute left-1/2 top-16 -translate-x-1/2 z-10 text-center">
-          <div className="text-2xl font-bold">{hud.altitude} м</div>
-          <div className="text-xs text-white/70">{hud.state === 'freefall' ? 'СВОБОДНОЕ ПАДЕНИЕ · F / ПРОБЕЛ — парашют' : 'ПАРАШЮТ'}</div>
+          <div className="text-2xl font-bold tabular-nums">{hud.altitude} м</div>
+          {/* скорости: вертикальная (↓) и горизонтальная (→) — как на
+              высотомере-вариометре; реальные цифры, не декорация */}
+          <div className="text-xs text-white/70 tabular-nums">
+            ↓ {Math.abs(hud.vspeed ?? 0).toFixed(0)} м/с · → {(hud.hspeed ?? 0).toFixed(0)} м/с
+          </div>
+          {hud.state === 'freefall' ? (
+            <div className={`text-xs mt-0.5 ${hud.altitude > 130 ? 'text-white/60' : 'text-yellow-300 animate-pulse'}`}>
+              {hud.altitude > 130
+                ? `F / ПРОБЕЛ — парашют · автораскрытие на ${110} м`
+                : 'F / ПРОБЕЛ — РАСКРЫТЬ!'}
+            </div>
+          ) : hud.chutePhase === 'snivel' ? (
+            <div className="text-xs text-white/60 mt-0.5">СТРОПЫ НАТЯГИВАЮТСЯ…</div>
+          ) : hud.chutePhase === 'inflate' ? (
+            <div className="text-xs text-orange-300 mt-0.5 animate-pulse">НАПОЛНЕНИЕ КУПОЛА…</div>
+          ) : hud.flareReady ? (
+            <div className="text-sm font-bold text-lime-300 mt-0.5 animate-pulse">ПРОБЕЛ — ВЫРАВНИВАНИЕ!</div>
+          ) : (
+            <div className="text-xs text-white/55 mt-0.5">W тяга · S тормоз · A/D разворот стропами</div>
+          )}
         </div>
       )}
 

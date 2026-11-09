@@ -60,6 +60,15 @@ export interface PlayerStats {
 
 export type PlayerState = 'plane' | 'freefall' | 'parachute' | 'ground' | 'dead' | 'won'
 
+// v58 «ДЕСАНТ»: результат посадки — для HUD-тоста («мягкая/жёсткая»)
+export interface LandingInfo {
+  soft: boolean
+  dmg: number
+  vy: number     // вертикальная скорость касания, м/с
+  vh: number     // горизонтальная скорость касания, м/с
+  water: boolean
+}
+
 // ОПТИМИЗАЦИЯ v9: позиции viewmodel — предсозданные векторы
 // (раньше здесь аллоцировалось 2 Vector3 каждый кадр — мусор для GC)
 const VM_POS_ADS = new THREE.Vector3(0.001, -0.148, -0.30)
@@ -109,6 +118,28 @@ export class PlayerController {
   freeLook = false
   freeYaw = 0           // смещение взгляда по горизонтали (±2.4 рад)
   freePitch = 0         // по вертикали (±1.05 рад)
+
+  // ============================================================
+  // v58 «ДЕСАНТ» — ПАРАШЮТ «КАК В РЕАЛЕ»
+  // Свободное падение: истинная скорость — на выходе наследуем
+  // скорость самолёта, разгоняемся к терминальной (на «пузе» 52,
+  // пике носом — до 82), телом трекаем вбок до 17 м/с.
+  // Раскрытие — ДВЕ фазы: «сосиска» (купол в чехле, 0.35 с) →
+  // НАПОЛНЕНИЕ (резкий рывок-торможение ~3 g, 0.75 с).
+  // Купол — планирующее крыло: [W] тяга (быстро, но сыпемся),
+  // [S] тормоз стропами, [A]/[D] разворот с креном, [ПРОБЕЛ] у
+  // земли — ВЫРАВНИВАНИЕ (фларе): купол подхватывает → мягкая
+  // посадка; без него — жёсткая (урон от скорости касания)
+  // ============================================================
+  ffVel = new THREE.Vector3()     // скорость свободного падения, м/с
+  chutePhase: 'snivel' | 'inflate' | 'flying' = 'flying'
+  chuteT = 0                      // время в текущей фазе, с
+  chVy = 0                        // вертикальная скорость под куполом
+  chVel = new THREE.Vector2()     // горизонтальная скорость под куполом
+  flareT = -1                     // −1 = нет; иначе время с начала фларе
+  bank = 0                        // визуальный крен купола (±1)
+  lastLanding: LandingInfo | null = null
+  onLanding?: (l: LandingInfo) => void
 
   inv: PlayerInventory = {
     slots: [
@@ -536,6 +567,18 @@ export class PlayerController {
       if (inWater && this.vel.y < -3) this.vel.y = -3
       this.vel.y -= 16 * dt
       this.pos.y += this.vel.y * dt
+      // v58 «ДЕСАНТ»: обрыв/крыша/вышка ВЫШЕ 6 м — уже СВОБОДНОЕ
+      // ПАДЕНИЕ (настоящая физика, автораскрытие на 110 м, посадка с
+      // фларе), а не «планавт» с уроном при касании. С вышки десанта,
+      // гребня плотины, крыши или из ИКАРА можно спасаться парашютом;
+      // до 6 м — обычный короткий прыжок без купола (как было)
+      if (this.pos.y - floorY > 6 && this.vel.y < -3.5) {
+        this.ffVel.set(0, this.vel.y, 0)
+        this.chutePhase = 'flying'
+        this.flareT = -1
+        this.setState('freefall')
+        return
+      }
       // v11: приземление только при ПАДЕНИИ (vel.y ≤ 0) — прыжок под
       // низким потолком не «прилипает» к полу сверху. Пол выше ног
       // не более чем на 0.7 (правило floorHeight), так что приземление
@@ -589,21 +632,46 @@ export class PlayerController {
 
   private updateFreefall(dt: number) {
     const k = this.keys
-    // управление падением
+    // ---- v58 «ДЕСАНТ»: физика свободного падения «как в реале» ----
+    // Тело: сила тяжести 25 м/с² против квадратичного сопротивления
+    // воздуха → терминальная скорость. Поза — из наклона взгляда:
+    // стабильно «на пузе» 52 м/с, пике носом вниз — до 82 м/с
     const dir = this.lookDir()
-    const speed = 34
+    const dive = Math.max(0, Math.min(1, (-this.pitch - 0.35) / 0.75))
+    const vTerm = 52 + dive * 30
+    const vy0 = this.ffVel.y
+    // сила тяжести ТЯНЕТ ВНИЗ (−25), квадратичное сопротивление
+    // растёт как (v/vTerm)² — на терминале они равны → скорость
+    // стабилизируется (пузо 52 / пике 82 м/с)
+    const ay = -25 * (1 - (vy0 / vTerm) * (vy0 / vTerm))
+    this.ffVel.y = Math.max(-vTerm, Math.min(4, vy0 + ay * dt))
+    // трек телом: [WASD] отклоняет тело — разгон 12 м/с² до 17 м/с
+    // (в пике — до 24, тело «пронизывает» поток); без управления —
+    // поток плавно тормозит дрейф (раньше: телепорт 34 м/с по взгляду)
     let mx = 0, mz = 0
     if (k['KeyW']) { mx += dir.x; mz += dir.z }
     if (k['KeyS']) { mx -= dir.x; mz -= dir.z }
     if (k['KeyA']) { mx += dir.z; mz -= dir.x }
     if (k['KeyD']) { mx -= dir.z; mz += dir.x }
-    const len = Math.hypot(mx, mz)
-    if (len > 0) {
-      this.pos.x += mx / len * speed * dt
-      this.pos.z += mz / len * speed * dt
+    const mlen = Math.hypot(mx, mz)
+    if (mlen > 0) {
+      this.ffVel.x += mx / mlen * 12 * dt
+      this.ffVel.z += mz / mlen * 12 * dt
+    } else {
+      const drag = Math.min(1, 0.35 * dt)
+      this.ffVel.x -= this.ffVel.x * drag
+      this.ffVel.z -= this.ffVel.z * drag
     }
-    const dive = this.pitch < -0.6 ? 1.6 : 1
-    this.pos.y -= 48 * dive * dt
+    const capH = 17 + dive * 7
+    const hSpd = Math.hypot(this.ffVel.x, this.ffVel.z)
+    if (hSpd > capH) {
+      const sc = capH / hSpd
+      this.ffVel.x *= sc
+      this.ffVel.z *= sc
+    }
+    this.pos.x += this.ffVel.x * dt
+    this.pos.z += this.ffVel.z * dt
+    this.pos.y += this.ffVel.y * dt
     // v49 БАГФИКС «приводнение на дно»: свободное падение над глубокой
     // водой «приземлялось» по ДНУ (terrainHeight −5..−8): под куполом
     // камера погружалась на 1–2 с. Теперь встреча с зеркалом воды —
@@ -613,70 +681,211 @@ export class PlayerController {
     if (wsF !== null && this.pos.y <= wsF + 0.02) {
       this.pos.y = Math.max(terrainHeight(this.pos.x, this.pos.z), wsF - 1.25)
       this.vel.set(0, 0, 0)
-      this.land()
+      this.landOn(true)
       return
     }
-    // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия;
-    // v12 — с учётом высоты (падаем именно на палубу, не «подсасываемся»)
-    const th = groundHeight(this.pos.x, this.pos.z, this.pos.y)
-    if (this.pos.y < th + 85) {
-      // авто-парашют
+    // v58 БАГФИКС «автораскрытие над крышей»: AGL считался по РЕЛЬЕФУ
+    // (groundHeight) — над высоткой/вышкой парашют получал команду
+    // «рано» по рельефу, но поздно по КРЫШЕ: свободное падение
+    // заканчивалось бетонным касанием на 40+ м/с без купола.
+    // Теперь AGL — минимум по рельефу И перекрытиям (floorHeight)
+    const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
+    const agl = this.pos.y - floorY
+    if (agl < 110) {
+      // автораскрытие (110 м: с 60 м/с падения раскрытие съедает
+      // ~40 м высоты — «соскочил низко» остаётся риском игрока)
       this.openParachute()
     }
-    const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
     if (this.pos.y <= floorY) {
       this.pos.y = floorY
-      this.land()
+      this.landOn(false)
     }
   }
 
   private updateParachute(dt: number) {
-    const dir = this.lookDir()
-    // v48 БАГФИКС «СНОС ПОД КУПОЛОМ»: раньше mx = dir.x (+ W: dir.x*1.5)
-    // нормализовался — с W и без W вектор ОДИНАКОВЫЙ, и игрока ВСЕГДА
-    // сносило 9 м/с по взгляду даже с отпущенными клавишами. Теперь:
-    // без клавиш — тихий дрейф 4 м/с, [W] — ход 10 м/с, [A]/[D] — бочовая
-    // тяга 4.5 м/с (управление куполом как в десанте).
-    const len = Math.hypot(dir.x, dir.z) || 1
-    const fwd = this.keys['KeyW'] === true ? 10 : 4
-    let vx = dir.x / len * fwd
-    let vz = dir.z / len * fwd
-    const side = (this.keys['KeyD'] === true ? 1 : 0) - (this.keys['KeyA'] === true ? 1 : 0)
-    if (side !== 0) {
-      vx += -dir.z / len * side * 4.5
-      vz += dir.x / len * side * 4.5
+    const k = this.keys
+    this.chuteT += dt
+
+    // ---- ФАЗА 1 «СОСИСКА»: купол вышел из ранца, стропы
+    // натягиваются — сопротивление мизерное, скорость почти та же ----
+    if (this.chutePhase === 'snivel') {
+      this.ffVel.y += Math.abs(this.ffVel.y) * 0.05 * dt
+      this.pos.x += this.ffVel.x * dt
+      this.pos.z += this.ffVel.z * dt
+      this.pos.y += this.ffVel.y * dt
+      if (this.chuteT > 0.35) { this.chutePhase = 'inflate'; this.chuteT = 0 }
+    } else if (this.chutePhase === 'inflate') {
+      // ---- ФАЗА 2 «НАПОЛНЕНИЕ»: купол «ХЛОПАЕТ» — резкое
+      // торможение (рывок ~3 g), горизонтальную скорость
+      // купол гасит наполовину (реальный «кайтерский» снос) ----
+      const kk = Math.min(1, dt / 0.28)
+      this.ffVel.y += (-6.5 - this.ffVel.y) * kk
+      this.ffVel.x *= 1 - Math.min(1, dt / 0.6)
+      this.ffVel.z *= 1 - Math.min(1, dt / 0.6)
+      this.pos.x += this.ffVel.x * dt
+      this.pos.z += this.ffVel.z * dt
+      this.pos.y += this.ffVel.y * dt
+      if (this.chuteT > 0.75) {
+        this.chutePhase = 'flying'
+        this.chuteT = 0
+        this.chVy = this.ffVel.y
+        this.chVel.set(this.ffVel.x, this.ffVel.z)
+        this.flareT = -1
+        this.bank = 0
+      }
+    } else {
+      // ---- ФАЗА 3 «ПОЛЁТ»: планирующее крыло-купол ----
+      // Разворот стропами: [A]/[D] крутят СИСТЕМУ (курс меняется
+      // с креном — как у настоящего парашюта), а не «боковая тяга»
+      const turn = (k['KeyD'] === true ? 1 : 0) - (k['KeyA'] === true ? 1 : 0)
+      this.yaw += -turn * 1.15 * dt
+      this.bank += (-turn * 0.55 - this.bank) * Math.min(1, dt * 3)
+      // v58 БАГФИКС «КУПОЛ ЛЕТИТ ЗАДОМ НАПЕРЁД»: конвенция игрока —
+      // forward = (−sin yaw, −cos yaw) (как lookDir/ходьба!), а купол
+      // сначала считался по (sin, cos) — летел ПРОТИВ взгляда
+      // (поймано живым тестом: [W] на марше уводил игрока на запад)
+      const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw)
+      // тяга стропами: [W] — глубокая тяга (быстро, но сыпемся),
+      // [S] — тормоз (медленно и плавно), нейтраль ~10 м/с
+      // вертикальная скорость — ОТРИЦАТЕЛЬНАЯ (снижение)
+      const drive = k['KeyW'] === true
+      const brake = k['KeyS'] === true
+      let fTgt = 10, vTgt = -5.0
+      if (drive) { fTgt = 13; vTgt = -6.3 }
+      else if (brake) { fTgt = 5.5; vTgt = -3.9 }
+      if (turn !== 0) { fTgt += 1.5; vTgt -= 1.6 }   // разворот сыплется — честно
+      // ВЫРАВНИВАНИЕ (фларе): купол резко тормозится и «подхватывает» —
+      // полсекунды почти нулевой вертикальной скорости (даже лёгкий
+      // набор); передержал дольше 1.1 с — срыв, купол проседает
+      // заметно жёстче
+      if (this.flareT >= 0) {
+        this.flareT += dt
+        const t = this.flareT
+        if (t < 1.1) {
+          fTgt = Math.max(0.8, 10 - t * 12)
+          vTgt = t < 0.55 ? 0.4 : -1.2
+        } else {
+          fTgt = 1.5
+          vTgt = -6.0   // срыв: просадка (жёстче обычного снижения)
+        }
+      }
+      // инерция системы (маятник): скорость ПОДТЯГИВАЕТСЯ к цели,
+      // а не телепортируется — купол не меняет режим мгновенно
+      const kL = Math.min(1, dt * 2.2)
+      this.chVel.x += (fx * fTgt - this.chVel.x) * kL
+      this.chVel.y += (fz * fTgt - this.chVel.y) * kL
+      this.chVy += (vTgt - this.chVy) * Math.min(1, dt * 1.6)
+      this.pos.x += this.chVel.x * dt
+      this.pos.z += this.chVel.y * dt
+      this.pos.y += this.chVy * dt
     }
-    this.pos.x += vx * dt
-    this.pos.z += vz * dt
-    this.pos.y -= 6.2 * dt
+
     // v49 БАГФИКС: купол над глубокой водой опускался ПОД поверхность
     // до самого дна — теперь приводнение = посадка в плавание
     // v55: и озеро — зеркало из waterSurfaceAt
     const wsP = waterSurfaceAt(this.pos.x, this.pos.z)
     if (wsP !== null && this.pos.y <= wsP + 0.02) {
       this.pos.y = Math.max(terrainHeight(this.pos.x, this.pos.z), wsP - 1.25)
-      this.land()
+      this.landOn(true)
       return
     }
     // v10: приземляемся и на палубу моста; v11 — и на крыши/перекрытия
     const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
     if (this.pos.y <= floorY) {
       this.pos.y = floorY
-      this.land()
+      this.landOn(false)
     }
   }
 
   openParachute() {
     if (this.state === 'freefall') {
       this.setState('parachute')
+      this.chutePhase = 'snivel'
+      this.chuteT = 0
+      this.flareT = -1
       this.audio.parachute()
     }
+  }
+
+  /** v58: ВЫРАВНИВАНИЕ (фларе) — [ПРОБЕЛ] под куполом у земли */
+  flare() {
+    if (this.state === 'parachute' && this.chutePhase === 'flying' && this.flareT < 0) {
+      this.flareT = 0
+    }
+  }
+
+  /** v58: высота над «опорой» (крыша/палуба/рельеф — по floorHeight) */
+  agl(): number {
+    const f = floorHeight(this.pos.x, this.pos.z, this.pos.y)
+    const ws = waterSurfaceAt(this.pos.x, this.pos.z)
+    const base = ws !== null && this.pos.y > ws ? Math.max(f, ws) : f
+    return Math.max(0, this.pos.y - base)
+  }
+
+  /** v58: вертикальная скорость (для HUD и звука ветра) */
+  vspeed(): number {
+    if (this.state === 'freefall') return this.ffVel.y
+    if (this.state === 'parachute') {
+      return this.chutePhase === 'flying' ? this.chVy : this.ffVel.y
+    }
+    return 0
+  }
+
+  /** v58: горизонтальная скорость (для HUD) */
+  hspeed(): number {
+    if (this.state === 'freefall') return Math.hypot(this.ffVel.x, this.ffVel.z)
+    if (this.state === 'parachute') {
+      return this.chutePhase === 'flying'
+        ? this.chVel.length()
+        : Math.hypot(this.ffVel.x, this.ffVel.z)
+    }
+    return 0
+  }
+
+  /**
+   * v58 «ДЕСАНТ»: посадка с оценкой касания — мягкая (фларе в окне,
+   * скорость погашена) / жёсткая (урон от вертикальной и
+   * горизонтальной скорости) / в воду (без урона — плавание)
+   */
+  private landOn(water: boolean) {
+    const underCanopy = this.state === 'parachute'
+    const vy = underCanopy ? this.chVy : this.ffVel.y
+    const vh = underCanopy && this.chutePhase === 'flying'
+      ? this.chVel.length()
+      : Math.hypot(this.ffVel.x, this.ffVel.z)
+    const vs = Math.abs(vy)
+    let dmg = 0
+    let soft = false
+    if (water) {
+      // в воду — ногами вперёд, урона нет
+      soft = true
+    } else if (underCanopy) {
+      // фларе в окне (≤1.5 с) и скорости погашены — «сел как в учебнике»
+      soft = this.flareT >= 0 && this.flareT < 1.5 && vs < 3.2 && vh < 4.5
+      if (!soft) {
+        dmg = Math.min(40, Math.max(0, vs - 5.2) * 4.2 + Math.max(0, vh - 8) * 1.5)
+      }
+    } else {
+      // приземление в свободном падении (не успел раскрыть) — жёстко
+      dmg = Math.min(85, Math.max(0, (vs - 12) * 3))
+    }
+    if (dmg > 0) this.takeDamage(dmg, false)
+    this.lastLanding = { soft: soft || dmg <= 0.01, dmg, vy: +vs.toFixed(1), vh: +vh.toFixed(1), water }
+    this.onLanding?.(this.lastLanding)
+    this.flareT = -1
+    this.chutePhase = 'flying'
+    if (this.hp <= 0) return // разбился — state уже 'dead'
+    this.land()
   }
 
   private land() {
     this.setState('ground')
     this.grounded = true
     this.vel.set(0, 0, 0)
+    this.ffVel.set(0, 0, 0)
+    this.chVel.set(0, 0)
+    this.chVy = 0
+    this.bank = 0
   }
 
   // ------------------------------------------------------------

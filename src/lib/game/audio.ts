@@ -10,6 +10,8 @@ export class GameAudio {
   master: GainNode | null = null
   volume = 0.7
   private ambientNodes: AudioNode[] = []
+  /** v58 «ДЕСАНТ»: gain-узел ветра — управляем громкость по скорости падения */
+  private windGain: GainNode | null = null
   private engineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode; lp: BiquadFilterNode } | null = null
   // v20 «РАЗБЕГ»: мотор БЛИЖАЙШЕЙ чужой машины (бот за рулём) —
   // с панорамой: слышишь, откуда едет. Громкость — по дистанции
@@ -618,7 +620,46 @@ export class GameAudio {
     osc.onended = () => { try { og.disconnect(); osc.disconnect() } catch { /* noop */ } }
   }
 
-  parachute() { this.tone(240, 0.5, 0.2, 'sawtooth') }
+  parachute() {
+    // v58 «ДЕСАНТ»: раскрытие — «ХЛОПОК» ткани (шумовой burst
+    // с бандпасом) + низкий рывок-подхват строп; следом — шелест
+    // наполнения ячеек. Раньше: одинокий пилообразный писк 240 Гц
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(0.45)
+    if (!src.buffer) return
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'; bp.frequency.value = 850; bp.Q.value = 1.1
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.5, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.38)
+    src.connect(bp); bp.connect(g); g.connect(this.master)
+    src.start(t); src.stop(t + 0.45)
+    this.release(src, bp, g)
+    this.tone(95, 0.16, 0.3, 'triangle')
+    this.later(150, () => {
+      const ctx2 = this.ctx
+      if (!ctx2 || !this.master) return
+      const src2 = ctx2.createBufferSource()
+      src2.buffer = this.noiseBuffer(0.8)
+      if (!src2.buffer) return
+      const hp = ctx2.createBiquadFilter()
+      hp.type = 'highpass'; hp.frequency.value = 1600
+      const g2 = ctx2.createGain()
+      g2.gain.setValueAtTime(0.11, ctx2.currentTime)
+      g2.gain.exponentialRampToValueAtTime(0.001, ctx2.currentTime + 0.75)
+      src2.connect(hp); hp.connect(g2); g2.connect(this.master)
+      src2.start(); src2.stop(ctx2.currentTime + 0.8)
+      this.release(src2, hp, g2)
+    })
+  }
+
+  /** v58 «ДЕСАНТ»: жёсткая посадка — глухой удар обо что-то твёрдое */
+  hardLanding() {
+    this.tone(62, 0.22, 0.42, 'sine')
+    this.later(35, () => this.tone(44, 0.3, 0.3, 'sine'))
+  }
 
   // ---------------- v13 «ЗАРЯ»: светошумовая ----------------
   // резкий хлопок + высокий звенящий «звук в ушах», глохнущий по дистанции
@@ -1013,7 +1054,20 @@ export class GameAudio {
     g.gain.linearRampToValueAtTime(0.35, ctx.currentTime + 0.5)
     src.connect(lp); lp.connect(g); g.connect(this.master)
     src.start()
+    this.windGain = g          // v58: рукоятка громкости ветра
     this.ambientNodes.push(src, g)
+  }
+
+  /** v58 «ДЕСАНТ»: интенсивность ветра по скорости падения (0..1)
+  *  — свободное падение гудит сильнее, полёт под куполом — мягкий
+  *  шелест, на земле — тишина (раньше ветер выл 0.35 и ПОСЛЕ посадки) */
+  windSet(k: number) {
+    if (!this.ctx || !this.windGain) return
+    const v = Math.max(0, Math.min(1, k)) * 0.45
+    try {
+      this.windGain.gain.cancelScheduledValues(this.ctx.currentTime)
+      this.windGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.2)
+    } catch { /* контекст закрыт */ }
   }
 
   stopAmbient() {
@@ -1022,6 +1076,7 @@ export class GameAudio {
       try { n.disconnect() } catch { /* noop */ }
     })
     this.ambientNodes = []
+    this.windGain = null
   }
 
   win() {
