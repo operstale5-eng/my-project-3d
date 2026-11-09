@@ -1749,6 +1749,14 @@ export class VehicleManager {
         // наклоняем (подвеска мото глотает неровности)
         // v59: велосипед — та же ветка, крен ЕЩЁ острее (до ~32°):
         // в реале двухколёсное держит поворот наклоном
+        // v59 БАГФИКС «сломанный велик встаёт обратно»: крен-синк
+        // гонял rotation.z к leanTarget≈0 КАЖДЫЙ кадр и за ~0.5 с
+        // ЗАТИРАЛ позу «упал на бок» (1.35) из ветки поломки —
+        // живой тест видел крен 0.01. Сломанный — лежит как упал
+        if (v.destroyed) {
+          v.mesh.position.copy(v.pos)
+          v.mesh.rotation.y = v.yaw
+        } else {
         const speedK = Math.min(1, Math.abs(v.speed) / 12)
         const leanTarget = -v.steerVis * speedK * (v.kind === 'bike' ? 0.56 : 0.5)
         const trim = -Math.min(0.06, Math.abs(v.speed) / v.maxSpeed * 0.09)
@@ -1757,6 +1765,7 @@ export class VehicleManager {
         v.mesh.rotation.x += (trim - v.mesh.rotation.x) * k
         v.mesh.position.copy(v.pos)
         v.mesh.rotation.y = v.yaw
+        }
       } else {
         // v12: замеры рельефа для наклона корпуса — с высоты машины
         const hF = groundHeight(v.pos.x + fwd.x * 1.4, v.pos.z + fwd.z * 1.4, v.pos.y + 1.2)
