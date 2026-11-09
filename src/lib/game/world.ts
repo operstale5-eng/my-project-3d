@@ -99,7 +99,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island' | 'junkyard'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island' | 'junkyard' | 'signal'
 
 export interface Town {
   name: string
@@ -482,6 +482,20 @@ export const OILFIELD_PATH: [number, number][] = [
 ]
 
 // ------------------------------------------------------------
+// v62 «ФАКЕЛ»: СИГНАЛЬНАЯ ВЫШКА — пожарно-дозорная вышка лесника
+// на мысу восточной бухты (между Дубками/Аэродромом/Портом).
+// Деревянная башня 18,5 м: наклонные бревенчатые ноги, кабина-
+// гнездо с обзором 360°, два наружных марша по паттерну вышки
+// «ПРЫЖОК» (v58), наверху — ФИРМЕННЫЕ сигнальные 26,5 мм к РСП
+// «ЗАРНИЦА» (сигнальная тема локации: днём — флаг, ночью — факел)
+// ------------------------------------------------------------
+export const SIGNAL = {
+  x: 505, z: -235, baseH: 6.5,   // мыс у кромки воды бухты (скан v62_scan)
+  cabY: 18.56,                    // пол кабины над землёй (2×29 ступеней × 0.32)
+  poleR: 2.6,                     // разбег ног понизу
+}
+
+// ------------------------------------------------------------
 // v52 «СТРЕЛА»: ТРОСОВЫЙ СПУСК МЕТЕО → ЛУГОВОЕ. Старт — смотровая
 // башня на краю плато «ВЕЕР» (винт-лестница вокруг ствола, палуба-
 // кольцо +6 м, вылет-консоль с анкером), финиш — приёмные столбы
@@ -689,6 +703,15 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // сторожка с лутом, веломастерская (там же стоят «СТРЕЛЫ»).
   // flat 42: весь диск на сухом склоне 4–8 м, берег не трогаем
   { name: 'СВАЛКА «ОТВАЛ»', x: -610, z: 95, flat: 42, baseH: 5.5, tier: 'mid', buildingCount: 0, radius: 30, kind: 'junkyard', navX: -610, navZ: 95, navR: 34 },
+  // v62 «ФАКЕЛ»: 28-я локация — СИГНАЛЬНАЯ ВЫШКА «ФАКЕЛ» на мысу
+  // восточной бухты: пожарно-дозорная вышка лесника (дерево, 18,5 м,
+  // кабина-гнездо с круговым обзором, два наружных марша — паттерн
+  // v58 «ПРЫЖОК»). Фирменный лут наверху — СИГНАЛЬНЫЕ 26,5 мм к РСП
+  // «ЗАРНИЦА» (сигнальная тема: днём флаг, ночью огонь). flat 38
+  // поднимает кромку бухты на 6,5 — песчаный мыс; изоляция от
+  // чужих флаттенов: Аэродром (150) 164−38 ≥ 150 — только бленд-
+  // пояса, Дубки (130) 209 ≥ 168, дорог нет (безшосейная глушь)
+  { name: 'ВЫШКА «ФАКЕЛ»', x: SIGNAL.x, z: SIGNAL.z, flat: 38, baseH: SIGNAL.baseH, tier: 'mid', buildingCount: 0, radius: 26, kind: 'signal' },
 ]
 
 // ------------------------------------------------------------
@@ -1649,6 +1672,7 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     case 'windfarm': return r < 0.6 ? 'shed' : 'warehouse'
     case 'prison': return 'shed' // v31 «ЗАСОВ» (buildingCount 0 — вручную)
     case 'park': return 'shed' // v44 «ЛУЧ» (buildingCount 0 — весь реквизит вручную)
+    case 'signal': return 'shed' // v62 «ФАКЕЛ» (buildingCount 0 — башня вручную)
     case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
@@ -4860,6 +4884,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v49 «ВЕЕР»: метеостанция — научный пост: весь реквизит вручную
     // (мачта/будка/домик/щит — блок ниже), случайные бочки не в духе
     if (t.kind === 'meteo') continue
+    // v62 «ФАКЕЛ»: сигнальная вышка — весь реквизит вручную (башня/
+    // марш/кабина/костёр — блок ниже), случайные бочки не в духе
+    if (t.kind === 'signal') continue
     // v54 «ВЫМПЕЛ»: промысел — весь реквизит вручную (вышка/факел/
     // качалки/резервуары/бытовка); бочки ставим СВОИ у резервуаров
     // (случайный разброс мог закинуть бочку внутрь цистерны)
@@ -10065,6 +10092,126 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         lootSpots.push({ x: TX - 8.0, z: TZ + 0.9, y: gy2 + H2 + 0.12, tier: 'mid', inside: false, guaranteed: true, forceId: 'flare', forceKind: 'ammo' })
       }
 
+      // ---- v62 «ПОЛИГОН»: СИГНАЛЬНЫЙ ПОЛИГОН «ЗАРНИЦА» на северо-
+      // восточном газоне (урок вышки: РСП → выстрел → транспортник).
+      // Огневой рубеж: 3 мешочные позиции (мешки в 2 ряда со сдвигом),
+      // линия щитов-мишеней через газон (22 м, кольца на канвасе),
+      // сигнальный флагшток, цинки у позиций. Раскладка проверена
+      // от реквизита парка: ТИР (100,469.5) 28 м, велопрокат
+      // (143,470.5) 7 м от флагштока, качели 43 м, аллея-3 z 500 —
+      // 12 м к югу от щитов, клумба (146,486) 8 м от восточного щита
+      {
+        const PGX = 133, PGZ = 466          // центр огневого рубежа
+        const gyP = terrainHeight(PGX, PGZ) // ~9.2 — плато парка
+        const bagM = lam(0xa89a70)          // мешок песочный
+        const bag2M = lam(0x8a815e)         // мешок оливковый
+        const woodP = lam(0x7d5838)
+        const steelP = lam(0x5a5f64)
+        // 3 позиции: мешки 2×(1,1 и 2 ряда) + коллайдер-бруствер
+        for (const off of [-5, 0, 5]) {
+          const bx = PGX + off, bz = PGZ + 0.6
+          for (let row = 0; row < 2; row++) {
+            const bags = row === 0 ? 3 : 2
+            for (let i = 0; i < bags; i++) {
+              const bag = new THREE.Mesh(boxGeo, row === 0 ? bagM : bag2M)
+              bag.scale.set(0.85, 0.28, 0.42)
+              bag.position.set(bx + (i - (bags - 1) / 2) * 0.9 + (row === 1 ? 0.45 : 0), gyP + 0.14 + row * 0.28, bz + row * 0.46)
+              bag.rotation.y = (i % 2 ? 0.03 : -0.02)
+              bag.castShadow = hi; bag.receiveShadow = hi
+              staticRoot.add(bag)
+            }
+          }
+          colliders.push({ kind: 'box', cx: bx, cz: bz + 0.25, y0: gyP, y1: gyP + 0.58, hx: 1.45, hz: 0.55 })
+        }
+        // цинки-подставки позади позиций (лут)
+        for (const [cx2, cz2] of [[PGX - 2.5, PGZ - 1.6], [PGX + 2.5, PGZ - 1.6]] as [number, number][]) {
+          const crate = new THREE.Mesh(boxGeo, woodP)
+          crate.scale.set(0.9, 0.5, 0.55)
+          crate.position.set(cx2, gyP + 0.25, cz2)
+          crate.castShadow = hi; crate.receiveShadow = hi
+          staticRoot.add(crate)
+          colliders.push({ kind: 'box', cx: cx2, cz: cz2, y0: gyP, y1: gyP + 0.5, hx: 0.45, hz: 0.28 })
+        }
+        // линия мишеней (22 м к югу): щиты с кольцами на канвасе
+        for (const off of [-5, 0, 5]) {
+          const tx = PGX + off, tz = PGZ + 22
+          const ty = terrainHeight(tx, tz)
+          for (const [px2, pz2] of [[-0.55, 0], [0.55, 0]] as [number, number][]) {
+            const post = new THREE.Mesh(boxGeo, woodP)
+            post.scale.set(0.1, 2.2, 0.1)
+            post.position.set(tx + px2, ty + 1.1, tz + pz2)
+            post.castShadow = hi
+            staticRoot.add(post)
+            colliders.push({ kind: 'box', cx: tx + px2, cz: tz, y0: ty, y1: ty + 2.2, hx: 0.06, hz: 0.06 })
+          }
+          const board = textPanel(1.35, 1.6, (gc, w, h) => {
+            gc.fillStyle = '#d9cdb0'
+            gc.fillRect(0, 0, w, h)
+            const cxr = w / 2, cyr = h / 2
+            for (const [r, col] of [[0.46, '#2a2a2a'], [0.32, '#c03028'], [0.19, '#2a2a2a'], [0.07, '#c03028']] as [number, string][]) {
+              gc.fillStyle = col
+              gc.beginPath()
+              gc.arc(cxr, cyr, Math.min(w, h) * r, 0, Math.PI * 2)
+              gc.fill()
+            }
+            gc.fillStyle = '#2a2a2a'
+            gc.font = 'bold 13px Arial'
+            gc.textAlign = 'center'
+            gc.fillText('СИГНАЛЬНЫЕ УЧЕНИЯ', w / 2, h - 8)
+          })
+          board.position.set(tx, ty + 1.55, tz)
+          board.rotation.y = Math.PI   // лицом на север — к рубежу
+          staticRoot.add(board)
+        }
+        // сигнальный флагшток полигона (красный вымпел)
+        {
+          const mx = PGX + 12.5, mz = PGZ - 0.5
+          const my = terrainHeight(mx, mz)
+          const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 6.4, 8), woodP)
+          mast.position.set(mx, my + 3.2, mz)
+          mast.castShadow = hi
+          staticRoot.add(mast)
+          colliders.push({ kind: 'cylinder', cx: mx, cz: mz, y0: my, y1: my + 6.4, r: 0.12 })
+          const flag = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.5, 0), new THREE.Vector3(1.2, -0.25, 0),
+          ]), new THREE.MeshBasicMaterial({ color: 0xc03028, side: THREE.DoubleSide }))
+          flag.position.set(mx + 0.04, my + 6.1, mz)
+          staticRoot.add(flag)
+        }
+        // щит полигона (лицом на юг — от плазы)
+        {
+          const sx = PGX, sz = PGZ - 4.2
+          const sy = terrainHeight(sx, sz)
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.5, 8), steelP)
+          pole.position.set(sx, sy + 1.25, sz)
+          pole.castShadow = hi
+          staticRoot.add(pole)
+          const panel = textPanel(3.5, 1.15, (gc, w, h) => {
+            gc.fillStyle = '#8a3a20'
+            gc.fillRect(0, 0, w, h)
+            gc.strokeStyle = '#ffe0b0'
+            gc.lineWidth = 5
+            gc.strokeRect(7, 7, w - 14, h - 14)
+            gc.fillStyle = '#ffe0b0'
+            gc.font = 'bold 30px Arial'
+            gc.textAlign = 'center'
+            gc.textBaseline = 'middle'
+            gc.fillText('ПОЛИГОН «ЗАРНИЦА»', w / 2, h / 2 - 14)
+            gc.font = 'bold 17px Arial'
+            gc.fillStyle = '#ffffff'
+            gc.fillText('СИГНАЛЬНЫЙ ОГОНЬ · РАКЕТОМ — В НЕБО', w / 2, h / 2 + 18)
+          })
+          panel.position.set(sx, sy + 2.15, sz)
+          panel.rotation.y = 0    // лицом на юг — к плазе/аллее
+          staticRoot.add(panel)
+          colliders.push({ kind: 'box', cx: sx, cz: sz, y0: sy, y1: sy + 2.5, hx: 0.14, hz: 0.14 })
+        }
+        // лут: патроны у позиций (common) + фирменная пачка сигнальных
+        // на восточном цинке (запас к РСП с вышки — «подпитка» полигона)
+        lootSpots.push({ x: PGX - 2.5, z: PGZ - 1.6, y: gyP + 0.52, tier: 'common', inside: false })
+        lootSpots.push({ x: PGX + 2.5, z: PGZ - 1.6, y: gyP + 0.52, tier: 'common', inside: false, guaranteed: true, forceId: 'flare', forceKind: 'ammo' })
+      }
+
       // ---- v59 «СТРЕЛА-2»: ВЕЛОПРОКАТ у аллеи (стойка + щит;
       // сами велосипеды спавнит game.ts по BICYCLE_SPOTS) ----
       {
@@ -12114,6 +12261,254 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           board.rotation.y = Math.PI / 2
           staticRoot.add(board)
         }
+      }
+    }
+  }
+
+  // ============================================================
+  // v62 «ФАКЕЛ»: СИГНАЛЬНАЯ ВЫШКА — 28-я локация, мыс восточной
+  // бухты. Пожарно-дозорная вышка лесника: две опорные секции
+  // (западная держит кабину-гнездо 18,6 м, восточная — дозорную
+  // площадку 9,3 м), два наружных марша зигзагом (юг → площадка →
+  // север → кабина) — паттерн v58 «ПРЫЖОК», подогнанный под 2×29
+  // ступеней: коллайдеры маршей перекрывают кромки плато внахлёст.
+  // Кабина: пол 4,4×4,4, парапет 1,15 с проёмом прихода марша,
+  // 4 угловых стойки, шатровая крыша-конус, красный сигнальный
+  // фонарь на коньке (ориентир). Лут: 2 mid + ФИРМЕННЫЕ сигнальные
+  // 26,5 мм к РСП «ЗАРНИЦА» (пара к вышке «ПРЫЖОК»); внизу — костёр
+  // дозорного, флагшток с вымпелом, щит профиля. kind 'signal' —
+  // skip в циклах пропсов, деревья чистит radius 26 + 12
+  // ============================================================
+  {
+    const sg = towns.find(t => t.kind === 'signal')
+    if (sg) {
+      const CX = SIGNAL.x, CZ = SIGNAL.z
+      const gy = SIGNAL.baseH
+      const H1 = 9.28, HC = SIGNAL.cabY          // дозорная площадка и пол кабины
+      const woodM = lam(0x6e5236)                // тёмное бревно
+      const wood2M = lam(0x7d5838)               // светлый пилёный брус
+      const darkM = lam(0x4a3a26)                // обгоревший низ
+      const steelM = lam(0x8a8f94)
+      const redM = lam(0xb03418)
+      const sandM = lam(0x9a9078)
+
+      // ---- опорная секция ЗАПАД (кабина): 4 наклонных бревна ----
+      for (const [lx, lz] of [[-11.0, -2.0], [-7.0, -2.0], [-7.0, 2.0], [-11.0, 2.0]] as [number, number][]) {
+        const bx = CX + lx * 1.0, bz = CZ + lz * 1.30   // понизу шире
+        const tx = CX + lx * 1.0, tz = CZ + lz * 0.86   // вершины — под углы пола кабины
+        const dy = HC + 0.5
+        const dx = tx - bx, dz = tz - bz
+        const len = Math.hypot(dx, dy, dz)
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, len, 8), woodM)
+        leg.position.set((bx + tx) / 2, gy + dy / 2, (bz + tz) / 2)
+        leg.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          new THREE.Vector3(dx / len, dy / len, dz / len),
+        )
+        leg.castShadow = hi
+        staticRoot.add(leg)
+        colliders.push({ kind: 'cylinder', cx: (bx + tx) / 2, cz: (bz + tz) / 2, y0: gy, y1: gy + HC, r: 0.26 })
+      }
+      // раскосы-кресты на западной грани (визуальный силовой набор)
+      for (const zz of [-2.55, 2.55]) {
+        for (const tilt of [0.42, -0.42]) {
+          const brace = new THREE.Mesh(boxGeo, wood2M)
+          brace.scale.set(0.09, 8.6, 0.16)
+          brace.position.set(CX - 9.0, gy + 4.8, CZ + zz)
+          brace.rotation.x = tilt * (zz > 0 ? 1 : -1)
+          brace.castShadow = hi
+          staticRoot.add(brace)
+        }
+      }
+      // обвязки-балки западной секции
+      for (const by of [5.2, 10.4, 15.6]) {
+        for (const [ax2, az2, alongX] of [[CX - 9.0, CZ - 2.35, true], [CX - 9.0, CZ + 2.35, true], [CX - 10.8, CZ, false], [CX - 7.2, CZ, false]] as [number, number, boolean][]) {
+          const beam = new THREE.Mesh(boxGeo, wood2M)
+          beam.scale.set(alongX ? 4.2 : 0.13, 0.15, alongX ? 0.13 : 4.2)
+          beam.position.set(ax2, gy + by, az2)
+          staticRoot.add(beam)
+        }
+      }
+
+      // ---- опорная секция ВОСТОК (дозорная площадка) ----
+      for (const [lx, lz] of [[4.8, -0.6], [9.2, -0.6], [9.2, 2.8], [4.8, 2.8]] as [number, number][]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, H1 + 0.4, 8), woodM)
+        leg.position.set(CX + lx, gy + (H1 + 0.4) / 2, CZ + lz)
+        leg.castShadow = hi
+        staticRoot.add(leg)
+        colliders.push({ kind: 'cylinder', cx: CX + lx, cz: CZ + lz, y0: gy, y1: gy + H1, r: 0.22 })
+      }
+
+      // ---- дозорная площадка L1 (верх 9,28) + перила ----
+      {
+        const plat = new THREE.Mesh(boxGeo, wood2M)
+        plat.scale.set(4.6, 0.22, 5.2)
+        plat.position.set(CX + 7.0, gy + H1 - 0.11, CZ + 1.1)
+        plat.castShadow = hi; plat.receiveShadow = hi
+        staticRoot.add(plat)
+        colliders.push({ kind: 'box', cx: CX + 7.0, cz: CZ + 1.1, y0: gy + H1 - 0.22, y1: gy + H1, hx: 2.3, hz: 2.6 })
+        const mkRail = (cx2: number, cz2: number, len: number, alongX: boolean, hgt = 1.0) => {
+          const r = new THREE.Mesh(boxGeo, woodM)
+          r.scale.set(alongX ? len : 0.09, hgt, alongX ? 0.09 : len)
+          r.position.set(cx2, gy + H1 + hgt / 2, cz2)
+          r.castShadow = hi
+          staticRoot.add(r)
+          colliders.push({ kind: 'box', cx: cx2, cz: cz2, y0: gy + H1, y1: gy + H1 + hgt, hx: alongX ? len / 2 : 0.05, hz: alongX ? 0.05 : len / 2 })
+        }
+        // юг: проём прихода марша 1 (верхняя ступень x CX+5.2)
+        mkRail(CX + 7.55, CZ + 3.7, 3.5, true)
+        mkRail(CX + 5.2, CZ + 3.7, 1.2, true, 0.45)      // перекладина проёма
+        // север: проём схода на марш 2 (первая ступень x CX+5.5)
+        mkRail(CX + 7.7, CZ - 1.5, 3.2, true)
+        mkRail(CX + 5.5, CZ - 1.5, 1.2, true, 0.45)      // перекладина проёма
+        mkRail(CX + 4.7, CZ + 1.1, 5.2, false)           // запад
+        mkRail(CX + 9.3, CZ + 1.1, 5.2, false)           // восток
+      }
+
+      // ---- кабина-гнездо (пол 18,56) ----
+      {
+        const plat = new THREE.Mesh(boxGeo, wood2M)
+        plat.scale.set(4.4, 0.22, 4.4)
+        plat.position.set(CX - 9.0, gy + HC - 0.11, CZ)
+        plat.castShadow = hi; plat.receiveShadow = hi
+        staticRoot.add(plat)
+        colliders.push({ kind: 'box', cx: CX - 9.0, cz: CZ, y0: gy + HC - 0.22, y1: gy + HC, hx: 2.2, hz: 2.2 })
+        // парапет 1,15 с проёмом на севере (приход марша 2, x CX-8.5)
+        const mkPar = (cx2: number, cz2: number, len: number, alongX: boolean, hgt = 1.15) => {
+          const w = new THREE.Mesh(boxGeo, woodM)
+          w.scale.set(alongX ? len : 0.12, hgt, alongX ? 0.12 : len)
+          w.position.set(cx2, gy + HC + hgt / 2, cz2)
+          w.castShadow = hi
+          staticRoot.add(w)
+          colliders.push({ kind: 'box', cx: cx2, cz: cz2, y0: gy + HC, y1: gy + HC + hgt, hx: alongX ? len / 2 : 0.06, hz: alongX ? 0.06 : len / 2 })
+        }
+        mkPar(CX - 10.9, CZ + 2.2, 2.6, true)   // юг: слева от стола-карты
+        mkPar(CX - 7.6, CZ + 2.2, 1.6, true)    // юг: справа от стола
+        mkPar(CX - 10.2, CZ - 0.85, 2.0, true)  // север: проём x CX-9.2..CX-7.8
+        mkPar(CX - 7.3, CZ - 0.85, 1.0, true)
+        mkPar(CX - 8.5, CZ - 0.85, 1.4, true, 0.45)      // север: перекладина проёма (под верхнюю ступень)
+        mkPar(CX - 11.1, CZ - 1.15, 1.6, false)
+        mkPar(CX - 6.9, CZ - 1.15, 1.6, false)
+        mkPar(CX - 11.1, CZ + 1.15, 1.6, false)
+        mkPar(CX - 6.9, CZ + 1.15, 1.6, false)
+        // 4 угловые стойки под крышу
+        for (const [px2, pz2] of [[-11.0, -2.0], [-7.0, -2.0], [-7.0, 2.0], [-11.0, 2.0]] as [number, number][]) {
+          const post = new THREE.Mesh(boxGeo, woodM)
+          post.scale.set(0.16, 2.05, 0.16)
+          post.position.set(CX + px2, gy + HC + 1.02, CZ + pz2)
+          post.castShadow = hi
+          staticRoot.add(post)
+        }
+        // шатровая крыша-конус (4-скатная) + красный фонарь на коньке
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(3.6, 1.9, 4), darkM)
+        roof.position.set(CX - 9.0, gy + HC + 2.05 + 0.95, CZ)
+        roof.rotation.y = Math.PI / 4
+        roof.castShadow = hi
+        staticRoot.add(roof)
+        const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 6), steelM)
+        lampPole.position.set(CX - 9.0, gy + HC + 3.3, CZ)
+        staticRoot.add(lampPole)
+        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), redM)
+        lamp.position.set(CX - 9.0, gy + HC + 3.6, CZ)
+        staticRoot.add(lamp)
+        // стол-карта в кабине (лут на нём)
+        const table = new THREE.Mesh(boxGeo, wood2M)
+        table.scale.set(1.1, 0.08, 0.75)
+        table.position.set(CX - 9.0, gy + HC + 0.82, CZ + 2.05)
+        table.castShadow = hi
+        staticRoot.add(table)
+        for (const [tx2, tz2] of [[-9.45, 2.05 - 0.28], [-8.55, 2.05 - 0.28], [-9.45, 2.05 + 0.28], [-8.55, 2.05 + 0.28]] as [number, number][]) {
+          const leg = new THREE.Mesh(boxGeo, woodM)
+          leg.scale.set(0.07, 0.78, 0.07)
+          leg.position.set(CX + tx2, gy + HC + 0.39, CZ + tz2)
+          staticRoot.add(leg)
+        }
+      }
+
+      // ---- марши (внахлёст на кромки плато — паттерн v58) ----
+      addStairs(CX - 9.05, CZ + 4.3, gy, 29, 'e')              // марш 1: юг → площадка
+      addStairs(CX + 5.75, CZ - 2.0, gy + H1, 29, 'w')         // марш 2: площадка → кабина
+
+      // ---- земля: костёр дозорного, флагшток, ящик, щит ----
+      {
+        // сигнальный костёр: каменное кольцо + обгоревшие брёвна
+        const fx = CX - 2.5, fz = CZ + 6.5
+        for (let i = 0; i < 8; i++) {
+          const a = i / 8 * Math.PI * 2
+          const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22 + (i % 2) * 0.07, 0), sandM)
+          stone.position.set(fx + Math.cos(a) * 0.85, gy + 0.14, fz + Math.sin(a) * 0.85)
+          stone.rotation.set(i, i * 0.7, 0)
+          stone.castShadow = hi
+          staticRoot.add(stone)
+        }
+        const ash = new THREE.Mesh(new THREE.CircleGeometry(0.7, 14), darkM)
+        ash.rotation.x = -Math.PI / 2
+        ash.position.set(fx, gy + 0.03, fz)
+        staticRoot.add(ash)
+        for (const la of [0.4, 1.9, 3.4]) {
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.5, 6), darkM)
+          log.position.set(fx + Math.cos(la) * 0.3, gy + 0.12, fz + Math.sin(la) * 0.3)
+          log.rotation.set(Math.PI / 2 - 0.35, la, 0)
+          staticRoot.add(log)
+        }
+        // флагшток с ало-оранжевым вымпелом («днём — флаг»)
+        const mastX = CX + 3.2, mastZ = CZ - 6.0
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 7.2, 8), woodM)
+        mast.position.set(mastX, gy + 3.6, mastZ)
+        mast.castShadow = hi
+        staticRoot.add(mast)
+        colliders.push({ kind: 'cylinder', cx: mastX, cz: mastZ, y0: gy, y1: gy + 7.2, r: 0.14 })
+        const pennant = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.55, 0), new THREE.Vector3(1.35, -0.27, 0),
+        ]), new THREE.MeshBasicMaterial({ color: 0xd84a20, side: THREE.DoubleSide }))
+        pennant.position.set(mastX + 0.05, gy + 6.9, mastZ)
+        staticRoot.add(pennant)
+        // ящик рундука у костра
+        const crate = new THREE.Mesh(boxGeo, wood2M)
+        crate.scale.set(1.1, 0.62, 0.7)
+        crate.position.set(CX - 4.6, gy + 0.31, CZ + 7.4)
+        crate.castShadow = hi; crate.receiveShadow = hi
+        staticRoot.add(crate)
+        colliders.push({ kind: 'box', cx: CX - 4.6, cz: CZ + 7.4, y0: gy, y1: gy + 0.62, hx: 0.55, hz: 0.35 })
+      }
+
+      // ---- лут: кабина (2 mid ГАРАНТИРОВАННО — награда за 138 ступеней,
+      // паттерн энергетика v58 + фирменные сигнальные), земля (common) ----
+      lootSpots.push({ x: CX - 9.6, z: CZ - 1.3, y: gy + HC + 0.12, tier: 'mid', inside: true, guaranteed: true })
+      lootSpots.push({ x: CX - 8.2, z: CZ - 1.3, y: gy + HC + 0.12, tier: 'mid', inside: true, guaranteed: true })
+      // v62 «ФАКЕЛ»: фирменные СИГНАЛЬНЫЕ 26,5 мм — на столе-карте
+      // кабины (к РСП «ЗАРНИЦА» с вышки «ПРЫЖОК»; выстрел прямо
+      // с вышки — транспортник приходит к маяку на мысу)
+      lootSpots.push({ x: CX - 9.0, z: CZ + 2.05, y: gy + HC + 0.86, tier: 'mid', inside: true, guaranteed: true, forceId: 'flare', forceKind: 'ammo' })
+      lootSpots.push({ x: CX - 4.6, z: CZ + 7.4, y: gy + 0.64, tier: 'common', inside: false })
+      lootSpots.push({ x: CX + 7.0, z: CZ + 1.1, y: gy + H1 + 0.12, tier: 'common', inside: false })
+
+      // ---- щит профиля у основания марша 1 (лицом на юг — к воде) ----
+      {
+        const px = CX - 9.05, pz = CZ + 6.2
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 2.6, 8), woodM)
+        pole.position.set(px, gy + 1.3, pz)
+        pole.castShadow = hi
+        staticRoot.add(pole)
+        const panel = textPanel(3.4, 1.1, (gc, w, h) => {
+          gc.fillStyle = '#5a3d22'
+          gc.fillRect(0, 0, w, h)
+          gc.strokeStyle = '#ffd9a0'
+          gc.lineWidth = 5
+          gc.strokeRect(7, 7, w - 14, h - 14)
+          gc.fillStyle = '#ffd9a0'
+          gc.font = 'bold 30px Arial'
+          gc.textAlign = 'center'
+          gc.textBaseline = 'middle'
+          gc.fillText('ВЫШКА «ФАКЕЛ» · ПОЖАРНЫЙ ДОЗОР', w / 2, h / 2 - 14)
+          gc.font = 'bold 17px Arial'
+          gc.fillStyle = '#ffffff'
+          gc.fillText('СИГНАЛЬНЫЕ 26,5 ММ — НАВЕРХУ · 138 СТУПЕНЕЙ', w / 2, h / 2 + 18)
+        })
+        panel.position.set(px, gy + 2.25, pz)
+        panel.rotation.y = 0
+        staticRoot.add(panel)
+        colliders.push({ kind: 'box', cx: px, cz: pz, y0: gy, y1: gy + 2.6, hx: 0.15, hz: 0.15 })
       }
     }
   }
@@ -14363,6 +14758,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     for (const [bx, bz] of [[135, 504], [109, 496], [124, 504], [97, 515], [146, 486], [85, 478]] as [number, number][]) {
       if (Math.hypot(x - bx, z - bz) < 2.5) return true
     }
+    // v62 «ПОЛИГОН»: зона сигнального полигона «ЗАРНИЦА» (рубеж
+    // мешков, линия мишеней, флагшток, цинки, щит) — трава/кусты
+    // не прорастают сквозь реквизит
+    if (x > 124 && x < 148 && z > 459 && z < 492) return true
     return false
   }
 
@@ -15339,13 +15738,47 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.beginPath(); g.arc(px, py, 1.5, 0, Math.PI * 2); g.fill()
   }
 
+  // v62 «ФАКЕЛ»: сигнальная вышка — силуэт башенки (треугольник-
+  // крыша на ножках) с алой искрой-фонарём + короткая подпись
+  // ПОД точкой (как АЗС: с тёмной обводкой, без наезда на соседей)
+  {
+    const px = toPx(SIGNAL.x), py = toPx(SIGNAL.z)
+    // ножки-трапеция
+    g.strokeStyle = 'rgba(210,180,140,0.95)'
+    g.lineWidth = 1.6
+    g.beginPath()
+    g.moveTo(px - 3.4, py + 3.2); g.lineTo(px - 1.4, py - 1.2)
+    g.moveTo(px + 3.4, py + 3.2); g.lineTo(px + 1.4, py - 1.2)
+    g.stroke()
+    // кабина-прямоугольник + крыша
+    g.fillStyle = 'rgba(160,120,80,0.95)'
+    g.fillRect(px - 2.2, py - 3.4, 4.4, 2.2)
+    g.beginPath()
+    g.moveTo(px - 2.8, py - 3.4); g.lineTo(px, py - 5.6); g.lineTo(px + 2.8, py - 3.4)
+    g.closePath()
+    g.fillStyle = 'rgba(120,90,60,0.95)'
+    g.fill()
+    // алая искра на коньке
+    g.fillStyle = '#ff5a30'
+    g.beginPath(); g.arc(px, py - 5.9, 1.3, 0, Math.PI * 2); g.fill()
+    // подпись — ПОД точкой (стиль АЗС, с обводкой)
+    g.font = 'bold 8px Arial'
+    g.textAlign = 'center'
+    g.textBaseline = 'top'
+    g.lineWidth = 2.2
+    g.strokeStyle = 'rgba(30,26,22,0.85)'
+    g.strokeText('ФАКЕЛ', px, py + 5)
+    g.fillStyle = 'rgba(255,205,160,0.95)'
+    g.fillText('ФАКЕЛ', px, py + 5)
+  }
+
   // подписи локаций
   // v54 БАГФИКС «двойные подписи»: спец-локации (ветропарк/тюрьма/
   // водокачка/парк) рисуют свою пиктограмму с именем ВЫШЕ по коду —
   // общий цикл подписывал их ПОВТОРНО полным именем («ТЮРЬМА» +
   // «ТЮРЬМА «ЮЖНАЯ»» в ~35 м друг от друга). Точку оставляем, имя —
   // только локациям без собственного блока
-  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island'])
+  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island', 'signal'])
   for (const t of TOWNS_LAYOUT) {
     const px = toPx(t.x)
     const py = toPx(t.z)

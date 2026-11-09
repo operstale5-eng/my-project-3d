@@ -34,7 +34,7 @@ const drezSrc = fs.readFileSync('src/lib/game/drezina.ts', 'utf8')
 // ============================================================
 {
   const j = TOWNS_LAYOUT.find(t => t.kind === 'junkyard')
-  check('СВАЛКА «ОТВАЛ» в TOWNS_LAYOUT — 27 записей', TOWNS_LAYOUT.length === 27 && !!j, TOWNS_LAYOUT.length + ' записей')
+  check('СВАЛКА «ОТВАЛ» в TOWNS_LAYOUT — 28 записей (v62: +ФАКЕЛ)', TOWNS_LAYOUT.length === 28 && !!j, TOWNS_LAYOUT.length + ' записей')
   check('свалка: центр сухой, плато ~5.5', j !== undefined && waterSurfaceAt(j.x, j.z) === null && Math.abs(terrainHeight(j.x, j.z) - 5.5) < 0.4, j ? terrainHeight(j.x, j.z).toFixed(2) : '—')
   // флаттен-изоляция: зазоры до чужих дисков
   let minGap = 1e9, who = ''
