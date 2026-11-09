@@ -2,10 +2,13 @@
 // СВАЛКА «ОТВАЛ» (27-я локация). Проверки: исходники (гейты/формулы),
 // рельеф новой локации, изоляция, габариты велосипеда, зона на суше
 import * as fs from 'fs'
+import * as THREE from 'three'
 import { terrainHeight, waterSurfaceAt, TOWNS_LAYOUT, BICYCLE_SPOTS } from '../src/lib/game/world'
 import { vehHalfExtents, isWatercraft } from '../src/lib/game/vehicles'
-import { buildColliderGrid, resolveCollisions, type Collider } from '../src/lib/game/physics'
+import { buildColliderGrid, resolveCollisions, floorHeight, type Collider } from '../src/lib/game/physics'
 import { snapToDryLand as snapToDryTest } from './v59_helpers'
+import { PlayerController } from '../src/lib/game/player'
+import { audio } from '../src/lib/game/audio'
 
 let pass = 0, fail = 0
 const check = (n: string, ok: boolean, e = '') => {
@@ -32,7 +35,7 @@ const drezSrc = fs.readFileSync('src/lib/game/drezina.ts', 'utf8')
 {
   const j = TOWNS_LAYOUT.find(t => t.kind === 'junkyard')
   check('СВАЛКА «ОТВАЛ» в TOWNS_LAYOUT — 27 записей', TOWNS_LAYOUT.length === 27 && !!j, TOWNS_LAYOUT.length + ' записей')
-  check('свалка: центр сухой, плато ~5.5', j !== undefined && waterSurfaceAt(j.x, j.z) === null && Math.abs(terrainHeight(j.x, j.z) - 5.5) < 0.4, terrainHeight(j.x, j.z).toFixed(2))
+  check('свалка: центр сухой, плато ~5.5', j !== undefined && waterSurfaceAt(j.x, j.z) === null && Math.abs(terrainHeight(j.x, j.z) - 5.5) < 0.4, j ? terrainHeight(j.x, j.z).toFixed(2) : '—')
   // флаттен-изоляция: зазоры до чужих дисков
   let minGap = 1e9, who = ''
   for (const t of TOWNS_LAYOUT) {
@@ -60,7 +63,7 @@ const drezSrc = fs.readFileSync('src/lib/game/drezina.ts', 'utf8')
   check('HP 40 / 12.5 м/с / разгон 3 / руль 2.4', /isBike \? 40 : 75/.test(vehSrc) && /isBike \? 12\.5 : 29/.test(vehSrc) && /isBike \? 3\.0 : 8\.6/.test(vehSrc) && /isBike \? 2\.4 : 2\.15/.test(vehSrc))
   check('тихий: без engineStart/engineUpdate', /v\.kind !== 'rowboat' && v\.kind !== 'bike'/.test(vehSrc) && vehSrc.includes("if (v.kind !== 'rowboat' && v.kind !== 'bike') this.audio.engineUpdate"))
   check('не взрывается: ветка «ломается» с креном', /if \(v\.kind !== 'bike'\) this\.explode\(v\)/.test(vehSrc) && /v\.mesh\.rotation\.z = 1\.35/.test(vehSrc))
-  check('боты не садятся (freeVehicleNear/enterBot)', /v\.kind === 'pickup' \|\| v\.kind === 'bike'"\) continue/.test(vehSrc) && /v\.kind === 'truck' \|\| v\.kind === 'pickup' \|\| v\.kind === 'bike'\) return false/.test(vehSrc))
+  check('боты не садятся (freeVehicleNear/enterBot)', /v\.kind === 'pickup' \|\| v\.kind === 'bike'\) continue/.test(vehSrc) && /v\.kind === 'truck' \|\| v\.kind === 'pickup' \|\| v\.kind === 'bike'\) return false/.test(vehSrc))
   check('реверс ограничен (−3.2)', /v\.kind === 'bike' \? -3\.2 : -9/.test(vehSrc))
   check('8 стоянок BICYCLE_SPOTS — все сухие', BICYCLE_SPOTS.length === 8 && BICYCLE_SPOTS.every(b => waterSurfaceAt(b.x, b.z) === null && terrainHeight(b.x, b.z) > 1.5), BICYCLE_SPOTS.length + ' точек')
   check('спавн в game.ts', /for \(const bs of BICYCLE_SPOTS\) this\.vehicles\.spawnAt\('bike'/.test(game))
@@ -71,21 +74,26 @@ const drezSrc = fs.readFileSync('src/lib/game/drezina.ts', 'utf8')
 // 3. МОСТЫ × ТРАНСПОРТ (критический v54-регресс)
 // ============================================================
 {
-  check('флаг deck на коллайдерах палубы', /deck: true\)/.test(bridgesSrc))
+  check('флаг deck на коллайдерах палубы', /deck: true/.test(bridgesSrc) && /v59: deck:true/.test(bridgesSrc))
   check('physics: настил не стена (≤ ног+0.35)', /c\.deck && c\.y1 <= feetY \+ 0\.35\) return false/.test(physicsSrc))
-  // живой мини-тест резолвера: плита палубы не выталкивает «машину»
+  // живой мини-тест резолвера: плита палубы не выталкивает «машину».
+  // Точка (250,250) — дно залива −20.69: «машина под мостом» честно на дне
   const colliders: Collider[] = [
-    { kind: 'box', cx: 0, cz: 0, y0: 4.38, y1: 5.06, hx: 1.9, hz: 1.9, deck: true },
+    { kind: 'box', cx: 250, cz: 250, y0: 4.38, y1: 5.06, hx: 1.9, hz: 1.9, deck: true },
   ]
   buildColliderGrid(colliders)
-  const THREE = await import('three')
-  const pos = new THREE.Vector3(0, 5.0, 0)   // «колёса» на палубе
+  const pos = new THREE.Vector3(250, 5.0, 250)   // «колёса» на палубе
   const res = resolveCollisions(pos, 1.3, 1.6, 5.0)
   check('резолвер: джип на палубе не выталкивает', !res.hit, res.hit ? 'hit!' : 'чисто')
-  // машина ПОД мостом — плита остаётся стеной (прыгнуть нельзя)
-  const pos2 = new THREE.Vector3(0, -16.5, 0)
+  // машина ПОД мостом: вертикального пересечения с плитой нет — не толкает,
+  // и пол для неё — ДНО (палуба не «подсасывает», v12-семантика feetY)
+  const pos2 = new THREE.Vector3(250, -16.5, 250)
   const res2 = resolveCollisions(pos2, 1.3, 1.6, -16.5)
-  check('резолвер: под мостом плита — стена', res2.hit, res2.hit ? 'hit' : 'дыра!')
+  check('резолвер: под мостом плиту не задевает (нет пересечения)', !res2.hit, res2.hit ? 'hit!' : 'чисто')
+  const fhUnder = floorHeight(250, 250, -16.5)
+  check('пол под мостом — дно (не палуба)', Math.abs(fhUnder + 20.69) < 0.3, fhUnder.toFixed(2))
+  const fhOn = floorHeight(250, 250, 5.0)
+  check('пол с палубы — палуба 5.06', Math.abs(fhOn - 5.06) < 0.06, fhOn.toFixed(2))
 }
 
 // ============================================================
@@ -107,7 +115,33 @@ const drezSrc = fs.readFileSync('src/lib/game/drezina.ts', 'utf8')
 // 5. ДЕСАНТ/ПАРАШЮТ v59
 // ============================================================
 {
-  check('наследованный ход: кровоток 8 м/с² вместо клампа', /const bleed = Math\.min\(hSpd - capH, 8 \* dt\)/.test(playerSrc))
+  check('наследованный ход: сгорание 8 м/с² ДО ускорения (лимит кадра)', /const allowed = Math\.max\(capH, hSpd0 - 8 \* dt\)/.test(playerSrc) && /if \(hSpd > allowed\) \{/.test(playerSrc))
+  // регрессия «тек [W] сверх капа»: 10 с трека не должны превышать кап+запас
+  const pTrack = new PlayerController(audio)
+  pTrack.setState('freefall')
+  pTrack.pos.set(0, 900, 0)
+  pTrack.pitch = 0
+  pTrack.keys['KeyW'] = true
+  let hMax = 0
+  for (let i = 0; i < 200 && pTrack.state === 'freefall'; i++) {
+    pTrack.pos.set(0, 900 - i * 0.001, 0)
+    pTrack.update(0.05, false)
+    hMax = Math.max(hMax, Math.hypot(pTrack.ffVel.x, pTrack.ffVel.z))
+  }
+  check('трек [W] 10 с: НЕ сверх капа (≤19)', hMax <= 19, `hMax=${hMax.toFixed(1)} м/с`)
+  // и наследованные 52 гаснут с управлением (не мгновенно, не вечно)
+  const pInh = new PlayerController(audio)
+  pInh.setState('freefall')
+  pInh.pos.set(0, 900, 0)
+  pInh.ffVel.set(52, 0, 0)
+  pInh.keys['KeyW'] = true
+  let h3 = 0
+  for (let i = 0; i < 60 && pInh.state === 'freefall'; i++) { // 3 с
+    pInh.pos.set(0, 900 - i * 0.001, 0)
+    pInh.update(0.05, false)
+    h3 = Math.hypot(pInh.ffVel.x, pInh.ffVel.z)
+  }
+  check('наследованные 52: за 3 с трека сгорели до <30', h3 < 30, `через 3 с=${h3.toFixed(1)} м/с`)
   check('горизонтальные коллизии в freefall', /const rcFf = resolveCollisions\(this\.pos, 0\.4, 1\.8, this\.pos\.y\)/.test(playerSrc))
   check('горизонтальные коллизии под куполом', /const rcCh = resolveCollisions\(this\.pos, 0\.4, 1\.8, this\.pos\.y\)/.test(playerSrc))
   check('landOn: vy честный в фазах наполнения', /underCanopy && this\.chutePhase === 'flying' \? this\.chVy : this\.ffVel\.y/.test(playerSrc))
