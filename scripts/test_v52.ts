@@ -41,7 +41,7 @@ const hudSrc = src('components/game/HUD.tsx')
     'иначе «посадка» гасила vy в тон же кадра при dt≤11 мс')
   // выброс через палубу/плиту
   check('ВЫСАДКА: высота по groundYAt (плита ВПП/крыша)', /player\.pos\.set\(ex, this\.groundYAt\(ex, ez, this\.group\.position\.y\) \+ 0\.02, ez\)/.test(ultralight))
-  check('КАТАСТРОФА: выброс по groundYAt + вода', /Math\.max\(this\.groundYAt\(ex, ez, this\.group\.position\.y\), 0\)/.test(ultralight))
+  check('КАТАСТРОФА: выброс по groundYAt + вода (v59: местное зеркало)', /Math\.max\(this\.groundYAt\(ex, ez, this\.group\.position\.y\), wsE \?\? 0\)/.test(ultralight))
   // катастрофа бьёт пилота в обеих ветках
   check('КАТАСТРОФА: onPilotHurt(TRIKE.crashDmg) до ветки воды', /if \(this\.riding && player\) \{\n      this\.hooks\.onPilotHurt\(TRIKE\.crashDmg, 'КАТАСТРОФА «ИКАРА»'\)/.test(ultralight))
   // потолок оседает вниз
@@ -137,7 +137,7 @@ const hudSrc = src('components/game/HUD.tsx')
   check('ГЕЙТ: прыжок только в пути (0.04..0.82)', /jumpMin: 0\.04/.test(ziplineSrc) && /jumpMax: 0\.82/.test(ziplineSrc))
   check('ГЕЙТ: высадка у финиша сама (t≥0.998)', /this\.t >= 0\.998/.test(ziplineSrc))
   check('СИНХРОН: ноги ниже троса на hangH=1.45', /hangH: 1\.45/.test(ziplineSrc))
-  check('ПРЫЖОК: freefall + скорость по курсу (≤9)', /player\.setState\('freefall'\)/.test(ziplineSrc) && /multiplyScalar\(Math\.min\(this\.v, 9\)\)/.test(ziplineSrc))
+  check('ПРЫЖОК: freefall + скорость по курсу (v59: в ffVel)', /player\.setState\('freefall'\)/.test(ziplineSrc) && /player\.ffVel\.set\(this\._dir\.x \* vJump, 0, this\._dir\.z \* vJump\)/.test(ziplineSrc))
   check('DEATH: detachPlayer (конец матча без высадки)', /detachPlayer\(player: PlayerController\) \{\n    if \(!this\.riding\) return/.test(ziplineSrc))
 }
 

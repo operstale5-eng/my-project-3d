@@ -5,6 +5,25 @@
 import * as THREE from 'three'
 import { ZONE_PHASES, ISLAND_RADIUS } from './constants'
 import type { ZonePhase } from './constants'
+import { waterSurfaceAt, terrainHeight } from './world'
+
+/** v59 БАГФИКС «финал в море»: притягивает точку к ближайшей СУШЕ
+ *  (шаг 15 м к центру острова, лимит 750 м — паттерн nearestDryLand
+ *  из десанта v57). Центр зоны/красного круга, вставший в океане
+ *  или в чаше «ТИХОГО», делал финал лотереей RNG: игрок плавал без
+ *  укрытий, а не-плавающие боты толпились на берегу и умирали от
+ *  яда без единого выстрела. Используется ТОЛЬКО для точек-центров
+ *  (круги фаз 1–3 всё равно накрывают воду частями — это норма) */
+function snapToDryLand(x: number, z: number): { x: number; z: number } {
+  let px = x, pz = z
+  for (let r = 0; r <= 750; r += 15) {
+    if (waterSurfaceAt(px, pz) === null && terrainHeight(px, pz) > 0.6) return { x: px, z: pz }
+    const d = Math.hypot(px, pz) || 1
+    px -= px / d * 15
+    pz -= pz / d * 15
+  }
+  return { x: px, z: pz }
+}
 
 export type ZoneState = 'idle' | 'waiting' | 'shrinking' | 'final'
 
@@ -91,6 +110,16 @@ export class ZoneManager {
     const d = Math.hypot(nx, nz)
     const maxD = Math.max(0, ISLAND_RADIUS - this.nextRadius * 0.9)
     if (d > maxD && d > 0) { nx = nx / d * maxD; nz = nz / d * maxD }
+    // v59: следующий центр — только на СУШУ (см. snapToDryLand):
+    // раньше чисто геометрический дрейф за 8 фаз легко уводил его
+    // на 500–600 м в заливы/океан или в середину «ТИХОГО» — финал
+    // решал RNG, а не бой. Двигаем К ЦЕНТРУ карты (там суша выше 0.6
+    // гарантирована) — maxD-ограничение остаётся честным
+    {
+      const dry = snapToDryLand(nx, nz)
+      nx = dry.x
+      nz = dry.z
+    }
     this.nextCenter.set(nx, nz)
   }
 
@@ -111,10 +140,13 @@ export class ZoneManager {
     const d = Math.hypot(x - this.center.x, z - this.center.y)
     if (d < this.radius * 0.7) return new THREE.Vector2(x, z)
     const k = (this.radius * 0.6) / Math.max(1, d)
-    return new THREE.Vector2(
+    // v59: точка-цель бота — на СУШЕ (snapToDryLand): мокрый safePoint
+    // отправлял к берегу с «утопленниками-робинзонами» (класс v57)
+    const dry = snapToDryLand(
       this.center.x + (x - this.center.x) * k,
       this.center.y + (z - this.center.y) * k,
     )
+    return new THREE.Vector2(dry.x, dry.z)
   }
 
   update(dt: number, playerPos?: THREE.Vector3): { shrank: boolean } {
@@ -213,7 +245,16 @@ export class ZoneManager {
       // редкий шанс активации
       const ang = this.rand() * Math.PI * 2
       const off = this.rand() * this.radius * 0.85
-      this.redCenter.set(this.center.x + Math.cos(ang) * off, this.center.y + Math.sin(ang) * off)
+      let rx = this.center.x + Math.cos(ang) * off
+      let rz = this.center.y + Math.sin(ang) * off
+      // v59: красный круг — на СУШЕ: барраж «в никуда» над водой
+      // не задевал никого, а боты в redflee бежали ОТ него в океан
+      // и стояли там статуями до конца обстрела
+      {
+        const dry = snapToDryLand(rx, rz)
+        rx = dry.x; rz = dry.z
+      }
+      this.redCenter.set(rx, rz)
       this.redRadius = 55
       this.redActive = true
       this.redStage = 'warn'

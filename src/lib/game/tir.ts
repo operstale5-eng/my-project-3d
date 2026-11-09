@@ -58,6 +58,12 @@ function raySphereT(o: THREE.Vector3, d: THREE.Vector3, c: THREE.Vector3, r: num
 export class TirSystem {
   ducks: Duck[] = []
   hitsTotal = 0
+  /** v59 БАГФИКС «бесконечная кормушка»: призов за матч — максимум
+ *  6 (PRIZES как раз 6): утки reset-ятся бесконечно, и «каждое 3-е
+ *  попадание» превращало павильон в вечный источник патронов/
+ *  аптечек (~10 призов/мин бесконечно). Остальные попадания —
+ *  только счёт/щепки. Тесты видят prizesLeft напрямую */
+  prizesLeft = 6
   private scene: THREE.Scene
   private root = new THREE.Group()
   private collider: Collider
@@ -236,7 +242,9 @@ export class TirSystem {
     d.knockT = 0
     this.hitsTotal++
     let prize: LootItem[] | null = null
-    if (this.hitsTotal % TIR.prizeEvery === 0) {
+    if (this.hitsTotal % TIR.prizeEvery === 0 && this.prizesLeft > 0) {
+      // v59: приз выдаётся, пока есть призовой лимит (см. поле)
+      this.prizesLeft--
       prize = PRIZES[Math.floor(this.hitsTotal / TIR.prizeEvery - 1) % PRIZES.length]
     }
     return { hits: this.hitsTotal, prize }

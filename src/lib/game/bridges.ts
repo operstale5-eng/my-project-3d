@@ -447,7 +447,10 @@ export function buildBridges(
       // ниже низа полосы (палуба ≥ 3.1 м над водой)
       const hx = Math.abs(b.ux) * (cellLen / 2 + 0.1) + Math.abs(b.px) * (HALF_W - 0.1)
       const hz = Math.abs(b.uz) * (cellLen / 2 + 0.1) + Math.abs(b.pz) * (HALF_W - 0.1)
-      colliders.push({ kind: 'box', cx, cz, y0: y - 0.62, y1: y + 0.06, hx, hz })
+      // v59: deck:true — плита палубы проходима СВЕРХУ для машин
+      // (см. physics.ts: до v54 «small»-гейт закрыл технике шаг-ап,
+      // и палуба стала стеной — джипы телепортировало за перила)
+      colliders.push({ kind: 'box', cx, cz, y0: y - 0.62, y1: y + 0.06, hx, hz, deck: true })
     }
 
     // --- опоры-быки в воде (через 4 ячейки = ~14 м) + ригель ---

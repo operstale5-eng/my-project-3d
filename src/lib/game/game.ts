@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -26,6 +26,7 @@ import { PlayerController } from './player'
 import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
+import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
 import { RideSystem } from './rides'
@@ -634,6 +635,8 @@ export class Game {
   shakeCount = 0 // для тестов: сколько взрывов трясли камеру
   /** v58 «ДЕСАНТ»: таймер 4 р/с обновления громкости ветра */
   private windTickT = 0
+  /** v59: узел ветра запущен (wind() наслаивает петли — гейт) */
+  private windOn = false
   // v49 «ВЕЕР»: «направление ветра» для флюгера метеостанции —
   // медленно блуждает (два синуса с разными периодами)
   private meteoWindDir = 0.7
@@ -914,7 +917,12 @@ export class Game {
       }
     }
     this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, settings.botCount)
-    this.bots.assignDrops(this.world.towns, this.rand)
+    this.bots.assignDrops(
+      // v59 БАГФИКС «робинзоны на острове»: ОСТРОВ «КАРАСЬ» участвовал
+      // в жеребьёвке десанта — севший туда бот не мог сойти с суши
+      // (добровольного заплыва не было) и наматывал пляж под ядом.
+      // Остров — «территория игрока» (как шхеры), ботов туда не сажаем
+      this.world.towns.filter(t => t.kind !== 'island'), this.rand)
     this.bots.effects = this.effects
     // v14: отсечение мешей ботов — по дальности тумана (было жёстко
     // 480 м: на high/ultra боты исчезали задолго до тумана, а стрелять
@@ -929,6 +937,10 @@ export class Game {
     // v35 «ИСКАТЕЛЬ»: армейские пикапы «БАРС» — тюрьма/база/аэродром.
     // Прожектор (ночь) создаётся лениво при первой поездке ниже
     for (const ps of PICKUP_SPOTS) this.vehicles.spawnAt('pickup', ps.x, ps.z, ps.yaw, this.rand)
+    // v59 «СТРЕЛА-2»: велосипеды «СТРЕЛА» — 8 точек (прокат парка,
+    // веломастерская свалки, «бросили у дороги» по острову):
+    // ТИХИЙ транспорт без мотора (стелс-разведка), 12.5 м/с, хрупкий
+    for (const bs of BICYCLE_SPOTS) this.vehicles.spawnAt('bike', bs.x, bs.z, this.rand() * Math.PI * 2, this.rand)
 
     // v36 «КАРАУЛ»: станковые «УТЁСЫ» — связываем логику с моделями
     // (TURRET_SPOTS и world.turrets идут в одном порядке: 4 вышки
@@ -1179,6 +1191,9 @@ export class Game {
     this.player.onLanding = (l) => {
       audio.windSet(0)
       audio.stopAmbient()
+      // v59: узел ветра снесён stopAmbient — разрешаем стартовать
+      // заново при следующем выходе в падение (вышка/ИКАР/трос)
+      this.windOn = false
       if (l.water) {
         this.callbacks.onEventToast?.('ПРИВОДНЕНИЕ', 'урона нет — но вы мокрый')
         return
@@ -1370,6 +1385,7 @@ export class Game {
     this.player.ffVel.set(pd.x * 52, 0, pd.y * 52)
     this.player.flareT = -1
     this.player.chutePhase = 'flying'
+    this.windOn = true
     audio.stopAmbient()
     audio.wind()
   }
@@ -1685,9 +1701,22 @@ export class Game {
           hitTirIdx = tt.idx
         }
       }
+      // v59 БАГФИКС «пули сквозь зеркало»: промах по воде рисовал
+      // декаль на ДНЕ «ТИХОГО» и пыль в 4 м под поверхностью, трассер
+      // прошивал зеркало (у РПГ с v56 — всплеск, а хитскан забыли).
+      // Пустой выстрел (земля/мимо) над водой: пересечение луча с
+      // МЕСТНЫМ зеркалом — трассер гаснет у поверхности, брызги
+      let waterHitPoint: THREE.Vector3 | null = null
+      if (!hitBot && !hitVehicle && !hitAnimal && !hitBird && hitMineIdx < 0 && hitTirIdx < 0 && !hitWall) {
+        const wsEnd = waterSurfaceAt(hitPoint.x, hitPoint.z)
+        if (wsEnd !== null && hitPoint.y < wsEnd && origin.y > wsEnd) {
+          const t = Math.min(1, Math.max(0, (origin.y - wsEnd) / (origin.y - hitPoint.y)))
+          waterHitPoint = origin.clone().lerp(hitPoint, t)
+        }
+      }
       // трассер-«штрих» летит от дула + импульсный свет
       const muzzle = origin.clone().addScaledVector(d, 0.9)
-      this.effects.spawnTracer(muzzle, hitPoint)
+      this.effects.spawnTracer(muzzle, waterHitPoint ?? hitPoint)
       if (fromPlayer) this.effects.muzzleFlash(origin, d)
       if (hitMineIdx >= 0) {
         // пуля прошила диск — детонация на месте (как расстрел мины
@@ -1790,6 +1819,9 @@ export class Game {
           // след от пули на стене + пыль
           this.effects.impact(hitWall.point, hitWall.normal, 'wall')
         }
+      } else if (waterHitPoint) {
+        // v59: пуля погасла у зеркала воды — брызги (без декали)
+        this.spawnParticles(waterHitPoint, 0xcfe4f0, 4, 2.2)
       } else {
         // пыль от попадания в землю
         this.effects.impact(hitPoint, UP_NORMAL, 'ground')
@@ -2429,11 +2461,29 @@ export class Game {
       dir.divideScalar(len)
       const wall = raycastColliders(at, dir, len)
       if (wall && wall.dist < len - 0.4) return 0.25
-      return 1
+      // v59 БАГФИКС «осколки сквозь дамбу»: LOS осколков проверял
+      // только коллайдеры — РЕЛЬЕФ не сэмплровался: граната за
+      // гребнем/телом плотины/стенкой карьера била СКВОЗЬ них на
+      // полном уроне (боты при этом рельеф в зрении учитывали с v48).
+      // Тот же шаг ≤5 м (кап 24 — радиусы взрывов ≤12 м, редко
+      // дальше), гашение ×0.25 — фуганный «удар» через окно жив
+      let mul = 1
+      const steps = Math.min(24, Math.max(2, Math.ceil(len / 5)))
+      for (let i = 1; i < steps; i++) {
+        const t = (i / steps) * len
+        const px = at.x + dir.x * t, py = at.y + dir.y * t, pz = at.z + dir.z * t
+        if (py < terrainHeight(px, pz) + 0.12 && !inTunnelVoid(px, py, pz)) { mul = 0.25; break }
+      }
+      return mul
     }
     // урон игроку
+    // v59 БАГФИКС «НЕУЯЗВИМЫЙ ДЕСАНТ»: гейт state==='ground' делал
+    // падающего/под куполом БЕССМЕРТНЫМ для взрывов (граната/бочка/
+    // бомбардировка/РПГ в упор — 0 HP), тогда как боты в воздухе
+    // честно страдали. Теперь урон идёт в любом состоянии (мертвецу
+    // — фильтр hp>0); асимметрия «боты бьют меня, а мир — нет» ушла
     const pd = at.distanceTo(this.player.eyePos())
-    if (pd < radius && this.player.state === 'ground') {
+    if (pd < radius && this.player.hp > 0) {
       const dmg = maxDmg * (1 - pd / radius) * fragBlocked(this.player.eyePos())
       this.player.takeDamage(dmg, false)
       if (this.player.hp <= 0 && this.phase !== 'over') {
@@ -2605,7 +2655,9 @@ export class Game {
     // --- игрок: ослепление зависит от дистанции и угла взгляда ---
     const eye = this.player.eyePos()
     const d = eye.distanceTo(at)
-    if (d < 22 && this.player.state === 'ground') {
+    // v59: ослепление — тоже без ground-гейта (вспышка в лицо при
+    // прыжке с куполом ослепляет честно; мертвеца не трогаем)
+    if (d < 22 && this.player.hp > 0) {
       const dirTo = at.clone().sub(eye)
       if (dirTo.lengthSq() > 0.01) {
         dirTo.normalize()
@@ -2620,6 +2672,16 @@ export class Game {
         if (losLen > 0.4) {
           const w = raycastColliders(at, losDir.normalize(), losLen)
           blocked = !!w && w.dist < losLen - 0.3
+          // v59: рельеф и для вспышки (граната «ЗАРИ» за гребнем
+          // больше не слепит сквозь холм — симметрия fragBlocked)
+          if (!blocked) {
+            const steps = Math.min(24, Math.max(2, Math.ceil(losLen / 5)))
+            for (let i = 1; i < steps; i++) {
+              const t = (i / steps) * losLen
+              const px = at.x + losDir.x * t, py = at.y + losDir.y * t, pz = at.z + losDir.z * t
+              if (py < terrainHeight(px, pz) + 0.12 && !inTunnelVoid(px, py, pz)) { blocked = true; break }
+            }
+          }
         }
         // v54: спиной (facing=0) — вообще не слепит (раньше 30% силы)
         const faceMul = facing > 0 ? 0.3 + 0.7 * facing : 0
@@ -2692,7 +2754,9 @@ export class Game {
       // колеса (29 м) горели от молотова, лежащего этажом/ярусом НИЖЕ
       // (у взрыва — честная 3D-дистанция, у мины — dy<2.2). Теперь
       // вертикальный фильтр и здесь: колонна огня не достаёт выше 2.2 м
-      if (this.player.state === 'ground' && this.player.hp > 0) {
+      // v59: гейт 'ground' снят (см. explosion) — огонь достаёт и
+      // десантника, задевшего кромку зоны огня при снижении
+      if (this.player.hp > 0) {
         const dx = this.player.pos.x - f.pos.x
         const dz = this.player.pos.z - f.pos.z
         const dy = Math.abs(this.player.pos.y - f.pos.y)
@@ -2787,7 +2851,14 @@ export class Game {
       // перекрытий 2 этажа и палуб мостов (floorHeight), а не голый
       // рельеф. Банка под мостом в воде по-прежнему идёт ко дну —
       // палуба выше неё «полом» не считается (правило feetY+0.7)
-      const groundY = floorHeight(next.x, next.z, next.y)
+      // v59 БАГФИКС «граната тонет на ложе»: floorHeight над водой —
+      // ДНО: банка ложилась на ложе «ТИХОГО»/моря и взрывалась в
+      // 4 м под зеркалом беззвучно-безследно (у РПГ с v56 — всплеск
+      // у зеркала). Теперь ЗЕРКАЛО — «пол» для гранаты/«ЗАРИ»/дыма:
+      // банка держится у поверхности до срабатывания замедлителя
+      const groundY0 = floorHeight(next.x, next.z, next.y)
+      const wsG = waterSurfaceAt(next.x, next.z)
+      const groundY = wsG !== null && groundY0 < wsG ? wsG : groundY0
       if (next.y < groundY + 0.12) {
         if (g.molotov) {
           // разбилась о землю / палубу / перекрытие
@@ -3766,7 +3837,12 @@ export class Game {
     }
     // v58: громкость ветра — по вертикальной скорости (падение гудит,
     // под куполом — шелест; тикаем 4 р/с, чтобы не щёлкал автоматом)
+    // v59 БАГФИКС «тихий прыжок с ИКАРА/вышки»: узел ветра создавался
+    // ТОЛЬКО в jumpFromPlane — прыжки с дельтаплана/колеса/троса/вышки
+    // падали в тишине (windSet писал в пустоту). Стартуем при ЛЮБОМ
+    // входе в падение (однократно — wind() наслаивает петли)
     if (this.player.state === 'freefall' || this.player.state === 'parachute') {
+      if (!this.windOn) { this.windOn = true; audio.wind() }
       this.windTickT -= dt
       if (this.windTickT <= 0) {
         this.windTickT = 0.25
@@ -3834,8 +3910,11 @@ export class Game {
     // v46: за удочкой — в руках удочка (мир-модель fishing.ts)
     // v58 «ДЕСАНТ»: в СВОБОДНОМ ПАДЕНИИ руки расставлены для
     // стабилизации тела — viewmodel скрыт (под куполом — как было)
-    this.player.viewModel.visible = (this.player.state === 'ground'
-      || this.player.state === 'parachute') && !this.player.manning && !this.fishing.active
+    // v59: под куполом ствол СКРЫТ — стрельба там заблокирована
+    // (tryFire: state!=='ground'), а модель в руках вводила в
+    // заблуждение «мёртвый спуск» (ЛКМ без выстрела и отклика)
+    this.player.viewModel.visible = this.player.state === 'ground'
+      && !this.player.manning && !this.fishing.active
 
     // FOV (ADS с учётом оптики + лёгкий разгон на спринте);
     // v36: за «УТЁСом» ПКМ — лёгкое «прицеливание» по механическому
@@ -3864,7 +3943,12 @@ export class Game {
     if (this.phase !== 'plane') {
       this.zone.update(dt, this.player.pos)
       // урон от зоны игроку
-      if (this.player.state === 'ground' && this.zone.outside(this.player.pos.x, this.player.pos.z)) {
+      // v59 БАГФИКС «зона не тикает в воздухе»: гейт state==='ground'
+      // давал халяву — весь спуск (25–35 с с 400 м, дольше с крыш/
+      // ИКАРА) синяя зона НЕ ТИКАЛА, красный барраж не целился, взрыв
+      // у ног не бил: в фазах 5–7 это сотни HP бесплатного прохода
+      // закрытого круга. Как в PUBG — яд достаёт и в воздухе
+      if (this.player.hp > 0 && this.zone.outside(this.player.pos.x, this.player.pos.z)) {
         this.player.zoneDamage(this.zone.dps, dt)
         this.zoneTickTimer -= dt
         if (this.zoneTickTimer <= 0) { this.zoneTickTimer = 1.2; audio.zoneTick() }
@@ -3966,6 +4050,23 @@ export class Game {
         // нет. Теперь и «воздушный» пол отсекается
         if (floorHeight(ax, az, 9999) - terrainHeight(ax, az) > 1.2) continue
         if (!onBuilding) break
+      }
+      // v59 БАГФИКС «мокрый фолбэк аирдропа»: после 20 неудачных проб
+      // оставалась ПОСЛЕДНЯЯ точка — при зоне над водой ящик ТОНУЛ
+      // (вскрыть вплавь можно, подобрать дно-лут — нет: dy≤1.2 у
+      // LootManager) и стягивал туда ботов (alertAirdrop). Финальный
+      // фолбэк — идти к центру зоны шагами по 15 м до первой сухой
+      // ровной точки (центр с v59 — гарантированно на суше)
+      if (waterSurfaceAt(ax, az) !== null || terrainHeight(ax, az) <= 1.5
+        || floorHeight(ax, az, 9999) - terrainHeight(ax, az) > 1.2) {
+        const cx = this.zone.center.x, cz = this.zone.center.y
+        for (let g = 0; g < 90; g++) {
+          const dc = Math.max(1, Math.hypot(cx - ax, cz - az))
+          ax += (cx - ax) / dc * 15
+          az += (cz - az) / dc * 15
+          if (waterSurfaceAt(ax, az) === null && terrainHeight(ax, az) > 1.5
+            && floorHeight(ax, az, 9999) - terrainHeight(ax, az) <= 1.2) break
+        }
       }
       // v18: ящик сбрасывает ПРОЛЕТАЮЩИЙ транспортник — катапульта
       // в момент, когда он над точкой (сам момент — в update ниже)
@@ -4325,7 +4426,12 @@ export class Game {
     let place = ''
     if (this.player.state !== 'plane') {
       // v10: на мосту — имя моста («КАМЕНСКИЙ МОСТ»)
-      const br = bridgeAt(this.player.pos.x, this.player.pos.z)
+      // v59 БАГФИКС «пловец „на мосту“»: чисто 2D-проверка bridgeAt
+      // вешала имя моста каждому, кто ПЛЫЛ/ГРЕБ ПОД пролётом — теперь
+      // мост «наш», только если мы у самой палубы (±2.5 м — класс
+      // высотно-слепых проверок v57)
+      const brRaw = bridgeAt(this.player.pos.x, this.player.pos.z)
+      const br = brRaw && Math.abs(this.player.pos.y - bridgeDeckY(brRaw, this.player.pos.x, this.player.pos.z)) < 2.5 ? brRaw : null
       // v48 «ВОЛНА»: на шхере — её имя (островки малы для TOWNS_LAYOUT,
       // но игрок обязан видеть «ШХЕРА «БЕЛЯК»», а не «КАМЕНКА · 190 м»)
       let isl = ''
@@ -4382,7 +4488,11 @@ export class Game {
       chutePhase: this.player.chutePhase,
       flareReady: this.player.state === 'parachute'
         && this.player.chutePhase === 'flying'
-        && this.player.agl() <= 8,
+        // v59: порог подсказки 8 → 10 м — синхронно с окном ввода
+        // [ПРОБЕЛ] в GameShell (<=10): раньше в полосе 8–10 м фларе
+        // СРАБАТЫВАЛ молча, без подсказки — приученные ждать игроки
+        // пропускали окно (купол 5 м/с съедает 2 м за 0.4 с)
+        && this.player.agl() <= 10,
       hitMarker: this.hitMarkerT,
       hitDmg: this.hitMarkerT > 0 ? this.hitDmgVal : 0,
       hitKill: this.hitKillFlag && this.hitMarkerT > 0,
@@ -4397,7 +4507,7 @@ export class Game {
       driving: this.player.driving,
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
-      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : drv.kind === 'pickup' ? 'ПИКАП «БАРС»' : 'БАГГИ «ШИЛО»') : '',
+      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : drv.kind === 'pickup' ? 'ПИКАП «БАРС»' : drv.kind === 'bike' ? 'ВЕЛОСИПЕД «СТРЕЛА»' : 'БАГГИ «ШИЛО»') : '',
       vehicleSpot: this.spotSearchOn,
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),

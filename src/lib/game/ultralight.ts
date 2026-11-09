@@ -331,6 +331,12 @@ export class TrikeSystem {
       player.driving = false
       player.pos.set(this.group.position.x, this.group.position.y + 1.4, this.group.position.z)
       player.setState('freefall')
+      // v59 БАГФИКС «мёртвая инерция»: прыжок обнулял vel, но физика
+      // падения читает ffVel — покинувший «ИКАР» на 25 м/с падал
+      // СТОЛБОМ (дельтаплан улетал вперёд, пилот — отвесно вниз).
+      // Наследуем скорость борта (курс — как у step())
+      const jf = Math.min(this.speed, 30)
+      player.ffVel.set(Math.sin(this.yaw) * jf, 0, Math.cos(this.yaw) * jf)
       player.vel.set(0, 0, 0)
       this.stopEngine()
       return 'ПРЫЖОК С «ИКАРА» — ПАРАШЮТ!'
@@ -395,7 +401,13 @@ export class TrikeSystem {
     // на воду не рвём — всплеск; на землю — полноценный взрыв
     if (water) {
       this.hooks.onSplash(this.group.position.clone())
-      this.group.position.y = 0.25
+      // v59 БАГФИКС «остов под ложем «ТИХОГО»»: жёстко 0.25 — уровень
+      // МОРЯ: над водохранилищем (зеркало 6.5, ложе 2.5) обгоревший
+      // остов телепортировался НА 2.25 м ПОД дно — невидим и
+      // недосягаем весь матч, а выброс пилота шёл по ложу — кадр
+      // «ныряния» камерой. Теперь — МЕСТНОЕ зеркало (+0.25)
+      const wsW = waterSurfaceAt(this.group.position.x, this.group.position.z)
+      this.group.position.y = (wsW ?? 0) + 0.25
     } else {
       this.hooks.onCrash(this.group.position.clone(), hadPilot)
     }
@@ -417,7 +429,10 @@ export class TrikeSystem {
       const ez = this.group.position.z + side.z * 2.6
       // v52: высота выброса — по опоре (плита ВПП/крыша/палуба),
       // не по «голому» рельефу; на воде — Math.max(·,0) → плавание
-      player.pos.set(ex, Math.max(this.groundYAt(ex, ez, this.group.position.y), 0) + 0.02, ez)
+      // v59: МЕСТНОЕ зеркало вместо 0 (класс фикса выше: на «ТИХОМ»
+      // пилота выбрасывало на ложе 2.5 в 4 м под водой)
+      const wsE = waterSurfaceAt(ex, ez)
+      player.pos.set(ex, Math.max(this.groundYAt(ex, ez, this.group.position.y), wsE ?? 0) + 0.02, ez)
       player.setState('ground')
       player.grounded = true
       player.vel.set(0, 0, 0)
@@ -447,11 +462,20 @@ export class TrikeSystem {
     // допускает |v|≤1.2) — машина катилась по инерции ВЕЧНО
     // (boardable требует <0.6 — F перестал работать до конца
     // матча). Гасим скорость качением и держим колёса на опоре
+    // v59 БАГФИКС «призрак-ИКАР»: брошенная на ходу машина не
+    // проверяла ни воду, ни стены — молча тонула без всплеска
+    // (крэш-логика живёт в checkGround, а эта ветка её пропускала) и
+    // ехала сквозь ангары. Вода — катастрофа со всплеском
     if (!this.riding) {
       if (this.speed > 0) {
         this.speed = Math.max(0, this.speed - 3.5 * dt)
         this.step(dt)
         const p = this.group.position
+        const wsC = waterSurfaceAt(p.x, p.z)
+        if (wsC !== null && p.y < wsC + 0.3) {
+          this.crash(false, null, true)
+          return
+        }
         p.y = this.groundYAt(p.x, p.z, p.y + 0.15)
         this.place()
       }

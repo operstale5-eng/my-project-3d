@@ -13,13 +13,16 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { RAILWAY, RAIL_LEN, RAIL_UX, RAIL_UZ, railYAt, terrainHeight } from './world'
+import { RAILWAY, RAIL_UX, RAIL_UZ, railYAt, terrainHeight } from './world'
 import type { PlayerController } from './player'
 import { dynamicColliders, type Collider } from './physics'
 
 export const DREZ = {
   startS: 9,               // старт: у горловины станции
-  minS: 7, maxS: RAIL_LEN - 5.5,   // упоры (буфера в концах пути)
+  // v59 БАГФИКС «дрезина по воздуху»: путь физически заканчивается
+  // у берега (упор на s 194.2, вода с s 199) — раньше maxS = 206
+  // позволял выкатиться на «воздушные» рельсы и высадиться в воду
+  minS: 7, maxS: 192,      // упоры (буфер у кромки воды)
   accel: 2.3,              // м/с² при качании
   maxSpeed: 6.2,           // вперёд ( station → лесопогрузка)
   maxSpeedRev: 3.6,        // назад
