@@ -158,7 +158,12 @@ export class ZiplineSystem {
       player.pos.set(this._p.x, this._p.y - ZIP.hangH + 0.4, this._p.z)
       player.setState('freefall')
       this._dir.set(Math.sin(this.yaw), 0, Math.cos(this.yaw))
-      player.vel.copy(this._dir).multiplyScalar(Math.min(this.v, 9))
+      // v59 БАГФИКС «мёртвая инерция»: бросок писался в player.vel,
+      // который физика падения НЕ ЧИТАЕТ (она интегрирует ffVel) —
+      // сход с троса падал отвесным столбом без баллистической дуги
+      const vJump = Math.min(this.v, 9)
+      player.ffVel.set(this._dir.x * vJump, 0, this._dir.z * vJump)
+      player.vel.copy(this._dir).multiplyScalar(vJump)
       return 'ПРЫЖОК СО «СТРЕЛЫ» — ПАРАШЮТ!'
     }
     // хвост трассы: штатный сход у финиша

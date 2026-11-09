@@ -665,13 +665,32 @@ export class PlayerController {
     const capH = 17 + dive * 7
     const hSpd = Math.hypot(this.ffVel.x, this.ffVel.z)
     if (hSpd > capH) {
-      const sc = capH / hSpd
+      // v59 БАГФИКС «наследованный ход самолёта глох на 1-м кадре»:
+      // жёсткий кламп мгновенно резал 52 м/с борта до 17 — «десантник
+      // реально отстаёт от борта постепенно» (v58) не работало НИ
+      // ОДНОГО кадра (живой тест: hspeed 52.0 → 17.0 за тик HUD).
+      // Теперь излишек над капом СГОРАЕТ аэродинамическим
+      // торможением (~8 м/с²): первые ~3 с после прыжка — честный
+      // снос 52→17, дальность выброса от линии полёта выросла
+      const bleed = Math.min(hSpd - capH, 8 * dt)
+      const sc = Math.max(0, (hSpd - bleed) / hSpd)
       this.ffVel.x *= sc
       this.ffVel.z *= sc
     }
     this.pos.x += this.ffVel.x * dt
     this.pos.z += this.ffVel.z * dt
     this.pos.y += this.ffVel.y * dt
+    // v59 БАГФИКС «паранашют летит сквозь стены»: падение/купол
+    // НИКОГДА не резолвили горизонтальные коллизии — планирование
+    // на 10–13 м/с в стену дома ниже крыши заносило ВНУТРЬ
+    // (посадка на перекрытие без дверей — чит-вход в крепости).
+    // Выталкиваемся тем же резолвером, что и на земле; при ударе
+    // слегка гасим горизонтальную скорость (ощущение удара)
+    const rcFf = resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+    if (rcFf.hit) {
+      this.ffVel.x *= 0.88
+      this.ffVel.z *= 0.88
+    }
     // v49 БАГФИКС «приводнение на дно»: свободное падение над глубокой
     // водой «приземлялось» по ДНУ (terrainHeight −5..−8): под куполом
     // камера погружалась на 1–2 с. Теперь встреча с зеркалом воды —
@@ -679,6 +698,16 @@ export class PlayerController {
     // v55: и озеро — зеркало из waterSurfaceAt (6.5)
     const wsF = waterSurfaceAt(this.pos.x, this.pos.z)
     if (wsF !== null && this.pos.y <= wsF + 0.02) {
+      // v59 БАГФИКС «мелководье даром»: пике 82 м/с в 20 см воды у
+      // кромки считалось безвредным приводнением — мель мельче
+      // 0.55 м гасит скорость как ТВЁРДОЕ (в реале мелководье не
+      // щадит); глубже — честное приводнение без урона
+      const depthF = wsF - terrainHeight(this.pos.x, this.pos.z)
+      if (depthF < 0.55) {
+        this.pos.y = terrainHeight(this.pos.x, this.pos.z)
+        this.landOn(false)
+        return
+      }
       this.pos.y = Math.max(terrainHeight(this.pos.x, this.pos.z), wsF - 1.25)
       this.vel.set(0, 0, 0)
       this.landOn(true)
@@ -779,12 +808,32 @@ export class PlayerController {
       this.pos.z += this.chVel.y * dt
       this.pos.y += this.chVy * dt
     }
+    // v59 БАГФИКС «купол летит сквозь стены» (см. updateFreefall):
+    // резолвим горизонталь во ВСЕХ фазах купола (сосиска/наполнение/
+    // полёт) — врезался в стену — чуть гасим снос
+    {
+      const rcCh = resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+      if (rcCh.hit) {
+        this.chVel.x *= 0.85
+        this.chVel.y *= 0.85
+        this.ffVel.x *= 0.85
+        this.ffVel.z *= 0.85
+      }
+    }
 
     // v49 БАГФИКС: купол над глубокой водой опускался ПОД поверхность
     // до самого дна — теперь приводнение = посадка в плавание
     // v55: и озеро — зеркало из waterSurfaceAt
     const wsP = waterSurfaceAt(this.pos.x, this.pos.z)
     if (wsP !== null && this.pos.y <= wsP + 0.02) {
+      // v59: мель < 0.55 м под куполом — как твёрдая поверхность
+      // (без фларе — жёсткая посадка с уроном; глубже — приводнение)
+      const depthP = wsP - terrainHeight(this.pos.x, this.pos.z)
+      if (depthP < 0.55) {
+        this.pos.y = terrainHeight(this.pos.x, this.pos.z)
+        this.landOn(false)
+        return
+      }
       this.pos.y = Math.max(terrainHeight(this.pos.x, this.pos.z), wsP - 1.25)
       this.landOn(true)
       return
@@ -849,7 +898,12 @@ export class PlayerController {
    */
   private landOn(water: boolean) {
     const underCanopy = this.state === 'parachute'
-    const vy = underCanopy ? this.chVy : this.ffVel.y
+    // v59 БАГФИКС «скорость посадки из прошлогоднего снега»: chVy
+    // присваивается только при переходе inflate→flying — касание
+    // ЗЕМЛИ в фазе наполнения читало chVy=0: тост «МЯГКАЯ ПОСАДКА
+    // 0.0 м/с» при фактическом ударе 6 м/с (без урона!). Теперь в
+    // незакрытых фазах — честная текущая ffVel.y (как в vspeed())
+    const vy = underCanopy && this.chutePhase === 'flying' ? this.chVy : this.ffVel.y
     const vh = underCanopy && this.chutePhase === 'flying'
       ? this.chVel.length()
       : Math.hypot(this.ffVel.x, this.ffVel.z)

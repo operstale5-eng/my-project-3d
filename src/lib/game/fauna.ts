@@ -97,7 +97,10 @@ const DEER_HERDS: { x: number; z: number }[] = [
 ]
 /** кабаны-одиночки */
 const BOAR_SPOTS: { x: number; z: number }[] = [
-  { x: -580, z: 120 },  // юго-западный прибрежный лес
+  // v59: точка (-580,120) накрыта СВАЛКОЙ «ОТВАЛ» (r+25=55,
+  // было 39 м) — кабан «в городе» (test_v49 красный). Сдвиг на
+  // (+22,+18): 62 м от свалки, сухой лес 5.6 — зонд v59_probe_boar
+  { x: -558, z: 138 },  // юго-западный прибрежный лес
   // v56 БАГФИКС «кабан на дне «ТИХОГО»»: точка (-120,160) — d≈0.47
   // эллипса чаши, ГЛУБОКАЯ вода: кабан спавнился на ложе 2.5 и
   // БЕСКОНЕЧНО КРУТИЛСЯ на месте (каждый микрошаг — вода, поворот;
@@ -191,10 +194,19 @@ export class FaunaSystem {
     for (const b of BOAR_SPOTS) {
       // v56: ретраи от воды (как у зайцев — джиттер ±5 может
       // закинуть в чашу у берега)
+      // v59 БАГФИКС «кабан-нимф»: после 6 неудачных ретраев спавн
+      // шёл ВСЁ РАВНО (джиттер мог снова попасть в воду) — теперь
+      // фолбэк на центр спота (он сухой по построению), а если мокр
+      // и он — спот пропускается (один кабан реже — лучше, чем
+      // «кабан на дне «ТИХОГО»»)
       let x = b.x + (rand() - 0.5) * 10, z = b.z + (rand() - 0.5) * 10
       for (let tries = 0; tries < 6 && waterSurfaceAt(x, z) !== null; tries++) {
         x = b.x + (rand() - 0.5) * 10
         z = b.z + (rand() - 0.5) * 10
+      }
+      if (waterSurfaceAt(x, z) !== null) {
+        if (waterSurfaceAt(b.x, b.z) === null) { x = b.x; z = b.z }
+        else continue
       }
       this.spawn('boar', x, z, false, false)
     }
@@ -674,6 +686,10 @@ export class FaunaSystem {
       }
 
       // --- v43: отталкивание от сородичей (не слипаются в точку) ---
+      // v59 БАГФИКС «вытолкнул в воду»: толчок не проверял воду —
+      // оленя/кабана у кромки «ТИХОГО»/моря выпихивало ПОД зеркало
+      // (до первого собственного шага он «шёл по воде»). Мокрую
+      // точку — не занимаем (кто уже в воде — двигается свободно)
       if (a.kind !== 'hare') {
         for (const b of this.animals) {
           if (b === a || !b.alive || b.kind !== a.kind) continue
@@ -682,8 +698,13 @@ export class FaunaSystem {
           if (d2 < 4.8 && d2 > 0.001) {
             const d = Math.sqrt(d2)
             const push = (2.2 - d) * 0.5 * dt
-            a.pos.x += (dx / d) * push
-            a.pos.z += (dz / d) * push
+            const nx2 = a.pos.x + (dx / d) * push
+            const nz2 = a.pos.z + (dz / d) * push
+            const aWet = waterSurfaceAt(a.pos.x, a.pos.z) !== null
+            if (aWet || waterSurfaceAt(nx2, nz2) === null) {
+              a.pos.x = nx2
+              a.pos.z = nz2
+            }
           }
         }
       }

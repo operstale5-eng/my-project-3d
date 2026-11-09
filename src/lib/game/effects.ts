@@ -144,8 +144,21 @@ export class EffectsSystem {
       vel.y += Math.random() * speed * 0.6
       vel.z += (Math.random() - 0.5) * speed
       this.scene.add(sprite)
-      this.smokes.push({ sprite, vel, life: 0.5 + Math.random() * 0.3, maxLife: 0.8, grow: 1.6, baseOp: 0.4 })
+      this.pushSmoke({ sprite, vel, life: 0.5 + Math.random() * 0.3, maxLife: 0.8, grow: 1.6, baseOp: 0.4 })
     }
+  }
+
+  /** v59 БАГФИКС «дымы без крышки»: массив smokes рос БЕЗ предела
+  *  (у декалей/пуль/трассеров лимиты есть) — красный барраж + ЛМГ-бой
+  *  оставляли сотни спрайтов с КЛОНАМИ материалов (сотни draw
+  *  calls). Лимит 80 с FIFO-вытеснением старейших — как декали */
+  private pushSmoke(s: Smoke) {
+    while (this.smokes.length >= 80) {
+      const old = this.smokes.shift()!
+      this.scene.remove(old.sprite)
+      ;(old.sprite.material as THREE.SpriteMaterial).dispose()
+    }
+    this.smokes.push(s)
   }
 
   // ------------------------------------------------------------
@@ -167,7 +180,7 @@ export class EffectsSystem {
       const s0 = 1.4 + Math.random() * 1.2
       sprite.scale.set(s0, s0, 1)
       this.scene.add(sprite)
-      this.smokes.push({
+      this.pushSmoke({
         sprite,
         vel: new THREE.Vector3(
           (Math.random() - 0.5) * 0.4,
@@ -265,7 +278,7 @@ export class EffectsSystem {
         (Math.random() - 0.5) * 3.4,
       )
       this.scene.add(sprite)
-      this.smokes.push({
+      this.pushSmoke({
         sprite, vel,
         life: hot ? 0.55 + Math.random() * 0.3 : 1.7 + Math.random() * 0.9,
         maxLife: 2.4,
