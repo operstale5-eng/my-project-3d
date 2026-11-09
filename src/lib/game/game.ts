@@ -78,6 +78,12 @@ export interface HUDState {
   grenades: number
   planePrompt: boolean
   altitude: number
+  /** v58 «ДЕСАНТ»: панель парашютиста — вертикальная/горизонтальная
+   *  скорость (м/с), фаза купола и готовность выравнивания (фларе) */
+  vspeed: number
+  hspeed: number
+  chutePhase: string
+  flareReady: boolean
   hitMarker: number
   hitDmg: number
   hitKill: boolean
@@ -626,6 +632,8 @@ export class Game {
   private shakeT = 0
   private shakeAmp = 0
   shakeCount = 0 // для тестов: сколько взрывов трясли камеру
+  /** v58 «ДЕСАНТ»: таймер 4 р/с обновления громкости ветра */
+  private windTickT = 0
   // v49 «ВЕЕР»: «направление ветра» для флюгера метеостанции —
   // медленно блуждает (два синуса с разными периодами)
   private meteoWindDir = 0.7
@@ -1115,20 +1123,81 @@ export class Game {
     this.player.attachViewModel(this.camera)
     this.scene.add(this.camera)
 
-    // парашют игрока (виден в фазе спуска)
+    // v58 «ДЕСАНТ»: парашют игрока — СЕМИСЕКЦИОННОЕ крыло-«лапша»
+    // (как реальный ram-air): ячейки с чередованием ткани, стропы
+    // к подвесной системе, вытяжной колдобин-«хвост» и СТРИМЕР
+    // (полоса ткани) на фазе раскрытия. Анимация — в update()
     this.playerChute = new THREE.Group()
-    const chuteMat = new THREE.MeshLambertMaterial({ color: 0xd8c8a0, side: THREE.DoubleSide })
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(3.4, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2.2), chuteMat)
-    canopy.position.y = 0
-    this.playerChute.add(canopy)
-    const lineMat = new THREE.LineBasicMaterial({ color: 0x333333 })
-    for (const [lx, lz] of [[-2.6, -2.6], [2.6, -2.6], [-2.6, 2.6], [2.6, 2.6]] as [number, number][]) {
-      const pts = [new THREE.Vector3(lx * 0.28, -1.6, lz * 0.28), new THREE.Vector3(lx, 2.2, lz)]
-      const lg = new THREE.BufferGeometry().setFromPoints(pts)
-      this.playerChute.add(new THREE.Line(lg, lineMat))
+    this.playerChute.rotation.order = 'YXZ'
+    {
+      const canopyG = new THREE.Group()
+      canopyG.name = 'canopy'
+      canopyG.position.y = 4.35
+      const cellW = 6.4 / 7
+      const cols = [0xd8c8a0, 0xc26034, 0xd8c8a0, 0x8a3a2a, 0xd8c8a0, 0xc26034, 0xd8c8a0]
+      for (let i = 0; i < 7; i++) {
+        const cell = new THREE.Mesh(
+          new THREE.BoxGeometry(cellW * 0.93, 0.3, 2.6),
+          new THREE.MeshLambertMaterial({ color: cols[i], side: THREE.DoubleSide }),
+        )
+        // лёгкая анэдральная кривизна — законцовки ниже центра
+        cell.position.set(-3.2 + cellW * (i + 0.5), -Math.abs(i - 3) * 0.1, 0)
+        // хвостовая кромка чуть выше носовой (аэродинамический профиль)
+        cell.rotation.x = -0.06
+        canopyG.add(cell)
+      }
+      // стабилизатор-«хвост» (вытяжной парашют за куполом)
+      const tail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.5, 0.9),
+        new THREE.MeshLambertMaterial({ color: 0xe8b83a, side: THREE.DoubleSide }),
+      )
+      tail.position.set(0, 0.1, -1.7)
+      canopyG.add(tail)
+      this.playerChute.add(canopyG)
+      // СТРИМЕР — полоса ткани, пока купол в «сосиске»
+      const streamer = new THREE.Mesh(
+        new THREE.BoxGeometry(0.35, 0.1, 4.2),
+        new THREE.MeshLambertMaterial({ color: 0xf0f0e8, side: THREE.DoubleSide }),
+      )
+      streamer.name = 'streamer'
+      streamer.position.set(0, 3.1, -2.4)
+      streamer.visible = false
+      this.playerChute.add(streamer)
+      // стропы: от кромок ячеек к подвесной (плечи на +1.5)
+      const lineMat = new THREE.LineBasicMaterial({ color: 0x333333 })
+      for (const [lx, lz] of [[-3.1, -1.25], [3.1, -1.25], [-3.1, 1.25], [3.1, 1.25], [-1.6, -1.25], [1.6, -1.25], [-1.6, 1.25], [1.6, 1.25]] as [number, number][]) {
+        const pts = [new THREE.Vector3(lx * 0.28, 1.5, lz * 0.28), new THREE.Vector3(lx, 4.2, lz)]
+        const lg = new THREE.BufferGeometry().setFromPoints(pts)
+        this.playerChute.add(new THREE.Line(lg, lineMat))
+      }
     }
     this.playerChute.visible = false
     this.scene.add(this.playerChute)
+
+    // v58 «ДЕСАНТ»: посадка — тост + звук + тряска (жёсткая) и
+    // смерть от удара о землю (раньше урона от посадки не было вовсе)
+    this.player.onLanding = (l) => {
+      audio.windSet(0)
+      audio.stopAmbient()
+      if (l.water) {
+        this.callbacks.onEventToast?.('ПРИВОДНЕНИЕ', 'урона нет — но вы мокрый')
+        return
+      }
+      if (l.soft) {
+        this.callbacks.onEventToast?.('МЯГКАЯ ПОСАДКА', `${l.vy.toFixed(1)} м/с — как в учебнике`)
+      } else {
+        this.callbacks.onEventToast?.('ЖЁСТКАЯ ПОСАДКА', `−${Math.round(l.dmg)} HP · ${l.vy.toFixed(1)} м/с`)
+        this.shakeT = Math.max(this.shakeT, 0.4)
+        this.shakeAmp = Math.max(this.shakeAmp, 0.3)
+        audio.hardLanding()
+      }
+      // разбился насмерть — честная запись в килл-фид + конец матча
+      if (this.player.hp <= 0 && this.phase !== 'over') {
+        this.playerKiller = 'ЖЁСТКАЯ ПОСАДКА'
+        this.callbacks.onKillFeed?.({ killer: 'ЗЕМЛЯ', victim: this.pn(), weapon: 'ПАРАШЮТ', t: performance.now() })
+        this.endMatch(false)
+      }
+    }
 
     // колбэки ботов
     this.bots.onKillFeed = (killer, victim, weapon) => {
@@ -1294,6 +1363,13 @@ export class Game {
     this.player.pos.set(p.x, p.y, p.z)
     this.planeJumped = true
     this.player.setState('freefall')
+    // v58 «ДЕСАНТ»: на выходе НАСЛЕДУЕМ скорость самолёта (~52 м/с
+    // по курсу) — десантник реально «отстаёт» от борта постепенно,
+    // а раньше мгновенно повисал неподвижной точкой в потоке
+    const pd = this.plane!.dir()
+    this.player.ffVel.set(pd.x * 52, 0, pd.y * 52)
+    this.player.flareT = -1
+    this.player.chutePhase = 'flying'
     audio.stopAmbient()
     audio.wind()
   }
@@ -3514,6 +3590,18 @@ export class Game {
           // конец конуса сидит на шарнире): только −sag, без −π/2
           ma.windsockCone.rotation.z = -sag
         }
+        // v58 «ДЕСАНТ»: ветровой конус вышки «ПРЫЖОК» (парк) — тот же
+        // островной ветер: прыгун видит направление сноса ДО прыжка
+        if (pa.towerSock) {
+          let wd2 = this.meteoWindDir + Math.PI - pa.towerSock.rotation.y
+          while (wd2 > Math.PI) wd2 -= Math.PI * 2
+          while (wd2 < -Math.PI) wd2 += Math.PI * 2
+          pa.towerSock.rotation.y += wd2 * Math.min(1, dt * 1.5)
+          const strength2 = (this.weather.active ? 0.85 : 0.45)
+            + Math.sin(this.matchTime * 1.1) * 0.1 + Math.sin(this.matchTime * 2.7 + 0.6) * 0.06
+          const sag2 = Math.max(0.1, 1 - strength2) * 0.85
+          if (pa.towerSockCone) pa.towerSockCone.rotation.z = -sag2
+        }
       }
       // v54 «ВЫМПЕЛ»: промысел ЖИВОЙ — качалки-насосы качают
       // (балансир ±12° с кривошипом, такт ~3.7 с, у второй сдвиг
@@ -3641,15 +3729,50 @@ export class Game {
       }
     }
 
-    // парашют игрока
-    this.playerChute.visible = this.player.state === 'parachute'
-    if (this.playerChute.visible) {
-      this.playerChute.position.set(
-        this.player.pos.x,
-        this.player.pos.y + 3.4,
-        this.player.pos.z,
-      )
-      this.playerChute.rotation.y += dt * 0.25
+    // парашют игрока — v58 «ДЕСАНТ»: курс по yaw, крен в развороте,
+    // фазы раскрытия (сосиска→наполнение) масштабом купола;
+    // константное вращение += dt*0.25 («вертолёт» из старого кода) — убрано
+    const underChute = this.player.state === 'parachute'
+    this.playerChute.visible = underChute
+    if (underChute) {
+      this.playerChute.position.copy(this.player.pos)
+      // нос купола — ПО КУРСУ игрока: forward игрока = (−sin, −cos) →
+      // локальный +Z меша разворачиваем на yaw+π (v58-фикс «задом наперёд»)
+      this.playerChute.rotation.y = this.player.yaw + Math.PI
+      this.playerChute.rotation.z = -this.player.bank * 0.5
+      const ph = this.player.chutePhase
+      const canopy = this.playerChute.getObjectByName('canopy')
+      const streamer = this.playerChute.getObjectByName('streamer')
+      if (canopy) {
+        let s = 1
+        if (ph === 'snivel') s = 0.14
+        else if (ph === 'inflate') {
+          const t = Math.min(1, this.player.chuteT / 0.75)
+          s = 0.14 + 0.86 * (1 - (1 - t) * (1 - t))
+        }
+        canopy.scale.set(s, Math.max(0.1, s), s)
+        // «клевок» носом при торможении стропами / задранные руки при фларе
+        canopy.rotation.x = this.player.flareT >= 0 ? -0.22
+          : this.player.keys['KeyS'] ? 0.1 : 0
+      }
+      if (streamer) {
+        streamer.visible = ph !== 'flying'
+        if (streamer.visible) {
+          // полоса трепещет позади до наполнения
+          const t = this.player.chuteT
+          streamer.rotation.x = Math.sin(t * 18) * 0.12
+        }
+      }
+    }
+    // v58: громкость ветра — по вертикальной скорости (падение гудит,
+    // под куполом — шелест; тикаем 4 р/с, чтобы не щёлкал автоматом)
+    if (this.player.state === 'freefall' || this.player.state === 'parachute') {
+      this.windTickT -= dt
+      if (this.windTickT <= 0) {
+        this.windTickT = 0.25
+        const vs = Math.abs(this.player.vspeed())
+        audio.windSet(Math.max(0.08, Math.min(1, vs / 60)))
+      }
     }
 
     // камера игрока
@@ -3709,21 +3832,27 @@ export class Game {
     // в самолёте оружие убрано (и после смерти его тоже не видно);
     // v36: за станковым «УТЁСом» — руки на пулемёте, viewmodel убран
     // v46: за удочкой — в руках удочка (мир-модель fishing.ts)
+    // v58 «ДЕСАНТ»: в СВОБОДНОМ ПАДЕНИИ руки расставлены для
+    // стабилизации тела — viewmodel скрыт (под куполом — как было)
     this.player.viewModel.visible = (this.player.state === 'ground'
-      || this.player.state === 'freefall'
       || this.player.state === 'parachute') && !this.player.manning && !this.fishing.active
 
     // FOV (ADS с учётом оптики + лёгкий разгон на спринте);
     // v36: за «УТЁСом» ПКМ — лёгкое «прицеливание» по механическому
     // ring-прицелу (×1.15): не сетка снайпера, просто чуть ближе
+    // v58 «ДЕСАНТ»: в падении FOV расширяется со скоростью (до +16 —
+    // «скорость чувствуется»), под куполом — лёгкий +3
     const w = this.player.activeWeapon()
     const eff = this.player.effectiveStats()
     const sprintFov = this.player.sprinting && this.player.state === 'ground' && !this.player.driving ? 5 : 0
+    const fallFov = this.player.state === 'freefall'
+      ? Math.min(16, Math.max(0, -this.player.vspeed() - 20) * 0.3)
+      : this.player.state === 'parachute' ? 3 : 0
     const targetFov = this.player.manning && this.player.ads
       ? this.settings.fov / TURRET_WPN.adsZoom
       : this.player.ads && this.player.state === 'ground' && !this.player.driving
         ? this.settings.fov / eff.adsZoom
-        : this.settings.fov + sprintFov
+        : this.settings.fov + sprintFov + fallFov
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12)
     this.camera.updateProjectionMatrix()
 
@@ -4244,17 +4373,16 @@ export class Game {
       mines: this.player.inv.mines,
       minesActive: this.mines.length,
       planePrompt: this.phase === 'plane' && !this.planeJumped,
-      // v12: высота — от актуальной опоры (палуба/рельеф); в воде — 0.
-      // v56: «в воде» — от МЕСТНОГО зеркала (пловец в «ТИХОМ» на 5.25
-      // показывал «ВЫСОТА 3 М» — от ложа 2.5); сейчас панель видна
-      // только в freefall/parachute, но рассинхрон закрыт
-      altitude: (() => {
-        const px = this.player.pos.x, pz = this.player.pos.z, py = this.player.pos.y
-        const gY = groundHeight(px, pz, py)
-        const wsA = waterSurfaceAt(px, pz)
-        const swimming = wsA !== null && py < wsA + 0.5
-        return Math.max(0, Math.round(py - (swimming ? Math.min(py, wsA ?? 0) : gY)))
-      })(),
+      // v58 «ДЕСАНТ»: панель парашютиста — высота над ОПОРОЙ
+      // (крыша/палуба/рельеф/вода — floorHeight честнее рельефа),
+      // вертикальная и горизонтальная скорость, фаза купола
+      altitude: Math.round(this.player.agl()),
+      vspeed: +this.player.vspeed().toFixed(1),
+      hspeed: +this.player.hspeed().toFixed(1),
+      chutePhase: this.player.chutePhase,
+      flareReady: this.player.state === 'parachute'
+        && this.player.chutePhase === 'flying'
+        && this.player.agl() <= 8,
       hitMarker: this.hitMarkerT,
       hitDmg: this.hitMarkerT > 0 ? this.hitDmgVal : 0,
       hitKill: this.hitKillFlag && this.hitMarkerT > 0,

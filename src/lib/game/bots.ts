@@ -66,6 +66,7 @@ export interface Bot {
   drivingVehicle: Vehicle | null  // v19 «ПЕРЕКАТ»: машина, за рулём которой бот
   driveStuckT: number        // v19: суммарное время буксовки — после 6 с выходим пешком
   tozoneRefD: number         // v49: опорная дистанция до зоны (детектор застревания в tozone)
+  ffVy: number               // v58 «ДЕСАНТ»: текущая скорость свободного падения (разгон 0→52)
 }
 
 export interface BotHitEvent {
@@ -470,6 +471,7 @@ export class BotManager {
         drivingVehicle: null,
         tozoneRefD: -1,
         driveStuckT: 0,
+        ffVy: 0,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
       const fl = gunObj?.getObjectByName('flash')
@@ -754,10 +756,15 @@ export class BotManager {
       bot.pos.z += dz / d * move
       bot.yaw = Math.atan2(dx, dz)
     }
-    bot.pos.y -= 52 * dt
+    // v58 «ДЕСАНТ»: разгон падения 0→52 м/с за ~1.7 с (раньше —
+    // мгновенные 52 с первой секунды) + раскрытие по ПЕРЕКРЫТИЯМ
+    // (floorHeight): над крышами купол открывался поздно
+    bot.ffVy = Math.min(52, bot.ffVy + 30 * dt)
+    bot.pos.y -= bot.ffVy * dt
     // v10: приземление и на палубу моста; v12 — с учётом высоты бота
-    const groundY = groundHeight(bot.pos.x, bot.pos.z, bot.pos.y)
-    if (bot.pos.y < groundY + 90) {
+    // v58: floorHeight вместо groundHeight — и крыши считают опорой
+    const groundY = floorHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+    if (bot.pos.y < groundY + 100) {
       bot.state = 'parachute'
       bot.stateTimer = 0
     }
@@ -796,7 +803,14 @@ export class BotManager {
       bot.pos.z += dz / d * move
       bot.yaw = Math.atan2(dx, dz)
     }
-    bot.pos.y -= 6.5 * dt
+    // v58 «ДЕСАНТ»: первые 0.9 с под куполом — НАПОЛНЕНИЕ: скорость
+    // плавно падает с входной (52) до 6.5 м/с (у игрока то же самое,
+    // только с рывком и звуком). Раньше бот замедлялся мгновенно
+    bot.stateTimer += dt
+    const vy = bot.stateTimer < 0.9
+      ? 6.5 + (52 - 6.5) * Math.max(0, 1 - bot.stateTimer / 0.9)
+      : 6.5
+    bot.pos.y -= vy * dt
     // v10: приземление и на палубу моста; v12 — с учётом высоты бота
     // v49 БАГФИКС «боты проваливаются сквозь крыши»: посадка бота
     // считалась по groundHeight (террен + мосты) — дом под траекторией
@@ -1645,7 +1659,15 @@ export class BotManager {
       chute?: THREE.Object3D
     } | undefined
 
-    if (rig?.chute) rig.chute.visible = bot.state === 'parachute'
+    if (rig?.chute) {
+      rig.chute.visible = bot.state === 'parachute'
+      // v58 «ДЕСАНТ»: наполнение купола бота — масштаб 0.15→1 за 0.75 с
+      // (синхронно с плавным замедлением в updateParachute)
+      const s = bot.state === 'parachute'
+        ? Math.min(1, 0.15 + 0.85 * Math.min(1, bot.stateTimer / 0.75))
+        : 1
+      rig.chute.scale.setScalar(s)
+    }
     // дальний бот не виден — анимацию поз можно не гнать (экономия CPU)
     if (!bot.mesh.visible) return
 

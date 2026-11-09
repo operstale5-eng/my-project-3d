@@ -242,9 +242,17 @@ export default function GameShell() {
       }
       // v12: ПРОБЕЛ тоже раскрывает парашют (раньше — только ЛКМ,
       // хотя подсказка в HUD обещала F)
-      if (e.code === 'Space' && g.player.state === 'freefall') {
-        g.player.openParachute()
-        return
+      // v58 «ДЕСАНТ»: под куполом у земли ПРОБЕЛ = ВЫРАВНИВАНИЕ (фларе) —
+      // резкий выброс строп гасит скорости для мягкой посадки
+      if (e.code === 'Space') {
+        if (g.player.state === 'freefall') {
+          g.player.openParachute()
+          return
+        }
+        if (g.player.state === 'parachute' && g.player.agl() <= 10) {
+          g.player.flare()
+          return
+        }
       }
       if (e.code === 'KeyF') {
         // прыжок с самолёта, парашют или подбор
