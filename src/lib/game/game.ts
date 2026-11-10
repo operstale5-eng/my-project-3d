@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestBell, updateBells, SAFES, BELLS, CHAPEL, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -17,7 +17,7 @@ import { BirdSystem, ButterflySystem, type Bird } from './birds'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData, TurretVisual } from './world'
-import { LootManager, Airdrop } from './loot'
+import { LootManager, Airdrop, makeLootItem } from './loot'
 import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
 import { BotManager } from './bots'
@@ -658,6 +658,8 @@ export class Game {
   // обычному this.airdrop; отдельное поле, чтобы не затирались)
   airdrop2box: Airdrop | null = null
   private flareAirdropUsed = false
+  // v64 «ФАСАД»: таймштамп последнего щелчка сейфа (performance.now)
+  private safeLastClick = 0
   // v37 «ЗАПАДНЯ»: поставленные мины (public — миникарта рисует маркеры)
   mines: MineEntity[] = []
   private mineCd = 0
@@ -869,6 +871,9 @@ export class Game {
       ;(window as unknown as { __rcVeh?: typeof raycastVehicle }).__rcVeh = raycastVehicle
       // v56 «КЛЁВ»: споты рыбалки — живой тест пресноводного улова
       ;(window as unknown as { __fishing?: { name: string; x: number; z: number; y: number; yaw: number }[] }).__fishing = FISHING_SPOTS
+      // v64 «ФАСАД»: сейфы/колокола — для живых тестов взлома и звона
+      ;(window as unknown as { __safes?: { x: number; y: number; z: number; dial: number; opened: boolean }[] }).__safes = SAFES
+      ;(window as unknown as { __bells?: { x: number; y: number; z: number; ringT: number }[] }).__bells = BELLS
       // v53: коллайдеры вокруг точки — живая дефектовка лестниц
       ;(window as unknown as { __cn?: (x: number, z: number) => unknown[] }).__cn = collidersNear
       ;(window as unknown as { __rc2?: (p: THREE.Vector3, r: number, h: number, fy: number) => unknown }).__rc2 = (p, r, h, fy) => resolveCollisions(p, r, h, fy)
@@ -3625,6 +3630,45 @@ export class Game {
       }
     }
 
+    // v64 «ФАСАД»: СЕЙФ «ШИФР» — взлом кодового диска: 4 щелчка
+    // по [F] (между щелчками ≥0.45 с — диск «крутят», а не долбят),
+    // каждый щелчок ГРОМКО слышат боты в 95 м. 4-й — створка
+    // распахивается, содержимое (2×mid + 1×military) у ног
+    const safe = nearestSafe(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.1)
+    if (safe && !safe.opened) {
+      const now = performance.now()
+      if (now - this.safeLastClick < 450) {
+        return `СЕЙФ «ШИФР»: ДИСК ${safe.dial}/4 — НЕ СПЕШИ`
+      }
+      this.safeLastClick = now
+      safe.dial++
+      safe.dialPiv.rotation.z += Math.PI / 2
+      audio.click()
+      this.bots.alertFromShot(new THREE.Vector3(safe.x, safe.y + 1, safe.z), 95)
+      if (safe.dial >= 4) {
+        safe.opened = true
+        safe.doorPiv.rotation.y = -1.9
+        audio.door()
+        for (let i = 0; i < 3; i++) {
+          const item = makeLootItem(i === 2 ? 'military' : 'mid', this.rand)
+          this.loot.spawn(item, safe.x + (this.rand() - 0.5) * 1.1, safe.y + 0.3, safe.z + 0.85 + (this.rand() - 0.5) * 0.5, 'mid')
+        }
+        return 'СЕЙФ «ШИФР» ВСКРЫТ — СОДЕРЖИМОЕ У НОГ'
+      }
+      return `СЕЙФ «ШИФР»: ДИСК ${safe.dial}/4`
+    }
+
+    // v64 «ФАСАД»: КОЛОКОЛ звонницы «НИКОЛА» — верёвка у столба:
+    // [F] → БЛАГОВЕСТ. Звон РАЗНОСИТСЯ — боты в 170 м бегут на звук
+    // (ловушка-приманка: занять позицию и встретить гостей)
+    const bell = nearestBell(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.4)
+    if (bell) {
+      bell.ringT = 2.6
+      audio.bell()
+      this.bots.alertAirdrop(new THREE.Vector3(bell.x, bell.y + 2, bell.z), CHAPEL.lureR)
+      return `БЛАГОВЕСТ! — звон приманивает ботов в ${CHAPEL.lureR} м`
+    }
+
     // дверь
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) {
@@ -3870,6 +3914,12 @@ export class Game {
     if (cab) return 'СЕСТЬ В КАБИНКУ КАНАТКИ'
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
+    // v64 «ФАСАД»: подсказка сейфа (после двери: у стены внутри)
+    const safeLbl = nearestSafe(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.1)
+    if (safeLbl && !safeLbl.opened) return `СЕЙФ «ШИФР»: [F] — ДИСК ${safeLbl.dial}/4`
+    // v64: верёвка колокола — у южного столба звонницы
+    const bellLbl = nearestBell(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.4)
+    if (bellLbl) return 'ВЕРЁВКА ЗВОННИЦЫ: [F] — БЛАГОВЕСТ (приманит ботов)'
     const v = this.vehicles.nearest(this.player.pos, 3.4)
     if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : v.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : 'БАГГИ «ШИЛО»'}`
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
@@ -4153,6 +4203,8 @@ export class Game {
 
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
+    // v64 «ФАСАД»: качание колоколов звонницы (затухание после звона)
+    updateBells(dt)
 
     // v17 «БЕРЁЗА»: наезд на взрывную бочку — детонация (водитель
     // машины отвечает за взрыв). Скорость ≥ 14 км/ч — «протаранить».

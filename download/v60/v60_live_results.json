@@ -1,27 +1,27 @@
 {
  "drop": {
-  "calls": 276,
-  "tris": 303157,
+  "calls": 308,
+  "tris": 317413,
   "frames": 8
  },
  "structure": {
-  "chunks": 254,
+  "chunks": 256,
   "vcMats": 2,
-  "otherMats": 37,
-  "groups": 85
+  "otherMats": 38,
+  "groups": 100
  },
  "clean": {
-  "calls": 1420,
-  "tris": 690665
+  "calls": 2370,
+  "tris": 807135
  },
  "cull": {
   "center": {
-   "chunks": 234,
-   "groups": 81
+   "chunks": 256,
+   "groups": 100
   },
   "corner": {
-   "chunks": 52,
-   "groups": 15
+   "chunks": 100,
+   "groups": 31
   },
   "farVehHidden": true,
   "nearVehShown": true
