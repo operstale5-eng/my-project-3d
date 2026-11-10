@@ -31,6 +31,7 @@ import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
 import { RideSystem } from './rides'
 import { TirSystem } from './tir'
+import { DroneSystem, DRONE } from './drone'
 import { audio } from './audio'
 import { EffectsSystem } from './effects'
 import { WeatherSystem } from './weather'
@@ -153,6 +154,11 @@ export interface HUDState {
   zipline: { speed: number; toEnd: number } | null
   /** v46 «РЫБАЛКА»: панель ужения (active=false = за удочку не взялись) */
   fishing: { active: boolean; phase: string; message: string; hint: string }
+  /** v63 «ФИЛИН»: панель оператора дрона (null = борт в рюкзаке) */
+  drone: { battery: number; alt: number; dist: number; marks: number; out: boolean } | null
+  /** v63: борт в рюкзаке (заряд текущего, для инвентаря/подсказок) */
+  droneHas: number
+  droneCharge: number
   // ---- v36 «КАРАУЛ»: панель станкового «УТЁСА» ----
   turret: boolean         // игрок за пулемётом
   turretBelt: number      // патронов в ленте (0..50)
@@ -597,6 +603,8 @@ export class Game {
   zipline: ZiplineSystem
   // v46 «РЫБАЛКА»: ужение «на поплавок» (пирс Каменки/карьер/санаторий)
   fishing: FishingSystem
+  // v63 «ФИЛИН»: разведывательный квадрокоптер ([V] — запуск/отзыв)
+  drone: DroneSystem
   // v42 «ФАУНА»: олени + кабаны (дикая природа острова)
   fauna: FaunaSystem
   // v47 «СТАЯ»: чайки/вороны (отстрел) + бабочки (амбиент)
@@ -1043,6 +1051,9 @@ export class Game {
     // v52 «СТРЕЛА»: тросовый спуск со смотровой башни МЕТЕО — тележка/
     // физика (башня/трос/финиш — статика world.ts, миникарта тоже)
     this.zipline = new ZiplineSystem(this.scene, settings.quality !== 'low', audio)
+    // v63 «ФИЛИН»: разведдрон в рюкзаке — запуск [V], FPV-камера,
+    // батарея/радиус/метки врагов (физика — drone.ts)
+    this.drone = new DroneSystem(this.scene, settings.quality !== 'low', audio)
 
     // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
     this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
@@ -1499,6 +1510,10 @@ export class Game {
     this.trike.detachPlayer(this.player)
     // v52 «СТРЕЛА»: с троса тоже сходим (если успели зацепиться)
     this.zipline.detachPlayer(this.player)
+    // v63 «ФИЛИН»: борт приземляем (остаток батареи — в рюкзак)
+    if (this.drone.active) {
+      this.player.inv.droneCharge = this.drone.recall()
+    }
     // v36 «КАРАУЛ»: за пулемётом — сходим (дальше камера наблюдателя
     // свободна, HUD не показывает панель «УТЁСА» после смерти)
     if (this.player.manning) this.exitTurret()
@@ -1888,6 +1903,8 @@ export class Game {
           const res = this.bots.damageBot(hitBot, dmg, head, this.pn(), w.name)
           this.player.stats.damage += res.actual
           if (res.killed) this.notePlayerKill(hitBot.name, head)
+          // v63 «ОБРАТНАЯ СВЯЗЬ»: цифра урона у точки попадания
+          this.effects.spawnDmgNum(hitPoint, res.actual, res.killed, head)
           audio.hitmarker()
           this.hitMarkerT = 0.3
           this.hitDmgVal = Math.round(res.actual)
@@ -2036,6 +2053,8 @@ export class Game {
       const res = this.bots.damageBot(b, w.damage, false, this.pn(), w.name)
       this.player.stats.damage += res.actual
       if (res.killed) this.notePlayerKill(b.name, false)
+      // v63: цифра урона — взрыв/снаряд тоже отвечает
+      this.effects.spawnDmgNum(new THREE.Vector3(b.pos.x, b.pos.y + 1.4, b.pos.z), res.actual, res.killed, false)
       audio.hitmarker()
       audio.bodyHit()
       this.hitMarkerT = 0.3
@@ -2347,6 +2366,8 @@ export class Game {
         const res = this.bots.damageBot(hitBot, dmg, head, this.pn(), w.name)
         this.player.stats.damage += res.actual
         if (res.killed) this.notePlayerKill(hitBot.name, head)
+        // v63: цифра урона — арбалетный болт
+        this.effects.spawnDmgNum(hitP, res.actual, res.killed, head)
         audio.hitmarker()
         this.hitMarkerT = 0.3
         this.hitDmgVal = Math.round(res.actual)
@@ -3219,6 +3240,36 @@ export class Game {
   }
 
   // ------------------------------------------------------------
+  // v63 «ФИЛИН»: РАЗВЕДДРОН — запуск [V] с земли и отзыв тем же [V].
+  // Оператор замирает у пульта (без оружия), камера — FPV борта.
+  // WASD/SPACE/SHIFT + мышь. Сканер каждые 0.5 с засекает врагов
+  // в 48 м — метки 10 с на миникарте. Батарея 75 с, радиус 300 м.
+  // ------------------------------------------------------------
+  toggleDrone(): string {
+    if (this.phase !== 'playing') return ''
+    // в воздухе? — отзыв (остаток батареи сохраняется)
+    if (this.drone.active) {
+      const rest = this.drone.recall()
+      this.player.inv.droneCharge = rest
+      return `«ФИЛИН» ПРИЗЕМЛИЛСЯ · БАТАРЕЯ ${Math.round(rest)} с`
+    }
+    // запуск: пешком на земле, не за рулём/пулемётом/удочкой
+    if (this.player.state !== 'ground' || this.player.driving || this.player.manning || this.player.freeLook || this.player.riding) return ''
+    if (this.drezina.riding || this.zipline.riding || this.trike.riding || this.fishing.active) return ''
+    if (this.player.inv.drones <= 0) return 'ДРОНА НЕТ — ИЩИТЕ «ФИЛИН» В ВОЕННОМ ТИРЕ'
+    if (this.player.inv.droneCharge <= 0.5) return 'БАТАРЕЯ ДРОНА СЕЛА'
+    const ok = this.drone.launch(this.player.pos.x, this.player.pos.z, this.player.yaw, this.player.inv.droneCharge)
+    if (!ok) return 'ЗАПУСК НЕ УДАЛСЯ'
+    this.callbacks.onHUD?.(this.hudState())
+    return `«ФИЛИН» В ВОЗДУХЕ · WASD — ПОЛЁТ · SPACE/SHIFT — ВЫСОТА · [V] — ОТЗЫВ`
+  }
+
+  /** v63: мышь оператора — курс/наклон FPV-камеры борта */
+  droneMouse(dx: number, dy: number) {
+    if (this.drone.active) this.drone.onMouse(dx, dy)
+  }
+
+  // ------------------------------------------------------------
   // v37 «ЗАПАДНЯ»: ОСКОЛОЧНАЯ МИНА «ЛЕПЕСТОК»
   // ПЕРВОЕ стационарное средство игрока: не бросок, а постановка
   // (B) у ног. Диск с усиками-датчиками + красный LED (мигает
@@ -3857,6 +3908,7 @@ export class Game {
       // ПОСЛЕ нажатия). Игрок стоял на мине без подсказки
       case 'mine': label = 'Мина «ЛЕПЕСТОК»'; break
       case 'pnv': label = 'ПНВ «СОВА»'; break
+      case 'drone': label = 'Дрон «ФИЛИН» [V — запуск]'; break
     }
     return label
   }
@@ -4032,6 +4084,25 @@ export class Game {
       this.rides.update(this.player)
       // v45: утки ТИР — цикл поднят/спрятан + падение сбитых
       this.tir.update(dt)
+      // v63 «ФИЛИН»: разведдрон в воздухе — полёт/батарея/метки.
+      // Сканер каждые 0.5 с: враги в 48 м от борта → метки 10 с.
+      // Оператор стоит у пульта (движение/огонь — ниже отключены)
+      if (this.drone.active) {
+        const res = this.drone.update(dt, this.player.keys, this.player.pos.x, this.player.pos.z)
+        if (res === 'dead') {
+          this.player.inv.droneCharge = 0
+          if (this.player.inv.drones > 0) this.player.inv.drones--
+          this.callbacks.onEventToast?.('ФИЛИН', 'БАТАРЕЯ СЕЛА — БОРТ НЕ ВЕРНУЛСЯ')
+          this.callbacks.onHUD?.(this.hudState())
+        } else if (this.drone.scanDue()) {
+          for (const b of this.bots.bots) {
+            if (!b.alive) continue
+            if (Math.hypot(b.pos.x - this.drone.pos.x, b.pos.z - this.drone.pos.z) < DRONE.markRadius) {
+              this.drone.addMark(b.pos.x, b.pos.z)
+            }
+          }
+        }
+      }
       // v55 «ПРИЛИВ»: водослив ГЭС ЖИВОЙ — полотнища водопада
       // бегут вниз (offset текстуры), «кипение» у подошвы пульсирует,
       // брызги — частицами из точек emit (только вблизи плотины;
@@ -4072,13 +4143,13 @@ export class Game {
     // крючок обрабатывается в КАДРЕ: кулдаун dt-based честно отсчитывает
     // межпульный интервал (anyUi в GameShell гасит player.firing —
     // за экранами интерфейса очереди не идут)
-    if (this.player.firing && this.phase === 'playing') {
+    if (this.player.firing && this.phase === 'playing' && !this.drone.active) {
       const w = this.player.activeWeapon()
       const auto = w.cls === 'smg' || w.cls === 'ar' || w.cls === 'lmg' || w.cls === 'melee'
       if (auto) this.player.tryFire()
     }
     const playerGrounded = this.player.state === 'ground'
-    this.player.update(dt, this.phase === 'playing' || this.phase === 'plane')
+    this.player.update(dt, (this.phase === 'playing' || this.phase === 'plane') && !this.drone.active)
 
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
@@ -4186,7 +4257,13 @@ export class Game {
     }
 
     // камера игрока
-    if (this.spectating) {
+    // v63 «ФИЛИН»: FPV-камера борта — чуть перед корпусом (винты
+    // остаются в кадре по краям, как в настоящих дрон-записях)
+    if (this.drone.active) {
+      const d = this.drone
+      d.cameraPos(this.camera.position)
+      this.camera.rotation.set(d.pitch, d.yaw, 0, 'YXZ')
+    } else if (this.spectating) {
       // ---- камера наблюдателя: за спиной выбранного бота ----
       if (this.spectateBot && this.spectateBot.alive) {
         const b = this.spectateBot
@@ -4247,8 +4324,9 @@ export class Game {
     // v59: под куполом ствол СКРЫТ — стрельба там заблокирована
     // (tryFire: state!=='ground'), а модель в руках вводила в
     // заблуждение «мёртвый спуск» (ЛКМ без выстрела и отклика)
+    // v63 «ФИЛИН»: за пультом оператора оружия в руках нет — FPV борта
     this.player.viewModel.visible = this.player.state === 'ground'
-      && !this.player.manning && !this.fishing.active
+      && !this.player.manning && !this.fishing.active && !this.drone.active
 
     // FOV (ADS с учётом оптики + лёгкий разгон на спринте);
     // v36: за «УТЁСом» ПКМ — лёгкое «прицеливание» по механическому
@@ -4261,7 +4339,10 @@ export class Game {
     const fallFov = this.player.state === 'freefall'
       ? Math.min(16, Math.max(0, -this.player.vspeed() - 20) * 0.3)
       : this.player.state === 'parachute' ? 3 : 0
-    const targetFov = this.player.manning && this.player.ads
+    const targetFov = this.drone.active
+      // v63 «ФИЛИН»: широкоугольная линза бортовой камеры
+      ? Math.min(this.settings.fov + 6, 86)
+      : this.player.manning && this.player.ads
       ? this.settings.fov / TURRET_WPN.adsZoom
       : this.player.ads && this.player.state === 'ground' && !this.player.driving
         ? this.settings.fov / eff.adsZoom
@@ -4967,6 +5048,18 @@ export class Game {
         const st = this.fishing.state()
         return { active: st.active, phase: st.phase, message: st.message, hint: st.hint }
       })(),
+      // v63 «ФИЛИН»: панель оператора (null = борт в рюкзаке)
+      drone: this.drone.active
+        ? {
+          battery: Math.max(0, this.drone.battery),
+          alt: Math.max(0, Math.round(this.drone.pos.y - terrainHeight(this.drone.pos.x, this.drone.pos.z))),
+          dist: Math.round(Math.hypot(this.drone.pos.x - this.player.pos.x, this.drone.pos.z - this.player.pos.z)),
+          marks: this.drone.marks.length,
+          out: this.drone.outOfRange,
+        }
+        : null,
+      droneHas: this.player.inv.drones,
+      droneCharge: this.player.inv.droneCharge,
       tirHits: this.tir.hitsTotal,
       // v51 «ИКАР»: панель пилота дельтаплана
       trike: this.trike.riding
@@ -5055,6 +5148,8 @@ export class Game {
     this.fishing.dispose()
     // v52 «СТРЕЛА»: тележка троса
     this.zipline.dispose()
+    // v63 «ФИЛИН»: борт и метки
+    this.drone.dispose()
     // v45: павильон ТИРа (утки/прилавок/коллайдер прилавка)
     this.tir.dispose()
     this.barrels.dispose(this.scene)

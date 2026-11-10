@@ -36,6 +36,9 @@ interface Flame { sprite: THREE.Sprite; base: THREE.Vector3; seed: number; life:
 interface FireLight { light: THREE.PointLight; life: number; maxLife: number; peak: number }
 interface Scorch { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; life: number; maxLife: number }
 
+// v63 «ОБРАТНАЯ СВЯЗЬ»: всплывающая цифра урона у точки попадания
+interface DmgNum { sprite: THREE.Sprite; life: number; maxLife: number; vy: number }
+
 const MAX_BULLETS = 90
 const MAX_DECALS = 56
 
@@ -52,6 +55,9 @@ export class EffectsSystem {
   private fireLights: FireLight[] = []
   private scorches: Scorch[] = []
   private bangOrbs: BangOrb[] = []   // v13: белые сферы вспышки «ЗАРЯ»
+  private dmgNums: DmgNum[] = []    // v63: цифры урона
+  // кэш текстур «цифра × тип» — канвас дорогой, рисуем один раз
+  private dmgTexCache = new Map<string, THREE.CanvasTexture>()
 
   // общие ресурсы
   private bulletGeo = new THREE.CylinderGeometry(0.024, 0.024, 1, 4)
@@ -73,6 +79,63 @@ export class EffectsSystem {
     this.scene = scene
     this.quality = quality
     void this.quality
+  }
+
+  // ------------------------------------------------------------
+  // v63 «ОБРАТНАЯ СВЯЗЬ»: ЦИФРА УРОНА — всплывает из точки попадания,
+  // чуть разбегаясь в стороны. Кэш текстур по «значение|тип».
+  // Тип: обычный — белый, хедшот — янтарный, килл — алая «+».
+  // ------------------------------------------------------------
+  private dmgTexture(value: number, kind: 'hit' | 'head' | 'kill'): THREE.CanvasTexture {
+    const key = `${Math.round(value)}|${kind}`
+    let tex = this.dmgTexCache.get(key)
+    if (!tex) {
+      const cv = document.createElement('canvas')
+      cv.width = 160; cv.height = 96
+      const cc = cv.getContext('2d')!
+      cc.clearRect(0, 0, 160, 96)
+      cc.textAlign = 'center'
+      cc.textBaseline = 'middle'
+      const col = kind === 'kill' ? '#ff5040' : kind === 'head' ? '#ffb347' : '#f4f0e8'
+      cc.font = 'bold 58px Arial'
+      // жирная тёмная обводка — читается на любом фоне
+      cc.lineWidth = 9
+      cc.strokeStyle = 'rgba(20,16,12,0.9)'
+      cc.strokeText(String(Math.round(value)), 80, 44)
+      cc.fillStyle = col
+      cc.fillText(String(Math.round(value)), 80, 44)
+      if (kind === 'kill') {
+        cc.font = 'bold 26px Arial'
+        cc.strokeText('ЛИКВИДАЦИЯ', 80, 80)
+        cc.fillText('ЛИКВИДАЦИЯ', 80, 80)
+      } else if (kind === 'head') {
+        cc.font = 'bold 24px Arial'
+        cc.strokeText('В ГОЛОВУ', 80, 80)
+        cc.fillText('В ГОЛОВУ', 80, 80)
+      }
+      tex = new THREE.CanvasTexture(cv)
+      this.dmgTexCache.set(key, tex)
+    }
+    return tex
+  }
+
+  spawnDmgNum(pos: THREE.Vector3, dmg: number, killed: boolean, headshot: boolean) {
+    const kind = killed ? 'kill' : headshot ? 'head' : 'hit'
+    const mat = new THREE.SpriteMaterial({
+      map: this.dmgTexture(dmg, kind),
+      transparent: true, depthTest: false, depthWrite: false, fog: false,
+    })
+    const sprite = new THREE.Sprite(mat)
+    sprite.position.set(pos.x + (Math.random() - 0.5) * 0.35, pos.y, pos.z + (Math.random() - 0.5) * 0.35)
+    sprite.scale.set(1.15, 0.69, 1)
+    sprite.renderOrder = 20
+    this.scene.add(sprite)
+    this.dmgNums.push({ sprite, life: 0.85, maxLife: 0.85, vy: 1.35 + Math.random() * 0.4 })
+    if (this.dmgNums.length > 28) {
+      const old = this.dmgNums.shift()!
+      this.scene.remove(old.sprite)
+      ;(old.sprite.material as THREE.SpriteMaterial).dispose()
+    }
   }
 
   // ------------------------------------------------------------
@@ -336,6 +399,23 @@ export class EffectsSystem {
 
   // ------------------------------------------------------------
   update(dt: number) {
+    // v63: цифры урона — всплывают и тают
+    for (let i = this.dmgNums.length - 1; i >= 0; i--) {
+      const n = this.dmgNums[i]
+      n.life -= dt
+      n.sprite.position.y += n.vy * dt
+      const m = n.sprite.material as THREE.SpriteMaterial
+      m.opacity = Math.max(0, n.life / n.maxLife)
+      // лёгкий «подъём-подкрутка» масштаба в первой трети
+      const grow = n.life > n.maxLife * 0.66 ? 1 + (1 - (n.life - n.maxLife * 0.66) / (n.maxLife * 0.34)) * 0.18 : 1
+      n.sprite.scale.set(1.15 * grow, 0.69 * grow, 1)
+      if (n.life <= 0) {
+        this.scene.remove(n.sprite)
+        m.dispose()
+        this.dmgNums.splice(i, 1)
+      }
+    }
+
     // трассеры
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i]
@@ -488,6 +568,9 @@ export class EffectsSystem {
   dispose() {
     for (const b of this.bullets) this.scene.remove(b.mesh)
     for (const d of this.decals) { this.scene.remove(d.mesh); d.mat.dispose() }
+    for (const n of this.dmgNums) { this.scene.remove(n.sprite); (n.sprite.material as THREE.SpriteMaterial).dispose() }
+    this.dmgTexCache.forEach(t => t.dispose())
+    this.dmgTexCache.clear()
     for (const s of this.smokes) { this.scene.remove(s.sprite); (s.sprite.material as THREE.SpriteMaterial).dispose() }
     for (const r of this.rings) { this.scene.remove(r.mesh); r.mat.dispose() }
     for (const f of this.flashes) this.scene.remove(f.light)

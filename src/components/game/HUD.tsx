@@ -179,6 +179,60 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
             }
           }
 
+          // v63 «ФИЛИН»: МЕТКИ РАЗВЕДДРОНА — враги, засечённые бортовым
+          // сканером (48 м от борта): красные точки-«засечки» с обводкой,
+          // тают по таймеру метки (10 с). Радиус обзора борта — пунктирный
+          // круг, сам дрон — голубая пиктограмма-квадрокоптер
+          if (game.drone) {
+            const dr = game.drone
+            if (dr.active) {
+              if (big) {
+                // круг «взгляда» сканера — только на большой карте
+                const [scx, scy] = toPx(dr.pos.x, dr.pos.z)
+                g.save()
+                g.strokeStyle = 'rgba(120,200,255,0.35)'
+                g.setLineDash([5, 5])
+                g.lineWidth = 1.2
+                g.beginPath()
+                const mr = 48 / viewM * size
+                g.arc(scx, scy, Math.max(14, mr), 0, Math.PI * 2)
+                g.stroke()
+                g.restore()
+              }
+              for (const mk of dr.marks) {
+                const [mx2, my2] = toPx(mk.x, mk.z)
+                if (mx2 < -12 || mx2 > size + 12 || my2 < -12 || my2 > size + 12) continue
+                g.save()
+                g.translate(mx2, my2)
+                const fade = Math.max(0.35, Math.min(1, mk.t / 4))
+                g.fillStyle = `rgba(255,70,50,${fade})`
+                g.strokeStyle = `rgba(255,220,210,${fade * 0.9})`
+                g.lineWidth = big ? 2 : 1.5
+                const rw = big ? 7 : 5
+                g.beginPath()
+                g.arc(0, 0, rw, 0, Math.PI * 2)
+                g.fill(); g.stroke()
+                g.restore()
+              }
+              // пиктограмма борта: «+» из четырёх лучей + точка
+              const [dx4, dy4] = toPx(dr.pos.x, dr.pos.z)
+              g.save()
+              g.translate(dx4, dy4)
+              g.strokeStyle = 'rgba(140,220,255,0.95)'
+              g.lineWidth = big ? 2.2 : 1.6
+              const dw = big ? 8 : 6
+              g.beginPath()
+              g.moveTo(-dw, 0); g.lineTo(-dw * 0.35, 0)
+              g.moveTo(dw, 0); g.lineTo(dw * 0.35, 0)
+              g.moveTo(0, -dw); g.lineTo(0, -dw * 0.35)
+              g.moveTo(0, dw); g.lineTo(0, dw * 0.35)
+              g.stroke()
+              g.fillStyle = 'rgba(140,220,255,0.98)'
+              g.beginPath(); g.arc(0, 0, big ? 3 : 2, 0, Math.PI * 2); g.fill()
+              g.restore()
+            }
+          }
+
           // v37 «ЗАПАДНЯ»: СВОИ мины — красные треугольники (как на
           // военных картах: опасность «постановки»); только свои —
           // чужих мин не видно (в этом и смысл ловушки).
@@ -767,6 +821,44 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             <div className="h-full" style={{ width: `${Math.max(0, Math.min(100, 100 - hud.zipline.toEnd / 1.39))}%`, background: '#e88c5a' }} />
           </div>
           <div className="text-[10px] text-amber-200/70 mt-1">F — СПРЫГНУТЬ (ПАРАШЮТ) · ФИНИШ — САМ</div>
+        </div>
+      )}
+
+      {/* ------- v63 «ФИЛИН»: панель оператора дрона (над миникартой;
+          батарея — полоса, высота/дальность/метки — крупно;
+          потеря радиосвязи — предупреждение) ------- */}
+      {hud.drone && (
+        <div className="absolute bottom-[300px] right-5 z-10 text-right">
+          <div className="text-xs text-sky-200/80 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
+            {hud.drone.out && <span className="text-[10px] text-red-300 font-bold bg-red-900/40 border border-red-400/40 px-1.5 py-0.5 rounded tracking-wider animate-pulse">КРАЙ РАДИОСВЯЗИ</span>}
+            <span>«ФИЛИН» FPV</span>
+          </div>
+          <div className="text-4xl font-bold leading-none">
+            {hud.drone.alt}<span className="text-base text-white/50"> м</span>
+          </div>
+          <div className="text-[10px] text-white/60 mt-1">дальность {hud.drone.dist} м · метки {hud.drone.marks}</div>
+          <div className={`h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border ${hud.drone.battery < 15 ? 'border-red-400/60' : 'border-white/20'}`}>
+            <div className={`h-full ${hud.drone.battery < 15 ? 'animate-pulse' : ''}`} style={{ width: `${Math.max(0, Math.min(100, hud.drone.battery / 0.75))}%`, background: hud.drone.battery < 15 ? '#e04040' : '#4ec8f0' }} />
+          </div>
+          <div className="text-[10px] text-sky-200/70 mt-1">БАТАРЕЯ {Math.round(hud.drone.battery)} с · WASD — ПОЛЁТ · SPACE/SHIFT — ВЫСОТА · [V] — ОТЗЫВ</div>
+        </div>
+      )}
+
+      {/* ------- v63 «ФИЛИН»: уголки бортовой камеры + REC (FPV) ------- */}
+      {hud.drone && (
+        <div className="absolute inset-0 z-[5] pointer-events-none font-mono">
+          {[
+            'top-[14%] left-[10%] border-t-2 border-l-2',
+            'top-[14%] right-[10%] border-t-2 border-r-2',
+            'bottom-[14%] left-[10%] border-b-2 border-l-2',
+            'bottom-[14%] right-[10%] border-b-2 border-r-2',
+          ].map(cls => (
+            <div key={cls} className={`absolute w-7 h-7 border-sky-300/35 ${cls}`} />
+          ))}
+          <div className="absolute top-[15.5%] left-1/2 -translate-x-1/2 flex items-center gap-2 text-[10px] text-sky-200/70 tracking-widest">
+            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse inline-block" />
+            ФИЛИН-1 · ЗАПИСЬ
+          </div>
         </div>
       )}
 
