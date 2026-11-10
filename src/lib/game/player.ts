@@ -5,6 +5,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, VESTS, HELMETS, ATTACHMENTS, NV } from './constants'
 import type { AmmoType, WeaponDef, AttachId } from './constants'
+import { DRONE } from './drone'
 import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
@@ -43,6 +44,8 @@ export interface PlayerInventory {
   molotovs: number
   flashes: number        // v13 «ЗАРЯ»: светошумовые
   mines: number         // v37 «ЗАПАДНЯ»: осколочные мины «ЛЕПЕСТОК»
+  drones: number        // v63 «ФИЛИН»: разведдроны в рюкзаке
+  droneCharge: number   // v63: остаток батареи текущего борта, с
   pnv: boolean          // v38 «СОВА»: прибор ночного видения надет (в рюкзаке)
   pnvCharge: number     // v38: остаток батареи, с
   vestLevel: number   // 0..3
@@ -157,6 +160,8 @@ export class PlayerController {
     molotovs: 0,
     flashes: 0,
     mines: 0, // v37 «ЗАПАДНЯ»
+    drones: 0,      // v63 «ФИЛИН»
+    droneCharge: 0, // v63: батарея текущего борта
     pnv: false,       // v38 «СОВА»
     pnvCharge: 0,     // v38: заряд батареи, с
     vestLevel: 0,
@@ -1239,6 +1244,13 @@ export class PlayerController {
       case 'mine': {
         this.inv.mines += item.amount
         return `Мина +${item.amount}`
+      }
+      // v63 «ФИЛИН»: новый борт — полная батарея (свежая упаковка
+      // кружка юных техников; летавший возвращается с остатком)
+      case 'drone': {
+        this.inv.drones += item.amount
+        this.inv.droneCharge = DRONE.batterySec
+        return `Дрон «ФИЛИН» · БАТАРЕЯ ${DRONE.batterySec} с · [V]`
       }
       // v38 «СОВА»: ПНВ — единственный (как броня: вторая пара
       // не нужна — null, остаётся на земле для другого беглеца)

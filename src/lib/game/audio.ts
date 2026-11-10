@@ -748,6 +748,34 @@ export class GameAudio {
     this.later(90, () => this.tone(920, 0.04, 0.12, 'square'))
   }
 
+  // ---- v63 «ФИЛИН»: звуки разведдрона ----
+  /** запуск: раскрутка винтов — восходящий свист + короткий чирп
+   *  готовности (частота поднимается, как обороты моторов) */
+  droneLaunch() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    osc.frequency.setValueAtTime(320, t)
+    osc.frequency.exponentialRampToValueAtTime(1350, t + 0.55)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(0.05, t + 0.18)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6)
+    const f = ctx.createBiquadFilter()
+    f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 2.5
+    osc.connect(g); g.connect(f); f.connect(this.master)
+    osc.start(t); osc.stop(t + 0.65)
+    osc.onended = () => { try { g.disconnect(); f.disconnect(); osc.disconnect() } catch { /* noop */ } }
+    this.later(620, () => this.tone(1750, 0.05, 0.07, 'square'))
+  }
+
+  /** тревога батареи: двойной писк «посадка-посадка» */
+  droneBeep() {
+    this.tone(1420, 0.06, 0.07, 'square')
+    this.later(140, () => this.tone(1180, 0.06, 0.06, 'square'))
+  }
+
   /** писк взвода/тревоги: крошечный «цифровой» чирп 2.2 кГц.
    *  Слышишь близко — значит мина уже под чьими-то ногами.
    *  v49: + dir — писк со стерео-направлением (слева/справа) */

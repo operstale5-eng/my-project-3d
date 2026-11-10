@@ -32,6 +32,8 @@ interface InvSnapshot {
   mines: number
   pnv: boolean
   pnvCharge: number
+  drones: number
+  droneCharge: number
   vestLevel: number
   helmetLevel: number
   kills: number
@@ -67,6 +69,8 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
         mines: p.inv.mines,
         pnv: p.inv.pnv,
         pnvCharge: Math.ceil(p.inv.pnvCharge),
+        drones: p.inv.drones,
+        droneCharge: Math.ceil(p.inv.droneCharge),
         vestLevel: p.inv.vestLevel,
         helmetLevel: p.inv.helmetLevel,
         kills: p.stats.kills,
@@ -187,6 +191,13 @@ export default function InventoryUI({ gameRef }: { gameRef: React.RefObject<Game
                 <span>ПНВ «СОВА» <span className="text-white/40 text-[10px] ml-2">[N]</span></span>
                 <span className={`font-bold ${inv.pnv ? (inv.pnvCharge > 15 ? 'text-green-300' : 'text-red-300') : ''}`}>
                   {inv.pnv ? `${inv.pnvCharge} с` : '—'}
+                </span>
+              </div>
+              {/* v63 «ФИЛИН»: разведдрон — борт + остаток батареи */}
+              <div className={`flex justify-between text-sm px-2 py-1 rounded ${inv.drones > 0 ? 'bg-white/5' : 'opacity-30'}`}>
+                <span>Дрон «ФИЛИН» <span className="text-white/40 text-[10px] ml-2">[V]</span></span>
+                <span className={`font-bold ${inv.drones > 0 ? (inv.droneCharge > 15 ? 'text-sky-300' : 'text-red-300') : ''}`}>
+                  {inv.drones > 0 ? `${inv.drones} · ${inv.droneCharge} с` : '—'}
                 </span>
               </div>
             </div>

@@ -347,6 +347,15 @@ export default function GameShell() {
           toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
         }
       }
+      // v63 «ФИЛИН»: запуск/отзыв разведдрона — [V]
+      if (e.code === 'KeyV') {
+        const label = g.toggleDrone()
+        if (label) {
+          setPickupToast(label)
+          if (toastTimer.current) clearTimeout(toastTimer.current)
+          toastTimer.current = setTimeout(() => setPickupToast(null), 2600)
+        }
+      }
       // v12 БАГФИКС: медпакет был без хоткея — предмет нельзя было применить
       if (e.code === 'Digit5') g.player.useHeal('medkit')
       if (e.code === 'Digit6') g.player.useHeal('fish')   // v46: улов с рыбалки
@@ -389,6 +398,8 @@ export default function GameShell() {
         return
       }
       if (e.button === 0) {
+        // v63 «ФИЛИН»: оператор у пульта — без оружия в руках
+        if (g.drone?.active) return
         g.player.firing = true
         if (g.player.state === 'freefall') g.player.openParachute()
         else g.player.tryFire()
@@ -407,7 +418,9 @@ export default function GameShell() {
       const g = gameRef.current
       if (!g) return
       if (document.pointerLockElement === canvasRef.current) {
-        g.player.onMouseMove(e.movementX, e.movementY)
+        // v63 «ФИЛИН»: за пультом оператора мышь ведёт FPV борта
+        if (g.drone?.active) g.droneMouse(e.movementX, e.movementY)
+        else g.player.onMouseMove(e.movementX, e.movementY)
       }
     }
 
@@ -520,7 +533,7 @@ export default function GameShell() {
             <div className="absolute inset-0 z-[38] flex items-center justify-center pointer-events-none">
               <div className="bg-black/70 border border-white/25 rounded-lg px-8 py-4 text-center font-mono text-white">
                 <div className="text-lg font-bold tracking-widest">КЛИКНИТЕ, ЧТОБЫ ЗАХВАТИТЬ МЫШЬ</div>
-                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · ПКМ — прицел · F — прыжок/подбор/пулемёт · Q/E — заглядывание · ALT — осмотреться · C/Z — стойка · L — фонарик · G/H/J/K — гранаты · ESC — пауза</div>
+                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · ПКМ — прицел · F — прыжок/подбор/пулемёт · Q/E — заглядывание · ALT — осмотреться · C/Z — стойка · L — фонарик · G/H/J/K — гранаты · B — мина · V — дрон «ФИЛИН» · ESC — пауза</div>
               </div>
             </div>
           )}

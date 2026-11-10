@@ -86,7 +86,7 @@ const bots = fs.readFileSync('src/lib/game/bots.ts', 'utf8')
 // ============================================================
 {
   check('миникарта: пиктограмма-башенка с алой искрой', /g\.strokeText\('ФАКЕЛ', px, py \+ 5\)/.test(world) && /arc\(px, py - 5\.9, 1\.3/.test(world))
-  check('миникарта: signal в SKIP_NAMES (без дубля-подписи)', /'island', 'signal'\]/.test(world))
+  check('миникарта: signal в SKIP_NAMES (без дубля-подписи; v63: +camp)', new RegExp("'island', 'signal'").test(world))
   // изоляция флаттенов: до Аэродрома (flat 150) 164 м ≥ 150, до Дубки 209 ≥ 168
   const aer = { x: 560, z: -80, flat: 150 }
   const dub = { x: 430, z: -430, flat: 130 }

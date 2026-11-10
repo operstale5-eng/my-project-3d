@@ -9,7 +9,7 @@ import type { LootSpot } from './world'
 import { buildWeaponModel } from './weapons3d'
 import { resolveCollisions } from './physics'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach'
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone'
 
 export interface LootItem {
   kind: LootKind
@@ -66,6 +66,8 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     // v38 «СОВА»: ПНВ — экипировка (как броня/шлем): единственный,
     // не стакается; вторая пара на земле не нужна
     case 'pnv': return { kind: 'pnv', id: 'pnv', amount: 0 }
+    // v63 «ФИЛИН»: разведдрон — один борт в упаковке
+    case 'drone': return { kind: 'drone', id: 'drone', amount: 1 }
     case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
   }
 }
@@ -83,6 +85,7 @@ export function lootLabel(item: LootItem): string {
     case 'flash': return 'Светошумовая «ЗАРЯ»'
     case 'mine': return 'Осколочная мина «ЛЕПЕСТОК»' // v37 «ЗАПАДНЯ»
     case 'pnv': return 'ПНВ «СОВА»' // v38 «СОВА»
+    case 'drone': return 'Дрон-разведчик «ФИЛИН»' // v63 «ФИЛИН»
     case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
   }
 }
@@ -138,6 +141,7 @@ export class LootManager {
       case 'flash': return 0xd8b02a
       case 'mine': return 0x4a5a3a // v37 «ЗАПАДНЯ»: армейская зелень с тёмным крапом
       case 'pnv': return 0x1f3a2a // v38 «СОВА»: тёмная зелень оптики
+      case 'drone': return 0x2a3a4a // v63 «ФИЛИН»: тёмный авиационный пластик
       case 'attach': return 0x3a6a8a
     }
   }
@@ -172,6 +176,9 @@ export class LootManager {
             // v38 «СОВА»: фирменный ПНВ (схрон беглых в подземном
             // ходе — ночной побег: ИТК-9 выдают фонарь, беглецы берут оптику)
             else if (s.forceId === 'pnv') this.spawn({ kind: 'pnv', id: 'pnv', amount: 0 } as LootItem, s.x, s.y, s.z, s.tier)
+            // v63 «ФИЛИН»: фирменный дрон (кружок юных техников
+            // пионерлагеря «ВЁСНА» — борт на столе вожатого)
+            else if (s.forceId === 'drone') this.spawn({ kind: 'drone', id: 'drone', amount: 1 } as LootItem, s.x, s.y, s.z, s.tier)
           }
         }
         continue
@@ -242,6 +249,35 @@ export class LootManager {
         mg.rotation.z = (this.rand() - 0.5) * 0.28
         g.add(mg)
       }
+      mesh = g
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'drone') {
+      // v63 «ФИЛИН»: компактный квадрокоптер в луте — корпус,
+      // 4 руки с дисками-винтами, объектив, LED
+      const g = new THREE.Group()
+      const dark = this.mat(0x23282e)
+      const grey = this.mat(0x3a4048)
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.1, 0.36), dark)
+      body.position.y = 0.1
+      g.add(body)
+      const cam = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.08, 10), this.mat(0x101318))
+      cam.rotation.x = Math.PI / 2
+      cam.position.set(0, 0.12, -0.19)
+      g.add(cam)
+      const rotM = new THREE.MeshBasicMaterial({ color: 0x9aa8b8, transparent: true, opacity: 0.42, depthWrite: false })
+      const corners: [number, number][] = [[1, 1], [-1, 1], [1, -1], [-1, -1]]
+      for (const [sx, sz] of corners) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.3), grey)
+        arm.position.set(sx * 0.13, 0.12, sz * 0.13)
+        arm.rotation.y = Math.atan2(sx, sz) + (sx * sz > 0 ? 0 : Math.PI)
+        g.add(arm)
+        const rotor = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.014, 16), rotM)
+        rotor.position.set(sx * 0.235, 0.175, sz * 0.235)
+        g.add(rotor)
+      }
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), this.mat(0x30ff60))
+      led.position.set(0, 0.06, 0.17)
+      g.add(led)
       mesh = g
       mesh.rotation.y = this.rand() * Math.PI * 2
     } else if (item.kind === 'pnv') {

@@ -99,7 +99,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island' | 'junkyard' | 'signal'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island' | 'junkyard' | 'signal' | 'camp'
 
 export interface Town {
   name: string
@@ -712,6 +712,13 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // чужих флаттенов: Аэродром (150) 164−38 ≥ 150 — только бленд-
   // пояса, Дубки (130) 209 ≥ 168, дорог нет (безшосейная глушь)
   { name: 'ВЫШКА «ФАКЕЛ»', x: SIGNAL.x, z: SIGNAL.z, flat: 38, baseH: SIGNAL.baseH, tier: 'mid', buildingCount: 0, radius: 26, kind: 'signal' },
+  // v63 «ФИЛИН»: ПИОНЕРЛАГЕРЬ «ВЁСНА» — 29-я локация, лесная поляна
+  // (Метео 133 м, Луговое 151, Карьер 163 — флаттен-изоляция чиста;
+  // флаттен 95 вырезает террасу 22 м на юго-западном склоне холма).
+  // Корпуса/столовая/линейка/кострище/спортплощадка — весь реквизит
+  // вручную (блок ниже); ГАРАНТИРОВАННЫЙ дрон «ФИЛИН» у вожатского
+  // стола (кружок юных техников). Дорога Р-22 от ЛУГОВОГО
+  { name: 'ПИОНЕРЛАГЕРЬ «ВЁСНА»', x: -330, z: -180, flat: 95, baseH: 22, tier: 'mid', buildingCount: 0, radius: 58, kind: 'camp' },
 ]
 
 // ------------------------------------------------------------
@@ -1314,6 +1321,7 @@ export const ROAD_LINKS: [number, number][] = [
   [18, 10], // v30: Р-19 Ветропарк «СЕВЕРНЫЙ» — Руины «Старый Форт» (вдоль северного берега)
   [19, 14], // v31: Р-20 Тюрьма «ЮЖНАЯ» — Разъезд «ПОЛДЕНЬ» (гребень южного мыса, по суше)
   [21, 3], // v44: Р-21 Парк «ЛУЧ» — Железногорск (городской парк на обрыве)
+  [28, 7], // v63: Р-22 Пионерлагерь «ВЁСНА» — Луговое (лесная дорога к поляне лагеря)
 ]
 
 export function isWater(x: number, z: number): boolean {
@@ -1673,6 +1681,7 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     case 'prison': return 'shed' // v31 «ЗАСОВ» (buildingCount 0 — вручную)
     case 'park': return 'shed' // v44 «ЛУЧ» (buildingCount 0 — весь реквизит вручную)
     case 'signal': return 'shed' // v62 «ФАКЕЛ» (buildingCount 0 — башня вручную)
+    case 'camp': return 'shed' // v63 «ВЁСНА» (buildingCount 0 — корпуса вручную)
     case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
@@ -3440,7 +3449,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // номера трасс (по индексу ROAD_LINKS)
   const ROUTE_NUMS = ['Р-1', 'Р-2', 'Р-3', 'Р-4', 'Р-5', 'Р-6', 'Р-7', 'Р-8', 'Р-9', 'Р-10', 'Р-11', 'Р-12', 'Р-13', 'Р-14', 'Р-15', 'Р-16', 'Р-17', 'Р-18', 'Р-19',
     'Р-20',   // v33 БАГФИКС: трасса тюрьмы (v31) рисовала «Р-1»
-    'Р-21']   // v44: трасса парка «ЛУЧ»
+    'Р-21',   // v44: трасса парка «ЛУЧ»
+    'Р-22']   // v63: дорога пионерлагеря «ВЁСНА»
   const m4s = new THREE.Matrix4()
 
   /** Табличка: рисует контент в ячейку атласа, возвращает меш с UV этой ячейки */
@@ -4887,6 +4897,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v62 «ФАКЕЛ»: сигнальная вышка — весь реквизит вручную (башня/
     // марш/кабина/костёр — блок ниже), случайные бочки не в духе
     if (t.kind === 'signal') continue
+    // v63 «ВЁСНА»: пионерлагерь — корпуса/линейка/кострище ставим
+    // вручную (блок ниже); случайные бочки не в духе лагеря
+    if (t.kind === 'camp') continue
     // v54 «ВЫМПЕЛ»: промысел — весь реквизит вручную (вышка/факел/
     // качалки/резервуары/бытовка); бочки ставим СВОИ у резервуаров
     // (случайный разброс мог закинуть бочку внутрь цистерны)
@@ -12514,6 +12527,428 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // ============================================================
+  // v63 «ВЁСНА»: ПИОНЕРЛАГЕРЬ «ВЁСНА» — 29-я локация, лесная поляна
+  // юго-западнее МЕТЕО (133 м — пик «ВЕЕРА» не тронут), 151 м от
+  // ЛУГОВОГО и 163 от КАРЬЕРА (флаттен-изоляция чиста; флаттен 95
+  // вырезает террасу 22 м на склоне). Три бревенчатых корпуса с
+  // дощатыми крыльцами, столовая с верандой и трубой, линейка с
+  // ФЛАГОМ на 8-м флагштоке, кострище в каменном кольце,
+  // спортплощадка с воротами, качели, обелиск «Аллеи героев».
+  // ГАРАНТИРОВАННЫЙ дрон «ФИЛИН» — на вожатском столе столовой
+  // (кружок юных техников: запуск [V]). Дорога Р-22 от ЛУГОВОГО;
+  // деревья чистит onRoadOrTown radius 58 + 12; случайные бочки —
+  // skip (kind 'camp').
+  // ============================================================
+  {
+    const cp = towns.find(t => t.kind === 'camp')
+    if (cp) {
+      const CX = -330, CZ = -180
+      const gy = 22
+      const P = (dx: number, dz: number) => [CX + dx, CZ + dz] as [number, number]
+      const logM = lam(0x7a5636)        // бревно стены
+      const log2M = lam(0x6b4a2c)       // бревно тёмное (торцы)
+      const roofM = lam(0x4a6a3a)       // зелёная кровля корпусов
+      const roof2M = lam(0x51554f)      // серая кровля столовой
+      const trimM = lam(0xd8d2c4)       // белые наличники/столбы
+      const darkM = new THREE.MeshBasicMaterial({ color: 0x241f1a })
+      const redM = lam(0xb03028)        // флаг/звезда
+      const stoneM = lam(0x8a8a80)      // камни кострища
+      const pathM = lam(0x9a8f78)       // плиты дорожки
+      const steelM = lam(0x9aa0a6)      // трубы ворот
+
+      // ---- КОРПУС: бревенчатый, 7.2×5.0, фронт ОТКРЫТ на восток ----
+      // (3 стены addWall — коллайдеры автоматически; двускатная крыша,
+      // крыльцо в 2 ступени, табличка номера над фронтоном)
+      const mkCabin = (dx: number, dz: number, num: string, cabinTier: 'mid' | 'common') => {
+        const [bx, bz] = P(dx, dz)
+        const w = 7.2, d = 5.0, h = 2.5
+        // пол дощатый
+        const floor = new THREE.Mesh(boxGeo, woodFloorMat)
+        floor.scale.set(w - 0.3, 0.1, d - 0.3)
+        floor.position.set(bx, gy + 0.05, bz)
+        floor.receiveShadow = hi
+        staticRoot.add(floor)
+        // 3 стены: запад (глухая), север и юг; восток — открытый вход
+        addWall(bx - w / 2, gy + h / 2, bz, 0.34, h, d, 0, logM)
+        addWall(bx, gy + h / 2, bz - d / 2, w, h, 0.34, 0, logM)
+        addWall(bx, gy + h / 2, bz + d / 2, w, h, 0.34, 0, logM)
+        // бревенчатая фактура: горизонтальные «торцы» по стенам
+        for (let r = 0; r < 5; r++) {
+          const ry = gy + 0.32 + r * 0.48
+          for (const sz2 of [-d / 2 + 0.35, d / 2 - 0.35]) {
+            const knot = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 6), log2M)
+            knot.rotation.z = Math.PI / 2
+            knot.position.set(bx - w / 2 - 0.06, ry, bz + sz2)
+            staticRoot.add(knot)
+          }
+        }
+        // двускатная крыша: 2 наклонных ската + конёк
+        for (const s of [-1, 1]) {
+          const slope = new THREE.Mesh(boxGeo, roofM)
+          slope.scale.set(w + 0.7, 0.14, d * 0.62)
+          slope.position.set(bx, gy + h + 0.62, bz + s * d * 0.245)
+          slope.rotation.x = s * 0.52
+          slope.castShadow = hi
+          staticRoot.add(slope)
+        }
+        const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, w + 0.9, 6), log2M)
+        ridge.rotation.z = Math.PI / 2
+        ridge.position.set(bx, gy + h + 1.12, bz)
+        staticRoot.add(ridge)
+        // фронтоны (треугольные щиты — боксом под конёк)
+        for (const fx of [-w / 2 + 0.2, w / 2 - 0.2]) {
+          const gable = new THREE.Mesh(boxGeo, logM)
+          gable.scale.set(0.3, 1.3, d * 0.5)
+          gable.position.set(bx + fx, gy + h + 0.55, bz)
+          gable.rotation.x = 0
+          staticRoot.add(gable)
+        }
+        // окно на северной стене
+        addWindow(bx - 1.9, gy + 1.55, bz - d / 2 - 0.05, true)
+        addWindow(bx + 1.9, gy + 1.55, bz - d / 2 - 0.05, true)
+        // крыльцо: 2 ступени + навес
+        for (let s2 = 0; s2 < 2; s2++) {
+          const step = new THREE.Mesh(boxGeo, log2M)
+          step.scale.set(2.2, 0.14, 0.42)
+          step.position.set(bx + w / 2 + 0.25 + s2 * 0.4, gy + 0.1 - s2 * 0.12, bz)
+          step.receiveShadow = hi
+          staticRoot.add(step)
+        }
+        const porchRoof = new THREE.Mesh(boxGeo, roofM)
+        porchRoof.scale.set(2.0, 0.1, 2.2)
+        porchRoof.position.set(bx + w / 2 + 0.7, gy + 2.35, bz)
+        porchRoof.rotation.z = -0.22
+        porchRoof.castShadow = hi
+        staticRoot.add(porchRoof)
+        for (const pz2 of [-1.0, 1.0]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.3, 6), trimM)
+          post.position.set(bx + w / 2 + 1.45, gy + 1.15, bz + pz2)
+          post.castShadow = hi
+          staticRoot.add(post)
+        }
+        // табличка номера корпуса
+        const nb = textPanel(1.5, 0.55, (gc, w2, h2) => {
+          gc.fillStyle = '#5a3d22'; gc.fillRect(0, 0, w2, h2)
+          gc.strokeStyle = '#ffd9a0'; gc.lineWidth = 4
+          gc.strokeRect(4, 4, w2 - 8, h2 - 8)
+          gc.fillStyle = '#ffd9a0'
+          gc.font = 'bold 34px Arial'
+          gc.textAlign = 'center'; gc.textBaseline = 'middle'
+          gc.fillText(num, w2 / 2, h2 / 2)
+        })
+        nb.position.set(bx + w / 2 + 1.1, gy + 2.9, bz + 1.5)
+        nb.rotation.y = Math.PI / 2
+        staticRoot.add(nb)
+        // лут внутри корпуса
+        lootSpots.push({ x: bx - 1.6, z: bz - 0.8, y: gy + 0.25, tier: cabinTier, inside: true })
+        lootSpots.push({ x: bx + 1.2, z: bz + 0.8, y: gy + 0.25, tier: cabinTier, inside: true })
+      }
+      mkCabin(-30, -26, '1', 'mid')
+      mkCabin(-30, -8, '2', 'common')
+      mkCabin(-30, 10, '3', 'common')
+
+      // ---- СТОЛОВАЯ: 10×6.5, фронт открыт, труба, веранда со столами ----
+      {
+        const [sx, sz] = P(4, -22)
+        const w = 10, d = 6.5, h = 2.9
+        const floor = new THREE.Mesh(boxGeo, woodFloorMat)
+        floor.scale.set(w - 0.3, 0.1, d - 0.3)
+        floor.position.set(sx, gy + 0.05, sz)
+        floor.receiveShadow = hi
+        staticRoot.add(floor)
+        addWall(sx - w / 2, gy + h / 2, sz, 0.34, h, d, 0, logM)
+        addWall(sx, gy + h / 2, sz - d / 2, w, h, 0.34, 0, logM)
+        addWall(sx, gy + h / 2, sz + d / 2, w, h, 0.34, 0, logM)
+        // высокая двускатная крыша
+        for (const s of [-1, 1]) {
+          const slope = new THREE.Mesh(boxGeo, roof2M)
+          slope.scale.set(w + 0.8, 0.16, d * 0.62)
+          slope.position.set(sx, gy + h + 0.75, sz + s * d * 0.245)
+          slope.rotation.x = s * 0.55
+          slope.castShadow = hi
+          staticRoot.add(slope)
+        }
+        const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, w + 1, 6), log2M)
+        ridge.rotation.z = Math.PI / 2
+        ridge.position.set(sx, gy + h + 1.38, sz)
+        staticRoot.add(ridge)
+        // печная труба над коньком
+        const chimney = new THREE.Mesh(boxGeo, stoneM)
+        chimney.scale.set(0.7, 1.6, 0.7)
+        chimney.position.set(sx - 2.5, gy + h + 1.9, sz)
+        chimney.castShadow = hi
+        staticRoot.add(chimney)
+        addWindow(sx - 3.2, gy + 1.75, sz - d / 2 - 0.05, true)
+        addWindow(sx + 0.6, gy + 1.75, sz - d / 2 - 0.05, true)
+        addWindow(sx - 3.2, gy + 1.75, sz + d / 2 + 0.05, true)
+        // веранда: столбы + перила + 2 стола со скамьями
+        const vx = sx + w / 2 + 2.0
+        for (const pz of [-d / 2 + 0.4, 0, d / 2 - 0.4]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.6, 6), trimM)
+          post.position.set(vx, gy + 1.3, sz + pz)
+          post.castShadow = hi
+          staticRoot.add(post)
+        }
+        const vroof = new THREE.Mesh(boxGeo, roof2M)
+        vroof.scale.set(4.4, 0.1, d + 1.4)
+        vroof.position.set(vx, gy + 2.68, sz)
+        vroof.rotation.z = -0.12
+        vroof.castShadow = hi
+        staticRoot.add(vroof)
+        for (const tzz of [-2.0, 2.0]) {
+          const table = new THREE.Mesh(boxGeo, trimM)
+          table.scale.set(1.6, 0.09, 0.8)
+          table.position.set(vx + 0.4, gy + 0.82, sz + tzz)
+          table.castShadow = hi
+          staticRoot.add(table)
+          for (const lzz of [-0.5, 0.5]) {
+            const leg = new THREE.Mesh(boxGeo, log2M)
+            leg.scale.set(0.09, 0.8, 0.09)
+            leg.position.set(vx + 0.4 + (lzz > 0 ? 0.6 : -0.6), gy + 0.4, sz + tzz + lzz)
+            staticRoot.add(leg)
+            const bench = new THREE.Mesh(boxGeo, logM)
+            bench.scale.set(1.7, 0.08, 0.32)
+            bench.position.set(vx + 0.4, gy + 0.46, sz + tzz + lzz * 1.4)
+            bench.castShadow = hi
+            staticRoot.add(bench)
+          }
+        }
+        // ВОЖАТСКИЙ стол ВНУТРИ: длинный стол с картой кружка —
+        // на нём ГАРАНТИРОВАННЫЙ дрон «ФИЛИН» (кружок юных техников)
+        const wtable = new THREE.Mesh(boxGeo, trimM)
+        wtable.scale.set(3.2, 0.1, 1.1)
+        wtable.position.set(sx - 1.5, gy + 0.86, sz - 1.2)
+        wtable.castShadow = hi
+        staticRoot.add(wtable)
+        for (const lx of [-1.4, 0, 1.4]) {
+          const leg = new THREE.Mesh(boxGeo, log2M)
+          leg.scale.set(0.1, 0.84, 0.1)
+          leg.position.set(sx - 1.5 + lx, gy + 0.42, sz - 1.2)
+          staticRoot.add(leg)
+        }
+        lootSpots.push({ x: sx - 1.5, z: sz - 1.2, y: gy + 0.98, tier: 'mid', inside: true, guaranteed: true, forceId: 'drone' })
+        lootSpots.push({ x: sx - 1.5 + 0.6, z: sz - 1.2 + 0.25, y: gy + 0.98, tier: 'mid', inside: true })
+        lootSpots.push({ x: sx + 2.0, z: sz + 1.0, y: gy + 0.25, tier: 'mid', inside: true })
+        // вывеска «СТОЛОВАЯ» над верандой
+        const sb = textPanel(2.6, 0.7, (gc, w2, h2) => {
+          gc.fillStyle = '#5a3d22'; gc.fillRect(0, 0, w2, h2)
+          gc.strokeStyle = '#ffd9a0'; gc.lineWidth = 5
+          gc.strokeRect(5, 5, w2 - 10, h2 - 10)
+          gc.fillStyle = '#ffd9a0'
+          gc.font = 'bold 44px Arial'
+          gc.textAlign = 'center'; gc.textBaseline = 'middle'
+          gc.fillText('СТОЛОВАЯ', w2 / 2, h2 / 2)
+        })
+        sb.position.set(vx, gy + 2.95, sz)
+        sb.rotation.y = Math.PI / 2
+        staticRoot.add(sb)
+      }
+
+      // ---- ЛИНЕЙКА: флагшток 8 м с пионерским флагом + трибуна ----
+      {
+        const [fx, fz] = P(22, 6)
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 8.0, 8), trimM)
+        mast.position.set(fx, gy + 4.0, fz)
+        mast.castShadow = hi
+        staticRoot.add(mast)
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), redM)
+        knob.position.set(fx, gy + 8.05, fz)
+        staticRoot.add(knob)
+        colliders.push({ kind: 'cylinder', cx: fx, cz: fz, y0: gy, y1: gy + 8, r: 0.25 })
+        // флаг: алое полотнище с эмблемой (двустороннее)
+        const flagGeo = new THREE.PlaneGeometry(2.1, 1.3)
+        const flagCv = document.createElement('canvas')
+        flagCv.width = 256; flagCv.height = 160
+        const fc = flagCv.getContext('2d')!
+        fc.fillStyle = '#b03028'; fc.fillRect(0, 0, 256, 160)
+        fc.fillStyle = '#ffd9a0'
+        fc.font = 'bold 64px Arial'
+        fc.textAlign = 'center'; fc.textBaseline = 'middle'
+        fc.fillText('ВЁСНА', 128, 62)
+        fc.font = 'bold 30px Arial'
+        fc.fillText('пионерлагерь', 128, 118)
+        const flagMat = new THREE.MeshLambertMaterial({ map: new THREE.CanvasTexture(flagCv), side: THREE.DoubleSide })
+        const flag = new THREE.Mesh(flagGeo, flagMat)
+        flag.position.set(fx - 1.15, gy + 7.1, fz)
+        flag.rotation.y = 0
+        staticRoot.add(flag)
+        // трибуна-помост
+        const podium = new THREE.Mesh(boxGeo, logM)
+        podium.scale.set(2.6, 0.55, 1.4)
+        podium.position.set(fx + 2.6, gy + 0.28, fz)
+        podium.castShadow = hi; podium.receiveShadow = hi
+        staticRoot.add(podium)
+        colliders.push({ kind: 'box', cx: fx + 2.6, cz: fz, y0: gy, y1: gy + 0.55, hx: 1.3, hz: 0.7 })
+        lootSpots.push({ x: fx - 1.5, z: fz + 2.5, y: gy + 0.25, tier: 'common', inside: false })
+      }
+
+      // ---- КОСТРИЩЕ: каменное кольцо + пеньки + запас дров ----
+      {
+        const [fx, fz] = P(4, 20)
+        for (let i = 0; i < 9; i++) {
+          const a = i / 9 * Math.PI * 2
+          const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24 + (i % 2) * 0.08, 0), stoneM)
+          stone.position.set(fx + Math.cos(a) * 1.05, gy + 0.14, fz + Math.sin(a) * 1.05)
+          stone.rotation.set(i, i * 0.7, 0)
+          stone.castShadow = hi
+          staticRoot.add(stone)
+        }
+        const ash = new THREE.Mesh(new THREE.CircleGeometry(0.85, 14), darkM)
+        ash.rotation.x = -Math.PI / 2
+        ash.position.set(fx, gy + 0.03, fz)
+        staticRoot.add(ash)
+        // «угли» — тёплое свечение ночью не делаем (костёр погас давно)
+        for (const la of [0.5, 2.1, 3.7]) {
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.6, 6), log2M)
+          log.position.set(fx + Math.cos(la) * 0.3, gy + 0.12, fz + Math.sin(la) * 0.3)
+          log.rotation.set(Math.PI / 2 - 0.3, la, 0)
+          staticRoot.add(log)
+        }
+        // пеньки-сиденья вокруг
+        for (let i = 0; i < 6; i++) {
+          const a = i / 6 * Math.PI * 2 + 0.35
+          const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.5, 8), logM)
+          stump.position.set(fx + Math.cos(a) * 2.6, gy + 0.25, fz + Math.sin(a) * 2.6)
+          stump.castShadow = hi; stump.receiveShadow = hi
+          staticRoot.add(stump)
+          colliders.push({ kind: 'cylinder', cx: fx + Math.cos(a) * 2.6, cz: fz + Math.sin(a) * 2.6, y0: gy, y1: gy + 0.5, r: 0.38 })
+        }
+        // поленница у костра
+        for (let i = 0; i < 7; i++) {
+          const wood = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.2, 6), logM)
+          wood.rotation.z = Math.PI / 2
+          wood.position.set(fx + 3.4, gy + 0.12 + Math.floor(i / 4) * 0.19, fz - 2.6 + (i % 4) * 0.21)
+          wood.castShadow = hi
+          staticRoot.add(wood)
+        }
+      }
+
+      // ---- СПОРТПЛОЩАДКА: футбольные ворота + разметка ----
+      {
+        const [gx, gz] = P(38, 28)
+        const mkGoal = (cx: number, cz: number, rot: number) => {
+          for (const sx of [-1.8, 1.8]) {
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.0, 8), steelM)
+            post.position.set(cx + Math.sin(rot) * sx, gy + 1.0, cz + Math.cos(rot) * sx)
+            post.castShadow = hi
+            staticRoot.add(post)
+            colliders.push({ kind: 'cylinder', cx: cx + Math.sin(rot) * sx, cz: cz + Math.cos(rot) * sx, y0: gy, y1: gy + 2.0, r: 0.1 })
+          }
+          const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.7, 8), steelM)
+          bar.rotation.z = Math.PI / 2
+          bar.rotation.y = rot
+          bar.position.set(cx, gy + 1.98, cz)
+          bar.castShadow = hi
+          staticRoot.add(bar)
+        }
+        mkGoal(gx - 11, gz, 0)
+        mkGoal(gx + 11, gz, 0)
+        // разметка: боковые линии «пятна»
+        for (const s of [-7, 7]) {
+          const line = new THREE.Mesh(boxGeo, trimM)
+          line.scale.set(0.14, 0.04, 22)
+          line.position.set(gx + s, gy + 0.03, gz)
+          staticRoot.add(line)
+        }
+        lootSpots.push({ x: gx - 9, z: gz + 8, y: gy + 0.25, tier: 'common', inside: false })
+      }
+
+      // ---- КАЧЕЛИ: 2 А-стойки, перекладина, сиденья на цепях ----
+      {
+        const [kx, kz] = P(30, -14)
+        for (const fx2 of [-1.6, 1.6]) {
+          for (const fz2 of [-0.8, 0.8]) {
+            const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.4, 6), log2M)
+            leg.position.set(kx + fx2, gy + 1.1, kz + fz2)
+            leg.rotation.x = fz2 * 0.32
+            leg.rotation.z = -fx2 * 0.28
+            leg.castShadow = hi
+            staticRoot.add(leg)
+          }
+        }
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 3.8, 8), logM)
+        beam.rotation.z = Math.PI / 2
+        beam.position.set(kx, gy + 2.2, kz)
+        beam.castShadow = hi
+        staticRoot.add(beam)
+        colliders.push({ kind: 'cylinder', cx: kx, cz: kz, y0: gy, y1: gy + 2.2, r: 0.4 })
+        for (const sx of [-0.8, 0.8]) {
+          const seat = new THREE.Mesh(boxGeo, trimM)
+          seat.scale.set(0.5, 0.07, 0.34)
+          seat.position.set(kx + sx, gy + 0.62, kz)
+          seat.castShadow = hi
+          staticRoot.add(seat)
+          for (const cz2 of [-0.16, 0.16]) {
+            const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.5, 4), steelM)
+            chain.position.set(kx + sx, gy + 1.37, kz + cz2)
+            staticRoot.add(chain)
+          }
+        }
+      }
+
+      // ---- ОБЕЛИСК «Аллея героев» ----
+      {
+        const [ox, oz] = P(12, 6)
+        const base = new THREE.Mesh(boxGeo, stoneM)
+        base.scale.set(1.3, 0.5, 1.3)
+        base.position.set(ox, gy + 0.25, oz)
+        base.castShadow = hi; base.receiveShadow = hi
+        staticRoot.add(base)
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 2.6, 4), stoneM)
+        pillar.position.set(ox, gy + 1.8, oz)
+        pillar.rotation.y = Math.PI / 4
+        pillar.castShadow = hi
+        staticRoot.add(pillar)
+        const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 0), redM)
+        star.position.set(ox, gy + 3.35, oz)
+        star.rotation.y = Math.PI / 4
+        star.castShadow = hi
+        staticRoot.add(star)
+        colliders.push({ kind: 'box', cx: ox, cz: oz, y0: gy, y1: gy + 3.4, hx: 0.65, hz: 0.65 })
+      }
+
+      // ---- ЩИТ ЛАГЕРЯ у входа (Р-22 от ЛУГОВОГО) ----
+      {
+        const [ex, ez] = P(28, 38)
+        for (const sx of [-0.5, 0.5]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 2.4, 6), log2M)
+          post.position.set(ex + sx, gy + 1.2, ez)
+          post.castShadow = hi
+          staticRoot.add(post)
+        }
+        const board = textPanel(2.6, 1.3, (gc, w2, h2) => {
+          gc.fillStyle = '#8a6a42'; gc.fillRect(0, 0, w2, h2)
+          gc.strokeStyle = '#3a2a18'; gc.lineWidth = 6
+          gc.strokeRect(6, 6, w2 - 12, h2 - 12)
+          gc.fillStyle = '#ffd9a0'
+          gc.font = 'bold 52px Arial'
+          gc.textAlign = 'center'; gc.textBaseline = 'middle'
+          gc.fillText('ПИОНЕРЛАГЕРЬ «ВЁСНА»', w2 / 2, 38)
+          gc.font = 'bold 26px Arial'
+          gc.fillStyle = '#fff4dc'
+          gc.fillText('кружок юных техников · дрон «ФИЛИН» в столовой', w2 / 2, 86)
+          gc.font = 'bold 22px Arial'
+          gc.fillText('Р-22 ← ЛУГОВОЕ · берегите природу', w2 / 2, 118)
+        })
+        board.position.set(ex, gy + 1.85, ez)
+        board.rotation.y = -0.65
+        staticRoot.add(board)
+        colliders.push({ kind: 'box', cx: ex, cz: ez, y0: gy, y1: gy + 2.4, hx: 0.15, hz: 0.15 })
+      }
+
+      // ---- дорожка от входа к линейке: плиты-«пенёчки» ----
+      for (let i = 0; i < 7; i++) {
+        const t = i / 6
+        const px = 28 - t * 12, pz = 38 - t * 30
+        const slab = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.06, 10), pathM)
+        slab.position.set(CX + px, gy + 0.04, CZ + pz)
+        slab.receiveShadow = hi
+        staticRoot.add(slab)
+      }
+    }
+  }
+
+  // ============================================================
   // v49 «ВЕЕР»: МЕТЕОСТАНЦИЯ «ВЕЕР» — 23-я локация, высшая точка
   // острова. Решётчатая мачта 12 м с ЖИВЫМИ приборами (анимация
   // в game.ts по meteoAnim): анемометр — 3 чашки, крутятся тем
@@ -15772,13 +16207,47 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillText('ФАКЕЛ', px, py + 5)
   }
 
+  // v63 «ВЁСНА»: пионерлагерь — пиктограмма-костёр (пламя-треугольник
+  // над брёвнами-штрихами) + подпись ПОД точкой (Метео 133 м,
+  // ЛУГОВОЕ 151 — без наезда)
+  {
+    const px = toPx(-330), py = toPx(-180)
+    // брёвна костра — два косых штриха
+    g.strokeStyle = 'rgba(210,180,140,0.95)'
+    g.lineWidth = 1.8
+    g.beginPath()
+    g.moveTo(px - 3.2, py + 3.6); g.lineTo(px + 3.2, py + 2.2)
+    g.moveTo(px - 3.2, py + 2.2); g.lineTo(px + 3.2, py + 3.6)
+    g.stroke()
+    // пламя — остроконечный треугольник
+    g.fillStyle = 'rgba(255,120,60,0.95)'
+    g.beginPath()
+    g.moveTo(px, py - 5.6)
+    g.lineTo(px + 2.4, py + 1.2)
+    g.lineTo(px - 2.4, py + 1.2)
+    g.closePath()
+    g.fill()
+    g.strokeStyle = 'rgba(255,220,180,0.9)'
+    g.lineWidth = 1
+    g.stroke()
+    // подпись — под точкой (стиль ФАКЕЛА, с обводкой)
+    g.font = 'bold 8px Arial'
+    g.textAlign = 'center'
+    g.textBaseline = 'top'
+    g.lineWidth = 2.2
+    g.strokeStyle = 'rgba(30,26,22,0.85)'
+    g.strokeText('ВЁСНА', px, py + 5)
+    g.fillStyle = 'rgba(255,205,160,0.95)'
+    g.fillText('ВЁСНА', px, py + 5)
+  }
+
   // подписи локаций
   // v54 БАГФИКС «двойные подписи»: спец-локации (ветропарк/тюрьма/
   // водокачка/парк) рисуют свою пиктограмму с именем ВЫШЕ по коду —
   // общий цикл подписывал их ПОВТОРНО полным именем («ТЮРЬМА» +
   // «ТЮРЬМА «ЮЖНАЯ»» в ~35 м друг от друга). Точку оставляем, имя —
   // только локациям без собственного блока
-  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island', 'signal'])
+  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island', 'signal', 'camp'])
   for (const t of TOWNS_LAYOUT) {
     const px = toPx(t.x)
     const py = toPx(t.z)
