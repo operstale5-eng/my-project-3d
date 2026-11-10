@@ -141,14 +141,15 @@ async function main() {
 
   // ---- 5. ЩИТОВАЯ: сейф ----
   const safe = await page.evaluate(() => {
-    const s = window.__safes.find(s => Math.abs(s.x - 468) < 0.3 && Math.abs(s.z - 433.5) < 0.3 && Math.abs(s.y - 10.7) < 0.5)
+    const s = window.__safes.find(s => Math.abs(s.x - 467) < 0.3 && Math.abs(s.z - 433.6) < 0.3 && Math.abs(s.y - 10.7) < 0.5)
     return { found: !!s, n: window.__safes.length, dial: s ? s.dial : -1 }
   })
-  check('СЕЙФ «ШИФР» в щитовой (468, 433.5), всего сейфов ≥ 14', safe.found && safe.n >= 14, JSON.stringify(safe))
+  check('СЕЙФ «ШИФР» в щитовой ЮЗ-угол (467, 433.6 — вне цинка v65), всего сейфов ≥ 14', safe.found && safe.n >= 14, JSON.stringify(safe))
   const safeClick = await page.evaluate(() => {
     const g = window.__gameRef.current, p = g.player
-    p.pos.set(468.8, 10.7, 433.2)
-    p.yaw = Math.PI / 2
+    // чистая точка к СЕВЕРУ от сейфа (цинк v65 468.3×433.5 не задет)
+    p.pos.set(467.2, 10.7, 432.6)
+    p.yaw = 2.94
     return g.interact()
   })
   check('[F] у сейфа щитовой: диск крутится (ДИСК 1/4)', /СЕЙФ «ШИФР»: ДИСК 1\/4/.test(String(safeClick)), String(safeClick))

@@ -13377,8 +13377,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       // палубах 10/20 и крыше), два прямых марша зигзагом; LVL(k) —
       // отметка ПОЛА этажа k (1-й — вестибюль +0.2; палубы 10/20 —
       // 27/57 как v65; 30-й — 87; крыша — 90)
-      const IX0 = 466.3, IX1 = 489.7        // интерьер по X (за фасадом 0.4)
-      const IZ0 = 421.5, IZ1 = 434.5        // интерьер по Z
+      const IX0 = 466.2, IX1 = 489.8        // интерьер по X — ВРОВЕНЬ с гранями фасада (v66-fix VLM: без щели 0.1–0.3)
+      const IZ0 = 421.2, IZ1 = 434.8        // интерьер по Z — то же (фасад 0.4: 421±0.2 / 435±0.2)
       const SHX0 = 466.4, SHX1 = 470.9      // шахта по X (полости маршей)
       const SHZ1 = 427.7                     // юг шахты — стена с проёмом
       const STX_A = 467.95, STX_B = 469.35   // полосы маршей (ширина 1.15)
@@ -13640,10 +13640,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // ---- (б) 1-й этаж: стены шахты + «ЩИТОВАЯ ПРОРАБА» ----
         {
           const L = G + 0.2
-          wallSolid('z', 470.85, 421.35, SHZ1, L)
+          wallSolid('z', 470.85, 421.2, SHZ1, L)
           wallDoor('z', 470.85, SHZ1 + 0.3, IZ1, L, 431.5)
           wallDoor('x', 427.85, 466.2, 471.0, L, 468.0)
-          addSafe(468.0, L, 433.5)
+          // v66-fix: сейф в ЮЗ-углу щитовой — БЕЗ пересечения с цинком
+          // v65 (468.3, 433.5): старая точка (468, 433.5) совпадала с ним
+          addSafe(467.0, L, 433.6)
           prop2(469.6, 431.2, 0.9, 0.55, 0.55, crateM, true, L)   // стол прораба
           lootSpots.push({ x: 469.6, z: 431.2, y: L + 0.6, tier: 'mid', inside: true })
           lampAt(470.58, 424.6, L + 2.38, false)
@@ -13653,35 +13655,44 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // ---- (в) этажи 2..30: перекрытия, комнаты, лут ----
         for (let k = 2; k <= 30; k++) {
           const L = LVL(k)
-          // перекрытие: 2 полотна вокруг проёма шахты (10/20 — палубы)
+          // перекрытие: 2 полотна вокруг проёма шахты (10/20 — палубы);
+          // v66-fix ФИЗИКА: толщина 0.2 (была 0.32) — в порог «тонкого
+          // потолка» v53 (≤0.25): голова прыгающего в комнате НЕ
+          // телепортируется «к грани» сквозь фасад (плита 0.32
+          // выбрасывала игрока на 5 м — поймано живым тестом)
           if (k !== 10 && k !== 20) {
-            addWall((SHX1 + IX1) / 2, L - 0.16, (IZ0 + IZ1) / 2, IX1 - SHX1, 0.32, IZ1 - IZ0, 0, concreteM)
-            addWall((IX0 + SHX1) / 2, L - 0.16, (SHZ1 + IZ1) / 2, SHX1 - IX0, 0.32, IZ1 - SHZ1, 0, concreteM)
+            addWall((SHX1 + IX1) / 2, L - 0.1, (IZ0 + IZ1) / 2, IX1 - SHX1, 0.2, IZ1 - IZ0, 0, concreteM)
+            addWall((IX0 + SHX1) / 2, L - 0.1, (SHZ1 + IZ1) / 2, SHX1 - IX0, 0.2, IZ1 - SHZ1, 0, concreteM)
           }
           // стены шахты: восточная (глухая) + южная с дверью на этаж
-          wallSolid('z', 470.85, 421.35, SHZ1, L)
+          wallSolid('z', 470.85, 421.2, SHZ1, L)
           wallDoor('z', 470.85, SHZ1 + 0.3, IZ1, L, 431.5)
           wallDoor('x', 427.85, 466.2, 471.0, L, 468.0)
+          // v66-fix (VLM): угол «южная стена шахты (z 427.7..428.0) ↔
+          // перегородка секции A (z 428.15..428.45)» — столбик-заглушка
+          // 15-см щели в стыке (x 470.8..471.3), перекрывает оба полотна
+          addWall(471.05, L + 1.5, 428.08, 0.5, 3.0, 0.5, 0, partM)
           // межкомнатная перегородка: 3 секции, дверь в каждой
           wallDoor('x', 428.3, SHX1, 477.65, L, 473.5)
           wallDoor('x', 428.3, 477.95, 484.25, L, 481.15)
           wallDoor('x', 428.3, 484.55, 489.8, L, 487.1)
           // поперечные: сторона проёма чередуется; 6/16/26 — СТУДИЯ
+          // (v66-fix VLM: торцы 421.2/434.8 — вровень с фасадом, без щелей)
           const odd = k % 2 === 1
           if (odd) {
-            wallSolid('z', 477.8, 421.35, 428.15, L)
+            wallSolid('z', 477.8, 421.2, 428.15, L)
             wallDoor('z', 477.8, 428.45, IZ1, L, 431.5)
           } else {
-            wallDoor('z', 477.8, 421.35, 428.15, L, 424.5)
-            wallSolid('z', 477.8, 428.45, 434.7, L)
+            wallDoor('z', 477.8, 421.2, 428.15, L, 424.5)
+            wallSolid('z', 477.8, 428.45, 434.8, L)
           }
           if (k !== 6 && k !== 16 && k !== 26) {
             if (odd) {
-              wallDoor('z', 484.4, 421.35, 428.15, L, 424.5)
-              wallSolid('z', 484.4, 428.45, 434.7, L)
+              wallDoor('z', 484.4, 421.2, 428.15, L, 424.5)
+              wallSolid('z', 484.4, 428.45, 434.8, L)
             } else {
-              wallSolid('z', 484.4, 421.35, 428.15, L)
-              wallDoor('z', 484.4, 428.45, 434.7, L, 431.5)
+              wallSolid('z', 484.4, 421.2, 428.15, L)
+              wallDoor('z', 484.4, 428.45, 434.8, L, 431.5)
             }
           }
           // времянки: у шахты (марши) + у северного фасада (секции)
@@ -14135,6 +14146,24 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           winW.scale.set(0.06, 0.7, 1.1)
           winW.position.set(bx + (doorWest ? bw / 2 + 0.05 : -bw / 2 - 0.05), G + 1.9, bz)
           staticRoot.add(winW)
+          // v66-fix (VLM волна 2): петля — НА ЛИЦЕВОЙ ГРАНИ стены (не
+          // внутри коробки: hinge x = центр стены ± 0.15 = грань), лист
+          // приоткрыт на 52° (109° читалось «фронтальной панелью» с
+          // большинства ракурсов); ручка — у свободной кромки. Низ на
+          // +7 см; без коллайдера — проём проходной
+          const leafW = new THREE.Mesh(boxGeo, rustM)
+          leafW.scale.set(0.1, 1.84, 1.14)
+          leafW.position.set(0, 0, 0.57)
+          leafW.castShadow = hi
+          const hingeW = new THREE.Group()
+          hingeW.position.set(bx + (doorWest ? -bw / 2 - 0.15 : bw / 2 + 0.15), G + 0.99, bz - 0.55)
+          hingeW.rotation.y = doorWest ? -0.9 : 0.9
+          hingeW.add(leafW)
+          const handleW = new THREE.Mesh(boxGeo, darkM)
+          handleW.scale.set(0.05, 0.05, 0.22)
+          handleW.position.set(doorWest ? 0.09 : -0.09, 0.03, 1.0)
+          hingeW.add(handleW)
+          staticRoot.add(hingeW)
         }
         WAG(487, 452.5, true)    // ПРОРАБСКАЯ — дверь на запад (к воротам)
         WAG(472, 452.5, false)   // СТОЛОВАЯ — дверь на восток (двором)
@@ -14251,8 +14280,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       lootSpots.push({ x: 466.5, z: 432, y: G + 57.25, tier: 'mid', inside: false })
       lootSpots.push({ x: 482, z: 434.2, y: G + 57.25, tier: 'mid', inside: false })
       lootSpots.push({ x: 487, z: 429, y: G + 57.25, tier: 'military', inside: false })
-      lootSpots.push({ x: 470, z: 429, y: G + 90.55, tier: 'military', inside: false })
-      lootSpots.push({ x: 477, z: 433.5, y: G + 90.55, tier: 'military', inside: false })
+      // v66-fix (регресс v65_live): военный лут крыши — ГАРАНТИРОВАН
+      // (споты не проходят 22%-скип — после сдвига rand-потока от
+      // v66-этажей оба просели и тест «крыша — military» флакал)
+      lootSpots.push({ x: 470, z: 429, y: G + 90.55, tier: 'military', inside: false, guaranteed: true })
+      lootSpots.push({ x: 477, z: 433.5, y: G + 90.55, tier: 'military', inside: false, guaranteed: true })
       lootSpots.push({ x: 486.5, z: 431.5, y: G + 90.55, tier: 'mid', inside: false })
       // ГАРАНТИРОВАННАЯ аптечка у будки ВШЭ на крыше («аптечка монтажника»)
       lootSpots.push({ x: 486.6, z: 424.5, y: G + 90.55, tier: 'mid', inside: false, guaranteed: true, forceId: 'medkit' })
