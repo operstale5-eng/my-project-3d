@@ -3640,11 +3640,16 @@ export class Game {
     // СЛЕДУЮЩЕЙ остановке в текущем направлении (на земле и крыше
     // направление разворачивается). Люлька довозит игрока стоя
     // (floorHeight подхватывает динамическую палубу)
+    // v66 «ЭТАЖИ»: кран-люлька на крюке — та же физика, свои
+    // подписи (остановки ЗЕМЛЯ ↔ СТРЕЛА 89 м)
     const hst = nearestHoist(this.player.pos.x, this.player.pos.z, this.player.pos.y)
     if (hst) {
-      if (hst.moving) return 'ПОДЪЁМНИК ЕДЕТ — ПРИДЕРЖИВАЙСЯ ЗА ПЕРИЛА'
+      if (hst.moving) return hst.crane ? 'КРАН-ЛЮЛЬКА ЕДЕТ — ДЕРЖИСЬ' : 'ПОДЪЁМНИК ЕДЕТ — ПРИДЕРЖИВАЙСЯ ЗА ПЕРИЛА'
       const dest = hoistCallNext(hst)
-      if (dest < 0) return 'ПОДЪЁМНИК УЖЕ ЕДЕТ'
+      if (dest < 0) return hst.crane ? 'КРАН-ЛЮЛЬКА УЖЕ ЕДЕТ' : 'ПОДЪЁМНИК УЖЕ ЕДЕТ'
+      if (hst.crane) return dest === 89
+        ? 'КРАН-ЛЮЛЬКА: К СТРЕЛЕ (89 М) — С ВЕРХА БЭЙС-ДЖАМП НА КРЫШУ'
+        : 'КРАН-ЛЮЛЬКА: ВНИЗ — НА ЗЕМЛЮ'
       return dest === 30
         ? 'ПОДЪЁМНИК: НА КРЫШУ (90 М) — ПРИДЕРЖИВАЙСЯ ЗА ПЕРИЛА'
         : `ПОДЪЁМНИК: ЭТАЖ ${hst.floors[hst.stopIdx]} → ${dest}`
@@ -3935,11 +3940,13 @@ export class Game {
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
     // v65: подсказка подъёмника (до лута — люлька важнее)
+    // v66: у кран-люльки свои подписи (ЗЕМЛЯ/СТРЕЛА)
     const hstLbl = nearestHoist(this.player.pos.x, this.player.pos.z, this.player.pos.y)
     if (hstLbl) {
-      if (hstLbl.moving) return 'ПОДЪЁМНИК ЕДЕТ — ДЕРЖИСЬ'
+      if (hstLbl.moving) return hstLbl.crane ? 'КРАН-ЛЮЛЬКА ЕДЕТ' : 'ПОДЪЁМНИК ЕДЕТ — ДЕРЖИСЬ'
       const ni = hstLbl.stopIdx + hstLbl.dir
       const nf = ni >= 0 && ni < hstLbl.floors.length ? hstLbl.floors[ni] : hstLbl.floors[0]
+      if (hstLbl.crane) return nf === 89 ? 'КРАН-ЛЮЛЬКА: [F] — К СТРЕЛЕ' : 'КРАН-ЛЮЛЬКА: [F] — ВНИЗ'
       return nf === 30 ? 'ПОДЪЁМНИК: [F] — КРЫША' : `ПОДЪЁМНИК: [F] — ЭТАЖ ${nf}`
     }
     // v64 «ФАСАД»: подсказка сейфа (после двери: у стены внутри)
