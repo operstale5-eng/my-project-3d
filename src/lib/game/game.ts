@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestBell, updateBells, SAFES, BELLS, CHAPEL, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestBell, updateBells, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, BELLS, CHAPEL, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -660,6 +660,10 @@ export class Game {
   private flareAirdropUsed = false
   // v64 «ФАСАД»: таймштамп последнего щелчка сейфа (performance.now)
   private safeLastClick = 0
+  // v65 «ВЫСОТКА»: стук ярусов лебёдки (этаж смены) и флаг «играла ли
+  // нода гула» — чтобы запускать/глушить hoistRun по рёбрам переходов
+  private hoistLastFloor = -99
+  private hoistWasMoving = false
   // v37 «ЗАПАДНЯ»: поставленные мины (public — миникарта рисует маркеры)
   mines: MineEntity[] = []
   private mineCd = 0
@@ -874,6 +878,8 @@ export class Game {
       // v64 «ФАСАД»: сейфы/колокола — для живых тестов взлома и звона
       ;(window as unknown as { __safes?: { x: number; y: number; z: number; dial: number; opened: boolean }[] }).__safes = SAFES
       ;(window as unknown as { __bells?: { x: number; y: number; z: number; ringT: number }[] }).__bells = BELLS
+      // v65: подъёмник — для живых тестов (остановки/ездит/коллайдеры)
+      ;(window as unknown as { __hoists?: unknown[] }).__hoists = HOISTS
       // v53: коллайдеры вокруг точки — живая дефектовка лестниц
       ;(window as unknown as { __cn?: (x: number, z: number) => unknown[] }).__cn = collidersNear
       ;(window as unknown as { __rc2?: (p: THREE.Vector3, r: number, h: number, fy: number) => unknown }).__rc2 = (p, r, h, fy) => resolveCollisions(p, r, h, fy)
@@ -3630,6 +3636,20 @@ export class Game {
       }
     }
 
+    // v65 «ВЫСОТКА»: ГРУЗОВОЙ ПОДЪЁМНИК — [F] в люльке: едет к
+    // СЛЕДУЮЩЕЙ остановке в текущем направлении (на земле и крыше
+    // направление разворачивается). Люлька довозит игрока стоя
+    // (floorHeight подхватывает динамическую палубу)
+    const hst = nearestHoist(this.player.pos.x, this.player.pos.z, this.player.pos.y)
+    if (hst) {
+      if (hst.moving) return 'ПОДЪЁМНИК ЕДЕТ — ПРИДЕРЖИВАЙСЯ ЗА ПЕРИЛА'
+      const dest = hoistCallNext(hst)
+      if (dest < 0) return 'ПОДЪЁМНИК УЖЕ ЕДЕТ'
+      return dest === 30
+        ? 'ПОДЪЁМНИК: НА КРЫШУ (90 М) — ПРИДЕРЖИВАЙСЯ ЗА ПЕРИЛА'
+        : `ПОДЪЁМНИК: ЭТАЖ ${hst.floors[hst.stopIdx]} → ${dest}`
+    }
+
     // v64 «ФАСАД»: СЕЙФ «ШИФР» — взлом кодового диска: 4 щелчка
     // по [F] (между щелчками ≥0.45 с — диск «крутят», а не долбят),
     // каждый щелчок ГРОМКО слышат боты в 95 м. 4-й — створка
@@ -3914,6 +3934,14 @@ export class Game {
     if (cab) return 'СЕСТЬ В КАБИНКУ КАНАТКИ'
     const door = nearestDoor(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.3)
     if (door) return door.open ? 'ЗАКРЫТЬ ДВЕРЬ' : 'ОТКРЫТЬ ДВЕРЬ'
+    // v65: подсказка подъёмника (до лута — люлька важнее)
+    const hstLbl = nearestHoist(this.player.pos.x, this.player.pos.z, this.player.pos.y)
+    if (hstLbl) {
+      if (hstLbl.moving) return 'ПОДЪЁМНИК ЕДЕТ — ДЕРЖИСЬ'
+      const ni = hstLbl.stopIdx + hstLbl.dir
+      const nf = ni >= 0 && ni < hstLbl.floors.length ? hstLbl.floors[ni] : hstLbl.floors[0]
+      return nf === 30 ? 'ПОДЪЁМНИК: [F] — КРЫША' : `ПОДЪЁМНИК: [F] — ЭТАЖ ${nf}`
+    }
     // v64 «ФАСАД»: подсказка сейфа (после двери: у стены внутри)
     const safeLbl = nearestSafe(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.1)
     if (safeLbl && !safeLbl.opened) return `СЕЙФ «ШИФР»: [F] — ДИСК ${safeLbl.dial}/4`
@@ -4205,6 +4233,20 @@ export class Game {
     updateDoors(dt)
     // v64 «ФАСАД»: качание колоколов звонницы (затухание после звона)
     updateBells(dt)
+    // v65 «ВЫСОТКА»: ход люльки подъёмника (двигает динамические
+    // коллайдеры палубы/поручней) + стук ярусов и гул лебёдки
+    updateHoists(dt)
+    for (const h of HOISTS) {
+      if (h.moving) {
+        if (!this.hoistWasMoving) audio.hoistRun()
+        const fl = Math.floor((h.cageY - h.baseY) / 3)
+        if (fl !== this.hoistLastFloor) { this.hoistLastFloor = fl; audio.hoistClack() }
+      } else if (this.hoistWasMoving) {
+        audio.hoistStop()
+        this.hoistLastFloor = -99
+      }
+      this.hoistWasMoving = h.moving
+    }
 
     // v17 «БЕРЁЗА»: наезд на взрывную бочку — детонация (водитель
     // машины отвечает за взрыв). Скорость ≥ 14 км/ч — «протаранить».
