@@ -101,7 +101,7 @@ const audio = fs.readFileSync('src/lib/game/audio.ts', 'utf8')
 {
   check('мачта 95 м + стрела 17 м над крышей', /leg\.scale\.set\(0\.16, 95, 0\.16\)/.test(world) && /jib\.scale\.set\(17, 0\.7, 0\.7\)/.test(world))
   check('стрела НАД парапетом (G+94.4 > TOP+1.1)', /jib\.position\.set\(CRX \+ 8\.5 \+ 0\.75, G \+ 94\.4, CRZ\)/.test(world))
-  check('крюк на канате до земли (канат 0.05 — читается)', /G \+ 48\.3, CRZ\)/.test(world) && /CylinderGeometry\(0\.05, 0\.05, 92\.5, 6\)/.test(world) && /hook\.scale\.set\(0\.46, 0\.55, 0\.46\)/.test(world))
+  check('канат 0.05 читается + КРАН-ЛЮЛЬКА на крюке (v66: платформа 1.6×1.6 вместо статичного крюка)', /G \+ 48\.3, CRZ\)/.test(world) && /CylinderGeometry\(0\.05, 0\.05, 92\.5, 6\)/.test(world) && /const KX = 477\.5, KZ = 415/.test(world))
   check('коллайдер мачты — цилиндр', /kind: 'cylinder', cx: CRX, cz: CRZ, y0: G, y1: G \+ 96, r: 1\.15/.test(world))
 }
 
