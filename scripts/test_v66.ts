@@ -32,8 +32,8 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
 // 1. ГЕОМЕТРИЯ — константы этажей
 // ============================================================
 {
-  check('константы интерьера (IX0/IX1 за фасадом 0.4, IZ0/IZ1)',
-    /const IX0 = 466\.3, IX1 = 489\.7/.test(world) && /const IZ0 = 421\.5, IZ1 = 434\.5/.test(world))
+  check('константы интерьера (v66-fix: IX/IZ ВРОВЕНЬ с гранями фасада — без щели)',
+    /const IX0 = 466\.2, IX1 = 489\.8/.test(world) && /const IZ0 = 421\.2, IZ1 = 434\.8/.test(world))
   check('ЛЕСТНИЧНАЯ ШАХТА: SHX0/SHX1/SHZ1 (СЗ угол)',
     /const SHX0 = 466\.4, SHX1 = 470\.9/.test(world) && /const SHZ1 = 427\.7/.test(world))
   check('полосы маршей STX_A/STX_B (ширина 1.15)',
@@ -66,9 +66,9 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
 // 3. ПЕРЕКРЫТИЯ — плиты этажей 2..30 + палубы/крыша/вестибюль
 // ============================================================
 {
-  check('27 плит (10/20 — палубы v65): восточное полотно + ЮЗ-крыло',
-    /if \(k !== 10 && k !== 20\) \{\s*addWall\(\(SHX1 \+ IX1\) \/ 2, L - 0\.16, \(IZ0 \+ IZ1\) \/ 2, IX1 - SHX1, 0\.32, IZ1 - IZ0, 0, concreteM\)/.test(world)
-    && /addWall\(\(IX0 \+ SHX1\) \/ 2, L - 0\.16, \(SHZ1 \+ IZ1\) \/ 2, SHX1 - IX0, 0\.32, IZ1 - SHZ1, 0, concreteM\)/.test(world))
+  check('27 плит (10/20 — палубы v65): восточное полотно + ЮЗ-крыло; v66-fix: 0.2 — «тонкий потолок» v53',
+    /if \(k !== 10 && k !== 20\) \{\s*addWall\(\(SHX1 \+ IX1\) \/ 2, L - 0\.1, \(IZ0 \+ IZ1\) \/ 2, IX1 - SHX1, 0\.2, IZ1 - IZ0, 0, concreteM\)/.test(world)
+    && /addWall\(\(IX0 \+ SHX1\) \/ 2, L - 0\.1, \(SHZ1 \+ IZ1\) \/ 2, SHX1 - IX0, 0\.2, IZ1 - SHZ1, 0, concreteM\)/.test(world))
   check('палубы 10/20 РАЗРЕЗАНЫ шахтой — 5 полотен',
     /addWall\(\(465 \+ SHX0\) \/ 2, slabY \+ 0\.16, 429\.3, SHX0 - 465, 0\.32, 16\.6/.test(world)
     && /addWall\(\(SHX0 \+ NOTCH_L\) \/ 2, slabY \+ 0\.16, \(SHZ1 \+ 437\.6\) \/ 2/.test(world)
@@ -93,14 +93,14 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
     /wallDoor\('x', 428\.3, SHX1, 477\.65, L, 473\.5\)/.test(world)
     && /wallDoor\('x', 428\.3, 477\.95, 484\.25, L, 481\.15\)/.test(world)
     && /wallDoor\('x', 428\.3, 484\.55, 489\.8, L, 487\.1\)/.test(world))
-  check('поперечные перегородки 477.8/484.4: сторона проёма чередуется',
+  check('поперечные перегородки 477.8/484.4: сторона проёма чередуется, торцы к фасаду 421.2/434.8',
     /const odd = k % 2 === 1/.test(world)
-    && /wallDoor\('z', 477\.8, 421\.35, 428\.15, L, 424\.5\)/.test(world)
-    && /wallDoor\('z', 484\.4, 428\.45, 434\.7, L, 431\.5\)/.test(world))
+    && /wallDoor\('z', 477\.8, 421\.2, 428\.15, L, 424\.5\)/.test(world)
+    && /wallDoor\('z', 484\.4, 428\.45, 434\.8, L, 431\.5\)/.test(world))
   check('СТУДИИ 6/16/26 — без 2-й поперечной (снайперский зал)',
     /if \(k !== 6 && k !== 16 && k !== 26\) \{/.test(world))
-  check('стены шахты: восточная глухая + южная с дверью на этаж',
-    /wallSolid\('z', 470\.85, 421\.35, SHZ1, L\)/.test(world)
+  check('стены шахты: восточная глухая (торец 421.2 к фасаду) + южная с дверью на этаж',
+    /wallSolid\('z', 470\.85, 421\.2, SHZ1, L\)/.test(world)
     && /wallDoor\('x', 427\.85, 466\.2, 471\.0, L, 468\.0\)/.test(world))
   check('времянки-лампы: у шахты + у северного фасада (MeshBasic 0xffcf6e)',
     /const lampM = new THREE\.MeshBasicMaterial\(\{ color: 0xffcf6e \}\)/.test(world)
@@ -108,14 +108,19 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
     && /lampAt\(479\.5, 421\.72, L \+ 2\.42, true\)/.test(world))
   check('реквизит: 4 варианта по кругу (поддоны/цинки/ящики/мешки)',
     /const V = k % 4/.test(world) && /prop2\(472\.6, 433\.6, 1\.2, 0\.15, 1\.0, plankM, true, L\)/.test(world))
+  check('v66-fix (VLM): столбик-заглушка щели угол шахта↔секция A (471.05×428.08, 0.5×0.5)',
+    /addWall\(471\.05, L \+ 1\.5, 428\.08, 0\.5, 3\.0, 0\.5, 0, partM\)/.test(world))
+  check('v66-fix (VLM): полотно двери вагона — ржавое 0.1, приоткрыто 52° (без коллайдера)',
+    /const leafW = new THREE\.Mesh\(boxGeo, rustM\)/.test(world)
+    && /hingeW\.rotation\.y = doorWest \? -0\.9 : 0\.9/.test(world))
 }
 
 // ============================================================
 // 5. 1-й этаж — «ЩИТОВАЯ ПРОРАБА» (сейф v64 + стол)
 // ============================================================
 {
-  check('сейф «ШИФР» в щитовой (468.0, пол вестибюля, 433.5)',
-    /addSafe\(468\.0, L, 433\.5\)/.test(world))
+  check('сейф «ШИФР» в щитовой ЮЗ-угол (467.0, пол вестибюля, 433.6 — вне цинка v65)',
+    /addSafe\(467\.0, L, 433\.6\)/.test(world))
   check('стол прораба + лут mid на нём',
     /prop2\(469\.6, 431\.2, 0\.9, 0\.55, 0\.55, crateM, true, L\)/.test(world)
     && /lootSpots\.push\(\{ x: 469\.6, z: 431\.2, y: L \+ 0\.6, tier: 'mid', inside: true \}\)/.test(world))
@@ -132,6 +137,8 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
     /lootSpots\.push\(\{ x: swap \? 486\.8 : 475\.6, z: swap \? 432\.6 : 426\.2, y: L \+ 0\.25, tier: t1, inside: true \}\)/.test(world))
   check('ГАРАНТИРОВАННАЯ аптечка бригады на 15-м этаже',
     /if \(k === 15\) lootSpots\.push\(\{ x: 480\.5, z: 431\.5, y: L \+ 0\.25, tier: 'mid', inside: true, guaranteed: true, forceId: 'medkit' \}\)/.test(world))
+  check('v66-fix (регресс v65_live): военный лут КРЫШИ гарантирован (22%-скип обойдён)',
+    (world.match(/y: G \+ 90\.55, tier: 'military', inside: false, guaranteed: true/g) || []).length === 2)
   check('городок у южных ворот: 1 mid + 3 common + штабель',
     /lootSpots\.push\(\{ x: 485\.2, z: 453\.4, y: G \+ 0\.45, tier: 'mid', inside: true \}\)/.test(world)
     && /lootSpots\.push\(\{ x: 469\.2, z: 447\.7, y: G \+ 0\.45, tier: 'common', inside: false \}\)/.test(world))

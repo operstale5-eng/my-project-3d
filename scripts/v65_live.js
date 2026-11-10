@@ -71,7 +71,8 @@ async function main() {
       cageInScene: !!h.cage && h.cage.parent && h.cage.parent.type === 'Scene',
     } : null
   })
-  check('подъёмник создан: 1 шт, люлька в scene (не в склейке)', !!ho && ho.n === 1 && ho.cageInScene, JSON.stringify(ho))
+  check('подъёмник создан (v66: подъёмник + кран-люлька = 2 маршрута), люлька в scene',
+    !!ho && ho.n === 2 && ho.cageInScene, JSON.stringify(ho))
   check('остановки 10.5/37.5/67.5/100.5 = этажи 1/10/20/30, скорость 3.2',
     !!ho && ho.stops.join() === '10.5,37.5,67.5,100.5' && ho.floors.join() === '1,10,20,30' && ho.speed === 3.2)
   check('люлька на земле (stopIdx 0, dir вверх, не едет)',
