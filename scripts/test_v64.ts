@@ -140,7 +140,7 @@ const audio = fs.readFileSync('src/lib/game/audio.ts', 'utf8')
   check('алтарь + подсвечники с пламенем', /altar\.scale\.set\(1\.3, 0\.85, 0\.6\)/.test(world) && /ConeGeometry\(0\.03, 0\.1, 5\)/.test(world))
   check('дверь часовни в DOORS (открывается [F])', /DOORS\.push\(\{ pivot, baseRot, openSign, angle: 0, open: false, cx: bx, cz: bz \+ d \/ 2/.test(world))
   check('миникарта: пиктограмма-главка + подпись НИКОЛА', /strokeText\('НИКОЛА', px, py \+ 6\)/.test(world) && /bezierCurveTo\(px \+ 2\.2, py - 1\.6/.test(world))
-  check('SKIP_NAMES: chapel (без двойных подписей)', /'signal', 'camp', 'chapel'\]/.test(world))
+  check('SKIP_NAMES: chapel (без двойных подписей)', /'signal', 'camp', 'chapel', 'highrise'\]/.test(world))
 }
 
 // ============================================================

@@ -16,6 +16,8 @@ export class GameAudio {
   // v20 «РАЗБЕГ»: мотор БЛИЖАЙШЕЙ чужой машины (бот за рулём) —
   // с панорамой: слышишь, откуда едет. Громкость — по дистанции
   private enemyEngineNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode; pan: StereoPannerNode; lp: BiquadFilterNode } | null = null
+  /** v65 «ВЫСОТКА»: ноды лебёдки грузового подъёмника (гул на ходу) */
+  private hoistNodes: { osc: OscillatorNode; osc2: OscillatorNode; gain: GainNode; lp: BiquadFilterNode } | null = null
   private initialized = false
   /** v14: поколение матча — отложенные setTimeout-звуки не играют
    * в меню после выхода из матча (guard по generation) */
@@ -25,6 +27,8 @@ export class GameAudio {
    * больше не звучат в меню */
   stopMatchSounds() {
     this.matchGen++
+    // v65: лебёдка подъёмника не должна гудеть в меню после конца матча
+    this.hoistStop()
   }
 
   /** v14: отложенный звук с проверкой, что матч ещё жив */
@@ -917,6 +921,48 @@ export class GameAudio {
     gain.gain.setTargetAtTime(0, t, 0.18)
     try { osc.stop(t + 0.8); osc2.stop(t + 0.8) } catch { /* noop */ }
     this.engineNodes = null
+  }
+
+  // ---------------- v65 «ВЫСОТКА»: лебёдка грузового подъёмника ----------------
+  /** ход люльки: гул мотора 46 Гц + сабтон 23 Гц, зациклен до стопа */
+  hoistRun() {
+    if (!this.ctx || !this.master || this.hoistNodes) return
+    const ctx = this.ctx
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    osc.frequency.value = 46
+    const osc2 = ctx.createOscillator()
+    osc2.type = 'square'
+    osc2.frequency.value = 23
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = 300
+    const g = ctx.createGain()
+    g.gain.value = 0
+    g.gain.setTargetAtTime(0.055, ctx.currentTime, 0.3)
+    osc.connect(lp)
+    osc2.connect(lp)
+    lp.connect(g)
+    g.connect(this.master)
+    osc.start()
+    osc2.start()
+    osc.onended = () => { try { g.disconnect(); lp.disconnect() } catch { /* noop */ } }
+    this.hoistNodes = { osc, osc2, gain: g, lp }
+  }
+
+  hoistStop() {
+    if (!this.hoistNodes || !this.ctx) return
+    const { osc, osc2, gain } = this.hoistNodes
+    const t = this.ctx.currentTime
+    gain.gain.setTargetAtTime(0, t, 0.2)
+    try { osc.stop(t + 0.9); osc2.stop(t + 0.9) } catch { /* noop */ }
+    this.hoistNodes = null
+  }
+
+  /** стук проезда яруса (шаг люльки между этажами — 3 м) */
+  hoistClack() {
+    this.tone(210, 0.05, 0.05, 'square')
+    this.later(60, () => this.tone(160, 0.07, 0.04, 'square'))
   }
 
   // ---------------- Мотор чужой машины (v20 «РАЗБЕГ») ----------------
