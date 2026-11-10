@@ -53,6 +53,10 @@ async function main() {
     g.player.pos.set(-326, 23.2, -202)
     g.player.vel.set(0, 0, 0)
     g.player.hp = 100
+    // v64-стабилизация: тест идёт минуты — зона успевала сжаться
+    // и убить неподвижного игрока (фаза over роняла L-проверки).
+    // Тест-патч: игрок «всегда внутри зоны» — как hp=100 выше
+    g.zone.outside = () => false
     // отогнать ботов от лагеря (чистый эксперимент)
     for (const b of g.bots.bots) {
       if (!b.alive) continue
@@ -182,10 +186,15 @@ async function main() {
     // подождать сканера (0.5 c) + чуть
     await new Promise(r => setTimeout(r, 1500))
     const m1 = g.drone.marks.length
-    // увести бота — метка должна протухнуть (10 c)
+    // увести бота — метка должна протухнуть (10 с ИГРОВОГО времени;
+    // v64-стабилизация: свифтшейдер тормозит dt — опрос вместо
+    // фиксированных 11 с стенового времени)
     b.pos.set(g.drone.pos.x + 500, window.__terr(g.drone.pos.x + 500, g.drone.pos.z) + 1, g.drone.pos.z)
-    await new Promise(r => setTimeout(r, 11000))
-    const m2 = g.drone.marks.length
+    let m2 = g.drone.marks.length
+    for (let i = 0; i < 40 && m2 > 0; i++) {
+      await new Promise(r => setTimeout(r, 500))
+      m2 = g.drone.marks.length
+    }
     return { noBot: false, m1, m2 }
   })
   if (marks.noBot) check('G1 метка появляется', false, 'нет живых ботов')
@@ -248,6 +257,15 @@ async function main() {
     g.player.tryFire()
     g.player.firing = false
     const n2 = (g.effects.dmgNums || []).length
+    // v64-стабилизация №2: выстрел поднимает ботов (слух ~140 м), а
+    // «мишень» стоит в 10 м — они расстреливали НЕПОДВИЖНОГО игрока
+    // в следующие секунды (K3/L падали: endMatch → recall дрона).
+    // Сразу отводим угрозу: мишень и всех привлечённых — за 400 м
+    g.player.hp = 100
+    for (const bt of g.bots.bots) {
+      if (!bt.alive) continue
+      if (Math.hypot(bt.pos.x - g.player.pos.x, bt.pos.z - g.player.pos.z) < 400) { bt.pos.x += 600; bt.target = null; bt.state = 'roam' }
+    }
     return { noBot: false, n1, n2, hp: hp1 - b.hp }
   })
   if (dmg.noBot) check('K1 цифра урона при попадании', false, 'нет ботов')
@@ -265,14 +283,26 @@ async function main() {
 
   // ============ L. HUD-панель ============
   // дрон снова в воздухе — проверить DOM
+  // v64-стабилизация №2: K-выстрел поднял ботов (слух ~140 м) — они
+  // сбегались и убивали НЕПОДВИЖНОГО игрока прямо во время L-проверки
+  // (endMatch → recall дрона → панель гасла). Диагноз v64_diag2:
+  // recall ← endMatch ← bots.onPlayerDamaged. Отгоняем ботов от лагеря
+  // заново (как в начале теста) и восстанавливаем hp
   const dom = await page.evaluate(async () => {
     const g = window.__gameRef.current
-    g.player.inv.drones = 1
-    g.player.inv.droneCharge = 75
-    g.toggleDrone()
+    const p = g.player
+    p.hp = 100
+    for (const b of g.bots.bots) {
+      if (!b.alive) continue
+      if (Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 400) { b.pos.x += 600; b.target = null; b.state = 'roam' }
+    }
+    const gates = { phase: g.phase, state: p.state, driving: !!p.driving, manning: !!p.manning, freeLook: !!p.freeLook, riding: !!p.riding, hp: p.hp }
+    p.inv.drones = 1
+    p.inv.droneCharge = 75
+    const msg = g.toggleDrone()
     await new Promise(r => setTimeout(r, 600))
     const txt = document.body.innerText
-    return { active: g.drone.active, hasPanel: txt.includes('ФИЛИН') && txt.includes('ЗАПИСЬ'), hasBattery: /БАТАРЕЯ \d+ с/.test(txt) }
+    return { active: g.drone.active, hasPanel: txt.includes('ФИЛИН') && txt.includes('ЗАПИСЬ'), hasBattery: /БАТАРЕЯ \d+ с/.test(txt), msg, gates }
   })
   check('L1 панель оператора в DOM', dom.active && dom.hasPanel, JSON.stringify(dom))
   check('L2 батарея в панели', dom.hasBattery)

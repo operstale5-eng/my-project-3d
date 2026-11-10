@@ -109,7 +109,7 @@ check('дороги не пересекают воду/тело плотины',
 
 // ---- 9. локация в списке, kind ges, 26 записей ----
 // v56: +остров «КАРАСЬ» (kind island) — 26-я локация
-check('ГЭС в TOWNS_LAYOUT (v56: +остров; v59: +свалка; v62: +ФАКЕЛ — 28)', TOWNS_LAYOUT.length === 29 && TOWNS_LAYOUT.some(t => t.kind === 'ges') && TOWNS_LAYOUT.some(t => t.kind === 'island'), TOWNS_LAYOUT.length + ' записей')
+check('ГЭС в TOWNS_LAYOUT (v56: +остров; v59: +свалка; v62: +ФАКЕЛ — 28)', TOWNS_LAYOUT.length === 30 && TOWNS_LAYOUT.some(t => t.kind === 'ges') && TOWNS_LAYOUT.some(t => t.kind === 'island'), TOWNS_LAYOUT.length + ' записей')
 
 // ---- 10. пирс: вода у конца настила ----
 const pierEnd = waterSurfaceAt(GES.pierX, GES.pierZ + 6)

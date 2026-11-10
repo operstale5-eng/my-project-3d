@@ -37,7 +37,7 @@ check('вокруг острова — глубокая вода во всех �
 
 // ---- 2. локация #26 в списке ----
 const isle = TOWNS_LAYOUT.find(t => t.kind === 'island')
-check('«ОСТРОВ «КАРАСЬ» — 26-я локация (v59: 27 записей)', TOWNS_LAYOUT.length === 29 && !!isle && isle.name.includes('КАРАСЬ'), TOWNS_LAYOUT.length + ' записей')
+check('«ОСТРОВ «КАРАСЬ» — 26-я локация (v59: 27 записей)', TOWNS_LAYOUT.length === 30 && !!isle && isle.name.includes('КАРАСЬ'), TOWNS_LAYOUT.length + ' записей')
 check('flat 0 (без флаттена — рельеф руками), navR 18', !!isle && isle.flat === 0 && isle.navR === 18)
 // флаттен-изоляция: ни один чужой flat-круг не задевает ядро острова
 let isleOverlap = false, isleOverlapName = ''

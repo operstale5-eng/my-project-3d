@@ -61,6 +61,71 @@ export function nearestDoor(x: number, z: number, y: number, maxD: number): Door
 
 export function toggleDoor(d: DoorEntity) { d.open = !d.open }
 
+// ------------------------------------------------------------
+// v64 «ФАСАД»: СЕЙФЫ «ШИФР» в жилых зданиях (таунхаусы/двухэтажки).
+// Взлом — 4 щелчка диска по [F] (каждый с задержкой ≥0.45 с —
+// «крутить» надо честно), металл щёлкает ГРОМКО — боты в радиусе
+// слышат (alertFromShot). Вскрытый сейф распахивает дверцу и
+// навсегда пуст. Меши дверцы/диска МУТИРУЮТ — живут в scene,
+// а не в staticRoot (склейка v60 их не трогает)
+// ------------------------------------------------------------
+export interface SafeEntity {
+  x: number; y: number; z: number
+  dial: number            // щелчков сделано (0..4)
+  opened: boolean
+  doorPiv: THREE.Group    // створка сейфа (распахивается при вскрытии)
+  dialPiv: THREE.Group    // диск-вертушка (поворот на щелчок)
+}
+export const SAFES: SafeEntity[] = []
+
+export function nearestSafe(x: number, z: number, y: number, maxD: number): SafeEntity | null {
+  let best: SafeEntity | null = null
+  let bd = maxD * maxD
+  for (const s of SAFES) {
+    if (Math.abs(y - s.y) > 3) continue
+    const dd = (x - s.x) ** 2 + (z - s.z) ** 2
+    if (dd < bd) { bd = dd; best = s }
+  }
+  return best
+}
+
+// ------------------------------------------------------------
+// v64 «ФАСАД»: КОЛОКОЛА. Звонница часовни «НИКОЛА» — колокол на
+// верёвке: [F] у верёвки → звон (качание + аудио) ПРИМАНИВАЕТ
+// ботов в 170 м (ловушка-приманка в стиле аирдроп-бейт).
+// updateBells — качание с затуханием (зол в game.update)
+// ------------------------------------------------------------
+export interface BellEntity {
+  pivot: THREE.Group      // подвес колокола (качается)
+  x: number; y: number; z: number
+  ringT: number           // остаток звона (с); 0 — тихо
+}
+export const BELLS: BellEntity[] = []
+
+export function nearestBell(x: number, z: number, y: number, maxD: number): BellEntity | null {
+  let best: BellEntity | null = null
+  let bd = maxD * maxD
+  for (const b of BELLS) {
+    if (Math.abs(y - b.y) > 3.5) continue
+    const dd = (x - b.x) ** 2 + (z - b.z) ** 2
+    if (dd < bd) { bd = dd; best = b }
+  }
+  return best
+}
+
+export function updateBells(dt: number) {
+  for (const b of BELLS) {
+    if (b.ringT > 0) {
+      b.ringT = Math.max(0, b.ringT - dt)
+      // размах: полный в начале звона, затухает к концу
+      const amp = 0.55 * Math.min(1, b.ringT / 1.8 + 0.25)
+      b.pivot.rotation.z = Math.sin(b.ringT * 9.5) * amp
+    } else if (Math.abs(b.pivot.rotation.z) > 0.002) {
+      b.pivot.rotation.z *= Math.max(0, 1 - dt * 2.2)
+    }
+  }
+}
+
 export function autoOpenDoorsNear(x: number, z: number, r: number) {
   for (const d of DOORS) {
     if (!d.open && Math.abs(x - d.cx) < r && Math.abs(z - d.cz) < r) d.open = true
@@ -99,7 +164,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island' | 'junkyard' | 'signal' | 'camp'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island' | 'junkyard' | 'signal' | 'camp' | 'chapel'
 
 export interface Town {
   name: string
@@ -496,6 +561,18 @@ export const SIGNAL = {
 }
 
 // ------------------------------------------------------------
+// v64 «ФАСАД»: ЧАСОВНЯ «НИКОЛА» — 30-я локация, холм у Радиостанции.
+// Воссоздание снесённой в v39 «Никольской» (см. WATERTOWER-коммент):
+// двери/крыльца/окна теперь по v64. Колокол на верёвке [F] — БЛАГОВЕСТ
+// (приманка ботов 170 м). Геометрия — блок в buildWorld (kind 'chapel')
+// ------------------------------------------------------------
+export const CHAPEL = {
+  x: 370, z: 30, baseH: 11.5,
+  bellY: 3.4,          // подвес колокола над землёй
+  lureR: 170,          // радиус приманки ботов звоном
+}
+
+// ------------------------------------------------------------
 // v52 «СТРЕЛА»: ТРОСОВЫЙ СПУСК МЕТЕО → ЛУГОВОЕ. Старт — смотровая
 // башня на краю плато «ВЕЕР» (винт-лестница вокруг ствола, палуба-
 // кольцо +6 м, вылет-консоль с анкером), финиш — приёмные столбы
@@ -719,6 +796,16 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // вручную (блок ниже); ГАРАНТИРОВАННЫЙ дрон «ФИЛИН» у вожатского
   // стола (кружок юных техников). Дорога Р-22 от ЛУГОВОГО
   { name: 'ПИОНЕРЛАГЕРЬ «ВЁСНА»', x: -330, z: -180, flat: 95, baseH: 22, tier: 'mid', buildingCount: 0, radius: 58, kind: 'camp' },
+  // v64 «ФАСАД»: ЧАСОВНЯ «НИКОЛА» — 30-я локация, холм у Радиостанции
+  // (146 м) между Железногорском/Портом/Аэродромом (флаттен-изоляция:
+  // Радио 100≥85, Аэродром 173≥150, Порт 138≈140 — только бленд-пояса
+  // при k≈0.03, невидимо). ВОССОЗДАНИЕ снесённой в v39 «Никольской»
+  // (репорт игрока «двери некорректные, убрать и на замену»):
+  // теперь двери/крыльца/окна — по v64 «ФАСАД». Звонница с колоколом
+  // на верёвке ([F] — БЛАГОВЕСТ: звон приманивает ботов в 170 м —
+  // приманка-ловушка), погост с кованой оградой, главка-луковка.
+  // Дороги нет (заметность — миникарта + пиктограмма-купол)
+  { name: 'ЧАСОВНЯ «НИКОЛА»', x: 370, z: 30, flat: 46, baseH: 11.5, tier: 'mid', buildingCount: 0, radius: 30, kind: 'chapel' },
 ]
 
 // ------------------------------------------------------------
@@ -1682,6 +1769,7 @@ function pickType(kind: TownKind, rand: () => number): BuildingType {
     case 'park': return 'shed' // v44 «ЛУЧ» (buildingCount 0 — весь реквизит вручную)
     case 'signal': return 'shed' // v62 «ФАКЕЛ» (buildingCount 0 — башня вручную)
     case 'camp': return 'shed' // v63 «ВЁСНА» (buildingCount 0 — корпуса вручную)
+    case 'chapel': return 'shed' // v64 «ФАСАД» (buildingCount 0 — часовня вручную)
     case 'town': return r < 0.28 ? 'house' : r < 0.52 ? 'twostory' : r < 0.76 ? 'townhouse' : r < 0.9 ? 'warehouse' : 'shed'
     default: return r < 0.6 ? 'house' : r < 0.75 ? 'shed' : r < 0.9 ? 'barn' : 'twostory'
   }
@@ -2443,6 +2531,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
 
   // сброс динамических состояний (новый матч)
   DOORS.length = 0
+  // v64 «ФАСАД»: сейфы и колокола тоже — взломанный в прошлом матче
+  // сейф не должен таскаться в новый (дверца распахнута, dial застрял),
+  // а колокол — качаться призрачным звоном
+  SAFES.length = 0
+  BELLS.length = 0
   dynamicColliders.length = 0
 
   // КОРЕНЬ СТАТИКИ: всё, что никогда не двигается, — сюда.
@@ -3867,7 +3960,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     colliders.push({ kind: 'box', cx, cz, y0: cy - sy / 2, y1: cy + sy / 2, hx, hz })
   }
 
-  function addWindow(cx: number, cy: number, cz: number, horiz: boolean) {
+  function addWindow(cx: number, cy: number, cz: number, horiz: boolean, mullions = true) {
     // рама (чуть больше стекла, выступает из стены)
     const frame = new THREE.Mesh(boxGeo, frameMat)
     frame.scale.set(horiz ? 1.34 : 0.16, 1.12, horiz ? 0.16 : 1.34)
@@ -3883,27 +3976,49 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     sill.scale.set(horiz ? 1.46 : 0.2, 0.09, horiz ? 0.2 : 1.46)
     sill.position.set(cx, cy - 0.62, cz)
     staticRoot.add(sill)
+    // v64 «ФАСАД»: переплёт — вертикальный и горизонтальный импосты
+    // (окна перестали быть «наклеенными прямоугольниками» — у жилых
+    // читаются 4 стекла). Импосты ВЫСТУПАЮТ за плоскость рамы —
+    // рельеф ловит свет и тень. frameMat общий — склейка v60 не страдает
+    if (mullions) {
+      const mV = new THREE.Mesh(boxGeo, frameMat)
+      mV.scale.set(horiz ? 0.09 : 0.19, 1.06, horiz ? 0.19 : 0.09)
+      mV.position.set(cx, cy, cz)
+      staticRoot.add(mV)
+      const mH = new THREE.Mesh(boxGeo, frameMat)
+      mH.scale.set(horiz ? 1.08 : 0.19, 0.09, horiz ? 0.19 : 1.08)
+      mH.position.set(cx, cy, cz)
+      staticRoot.add(mH)
+    }
   }
 
   // окна на стенах (2 этажа для twostory/townhouse); выносятся НАРУЖУ от стены
+  // v64 «ФАСАД»: ряд окон СДВИГАЕТСЯ от дверного проёма (дом с дверью
+  // на восток/запад при малой глубине d≤6: окно наезжало на наличник),
+  // склады — без переплётов (промышленные ленты)
   function addWindows(b: Building, baseY: number) {
     if (!hi) return
     const floors = b.type === 'twostory' || b.type === 'townhouse' ? 2 : 1
     const step = b.type === 'warehouse' ? 3.4 : b.type === 'townhouse' ? 1.15 : 2.0
+    const mullions = b.type === 'house' || b.type === 'twostory' || b.type === 'townhouse'
+    // безопасный отступ от проёма двери на СТОРОНЕ двери
+    const doorOnNS = b.doorSide === 0 || b.doorSide === 2
+    const offX = doorOnNS ? Math.max(b.w / 4, 1.55) : b.w / 4
+    const offZ = !doorOnNS ? Math.max(b.d / 4, 1.55) : b.d / 4
     for (let f = 0; f < floors; f++) {
       const y = baseY + step + f * 3.2
       // север/юг (длинные стены): центр окна за внешней гранью стены
       if (b.w > 5) {
         for (const dz of [-b.d / 2 - 0.19, b.d / 2 + 0.19]) {
-          addWindow(b.cx - b.w / 4, y, b.cz + dz, true)
-          addWindow(b.cx + b.w / 4, y, b.cz + dz, true)
+          addWindow(b.cx - offX, y, b.cz + dz, true, mullions)
+          addWindow(b.cx + offX, y, b.cz + dz, true, mullions)
         }
       }
       // восток/запад
       if (b.d > 5) {
         for (const dx of [-b.w / 2 - 0.19, b.w / 2 + 0.19]) {
-          addWindow(b.cx + dx, y, b.cz - b.d / 4, false)
-          addWindow(b.cx + dx, y, b.cz + b.d / 4, false)
+          addWindow(b.cx + dx, y, b.cz - offZ, false, mullions)
+          addWindow(b.cx + dx, y, b.cz + offZ, false, mullions)
         }
       }
     }
@@ -4007,6 +4122,134 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
+  // v64 «ФАСАД»: крыльцо жилого дома — дощатая платформа, пара
+  // столбов и навес-козырёк с уклоном НАРУЖУ (дождь стекает).
+  // toY (таунхаус): столбы доходят до ПЛИТЫ БАЛКОНА — несут её,
+  // козырёк не ставится (балкон = навес). Коллайдеры — по осям.
+  const T_PORCH = 0.35 // толщина стены (синхронно с T в buildHouse)
+  function addPorch(wx: number, y0: number, wz: number, side: 0 | 1 | 2 | 3, doorW: number, toY?: number) {
+    const out: [number, number] = side === 0 ? [0, -1] : side === 1 ? [1, 0] : side === 2 ? [0, 1] : [-1, 0]
+    const horiz = side % 2 === 0 // дверь в горизонтальной (север/юг) стене
+    const platD = 1.44
+    const pcx = wx + out[0] * (T_PORCH / 2 + 0.72), pcz = wz + out[1] * (T_PORCH / 2 + 0.72)
+    // платформа-крыльцо (деревянные доски)
+    const plat = new THREE.Mesh(boxGeo, woodFloorMat)
+    if (horiz) plat.scale.set(doorW + 0.7, 0.18, platD)
+    else plat.scale.set(platD, 0.18, doorW + 0.7)
+    plat.position.set(pcx, y0 + 0.09, pcz)
+    plat.castShadow = hi
+    plat.receiveShadow = hi
+    staticRoot.add(plat)
+    colliders.push({
+      kind: 'box', cx: pcx, cz: pcz, y0, y1: y0 + 0.18,
+      hx: horiz ? (doorW + 0.7) / 2 : platD / 2,
+      hz: horiz ? platD / 2 : (doorW + 0.7) / 2,
+    })
+    // столбы (у таунхауса — до низа плиты балкона: колонны-несущие)
+    // v64-багфикс «столбы сквозь козырёк / мимо плиты» (VLM-дефектовка
+    // с 3.5 м): (1) козырёк УКЛОНЁН наружу на 0.17 — у столбов (0.62 м
+    // наружу от центра козырька) его низ на sin(0.17)·0.62 ≈ 0.10 м
+    // ниже центра; рубка на 2.55 (=центр козырька + 0.03) протыкала
+    // наклонённый козырёк на ~0.19 м. Верх столба теперь = НИЗ
+    // козырька в точке столба. (2) у таунхауса колонны НЕСУТ плиту
+    // балкона (кромка на 1.35 от плоскости стены), а стояли на 1.415 —
+    // ЗА кромкой: вершины «повисали» сбоку. Под балконом колонны
+    // ставим ПОД плиту (0.955 от стены — кромка минус 0.4), у простых
+    // крылец — у внешнего края платформы, под козырьком
+    const postTop = toY !== undefined ? toY : y0 + 2.52 - 0.05 - Math.sin(0.17) * (0.72 + platD / 2 - 0.2 - 0.62)
+    const postOff = toY !== undefined ? 0.06 : platD / 2 - 0.2
+    const postH = postTop - (y0 + 0.18)
+    for (const s of [-1, 1]) {
+      const px = pcx + out[0] * postOff + (horiz ? 1 : 0) * s * (doorW / 2 + 0.18)
+      const pz = pcz + out[1] * postOff + (horiz ? 0 : 1) * s * (doorW / 2 + 0.18)
+      const post = new THREE.Mesh(boxGeo, lam(0x8f7a5a))
+      post.scale.set(0.12, postH, 0.12)
+      post.position.set(px, y0 + 0.18 + postH / 2, pz)
+      post.castShadow = hi
+      staticRoot.add(post)
+      colliders.push({ kind: 'box', cx: px, cz: pz, y0: y0 + 0.18, y1: postTop, hx: 0.06, hz: 0.06 })
+      // балясина-капитель у колонн таунхауса
+      if (toY !== undefined) {
+        const cap = new THREE.Mesh(boxGeo, lam(0xd8d2c4))
+        cap.scale.set(0.22, 0.1, 0.22)
+        cap.position.set(px, postTop - 0.12, pz)
+        staticRoot.add(cap)
+      }
+    }
+    // козырёк над дверью (уклон наружу) — только без балкона сверху
+    if (toY === undefined) {
+      const cx = wx + out[0] * (T_PORCH / 2 + 0.62), cz = wz + out[1] * (T_PORCH / 2 + 0.62)
+      const canopy = new THREE.Mesh(boxGeo, roofMats.house)
+      if (horiz) canopy.scale.set(doorW + 1.1, 0.1, 1.6)
+      else canopy.scale.set(1.6, 0.1, doorW + 1.1)
+      canopy.position.set(cx, y0 + 2.52, cz)
+      if (horiz) canopy.rotation.x = (side === 2 ? 1 : -1) * 0.17
+      else canopy.rotation.z = (side === 1 ? -1 : 1) * 0.17
+      canopy.castShadow = hi
+      staticRoot.add(canopy)
+      // v64: фасадная планка по переднему ребру козырька — читается
+      // с любого ракурса (тонкая плита с ребра была невидима)
+      {
+        const fcx = cx + out[0] * 0.78, fcz = cz + out[1] * 0.78
+        const fascia = new THREE.Mesh(boxGeo, lam(0x6b5b45))
+        if (horiz) fascia.scale.set(doorW + 1.1, 0.2, 0.09)
+        else fascia.scale.set(0.09, 0.2, doorW + 1.1)
+        fascia.position.set(fcx, y0 + 2.48, fcz)
+        fascia.castShadow = hi
+        staticRoot.add(fascia)
+      }
+      colliders.push({
+        kind: 'box', cx, cz, y0: y0 + 2.44, y1: y0 + 2.6,
+        hx: horiz ? (doorW + 1.1) / 2 : 0.85,
+        hz: horiz ? 0.85 : (doorW + 1.1) / 2,
+      })
+    }
+  }
+
+  // v64 «ФАСАД»: СЕЙФ «ШИФР» — несгораемый шкаф в жилых зданиях.
+  // Корпус/ножки статичны (staticRoot → склейка v60), створка и
+  // диск живут в scene (мутируют при взломе). Взлом — в game.ts
+  function addSafe(sx: number, y0: number, sz: number) {
+    const steelMat = lam(0x4a4f55)
+    const darkMat = lam(0x363b41)
+    // корпус на ножках
+    const body = new THREE.Mesh(boxGeo, steelMat)
+    body.scale.set(0.72, 0.66, 0.58)
+    body.position.set(sx, y0 + 0.47, sz)
+    body.castShadow = hi
+    staticRoot.add(body)
+    for (const [lx, lz] of [[-0.28, -0.2], [0.28, -0.2], [-0.28, 0.2], [0.28, 0.2]] as [number, number][]) {
+      const leg = new THREE.Mesh(boxGeo, darkMat)
+      leg.scale.set(0.07, 0.14, 0.07)
+      leg.position.set(sx + lx, y0 + 0.09, sz + lz)
+      staticRoot.add(leg)
+    }
+    colliders.push({ kind: 'box', cx: sx, cz: sz, y0: y0 + 0.02, y1: y0 + 0.8, hx: 0.36, hz: 0.31 })
+    // створка на петлях (левый край) + кодовый диск + рукоять
+    const doorPiv = new THREE.Group()
+    doorPiv.position.set(sx - 0.31, y0 + 0.47, sz + 0.3)
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.54, 0.05), darkMat)
+    leaf.position.set(0.31, 0, 0)
+    leaf.castShadow = hi
+    doorPiv.add(leaf)
+    const dialPiv = new THREE.Group()
+    dialPiv.position.set(0.42, 0.03, 0.04)
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.045, 12), lam(0x23262a))
+    disc.rotation.x = Math.PI / 2
+    dialPiv.add(disc)
+    for (let k = 0; k < 3; k++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.14, 0.05), lam(0x8a9096))
+      spoke.rotation.z = (k / 3) * Math.PI * 2
+      dialPiv.add(spoke)
+    }
+    doorPiv.add(dialPiv)
+    const hdl = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.06), lam(0x8a9096))
+    hdl.position.set(0.56, -0.16, 0.05)
+    doorPiv.add(hdl)
+    scene.add(doorPiv)
+    SAFES.push({ x: sx, y: y0, z: sz, dial: 0, opened: false, doorPiv, dialPiv })
+  }
+
   function buildHouse(b: Building, baseY: number, tier: LootTier) {
     const { cx, cz, w, d, h, rot, type } = b
     // v11 «ТАУНХАУС»: фасад всегда на юге — вход + балкон над ним
@@ -4106,7 +4349,15 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
 
     // 4 стены, одна с проёмом двери (два сегмента + перемычка)
-    const doorW = type === 'warehouse' ? 3.2 : type === 'barn' ? 2.6 : 1.6
+    // v64 «ФАСАД»: у жилых домов проём ЧЕЛОВЕЧЕСКОЙ высоты 2.2 м
+    // (было h-1.0: у двухэтажек «ворота» 5.4 м — репорт «двери кривые»),
+    // над проёмом — перемычка до конька + окно-фрамуга у высоких,
+    // снаружи — крыльцо с козырьком. Склады/амбары — ворота как было
+    const doorW = type === 'warehouse' ? 3.2 : type === 'barn' ? 2.6 : type === 'townhouse' ? 1.5 : 1.25
+    const HUMAN_DOOR = 2.2
+    // v64: габариты балконного проёма таунхауса (стена + балкон +
+    // балконная дверь используют одни константы)
+    const BALC_W = 1.9, BALC_H0 = 3.325, BALC_H1 = 5.425
     const sides = [
       { dx: 0, dz: -d / 2, sx: w, sz: T }, // север
       { dx: w / 2, dz: 0, sx: T, sz: d },  // восток
@@ -4122,7 +4373,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // Порог пола 2 этажа (3.325) совпадает с низом балконного
         // проёма: с этажа на балкон выходишь без ступеньки
         const doorH1 = 2.2
-        const balcW = 1.9, balcH0 = 3.325, balcH1 = 5.425
+        const balcW = BALC_W, balcH0 = BALC_H0, balcH1 = BALC_H1
         const segW1 = (sd.sx - doorW) / 2
         addWall(wx - (doorW / 2 + segW1 / 2), y0 + doorH1 / 2, wz, segW1, doorH1, T, rot, mat)
         addWall(wx + (doorW / 2 + segW1 / 2), y0 + doorH1 / 2, wz, segW1, doorH1, T, rot, mat)
@@ -4139,53 +4390,66 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         addTrim(wx - (balcW / 2 + 0.11), y0 + (balcH0 + balcH1) / 2, wz, 0.22, bh, T + 0.16)
         addTrim(wx + (balcW / 2 + 0.11), y0 + (balcH0 + balcH1) / 2, wz, 0.22, bh, T + 0.16)
         addTrim(wx, y0 + balcH1 + 0.1, wz, balcW + 0.44, 0.2, T + 0.16)
-        // порог-ступень снаружи
-        const oz = wz + (T / 2 + 0.5)
-        const step = new THREE.Mesh(boxGeo, foundationMat)
-        step.scale.set(doorW + 0.6, 0.18, 1.0)
-        step.position.set(wx, y0 + 0.09, oz)
-        step.castShadow = hi
-        step.receiveShadow = hi
-        staticRoot.add(step)
-        colliders.push({ kind: 'box', cx: wx, cz: oz, y0, y1: y0 + 0.18, hx: (doorW + 0.6) / 2, hz: 0.5 })
+        // v64: крыльцо с КОЛОННАМИ до плиты балкона (несут балкон,
+        // «приклеенные» кронштейны упразднены) — см. блок балкона
+        addPorch(wx, y0, wz, 2, doorW, y0 + 3.105)
       } else if (isDoor) {
-        const doorH = h - 1.0
+        // v64: ворота (склад/амбар) во всю высоту, жилая дверь 2.2 м
+        const gate = type === 'warehouse' || type === 'barn'
+        const doorH = gate ? h - 1.0 : HUMAN_DOOR
         if (sd.sx > sd.sz) { // горизонтальная стена
           const segW = (sd.sx - doorW) / 2
           addWall(wx - (doorW / 2 + segW / 2), y0 + h / 2, wz, segW, h, T, rot, mat)
           addWall(wx + (doorW / 2 + segW / 2), y0 + h / 2, wz, segW, h, T, rot, mat)
-          addWall(wx, y0 + h - 0.5, wz, doorW, 1.0, T, rot, mat)
+          addWall(wx, y0 + (doorH + h) / 2, wz, doorW, h - doorH, T, rot, mat)
           // наличники проёма
           addTrim(wx - (doorW / 2 + 0.11), y0 + doorH / 2, wz, 0.22, doorH, T + 0.16)
           addTrim(wx + (doorW / 2 + 0.11), y0 + doorH / 2, wz, 0.22, doorH, T + 0.16)
           addTrim(wx, y0 + doorH + 0.1, wz, doorW + 0.44, 0.2, T + 0.16)
-          // порог-ступень снаружи
-          const oz = wz + (idx === 0 ? -1 : 1) * (T / 2 + 0.5)
-          const step = new THREE.Mesh(boxGeo, foundationMat)
-          step.scale.set(doorW + 0.6, 0.18, 1.0)
-          step.position.set(wx, y0 + 0.09, oz)
-          step.castShadow = hi
-          step.receiveShadow = hi
-          staticRoot.add(step)
-          colliders.push({ kind: 'box', cx: wx, cz: oz, y0, y1: y0 + 0.18, hx: (doorW + 0.6) / 2, hz: 0.5 })
+          // v64: окно-фрамуга над входом (высокий простенок двухэтажек,
+          // встаёт В РЯД с окнами 2 этажа — шаг 2.0+3.2)
+          if (!gate && h - doorH > 2.6) {
+            addWindow(wx, y0 + 5.2, wz + (idx === 0 ? -1 : 1) * (T / 2 + 0.19), true)
+          }
+          if (!gate) {
+            // v64: крыльцо — платформа, столбы, козырёк (навес над входом)
+            addPorch(wx, y0, wz, idx as 0 | 1 | 2 | 3, doorW)
+          } else {
+            // порог-ступень снаружи (ворота склада/амбара)
+            const oz = wz + (idx === 0 ? -1 : 1) * (T / 2 + 0.5)
+            const step = new THREE.Mesh(boxGeo, foundationMat)
+            step.scale.set(doorW + 0.6, 0.18, 1.0)
+            step.position.set(wx, y0 + 0.09, oz)
+            step.castShadow = hi
+            step.receiveShadow = hi
+            staticRoot.add(step)
+            colliders.push({ kind: 'box', cx: wx, cz: oz, y0, y1: y0 + 0.18, hx: (doorW + 0.6) / 2, hz: 0.5 })
+          }
         } else {
           const segW = (sd.sz - doorW) / 2
           addWall(wx, y0 + h / 2, wz - (doorW / 2 + segW / 2), T, h, segW, rot, mat)
           addWall(wx, y0 + h / 2, wz + (doorW / 2 + segW / 2), T, h, segW, rot, mat)
-          addWall(wx, y0 + h - 0.5, wz, T, 1.0, doorW, rot, mat)
+          addWall(wx, y0 + (doorH + h) / 2, wz, T, h - doorH, doorW, rot, mat)
           // наличники проёма
           addTrim(wx, y0 + doorH / 2, wz - (doorW / 2 + 0.11), T + 0.16, doorH, 0.22)
           addTrim(wx, y0 + doorH / 2, wz + (doorW / 2 + 0.11), T + 0.16, doorH, 0.22)
           addTrim(wx, y0 + doorH + 0.1, wz, T + 0.16, 0.2, doorW + 0.44)
-          // порог-ступень снаружи
-          const ox = wx + (idx === 1 ? 1 : -1) * (T / 2 + 0.5)
-          const step = new THREE.Mesh(boxGeo, foundationMat)
-          step.scale.set(1.0, 0.18, doorW + 0.6)
-          step.position.set(ox, y0 + 0.09, wz)
-          step.castShadow = hi
-          step.receiveShadow = hi
-          staticRoot.add(step)
-          colliders.push({ kind: 'box', cx: ox, cz: wz, y0, y1: y0 + 0.18, hx: 0.5, hz: (doorW + 0.6) / 2 })
+          // v64: фрамуга над входом (вертикальная стена, ряд 2 этажа)
+          if (!gate && h - doorH > 2.6) {
+            addWindow(wx + (idx === 1 ? 1 : -1) * (T / 2 + 0.19), y0 + 5.2, wz, false)
+          }
+          if (!gate) {
+            addPorch(wx, y0, wz, idx as 0 | 1 | 2 | 3, doorW)
+          } else {
+            const ox = wx + (idx === 1 ? 1 : -1) * (T / 2 + 0.5)
+            const step = new THREE.Mesh(boxGeo, foundationMat)
+            step.scale.set(1.0, 0.18, doorW + 0.6)
+            step.position.set(ox, y0 + 0.09, wz)
+            step.castShadow = hi
+            step.receiveShadow = hi
+            staticRoot.add(step)
+            colliders.push({ kind: 'box', cx: ox, cz: wz, y0, y1: y0 + 0.18, hx: 0.5, hz: (doorW + 0.6) / 2 })
+          }
         }
       } else {
         addWall(wx, y0 + h / 2, wz, sd.sx, h, sd.sz, rot, mat)
@@ -4198,9 +4462,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const horizontal = sd.sx > sd.sz
       const wx = cx + sd.dx, wz = cz + sd.dz
       const dw = doorW
-      // v11: у таунхауса проём входа человеческого роста (2.05 м),
-      // у остальных — «ворота» на всю высоту стены, как раньше
-      const dh = type === 'townhouse' ? 2.05 : h - 1.0
+      // v64 «ФАСАД»: у ВСЕХ жилых дверей — проём 2.2 м и полотно под
+      // него (было h-1.0: полотно 5.34 м у двухэтажек — «церковные
+      // ворота», репорт «двери кривые»)
+      const dh = HUMAN_DOOR
       // петля на «плюсовом» или «минусовом» конце проёма
       const hingePos = rand01(cx * 1.7 + doorSide * 13, cz) < 0.5
       const dir = hingePos ? -1 : 1
@@ -4226,12 +4491,19 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       panel.castShadow = hi
       panel.receiveShadow = hi
       pivot.add(panel)
-      // диагональные планки
+      // диагональные планки (филёнки — нижняя/верхняя + 2 диагонали)
       for (const sgn of [-1, 1]) {
         const brace = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.88, 0.12, 0.02), plankMatD)
         brace.position.set(dir * pw / 2, ph * 0.45 + sgn * ph * 0.2, 0.055)
         brace.rotation.z = sgn * 0.45
         pivot.add(brace)
+      }
+      // v64: горизонтальные филёнки-пояса (полотно выше — читается
+      // как дверь, а не как штакетник)
+      for (const fy of [0.28, ph * 0.62]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.92, 0.11, 0.02), plankMatD)
+        rail.position.set(dir * pw / 2, fy, 0.055)
+        pivot.add(rail)
       }
       // ручка
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.06), lam(0x2c2c30))
@@ -4257,16 +4529,24 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     if (type !== 'barn') addWindows(b, baseY)
 
     // ставни у жилых домов (общий материал)
+    // v64 «ФАСАД»: вынесены ЗА габарит окна (были ±0.76 — наезжали
+    // на стекло/наличники) + перекладины-навершия для читаемости
     if (hi && type === 'house' && w > 5 && d > 5) {
       const shutMat = lam(0x67788a)
+      const shutMat2 = lam(0x5a6a78)
       for (const dz of [-d / 2 - 0.16, d / 2 + 0.16]) {
         for (const wx2 of [cx - w / 4, cx + w / 4]) {
           for (const sgn of [-1, 1]) {
             const sh = new THREE.Mesh(boxGeo, shutMat)
             sh.scale.set(0.34, 1.04, 0.07)
-            sh.position.set(wx2 + sgn * 0.76, baseY + 2.0, cz + dz)
+            sh.position.set(wx2 + sgn * 0.9, baseY + 2.0, cz + dz)
             sh.castShadow = hi
             staticRoot.add(sh)
+            // диагональная планка ставня
+            const sb = new THREE.Mesh(boxGeo, shutMat2)
+            sb.scale.set(0.3, 0.09, 0.085)
+            sb.position.set(wx2 + sgn * 0.9, baseY + 2.52, cz + dz)
+            staticRoot.add(sb)
           }
         }
       }
@@ -4300,22 +4580,23 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     else if (type === 'barn') addGableRoof(b, baseY, 1.7, roofMats.barn, mat)
     else addFlatRoof(b, baseY, roofMats.warehouse)
 
-    // печная труба (жилые дома)
+    // печная труба (жилые дома) — v64: стройнее (0.44) и выше
+    // (была «пеньком» 0.56 в рост стены)
     if (type === 'house' || type === 'twostory') {
       const rise = type === 'house' ? Math.max(1.3, w * 0.24) : 1.4
       const chx = cx + (rand01(cx, cz) < 0.5 ? -1 : 1) * w * 0.22
       const chz = cz + (rand01(cx, cz + 7) < 0.5 ? -1 : 1) * d * 0.15
-      const chH = rise + 1.15
+      const chH = rise + 1.6
       const chim = new THREE.Mesh(boxGeo, wallMats.house2)
-      chim.scale.set(0.56, chH, 0.56)
+      chim.scale.set(0.44, chH, 0.44)
       chim.position.set(chx, baseY + h + chH / 2 - 0.35, chz)
       chim.castShadow = hi
       staticRoot.add(chim)
       const cap = new THREE.Mesh(boxGeo, roofMats.house)
-      cap.scale.set(0.78, 0.16, 0.78)
+      cap.scale.set(0.62, 0.14, 0.62)
       cap.position.set(chx, baseY + h + chH - 0.3, chz)
       staticRoot.add(cap)
-      colliders.push({ kind: 'box', cx: chx, cz: chz, y0: baseY + h, y1: baseY + h + chH - 0.3, hx: 0.29, hz: 0.29 })
+      colliders.push({ kind: 'box', cx: chx, cz: chz, y0: baseY + h, y1: baseY + h + chH - 0.3, hx: 0.23, hz: 0.23 })
     }
 
     // второй этаж: перекрытие + лестница + лут наверху
@@ -4358,9 +4639,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
 
       // v11 «ТАУНХАУС»: балкон над входом — снайперская позиция.
       // Плита вровень с полом 2 этажа: выход без ступеньки
+      // v64 «ФАСАД» (репорт «балконы кривые»): плита УЖЕ (2.35 —
+      // была 3.2 и перекрывала окна 2 этажа), перила со СТОЙКАМИ-
+      // балясинами, «приклеенные» кронштейны заменены КОЛОННАМИ
+      // крыльца (несут плиту снизу), в проёме — распахнутая
+      // балконная дверь (полотно, без коллайдера — проход жив)
       if (type === 'townhouse') {
         const balcY = floorY + 0.125
-        const bw = 3.2, bd = 1.35
+        const bw = 2.35, bd = 1.35
         const bcz = cz + d / 2 + bd / 2
         const bfloor = new THREE.Mesh(boxGeo, concreteFloorMat)
         bfloor.scale.set(bw, 0.22, bd)
@@ -4368,8 +4654,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         bfloor.castShadow = hi; bfloor.receiveShadow = hi
         staticRoot.add(bfloor)
         colliders.push({ kind: 'box', cx, cz: bcz, y0: balcY - 0.22, y1: balcY, hx: bw / 2, hz: bd / 2 })
-        // перила: дальний край + бока
+        // перила: дальний край + бока, сверху поручень
         const railMat = lam(0x2f3338)
+        const railTopMat = lam(0x8a9096)
         for (const [px, pz, sx, sz] of [
           [0, bd / 2 - 0.07, bw, 0.1], [-bw / 2 + 0.06, 0, 0.1, bd], [bw / 2 - 0.06, 0, 0.1, bd],
         ] as [number, number, number, number][]) {
@@ -4378,20 +4665,64 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           rail.position.set(cx + px, balcY + 0.525, bcz + pz)
           rail.castShadow = hi
           staticRoot.add(rail)
-          const top = new THREE.Mesh(boxGeo, lam(0x8a9096))
+          const top = new THREE.Mesh(boxGeo, railTopMat)
           top.scale.set(sx + 0.08, 0.07, sz + 0.08)
           top.position.set(cx + px, balcY + 1.09, bcz + pz)
           staticRoot.add(top)
           colliders.push({ kind: 'box', cx: cx + px, cz: bcz + pz, y0: balcY, y1: balcY + 1.05, hx: sx / 2, hz: sz / 2 })
         }
-        // кронштейны под балконом
-        for (const px of [-bw / 2 + 0.35, bw / 2 - 0.35]) {
-          const br = new THREE.Mesh(boxGeo, lam(0x5c3a30))
-          br.scale.set(0.18, 0.72, 1.05)
-          br.position.set(cx + px, y0 + 2.8, cz + d / 2 + 0.5)
-          br.rotation.x = 0.5
-          br.castShadow = hi
-          staticRoot.add(br)
+        // v64: балясины-стойки перил (перила больше не «парят»)
+        {
+          const balMat = lam(0x555b62)
+          const nF = Math.max(3, Math.round(bw / 0.42))
+          for (let i = 1; i < nF; i++) {
+            const px = -bw / 2 + 0.08 + (bw - 0.16) * i / nF
+            const bal = new THREE.Mesh(boxGeo, balMat)
+            bal.scale.set(0.05, 0.95, 0.05)
+            bal.position.set(cx + px, balcY + 0.475, bcz + bd / 2 - 0.07)
+            staticRoot.add(bal)
+          }
+          const nS = Math.max(2, Math.round(bd / 0.42))
+          for (const sgn of [-1, 1]) {
+            for (let i = 1; i < nS; i++) {
+              const pz = -bd / 2 + 0.08 + (bd - 0.16 - bd / 2 + 0.2) * i / nS
+              const bal = new THREE.Mesh(boxGeo, balMat)
+              bal.scale.set(0.05, 0.95, 0.05)
+              bal.position.set(cx + sgn * (bw / 2 - 0.06), balcY + 0.475, bcz + pz)
+              staticRoot.add(bal)
+            }
+          }
+        }
+        // v64: балконная дверь — две створки, распахнуты ВНУТРЬ
+        // (комнату «проветривают»; проход свободен — коллайдера нет)
+        {
+          const leafW = BALC_W / 2 - 0.04
+          const balcDoorMat = lam(0x71513a)
+          const liteMat = winMat
+          for (const sgn of [-1, 1]) {
+            const piv = new THREE.Group()
+            piv.position.set(cx + sgn * (leafW + 0.04), y0 + BALC_H0, cz + d / 2)
+            piv.rotation.y = sgn * 0.42
+            const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, BALC_H1 - BALC_H0 - 0.08, 0.07), balcDoorMat)
+            leaf.position.set(-sgn * leafW / 2, (BALC_H1 - BALC_H0) / 2, 0)
+            leaf.castShadow = hi
+            piv.add(leaf)
+            for (const ly of [0.55, 1.5]) {
+              const lite = new THREE.Mesh(new THREE.BoxGeometry(leafW - 0.24, 0.62, 0.02), liteMat)
+              lite.position.set(-sgn * leafW / 2, ly, 0.045)
+              piv.add(lite)
+            }
+            // статичные полотна — в staticRoot (склейка v60)
+            staticRoot.add(piv)
+          }
+        }
+        // v64: НИЖНИЙ пояс балкона — фриз между балконной плитой и
+        // козырьком входа (закрывает щель плита/стена на фасаде)
+        {
+          const frieze = new THREE.Mesh(boxGeo, mat)
+          frieze.scale.set(bw, 0.34, 0.1)
+          frieze.position.set(cx, balcY - 0.34, cz + d / 2 + 0.05)
+          staticRoot.add(frieze)
         }
         lootSpots.push({ x: cx, z: bcz, y: balcY + 0.3, tier, inside: false })
       }
@@ -4401,6 +4732,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const innerCount = type === 'warehouse' ? 4 : 2 + Math.floor(Math.random() * 2)
     for (let i = 0; i < innerCount; i++) {
       lootSpots.push({ x: cx + (Math.random() - 0.5) * (w - 2.4), z: cz + (Math.random() - 0.5) * (d - 2.4), y: baseY + 0.25, tier, inside: true })
+    }
+
+    // v64 «ФАСАД»: СЕЙФ «ШИФР» — в ~половине таунхаусов/двухэтажек,
+    // северо-восточный угол (подальше от лестницы вдоль западной
+    // стены). Детерминированно от координат — тесты воспроизводимы
+    if ((type === 'townhouse' || type === 'twostory') && rand01(cx * 0.31 + 11, cz * 0.7) < 0.55) {
+      addSafe(cx + w / 2 - 1.05, y0, cz - d / 2 + 0.55)
     }
   }
 
@@ -4900,6 +5238,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v63 «ВЁСНА»: пионерлагерь — корпуса/линейка/кострище ставим
     // вручную (блок ниже); случайные бочки не в духе лагеря
     if (t.kind === 'camp') continue
+    // v64 «ФАСАД»: часовня — храм/звонница/погост ставим вручную;
+    // случайные бочки и разбитые машины на погосте не место
+    if (t.kind === 'chapel') continue
     // v54 «ВЫМПЕЛ»: промысел — весь реквизит вручную (вышка/факел/
     // качалки/резервуары/бытовка); бочки ставим СВОИ у резервуаров
     // (случайный разброс мог закинуть бочку внутрь цистерны)
@@ -12527,6 +12868,361 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // ============================================================
+  // v64 «ФАСАД»: ЧАСОВНЯ «НИКОЛА» — 30-я локация, холм у Радиостанции
+  // (146 м, между Железногорском/Портом/Аэродромом). ВОССОЗДАНИЕ
+  // снесённой в v39 «Никольской» — по репорту игрока «двери
+  // некорректные» храм снесли; теперь, когда v64 починил двери/
+  // крыльца/окна, часовню отстроили ЗАНОВО — чистой геометрией:
+  // белая храмовая коробка 6×4.6 с двускатной кровлей и ГЛАВКОЙ-
+  // луковкой над восточным торцом, звонница-столбовая (колокол на
+  // верёвке, [F] — БЛАГОВЕСТ, приманивает ботов в 170 м), погост
+  // на 7 могил с кованой оградой и калиткой, дорожка плитами.
+  // Деревья чистит onRoadOrTown radius 30 + 12; лут: 2 mid внутри
+  // (ГАРАНТИРОВАННАЯ аптечка у алтаря) + 1 common на погосте.
+  // ============================================================
+  {
+    const ch = towns.find(t => t.kind === 'chapel')
+    if (ch) {
+      const CX = CHAPEL.x, CZ = CHAPEL.z
+      const gy = CHAPEL.baseH
+      const P = (dx: number, dz: number) => [CX + dx, CZ + dz] as [number, number]
+      const whiteM = lam(0xe6e2d8)      // белёные стены храма
+      const trimM = lam(0xd8d2c4)       // наличники
+      const roofM = lam(0x3f4a52)       // тёмно-синяя кровля
+      const goldM = lam(0xc9a227)       // золото главки
+      const bronzeM = lam(0x9a6a28)     // бронза колокола
+      const woodM = lam(0x6e5236)       // дерево калитки/скамеек
+      const stoneM = lam(0x8a8a80)      // надгробия
+      const stone2M = lam(0x767670)     // цоколь/плиты
+      const ironM = lam(0x33363a)       // ковка ограды
+      const darkM = new THREE.MeshBasicMaterial({ color: 0x241f1a })
+
+      // ---- ЧАСОВНЯ: коробка 6.0×4.6, вход с ЮГА (v64-дверь) ----
+      {
+        const [bx, bz] = P(0, -2.5)
+        const w = 6.0, d = 4.6, h = 3.6, T = 0.35
+        const doorW = 1.25, doorH = 2.2
+        // цоколь
+        const base = new THREE.Mesh(boxGeo, stone2M)
+        base.scale.set(w + 0.3, 0.5, d + 0.3)
+        base.position.set(bx, gy + 0.2, bz)
+        base.castShadow = hi; base.receiveShadow = hi
+        staticRoot.add(base)
+        // пол
+        const fl = new THREE.Mesh(boxGeo, woodFloorMat)
+        fl.scale.set(w - 0.5, 0.1, d - 0.5)
+        fl.position.set(bx, gy + 0.42, bz)
+        fl.receiveShadow = hi
+        staticRoot.add(fl)
+        // стены: юг с проёмом (2 сегмента + перемычка), прочие глухие
+        const segW = (w - doorW) / 2
+        addWall(bx - (doorW / 2 + segW / 2), gy + 0.45 + h / 2, bz + d / 2, segW, h, T, 0, whiteM)
+        addWall(bx + (doorW / 2 + segW / 2), gy + 0.45 + h / 2, bz + d / 2, segW, h, T, 0, whiteM)
+        addWall(bx, gy + 0.45 + (doorH + h) / 2, bz + d / 2, doorW, h - doorH, T, 0, whiteM)
+        addWall(bx, gy + 0.45 + h / 2, bz - d / 2, w, h, T, 0, whiteM)
+        addWall(bx - w / 2, gy + 0.45 + h / 2, bz, T, h, d, 0, whiteM)
+        addWall(bx + w / 2, gy + 0.45 + h / 2, bz, T, h, d, 0, whiteM)
+        // наличники
+        addTrim(bx - (doorW / 2 + 0.11), gy + 0.45 + doorH / 2, bz + d / 2, 0.22, doorH, T + 0.16)
+        addTrim(bx + (doorW / 2 + 0.11), gy + 0.45 + doorH / 2, bz + d / 2, 0.22, doorH, T + 0.16)
+        addTrim(bx, gy + 0.45 + doorH + 0.1, bz + d / 2, doorW + 0.44, 0.2, T + 0.16)
+        // окна с переплётами: по 2 на север/юг + по 1 на торцах
+        addWindow(bx - 1.7, gy + 2.45, bz - d / 2 - 0.19, true, true)
+        addWindow(bx + 1.7, gy + 2.45, bz - d / 2 - 0.19, true, true)
+        addWindow(bx - 1.7, gy + 2.45, bz + d / 2 + 0.19, true, true)
+        addWindow(bx + 1.7, gy + 2.45, bz + d / 2 + 0.19, true, true)
+        addWindow(bx - w / 2 - 0.19, gy + 2.45, bz, false, true)
+        addWindow(bx + w / 2 + 0.19, gy + 2.45, bz, false, true)
+        // двускатная кровля + фронтоны (addGableRoof — коллайдер тоже)
+        addGableRoof({ cx: bx, cz: bz, w, d, h: gy + 0.45 + h, rot: 0, doorSide: 2, type: 'house' }, gy + 0.45, 1.5, roofM, whiteM)
+        // ГЛАВКА-луковка над восточным торцом: барабан + луковица + крест
+        {
+          const drumX = bx + 1.7
+          const ridgeY = gy + 0.45 + h + 1.5
+          const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.75, 10), whiteM)
+          drum.position.set(drumX, ridgeY + 0.32, bz)
+          drum.castShadow = hi
+          staticRoot.add(drum)
+          const onion = new THREE.Mesh(new THREE.SphereGeometry(0.52, 12, 10), goldM)
+          onion.scale.set(1, 1.28, 1)
+          onion.position.set(drumX, ridgeY + 1.15, bz)
+          onion.castShadow = hi
+          staticRoot.add(onion)
+          const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.22, 6), goldM)
+          neck.position.set(drumX, ridgeY + 1.78, bz)
+          staticRoot.add(neck)
+          const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.5, 0.05), goldM)
+          crossV.position.set(drumX, ridgeY + 2.1, bz)
+          staticRoot.add(crossV)
+          const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.05), goldM)
+          crossH.position.set(drumX, ridgeY + 2.16, bz)
+          staticRoot.add(crossH)
+        }
+        // крыльцо v64 (платформа + столбы + козырёк с уклоном)
+        addPorch(bx, gy + 0.45, bz + d / 2, 2, doorW)
+        // ДВЕРЬ-полотно (открывается по [F], боты тоже) — как у жилых
+        // домов v64: петля, филёнки, ручка; открыта НАРУЖУ
+        {
+          const dw = doorW, dh = doorH
+          const hingePos = true
+          const dir = -1
+          const openSign = [1, -1, -1, 1][2] * dir
+          const pivot = new THREE.Group()
+          const hingeOff = dw / 2 - 0.06
+          pivot.position.set(bx + (hingePos ? hingeOff : -hingeOff), gy + 0.48, bz + d / 2)
+          pivot.rotation.y = 0
+          const baseRot = 0
+          const pw = dw - 0.12, ph = dh - 0.06
+          const doorMatD = lam(0x6e4a2e)
+          const plankMatD = lam(0x7d5838)
+          const panel = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, 0.09), doorMatD)
+          panel.position.set(dir * pw / 2, ph / 2 + 0.05, 0)
+          panel.castShadow = hi
+          pivot.add(panel)
+          for (const sgn of [-1, 1]) {
+            const brace = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.88, 0.12, 0.02), plankMatD)
+            brace.position.set(dir * pw / 2, ph * 0.45 + sgn * ph * 0.2, 0.055)
+            brace.rotation.z = sgn * 0.45
+            pivot.add(brace)
+          }
+          for (const fy of [0.28, ph * 0.62]) {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.92, 0.11, 0.02), plankMatD)
+            rail.position.set(dir * pw / 2, fy, 0.055)
+            pivot.add(rail)
+          }
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.06), lam(0x2c2c30))
+          handle.position.set(dir * (pw - 0.16), 1.02, 0.09)
+          pivot.add(handle)
+          for (const hy of [0.35, dh - 0.35]) {
+            const hinge = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.17, 0.05), lam(0x33363a))
+            hinge.position.set(0, hy, 0.07)
+            pivot.add(hinge)
+          }
+          scene.add(pivot)
+          const collider: Collider = { kind: 'box', cx: bx, cz: bz + d / 2, y0: gy + 0.45, y1: gy + 0.45 + dh, hx: dw / 2, hz: 0.12 }
+          DOORS.push({ pivot, baseRot, openSign, angle: 0, open: false, cx: bx, cz: bz + d / 2, y0: gy + 0.45, collider, inColliders: true })
+          dynamicColliders.push(collider)
+        }
+        // заполнение: алтарь-стол, подсвечники, скамьи — минимализм
+        const altar = new THREE.Mesh(boxGeo, stone2M)
+        altar.scale.set(1.3, 0.85, 0.6)
+        altar.position.set(bx, gy + 0.85, bz - d / 2 + 0.75)
+        altar.castShadow = hi
+        staticRoot.add(altar)
+        colliders.push({ kind: 'box', cx: bx, cz: bz - d / 2 + 0.75, y0: gy + 0.42, y1: gy + 1.28, hx: 0.65, hz: 0.3 })
+        for (const s of [-1, 1]) {
+          const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.34, 6), trimM)
+          candle.position.set(bx + s * 0.4, gy + 1.45, bz - d / 2 + 0.75)
+          staticRoot.add(candle)
+          const flame = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.1, 5), new THREE.MeshBasicMaterial({ color: 0xffc06a }))
+          flame.position.set(bx + s * 0.4, gy + 1.66, bz - d / 2 + 0.75)
+          staticRoot.add(flame)
+        }
+        // лут: ГАРАНТИРОВАННАЯ аптечка у алтаря + 1 mid
+        lootSpots.push({ x: bx + 1.2, z: bz - d / 2 + 0.9, y: gy + 0.55, tier: 'mid', inside: true, guaranteed: true, forceId: 'medkit' })
+        lootSpots.push({ x: bx - 1.4, z: bz + 0.6, y: gy + 0.55, tier: 'mid', inside: true })
+      }
+
+      // ---- ЗВОННИЦА: столбовая, 4 столба + шатёр, колокол на верёвке ----
+      {
+        const [bx, bz] = P(-8.5, 5.5)
+        // 4 столба 3.2 м
+        for (const [sx, sz] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]] as [number, number][]) {
+          const post = new THREE.Mesh(boxGeo, woodM)
+          post.scale.set(0.2, 3.2, 0.2)
+          post.position.set(bx + sx, gy + 1.6, bz + sz)
+          post.castShadow = hi
+          staticRoot.add(post)
+          colliders.push({ kind: 'box', cx: bx + sx, cz: bz + sz, y0: gy, y1: gy + 3.2, hx: 0.1, hz: 0.1 })
+        }
+        // обвязка + шатёр-пирамида
+        const rim = new THREE.Mesh(boxGeo, woodM)
+        rim.scale.set(2.6, 0.16, 2.6)
+        rim.position.set(bx, gy + 3.28, bz)
+        rim.castShadow = hi
+        staticRoot.add(rim)
+        const tent = new THREE.Mesh(new THREE.ConeGeometry(2.05, 1.5, 4), roofM)
+        tent.rotation.y = Math.PI / 4
+        tent.position.set(bx, gy + 4.1, bz)
+        tent.castShadow = hi
+        staticRoot.add(tent)
+        colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gy + 3.3, y1: gy + 4.3, hx: 1.3, hz: 1.3 })
+        const spire = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.55, 0.06), goldM)
+        spire.position.set(bx, gy + 5.0, bz)
+        staticRoot.add(spire)
+        const spCross = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.05), goldM)
+        spCross.position.set(bx, gy + 5.05, bz)
+        staticRoot.add(spCross)
+        // КОЛОКОЛ: подвес-пивот (качается, world.BELLS), язык + верёвка
+        const bellPiv = new THREE.Group()
+        bellPiv.position.set(bx, gy + 3.24, bz)
+        const beam = new THREE.Mesh(boxGeo, ironM)
+        beam.scale.set(2.3, 0.1, 0.1)
+        beam.position.set(0, 0, 0)
+        bellPiv.add(beam)
+        const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.5, 6), ironM)
+        hanger.position.set(0, -0.25, 0)
+        bellPiv.add(hanger)
+        const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.4, 10), bronzeM)
+        bell.position.set(0, -0.62, 0)
+        bell.castShadow = hi
+        bellPiv.add(bell)
+        const lip = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.035, 6, 12), bronzeM)
+        lip.rotation.x = Math.PI / 2
+        lip.position.set(0, -0.82, 0)
+        bellPiv.add(lip)
+        const clapper = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.62, 6), ironM)
+        clapper.position.set(0, -0.72, 0)
+        bellPiv.add(clapper)
+        scene.add(bellPiv)
+        BELLS.push({ pivot: bellPiv, x: bx, y: gy, z: bz, ringT: 0 })
+        // верёвка от языка до руки звонаря (южный столб)
+        const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.0, 5), lam(0xb09060))
+        rope.position.set(bx, gy + 1.15, bz + 0.42)
+        staticRoot.add(rope)
+        // лут у звонницы
+        lootSpots.push({ x: bx + 1.6, z: bz + 1.2, y: gy + 0.25, tier: 'mid', inside: false })
+      }
+
+      // ---- ПОГОСТ: 7 надгробий, ограда с калиткой, дорожка плитами ----
+      {
+        const graves: [number, number, number][] = [
+          [8.5, 4.5, 0.25], [10.5, 2.0, -0.15], [9.0, -1.5, 0.4], [11.5, -4.0, 0.1],
+          [8.0, -6.5, -0.3], [11.0, -8.0, 0.2], [6.5, -3.0, 0.05],
+        ]
+        for (const [gx, gz, rot] of graves) {
+          const [mx, mz] = P(gx, gz)
+          const slab = new THREE.Mesh(boxGeo, stoneM)
+          slab.scale.set(0.62, 0.85, 0.14)
+          slab.position.set(mx, gy + 0.42, mz)
+          slab.rotation.y = rot
+          slab.castShadow = hi
+          staticRoot.add(slab)
+          const top = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 10, 1, false, 0, Math.PI), stoneM)
+          top.rotation.z = Math.PI / 2
+          top.rotation.y = rot
+          top.position.set(mx, gy + 0.84, mz)
+          top.castShadow = hi
+          staticRoot.add(top)
+          const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.4, 0.07), trimM)
+          crossV.position.set(mx, gy + 1.12, mz)
+          crossV.rotation.y = rot
+          staticRoot.add(crossV)
+          const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.07, 0.07), trimM)
+          crossH.position.set(mx, gy + 1.2, mz)
+          crossH.rotation.y = rot
+          staticRoot.add(crossH)
+          // холмик-цветник перед плитой
+          const mound = new THREE.Mesh(boxGeo, lam(0x5a7a44))
+          mound.scale.set(0.8, 0.12, 1.1)
+          mound.position.set(mx, gy + 0.06, mz + 0.85)
+          mound.rotation.y = rot
+          staticRoot.add(mound)
+        }
+        // лут на погосте (у дальней плиты)
+        const [lx, lz] = P(11.5, -4.0)
+        lootSpots.push({ x: lx + 1.0, z: lz + 0.6, y: gy + 0.25, tier: 'common', inside: false })
+        // ограда: юг (с калиткой у x=CX), восток, север, запад
+        const FY0 = -9.5, FY1 = 9.5, FX0 = -11.5, FX1 = 13.5
+        const postAt = (px: number, pz: number) => {
+          const post = new THREE.Mesh(boxGeo, ironM)
+          post.scale.set(0.09, 1.25, 0.09)
+          post.position.set(px, gy + 0.62, pz)
+          post.castShadow = hi
+          staticRoot.add(post)
+        }
+        const railBetween = (ax: number, az: number, bxx: number, bzz: number) => {
+          const len = Math.hypot(bxx - ax, bzz - az)
+          const horiz = Math.abs(bxx - ax) > Math.abs(bzz - az)
+          for (const ry of [0.45, 1.08]) {
+            const rail = new THREE.Mesh(boxGeo, ironM)
+            rail.scale.set(horiz ? len : 0.05, 0.06, horiz ? 0.05 : len)
+            rail.position.set((ax + bxx) / 2, gy + ry, (az + bzz) / 2)
+            staticRoot.add(rail)
+          }
+          colliders.push({ kind: 'box', cx: (ax + bxx) / 2, cz: (az + bzz) / 2, y0: gy, y1: gy + 1.2, hx: horiz ? len / 2 : 0.05, hz: horiz ? 0.05 : len / 2 })
+        }
+        // юг: две секции с калиткой 1.6 по центру (x=CX)
+        {
+          const [g0, g1] = P(FX0, FY1), [g2, g3] = P(-0.8, FY1), [g4, g5] = P(0.8, FY1), [g6, g7] = P(FX1, FY1)
+          for (let px = FX0; px <= FX1; px += 2.5) postAt(CX + px, CZ + FY1)
+          railBetween(g0, g1, g2, g3)
+          railBetween(g4, g5, g6, g7)
+          // створки калитки (открыты наружу)
+          for (const s of [-1, 1]) {
+            const gate = new THREE.Mesh(boxGeo, woodM)
+            gate.scale.set(0.8, 1.15, 0.06)
+            gate.position.set(CX + s * 0.42, gy + 0.6, CZ + FY1 + 0.75)
+            gate.rotation.y = s * 0.85
+            gate.castShadow = hi
+            staticRoot.add(gate)
+          }
+        }
+        // север/восток/запад сплошные
+        {
+          const [n0, n1] = P(FX0, FY0), [n2, n3] = P(FX1, FY0)
+          for (let px = FX0; px <= FX1; px += 2.5) postAt(CX + px, CZ + FY0)
+          railBetween(n0, n1, n2, n3)
+          const [e0, e1] = P(FX1, FY0), [e2, e3] = P(FX1, FY1)
+          for (let pz = FY0; pz <= FY1; pz += 2.5) postAt(CX + FX1, CZ + pz)
+          railBetween(e0, e1, e2, e3)
+          const [w0, w1] = P(FX0, FY0), [w2, w3] = P(FX0, FY1)
+          for (let pz = FY0; pz <= FY1; pz += 2.5) postAt(CX + FX0, CZ + pz)
+          railBetween(w0, w1, w2, w3)
+        }
+        // дорожка плитами: калитка → крыльцо часовни
+        for (let i = 0; i < 8; i++) {
+          const pz = FY1 - 1.2 - i * 1.15
+          const slab = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.06, 10), stone2M)
+          slab.position.set(CX, gy + 0.03, CZ + pz)
+          slab.receiveShadow = hi
+          staticRoot.add(slab)
+        }
+        // табличка у калитки
+        const [sgx, sgz] = P(2.2, FY1 + 0.4)
+        for (const s of [-1, 1]) {
+          const post = new THREE.Mesh(boxGeo, woodM)
+          post.scale.set(0.09, 1.6, 0.09)
+          post.position.set(sgx + s * 0.9, gy + 0.8, sgz)
+          staticRoot.add(post)
+        }
+        const board = textPanel(2.2, 1.15, (gc, w2, h2) => {
+          gc.fillStyle = '#8a6a42'; gc.fillRect(0, 0, w2, h2)
+          gc.strokeStyle = '#3a2a18'; gc.lineWidth = 5
+          gc.strokeRect(5, 5, w2 - 10, h2 - 10)
+          gc.fillStyle = '#ffd9a0'
+          gc.font = 'bold 44px Arial'
+          gc.textAlign = 'center'; gc.textBaseline = 'middle'
+          gc.fillText('ЧАСОВНЯ «НИКОЛА»', w2 / 2, 32)
+          gc.font = 'bold 20px Arial'
+          gc.fillStyle = '#fff4dc'
+          gc.fillText('воссоздана после разгрома', w2 / 2, 66)
+          gc.fillText('верёвка звонницы — БЛАГОВЕСТ', w2 / 2, 92)
+        })
+        board.position.set(sgx, gy + 1.5, sgz)
+        board.rotation.y = -0.15
+        staticRoot.add(board)
+        // пара скамеек вдоль дорожки
+        for (const s of [-1, 1]) {
+          const [sbx, sbz] = P(s * 2.6, 4.0)
+          const seat = new THREE.Mesh(boxGeo, woodM)
+          seat.scale.set(1.4, 0.07, 0.4)
+          seat.position.set(sbx, gy + 0.45, sbz)
+          seat.castShadow = hi
+          staticRoot.add(seat)
+          for (const ls of [-0.55, 0.55]) {
+            const leg = new THREE.Mesh(boxGeo, ironM)
+            leg.scale.set(0.08, 0.45, 0.36)
+            leg.position.set(sbx + ls, gy + 0.22, sbz)
+            staticRoot.add(leg)
+          }
+        }
+        void darkM
+      }
+    }
+  }
+
+  // ============================================================
   // v63 «ВЁСНА»: ПИОНЕРЛАГЕРЬ «ВЁСНА» — 29-я локация, лесная поляна
   // юго-западнее МЕТЕО (133 м — пик «ВЕЕРА» не тронут), 151 м от
   // ЛУГОВОГО и 163 от КАРЬЕРА (флаттен-изоляция чиста; флаттен 95
@@ -16207,6 +16903,45 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillText('ФАКЕЛ', px, py + 5)
   }
 
+  // v64 «ФАСАД»: часовня «НИКОЛА» — пиктограмма-главка (луковка
+  // с крестом над тельцом храма) + подпись ПОД точкой. Радио 146 м,
+  // Аэродром 219 — без наездов
+  {
+    const px = toPx(CHAPEL.x), py = toPx(CHAPEL.z)
+    // телец храма — трапеция-штрих
+    g.strokeStyle = 'rgba(230,226,216,0.9)'
+    g.lineWidth = 1.6
+    g.beginPath()
+    g.moveTo(px - 3.6, py + 4.6); g.lineTo(px + 3.6, py + 4.6)
+    g.moveTo(px - 2.4, py + 4.6); g.lineTo(px - 1.7, py + 2.4)
+    g.moveTo(px + 2.4, py + 4.6); g.lineTo(px + 1.7, py + 2.4)
+    g.stroke()
+    // луковка — заострённый овал
+    g.fillStyle = 'rgba(212,166,64,0.95)'
+    g.beginPath()
+    g.moveTo(px, py - 4.4)
+    g.bezierCurveTo(px + 2.2, py - 1.6, px + 2.0, py + 0.6, px, py + 0.6)
+    g.bezierCurveTo(px - 2.0, py + 0.6, px - 2.2, py - 1.6, px, py - 4.4)
+    g.closePath()
+    g.fill()
+    // крестик над главкой
+    g.strokeStyle = 'rgba(212,166,64,0.95)'
+    g.lineWidth = 1.1
+    g.beginPath()
+    g.moveTo(px, py - 6.4); g.lineTo(px, py - 4.6)
+    g.moveTo(px - 0.9, py - 5.9); g.lineTo(px + 0.9, py - 5.9)
+    g.stroke()
+    // подпись — под точкой (стиль ФАКЕЛА/ВЁСНЫ, с обводкой)
+    g.font = 'bold 8px Arial'
+    g.textAlign = 'center'
+    g.textBaseline = 'top'
+    g.lineWidth = 2.2
+    g.strokeStyle = 'rgba(30,26,22,0.85)'
+    g.strokeText('НИКОЛА', px, py + 6)
+    g.fillStyle = 'rgba(255,216,150,0.95)'
+    g.fillText('НИКОЛА', px, py + 6)
+  }
+
   // v63 «ВЁСНА»: пионерлагерь — пиктограмма-костёр (пламя-треугольник
   // над брёвнами-штрихами) + подпись ПОД точкой (Метео 133 м,
   // ЛУГОВОЕ 151 — без наезда)
@@ -16247,7 +16982,7 @@ export function renderMinimap(size: number): HTMLCanvasElement {
   // общий цикл подписывал их ПОВТОРНО полным именем («ТЮРЬМА» +
   // «ТЮРЬМА «ЮЖНАЯ»» в ~35 м друг от друга). Точку оставляем, имя —
   // только локациям без собственного блока
-  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island', 'signal', 'camp'])
+  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island', 'signal', 'camp', 'chapel'])
   for (const t of TOWNS_LAYOUT) {
     const px = toPx(t.x)
     const py = toPx(t.z)
