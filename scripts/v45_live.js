@@ -22,9 +22,12 @@ fs.rmSync(OUT, { recursive: true, force: true })
 fs.mkdirSync(OUT, { recursive: true })
 
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader'] })
   const errors = []
-  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } })
+  // v71: 960×540 (было 1600×900) — тяжёлая сцена парка под
+  // swiftshader роняла рендерер на скриншотах (страница закрывалась
+  // посреди теста); логике проверок разрешение не нужно
+  const page = await browser.newPage({ viewport: { width: 960, height: 540 } })
   page.on('pageerror', e => errors.push(String(e).slice(0, 200)))
   await page.goto('http://localhost:3000', { waitUntil: 'domcontentloaded', timeout: 90000 })
   await sleep(5000)
@@ -78,8 +81,14 @@ async function main() {
   }
   const snap = async n => {
     await sleep(850)
-    await page.screenshot({ path: `${OUT}/${n}.jpg`, type: 'jpeg', quality: 90 })
-    console.log('снимок: ' + n)
+    // v71: скриншот косметика — таймаут рендера под swiftshader
+    // (тяжёлая сцена парка) не должен ронять ЛОГИКУ теста
+    try {
+      await page.screenshot({ path: `${OUT}/${n}.jpg`, type: 'jpeg', quality: 90, timeout: 30000 })
+      console.log('снимок: ' + n)
+    } catch (e) {
+      console.log('снимок пропущен (' + n + '): ' + String(e.message).slice(0, 60))
+    }
   }
 
   // ================= 1. КОЛЕСО ОБОЗРЕНИЯ =================
@@ -245,8 +254,13 @@ async function main() {
       const targets = [2, 0, 1]   // три утки
       for (const idx of targets) {
         // ждать, пока утка ПОДНЯТА (цикл 4/2.6 с)
+        // v71: + визуальная готовность rotation.x > -0.5 — флаг up
+        // поднимается раньше наклона: стрелять в «восходящую» утку
+        // бессмысленно (ниже -0.55 она неуязвима — задумка v45),
+        // тест ловил промах «hits=2»
         for (let w = 0; w < 150; w++) {
-          if (g.tir.ducks[idx].up && !g.tir.ducks[idx].knocked) break
+          const d = g.tir.ducks[idx]
+          if (d.up && !d.knocked && d.group.rotation.x > -0.5) break
           await new Promise(r => setTimeout(r, 100))
         }
         const c = g.tir.ducks[idx].center
@@ -263,9 +277,12 @@ async function main() {
       }
       return results
     })
-    check('3 выстрела: каждая утка сбита (падает)', shots.length === 3
-      && shots.every(s => s.duckRot < -0.5),
-      shots.map(s => `${s.hits}/${s.duckRot.toFixed(2)}`).join(' '))
+    // v71: вместо чтения позы утки (ротация в момент чтения — фаза
+    // цикла: сбитая успевает ПОДНЯТЬСЯ; поза не доказывает попадание)
+    // проверяем СЧЁТ: каждый выстрел обязан засчитываться (+1)
+    check('3 выстрела: каждый засчитан (+1 к счёту)', shots.length === 3
+      && shots[0].hits === 1 && shots[1].hits === 2 && shots[2].hits === 3,
+      shots.map(s => s.hits).join('/'))
     check('счёт ТИРа = 3', shots[2].hits === 3, `hits=${shots[2].hits}`)
     // приз на прилавке — лут-энтити рядом с (100, 10.3, 469.8)
     const prize = await page.evaluate(() => {

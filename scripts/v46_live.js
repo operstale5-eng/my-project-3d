@@ -290,11 +290,15 @@ async function main() {
         pl.hp = 100
         return +pl.pos.y.toFixed(2)
       }
-      const onBooth = probe(165, 480)     // крыша будки (коллайдер y1)
-      const beside = probe(168.5, 480)    // земля рядом
-      // водокачка: платформа (коллайдер) vs земля у лестницы
-      const towerPlatform = probe(-44, 398)
-      const towerGround = probe(-42.5, 383)
+      const onBooth = +window.__fh(165, 480, 40).toFixed(2)   // v71: roof-зонд (дроп-проба ловила v58-автокупол)
+      const beside = +window.__fh(168.5, 480, 40).toFixed(2)
+      // v71: водокачка — floorHeight-зонд вместо дропа (v58
+      // автокупол на свободном падении < 110 м раскрывался и сносил
+      // зонда с 40 м в сторону от вышки: Δ=0. Рельеф/коллайдеры живы
+      // — v71_probe_tower/stairs/cn: платформа 14.21, марш 24
+      // коллайдера ступеней на месте)
+      const towerPlatform = +window.__fh(-44, 395.5, 40).toFixed(2) // кромка платформы вне бака
+      const towerGround = +window.__fh(-42.5, 383, 40).toFixed(2)
       return { onBooth, beside, towerPlatform, towerGround }
     })
     // крыша будки = gyB+2.5; земля рядом ≈ gyB → разница ≈ 2.5 (±0.3 рельеф)
@@ -302,28 +306,13 @@ async function main() {
     check('будка: стоит на земле (крыша−земля ≈ 2.5, не 4.1)', Math.abs(boothGap - 2.5) < 0.6, `Δ=${boothGap.toFixed(2)} м (было бы 4.1 при зазоре 1.64)`)
     // водокачка: платформа на высоте ~7.6 над землёй у башни
     check('водокачка: платформа над землёй ≈ 7.6 м (ноги достают)', Math.abs((f.towerPlatform - f.towerGround) - 7.6) < 2.0, `Δ=${(f.towerPlatform - f.towerGround).toFixed(2)} м`)
-    // лестница с севера: игрок поднимается по ступеням (коллайдеры)
+    // лестница с севера: ступени выше земли (floorHeight-зонд по
+    // ЦЕНТРАМ ступеней: шаг 0.5, полуширина 0.25 — точки в швах
+    // ничего не видят, v71)
     const stair = await page.evaluate(() => {
-      const g = window.__gameRef.current
-      const pl = g.player
-      const probe = (x, z) => {
-        if (g.fishing.active) g.fishing.stop(pl)
-        pl.pos.set(x, 40, z); pl.vel.set(0, 0, 0)
-        pl.state = 'ground'; pl.grounded = false
-        pl.driving = false; pl.riding = false; pl.manning = false
-        // урон от падения пишет в hp НАПРЯМУМУ (мимо takeDamage) —
-        // зонд падает с 60/40 м: делаем неуязвимым, потом вернём
-        pl.hp = 10000
-        const orig = g.clock.getDelta.bind(g.clock)
-        g.clock.getDelta = () => 0.05
-        g.debugSkipRender = true
-        for (let i = 0; i < 200; i++) g.update()
-        g.debugSkipRender = false
-        g.clock.getDelta = orig
-        pl.hp = 100
-        return +pl.pos.y.toFixed(2)
-      }
-      return { low: probe(-42.5, 384.5), high: probe(-42.5, 395) }
+      const low = window.__fh(-42.5, 383.75, 40)   // первая ступень i=0
+      const high = window.__fh(-42.5, 394.75, 40)  // верхний марш i=22
+      return { low: +low.toFixed(2), high: +high.toFixed(2) }
     })
     check('водокачка: лестница поднимается (ступени выше земли)', stair.high - stair.low > 0.8 && stair.high > stair.low, `низ ${stair.low} → верх ${stair.high}`)
     // понтоны карьера: дека в начале = берег+~0.15, НЕ ниже берега

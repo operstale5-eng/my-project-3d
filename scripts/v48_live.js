@@ -32,7 +32,7 @@ fs.mkdirSync(DIR, { recursive: true })
 
 async function main() {
   if (await httpGet('http://localhost:3000') !== 200) throw new Error('dev не отвечает')
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader'] })
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   const errs = []
   page.on('pageerror', e => errs.push(String(e).slice(0, 200)))

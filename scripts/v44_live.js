@@ -18,7 +18,7 @@ const OUT = '/tmp/v44'
 fs.mkdirSync(OUT, { recursive: true })
 
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader'] })
   const errors = []
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } })
   page.on('pageerror', e => errors.push(String(e).slice(0, 160)))

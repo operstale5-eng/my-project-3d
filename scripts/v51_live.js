@@ -237,9 +237,15 @@ async function main() {
     `${expVeh.name}: ${expVeh.hp0?.toFixed(0)} → ${expVeh.hp1?.toFixed(0)}`)
 
   // B2: молотов НЕ жжёт сквозь перекрытие (реальный урон)
+  // v71: телепорт в тихий угол — после B1-взрыва боты агрятся на
+  // бессмертного игрока и их пули попадали в замер «над огнём»
+  // (изолированная проба v71_probe_fire: ниже 0 / на ногах 11.6 / выше 15)
   const molotov = await page.evaluate(() => {
     const g = window.__gameRef.current
     const pl = g.player
+    pl.pos.set(-602, window.__terr(-602, -106) + 1.72, -106)
+    pl.vel.set(0, 0, 0); pl.state = 'ground'; pl.grounded = true
+    g.fireZones.length = 0
     const stub = pl.takeDamage
     let taken = 0
     pl.takeDamage = (d) => { taken += d; pl.hp = Math.max(0, pl.hp - d); return true }
@@ -264,7 +270,9 @@ async function main() {
   check('B2 молотов: этажом ниже НЕ жжёт', molotov.above === 0, `урон над огнём ${molotov.above.toFixed(1)}`)
   check('B2b контроль: на уровне ног — горит', molotov.same > 5, `урон ${molotov.same.toFixed(1)}`)
 
-  // B3: HUD-чип «Y грибы»
+  // B3: HUD-чип «Y грибы» (v71: пауза на React-снапшот — раньше
+  // читался сразу после ручных g.update() и ловил стейл DOM)
+  await sleep(700)
   const chips = await page.evaluate(() => document.body.innerText)
   check('B3 HUD: чип «Y грибы»', chips.includes('Y грибы'))
 
