@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestBell, updateBells, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, BELLS, CHAPEL, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestBell, updateBells, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, BELLS, CHAPEL, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, ZIPLINES } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -150,8 +150,9 @@ export interface HUDState {
   drezina: { speed: number; toEnd: number } | null
   /** v51 «ИКАР»: панель пилота дельтаплана (null = не за ручкой) */
   trike: { speed: number; alt: number; gas: number; airborne: boolean } | null
-  /** v52 «СТРЕЛА»: панель тросового спуска (null = не катимся) */
-  zipline: { speed: number; toEnd: number } | null
+  /** v52 «СТРЕЛА»/v67 «СЕТЬ»: панель зиплайна (null = не катимся);
+   *  name/len — имя линии и её длина для полосы прогресса */
+  zipline: { speed: number; toEnd: number; name: string; len: number } | null
   /** v46 «РЫБАЛКА»: панель ужения (active=false = за удочку не взялись) */
   fishing: { active: boolean; phase: string; message: string; hint: string }
   /** v63 «ФИЛИН»: панель оператора дрона (null = борт в рюкзаке) */
@@ -3622,9 +3623,14 @@ export class Game {
       return this.trike.board(this.player)
     }
 
-    // v52 «СТРЕЛА»: у анкера на башне МЕТЕО — зацепиться и ехать
-    if (!this.player.driving && this.zipline.boardable(this.player.pos)) {
-      return this.zipline.board(this.player)
+    // v52 «СТРЕЛА»/v67 «СЕТЬ»: у ЛЮБОГО анкера сети зиплайнов —
+    // зацепиться и ехать (boardable возвращает индекс БЛИЖАЙШЕЙ
+    // линии: МЕТЕО-хаб — 2 анкера, ВЫСОТКА/ФАКЕЛ/СЕВЕР — по одному)
+    if (!this.player.driving) {
+      const zl = this.zipline.boardable(this.player.pos)
+      if (zl >= 0) {
+        return this.zipline.board(this.player, zl)
+      }
     }
 
     // v28 «ВЫСОТА»: канатная дорога — посадка у кабинки
@@ -3927,13 +3933,23 @@ export class Game {
       && Math.hypot(this.player.pos.x - this.trike.pos.x, this.player.pos.z - this.trike.pos.z) < TRIKE.boardR) {
       return 'МОТОДЕЛЬТАПЛАН «ИКАР» [F]'
     }
-    // v52 «СТРЕЛА»: смотровая башня МЕТЕО — у анкера
-    if (!this.player.driving && this.zipline.boardable(this.player.pos)) {
-      return 'ТРОС «СТРЕЛА»: [F] — ПОЕХАЛИ'
+    // v52 «СТРЕЛА»/v67 «СЕТЬ»: подсказка у анкера любой линии
+    if (!this.player.driving) {
+      const zl = this.zipline.boardable(this.player.pos)
+      if (zl >= 0) {
+        const zs = ZIPLINES[zl]
+        return `ТРОС «${zs.name}»: [F] — ПОЕХАЛИ → ${zs.to}`
+      }
     }
     if (!this.player.driving && this.turretNear()) return 'ЗАСТУПИТЬ ЗА «УТЁС» [F]'
     // v28 «ВЫСОТА»: в кабинке канатки — предлагаем выход
     if (this.player.driving && this.cable.riding) return 'ВЫЙТИ ИЗ КАБИНКИ [F]'
+    // v67 БАГФИКС «ВЫЙТИ ИЗ МАШИНЫ на тросе»: в езде по зиплайну
+    // подсказка проваливалась в автомобильную ветку (наследие v52) —
+    // теперь своя: спрыгнуть/финиш сам
+    if (this.player.driving && this.zipline.riding) {
+      return `ПО «${this.zipline.lineName}»: F — СПРЫГНУТЬ (ПАРАШЮТ) · ФИНИШ — САМ`
+    }
     if (this.player.driving) return 'ВЫЙТИ ИЗ МАШИНЫ'
     const cab = this.cable.cabinNear(this.player.pos)
     if (cab) return 'СЕСТЬ В КАБИНКУ КАНАТКИ'
@@ -5171,11 +5187,14 @@ export class Game {
           airborne: this.trike.isAirborne,
         }
         : null,
-      // v52 «СТРЕЛА»: панель тросового спуска (скорость/до финиша)
+      // v52 «СТРЕЛА»/v67 «СЕТЬ»: панель зиплайна — имя линии,
+      // скорость/до финиша + длина для полосы прогресса
       zipline: this.zipline.riding
         ? {
           speed: Math.round(this.zipline.speed * 3.6),
           toEnd: Math.round(this.zipline.toEnd),
+          name: this.zipline.lineName,
+          len: Math.round(this.zipline.lineLen),
         }
         : null,
       cableAlt: (() => {

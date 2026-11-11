@@ -126,8 +126,9 @@ const hudSrc = src('components/game/HUD.tsx')
     spread = Math.max(spread, Math.abs(terrainHeight(ZIPLINE.bx + Math.cos(a * Math.PI / 4) * 5, ZIPLINE.bz + Math.sin(a * Math.PI / 4) * 5) - terrainHeight(ZIPLINE.bx, ZIPLINE.bz)))
   }
   check('ПОСАДКА: площадка ровная (≤ 0.5 м на r5)', spread <= 0.5, `${spread.toFixed(2)} м`)
-  // провис совпадает в world.ts и zipline.ts
-  check('ТРОС: провис одной формулы (world + zipline)', /ZIPLINE\.sag \* Math\.sin\(Math\.PI \* t\)/.test(world) && /ZIPLINE\.sag \* Math\.sin\(Math\.PI \* t\)/.test(ziplineSrc))
+  // провис совпадает в world.ts и zipline.ts (v67 «СЕТЬ»: формулы
+  // параметризованы линией — li.*/s.* вместо ZIPLINE.*)
+  check('ТРОС: провис одной формулы (world + zipline)', /li\.sag \* Math\.sin\(Math\.PI \* t\)/.test(world) && /s\.sag \* Math\.sin\(Math\.PI \* t\)/.test(ziplineSrc))
 }
 
 // ---- 5. «СТРЕЛА»: ФИЗИКА/ГЕЙТЫ ----
@@ -145,15 +146,15 @@ const hudSrc = src('components/game/HUD.tsx')
 {
   check('GAME: import + поле + конструктор', /import \{ ZiplineSystem \} from '\.\/zipline'/.test(game) && /this\.zipline = new ZiplineSystem/.test(game))
   check('GAME: interact — выход с троса ДО лута/дверей', /if \(this\.zipline\.riding\) \{\n      return this\.zipline\.exit\(this\.player\)\n    \}/.test(game))
-  check('GAME: interact — посадка у анкера (не за рулём)', /this\.zipline\.boardable\(this\.player\.pos\)\) \{\n      return this\.zipline\.board\(this\.player\)/.test(game))
+  check('GAME: interact — посадка у анкера (не за рулём)', /const zl = this\.zipline\.boardable\(this\.player\.pos\)\n      if \(zl >= 0\) \{\n        return this\.zipline\.board\(this\.player, zl\)/.test(game))
   check('GAME: update — физика троса каждый кадр', /this\.zipline\.update\(dt, this\.player\)/.test(game))
   check('GAME: endMatch — detachPlayer с троса', /this\.zipline\.detachPlayer\(this\.player\)/.test(game))
   check('GAME: dispose — тележка убирается', /this\.zipline\.dispose\(\)/.test(game))
   check('GAME: HUD-состояние (скорость/до финиша)', /zipline: this\.zipline\.riding/.test(game))
-  check('HUD: панель «ТРОС «СТРЕЛА»» с коралловым прогрессом', /ТРОС «СТРЕЛА»/.test(hudSrc) && /#e88c5a/.test(hudSrc))
-  check('МИНИКАРТА: штриховая линия + подпись СТРЕЛА', /'СТРЕЛА', mx, mz - 5/.test(world))
-  check('КАРТА: башня-винт у МЕТЕО (ступени+палуба+консоль)', /v52 «СТРЕЛА»: СМОТРОВАЯ БАШНЯ/.test(world) && /armY = gy \+ DECK \+ 0\.75/.test(world))
-  check('КАРТА: финиш — столбы/брус/скамейка/щит', /приёмные столбы с тормозным брусом/.test(world) && /МЕТЕО «ВЕЕР» · 139 М ↑/.test(world))
+  check('HUD: панель троса с ИМЕНЕМ линии + коралловый прогресс (v67)', /hud\.zipline\.name/.test(hudSrc) && /#e88c5a/.test(hudSrc))
+  check('МИНИКАРТА: штриховая линия + подписи имён линий (v67)', /g\.strokeText\(zs\.name, mx, mz - 5\)/.test(world) && /for \(const zs of ZIPLINES\)/.test(world))
+  check('КАРТА: башня-винт у МЕТЕО — ХАБ сети (v67)', /v52 «СТРЕЛА»\/v67 «СЕТЬ»: СМОТРОВАЯ БАШНЯ-ХАБ/.test(world) && /armY = gy \+ DECK \+ 0\.75/.test(world))
+  check('КАРТА: финиш — столбы/брус/скамейка/щит', /приёмные столбы с тормозным брусом/.test(world) && /'СТРЕЛА': \['МЕТЕО «ВЕЕР»'/.test(world))
   check('ЛУТ: палуба башни (mid) + привал у финиша (common)', /y: platY \+ 0\.25, tier: 'mid'/.test(world))
 }
 
