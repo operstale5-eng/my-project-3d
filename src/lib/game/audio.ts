@@ -81,8 +81,15 @@ export class GameAudio {
 
   private panFromDir(dir: number, dist: number): { pan: number; gain: number } {
     // dir: угол источника относительно взгляда (рад), dist — расстояние (м)
-    const pan = Math.max(-1, Math.min(1, Math.sin(dir)))
-    const gain = 1 / (1 + dist * dist * 0.0004)
+    // v71 БАГФИКС «кадр падал от NaN» (репорт аудита): выстрел бота
+    // с не-числовой дистанцией (поймано живым прогоном v56: dist
+    // NaN → gain NaN → AudioParam.setValueAtTime бросал TypeError —
+    // GameShell ловил, но ЦЕЛЫЙ кадр логики терялся). Граница аудио
+    // обязана быть робастной: не-число читается как «далеко и по
+    // центру» (почти тихо), а не валит обновление игры
+    const d = Number.isFinite(dist) ? dist : 900
+    const pan = Math.max(-1, Math.min(1, Number.isFinite(dir) ? Math.sin(dir) : 0))
+    const gain = 1 / (1 + d * d * 0.0004)
     return { pan, gain }
   }
 
@@ -599,6 +606,9 @@ export class GameAudio {
 
   thunder(dist = 0) {
     if (!this.ctx || !this.master) return
+    // v71: тот же NaN-класс, что в panFromDir — гром с не-числовой
+    // дистанцией ронял бы кадр на exponentialRamp(vol=NaN)
+    if (!Number.isFinite(dist)) dist = 900
     const ctx = this.ctx, t = ctx.currentTime
     const src = ctx.createBufferSource()
     src.buffer = this.noiseBuffer(2.6)

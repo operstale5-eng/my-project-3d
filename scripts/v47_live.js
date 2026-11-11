@@ -57,7 +57,7 @@ async function setup(page) {
 }
 
 async function main() {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader'] })
   const errors = []
   const page = await browser.newPage({ viewport: { width: 1600, height: 900 } })
   page.on('pageerror', e => errors.push(String(e).slice(0, 200)))

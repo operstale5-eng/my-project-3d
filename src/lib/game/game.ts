@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, ZIPLINES } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, ZIPLINES } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -1012,6 +1012,11 @@ export class Game {
     // веломастерская свалки, «бросили у дороги» по острову):
     // ТИХИЙ транспорт без мотора (стелс-разведка), 12.5 м/с, хрупкий
     for (const bs of BICYCLE_SPOTS) this.vehicles.spawnAt('bike', bs.x, bs.z, this.rand() * Math.PI * 2, this.rand)
+    // v71 «КОНТУР»: ГСК — ГАРАНТИРОВАННЫЙ транспорт в проулке
+    // гаражей (мотоцикл «ВЕПРЬ» у открытого бокса A1 + багги
+    // «ШИЛО» восточнее): у запада не было ни колёса — карьер/
+    // свалка/маяк до сих пор пешком
+    for (const gs of GARAGE_SPOTS) this.vehicles.spawnAt(gs.kind, gs.x, gs.z, gs.yaw, this.rand)
 
     // v36 «КАРАУЛ»: станковые «УТЁСЫ» — связываем логику с моделями
     // (TURRET_SPOTS и world.turrets идут в одном порядке: 4 вышки

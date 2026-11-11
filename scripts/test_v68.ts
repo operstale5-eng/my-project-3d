@@ -148,7 +148,7 @@ const audio = fs.readFileSync('src/lib/game/audio.ts', 'utf8')
   check('пиктограмма: башня со штрихами + 3 силоса-кружка + мостик', /g\.strokeRect\(px - 1\.4, py - 8\.4, 2\.8, 6\.2\)/.test(world) && /ряд силосов — 3 кружка западнее/.test(world) && /мостик башня↔силосы — косой штрих/.test(world))
   check('подпись КОЛОС под точкой (обводка + залив)', /g\.strokeText\('КОЛОС', px, py \+ 6\)/.test(world) && /g\.fillText\('КОЛОС', px, py \+ 6\)/.test(world))
   check('TownKind: elevator в типе (chapel убран)', /'signal' \| 'camp' \| 'elevator' \| 'highrise'/.test(world) && /'chapel'/.test(world) === false)
-  check('SKIP_NAMES += elevator (без двойных подписей)', /'camp', 'elevator', 'highrise'\]/.test(world))
+  check('SKIP_NAMES += elevator (без двойных подписей; v71: +garages)', /'camp', 'elevator', 'highrise', 'garages'\]/.test(world))
   check('кейс раскладки: elevator → shed (buildingCount 0)', /case 'elevator': return 'shed'/.test(world))
 }
 

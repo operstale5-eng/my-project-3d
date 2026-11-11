@@ -253,7 +253,7 @@ export interface LootSpot {
 }
 
 export type BuildingType = 'house' | 'twostory' | 'townhouse' | 'warehouse' | 'shed' | 'barn' | 'ruin'
-export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island' | 'junkyard' | 'signal' | 'camp' | 'elevator' | 'highrise'
+export type TownKind = 'village' | 'town' | 'military' | 'port' | 'ruins' | 'farm' | 'sawmill' | 'radio' | 'airstrip' | 'lighthouse' | 'railway' | 'quarry' | 'observatory' | 'sanatorium' | 'windfarm' | 'prison' | 'watertower' | 'park' | 'meteo' | 'oilfield' | 'ges' | 'island' | 'junkyard' | 'signal' | 'camp' | 'elevator' | 'highrise' | 'garages'
 
 export interface Town {
   name: string
@@ -848,6 +848,25 @@ export const BICYCLE_SPOTS: { x: number; z: number }[] = [
   { x: -607, z: 80 },     // Свалка «ОТВАЛ» — у веломастерской
 ]
 
+// ------------------------------------------------------------
+// v71 «КОНТУР»: ГСК — гаражный кооператив в пустом кармане
+// запада (зонд v71_probe_map: (-602,-106) ровная суша 90×90,
+// до Карьера 150 м, Маяка/Свалки ≥200). «Западный куст
+// механизации»: карьер → ГСК → свалка
+// ------------------------------------------------------------
+export const GARAGES = {
+  x: -614, z: -110, baseH: 6.2,
+  rowAz: -118.8, rowBz: -101.2,  // центры рядов ракушек
+  openA: [1, 5], openB: [3],    // боксы с поднятыми воротами
+  rampX: -601.5, rampZ: -110,   // смотровая эстакада (восток улицы)
+  hutX: -635.5, hutZ: -121.5,  // караулка-контора (дверь на восток)
+  shedX: -635.5, shedZ: -98.2, // кладовая запчастей
+}
+export const GARAGE_SPOTS: { kind: 'moto' | 'buggy'; x: number; z: number; yaw: number }[] = [
+  { kind: 'moto', x: -620.2, z: -109.5, yaw: 0.15 },   // у открытого бокса A1
+  { kind: 'buggy', x: -608, z: -110.5, yaw: Math.PI + 0.4 },
+]
+
 export interface TownLayout {
   name: string; x: number; z: number; flat: number; baseH: number
   tier: LootTier; buildingCount: number; radius: number; kind: TownKind
@@ -1008,6 +1027,15 @@ export const TOWNS_LAYOUT: TownLayout[] = [
   // подъезд пешком от Ж-ска (130 м равнины); деревья чистит
   // onRoadOrTown radius 34 + 12
   { name: 'ВЫСОТКА «ДОЛГОСТРОЙ»', x: 478, z: 428, flat: 46, baseH: 10.5, tier: 'mid', buildingCount: 0, radius: 34, kind: 'highrise' },
+  // v71 «КОНТУР»: 32-я локация — ГАРАЖНО-СТРОИТЕЛЬНЫЙ КООПЕРАТИВ
+  // «КОНТУР» в последнем пустом кармане запада (зонд v71_probe_map:
+  // (-602,-106), 42 клетки×20 м ровной суши, до Карьера 150 м).
+  // 2 ряда «ракушек» с проулком-«улицей», 3 бокса с поднятыми
+  // воротами (лут внутри, военный схрон в южной), смотровая
+  // эстакада, караулка/кладовая (двери [F]), ГАРАНТИРОВАННЫЕ
+  // мотоцикл «ВЕПРЬ» + багги «ШИЛО» в проулке. Дорог нет
+  // (как свалка v59 — «за город»); деревья чистит radius 34
+  { name: 'ГСК «КОНТУР»', x: -614, z: -110, flat: 46, baseH: 6.2, tier: 'mid', buildingCount: 2, radius: 34, kind: 'garages', navX: -614, navZ: -110, navR: 40 },
 ]
 
 // ------------------------------------------------------------
@@ -2113,6 +2141,18 @@ export function generateTowns(): Town[] {
       j.buildings.length = 0
       j.buildings.push({ cx: -586, cz: 84, w: 6, d: 5, h: 3, rot: 0, doorSide: 3, type: 'house' })      // сторожка (дверь на юг)
       j.buildings.push({ cx: -614, cz: 73.5, w: 4.6, d: 3.4, h: 2.6, rot: 0, doorSide: 1, type: 'shed' }) // веломастерская (дверь на юг)
+    }
+  }
+  // v71 «КОНТУР»: ГСК — здания фиксированно (как свалка): караулка-
+  // контора у СЗ угла и кладовая запчастей у ЮЗ; цикл сборки
+  // поднимет их с дверями [F]/окнами/лутом автоматически
+  {
+    const gsc = towns.find(t => t.kind === 'garages')
+    if (gsc) {
+      gsc.buildings.length = 0
+      // doorSide 1 = ВОСТОК (живой зонд v71_diag: 3 = запад)
+      gsc.buildings.push({ cx: -635.5, cz: -121.5, w: 3.6, d: 2.8, h: 2.5, rot: 0, doorSide: 1, type: 'house' }) // караулка (дверь на восток — в проулок)
+      gsc.buildings.push({ cx: -635.5, cz: -98.2, w: 4.2, d: 3.2, h: 2.6, rot: 0, doorSide: 1, type: 'shed' })   // кладовая (дверь на восток)
     }
   }
   // v25 «ЗЕНИТ»: обсерватория — здания фиксированно вокруг купола:
@@ -5457,6 +5497,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // весовая/нория — блок ниже); случайные бочки и машины на
     // заготовительном пункте не место
     if (t.kind === 'elevator') continue
+    // v71 «КОНТУР»: ГСК — весь реквизит вручную (ракушки/эстакада/
+    // верстак/бочки/стирки — блок ниже); случайные бочки кольцом
+    // 12–30 м от центра падали ПРЯМО В ПРОУЛОК между рядами
+    // (живой зонд: бочка r 0.46 внутри площадки)
+    if (t.kind === 'garages') continue
     // v54 «ВЫМПЕЛ»: промысел — весь реквизит вручную (вышка/факел/
     // качалки/резервуары/бытовка); бочки ставим СВОИ у резервуаров
     // (случайный разброс мог закинуть бочку внутрь цистерны)
@@ -6196,6 +6241,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       // v54 «ВЫМПЕЛ»: у промысла — свои бочки у резервуаров (ручные,
       // см. блок ниже: без пересечений с цистернами/качалками)
       if (t.kind === 'oilfield') continue
+      // v71 «КОНТУР»: у ГСК свои бочки у эстакады (случайные
+      // взрывные могли встать в проулке у мото/багги)
+      if (t.kind === 'garages') continue
       // сколько бочек даёт локация
       const n = t.kind === 'military' || t.kind === 'port' || t.kind === 'airstrip' ? 5
         : t.kind === 'sawmill' ? 4
@@ -13878,6 +13926,288 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
   // ============================================================
+  // v71 «КОНТУР»: ГСК — гаражно-строительный кооператив (32-я
+  // локация, западный карман — карьер/свалка/маяк без колёс).
+  // Центр (−614,−110): восточная геометрия (эстакада −601.5) вне
+  // кольца карьера (dq ≥ 150 > 144 — зонд v71_diag: старый центр
+  // (−602,−106) резал восток блендом к берме 13.5).
+  // РЯДЫ «РАКУШЕК» 2×7 боксов с арочными крышами и проулком-
+  // «улицей» 12 м; 3 бокса с ПОДНЯТЫМИ воротами (рольставня-вал
+  // над проёмом): лут внутри, в южной дальней — ГАРАНТИРОВАННЫЙ
+  // военный схрон. СМОТРОВАЯ ЭСТАКАДА (0.56 м — заход шагом) у
+  // восточного торца, АРКА входа со щитом у западного. Реквизит:
+  // верстак с тисками, шины стопками, бочки, аккумуляторный
+  // стеллаж, канистра. Транспорт в проулке — ГАРАНТИРОВАННЫЕ
+  // «ВЕПРЬ» + «ШИЛО» (GARAGE_SPOTS → спавн в game.ts).
+  // Караулка/кладовая — фиксированные buildings генератора
+  // (двери [F] на восток, лут внутри)
+  // ============================================================
+  {
+    const gk = towns.find(t => t.kind === 'garages')
+    if (gk) {
+      const CX = GARAGES.x, CZ = GARAGES.z, gy = GARAGES.baseH
+      const asphM = lam(0x43464a)       // асфальт площадки
+      const shedA = lam(0x77837c)       // гофрированная ракушка (ряд A)
+      const shedB = lam(0x6d7a70)       // ряд B — вторая тональность
+      const gateM = lam(0x59645e)      // воротное полотно
+      const rustM2 = lam(0x7a5a42)    // бочки/канистра
+      const tireM = lam(0x232326)     // шины
+      const steelM2 = lam(0x9aa0a6)   // эстакада/верстак
+      const woodM3 = lam(0x6e5236)    // козлы/столб арки
+      const darkM3 = new THREE.MeshBasicMaterial({ color: 0x1c1e1f })
+      const shedSideA = new THREE.MeshLambertMaterial({ color: 0x77837c, side: THREE.DoubleSide })
+      const shedSideB = new THREE.MeshLambertMaterial({ color: 0x6d7a70, side: THREE.DoubleSide })
+
+      // ---- асфальтовая площадка (визуальная плита; пол = флаттен gy) ----
+      {
+        const plate = new THREE.Mesh(boxGeo, asphM)
+        plate.scale.set(48, 0.06, 34)
+        plate.position.set(CX, gy + 0.03, CZ)
+        plate.receiveShadow = hi
+        staticRoot.add(plate)
+      }
+
+      // ---- ряд «ракушек»: 7 боксов, ворота в проулок ----
+      const addRow = (zc: number, face: 'n' | 's', openIdx: number[], mat: THREE.Material, sideMat: THREE.Material) => {
+        const W = 3.5, D = 5.4, H = 2.55
+        const gz = face === 's' ? zc + D / 2 : zc - D / 2   // линия ворот
+        const bz = face === 's' ? zc - D / 2 : zc + D / 2   // задняя стена
+        for (let i = 0; i < 7; i++) {
+          const cx = CX - 10.8 + 3.6 * i
+          const isOpen = openIdx.includes(i)
+          // задняя стена (глухая)
+          addWall(cx, gy + H / 2, bz, W, H, 0.12, 0, mat)
+          // перегородки между боксами (по краям)
+          for (const sgn of [-1, 1]) {
+            addWall(cx + sgn * (W / 2 + 0.06), gy + H / 2, zc, 0.12, H, D - 0.3, 0, mat)
+          }
+          if (isOpen) {
+            // проём: воротные столбики по краям + рольставня-вал НАД проёмом
+            for (const sgn of [-1, 1]) {
+              addWall(cx + sgn * (W / 2 - 0.16), gy + H / 2, gz, 0.34, H, 0.24, 0, mat)
+            }
+            const pw = W - 0.7
+            const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, pw, 10), steelM2)
+            roll.rotation.z = Math.PI / 2
+            roll.position.set(cx, gy + H + 0.12, gz + (face === 's' ? -0.12 : 0.12))
+            roll.castShadow = hi
+            staticRoot.add(roll)
+            // полотно-козырёк: полоска нависает внутрь проёма
+            const awn = new THREE.Mesh(boxGeo, gateM)
+            awn.scale.set(pw, 0.05, 1.1)
+            awn.position.set(cx, gy + H + 0.1, gz + (face === 's' ? -0.62 : 0.62))
+            awn.castShadow = hi
+            staticRoot.add(awn)
+          } else {
+            // закрытые ворота: полотно 2.1 + перемычка сверху
+            addWall(cx, gy + 1.05 + 0.1, gz, W, 2.1, 0.1, 0, gateM)
+            addWall(cx, gy + H - 0.225, gz, W, 0.45, 0.12, 0, mat)
+            // рёбра полотна (2 горизонтальных)
+            for (const ry of [0.62, 1.5]) {
+              const rib = new THREE.Mesh(boxGeo, darkM3)
+              rib.scale.set(W - 0.12, 0.06, 0.05)
+              rib.position.set(cx, gy + ry, gz + (face === 's' ? 0.09 : -0.09))
+              staticRoot.add(rib)
+            }
+          }
+        }
+        // арочная крыша ряда: полуцилиндр вдоль X, приплюснутый в
+        // эллипс (апекс +1.8 — профиль «ракушки»; виден снизу — DoubleSide)
+        const roof = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.75, 25.1, 24, 1, true, 0, Math.PI), sideMat)
+        roof.rotation.z = Math.PI / 2
+        // сжатие по ЛОКАЛЬНОЙ X (после поворота она смотрит ВВЕРХ):
+        // эллиптическая арка вместо полуокружности — профиль ракушки
+        roof.scale.x = 0.66
+        roof.position.set(CX, gy + H, zc)
+        roof.castShadow = hi; roof.receiveShadow = hi
+        staticRoot.add(roof)
+        // кровля-коллайдер (плоский «конёк» над рядом: прыжки/гранаты)
+        colliders.push({ kind: 'box', cx: CX, cz: zc, y0: gy + H, y1: gy + H + 1.0, hx: 12.55, hz: 2.3 })
+      }
+      addRow(GARAGES.rowAz, 's', GARAGES.openA, shedA, shedSideA)   // ряд A: ворота на юг (в проулок)
+      addRow(GARAGES.rowBz, 'n', GARAGES.openB, shedB, shedSideB)   // ряд B: ворота на север
+
+      // ---- СМОТРОВАЯ ЭСТАКАДА (восточный торец улицы) ----
+      {
+        const [rx, rz] = [GARAGES.rampX, GARAGES.rampZ]
+        const plat = new THREE.Mesh(boxGeo, steelM2)
+        plat.scale.set(4.0, 0.28, 2.4)
+        plat.position.set(rx, gy + 0.42, rz)
+        plat.castShadow = hi; plat.receiveShadow = hi
+        staticRoot.add(plat)
+        colliders.push({ kind: 'box', cx: rx, cz: rz, y0: gy, y1: gy + 0.56, hx: 2.0, hz: 1.2 })
+        // стойки-опоры по углам
+        for (const [ox, oz] of [[-1.7, -0.9], [1.7, -0.9], [-1.7, 0.9], [1.7, 0.9]] as [number, number][]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.42, 8), steelM2)
+          leg.position.set(rx + ox, gy + 0.21, rz + oz)
+          staticRoot.add(leg)
+        }
+        // «масляная яма» — тёмная полоса у эстакады (декор слива)
+        const pit = new THREE.Mesh(boxGeo, darkM3)
+        pit.scale.set(2.6, 0.03, 1.0)
+        pit.position.set(rx + 3.2, gy + 0.02, rz)
+        staticRoot.add(pit)
+      }
+
+      // ---- верстак с тисками (у южного ряда, восточнее) ----
+      {
+        const bx = -599.2, bz = -114.6
+        const bench = new THREE.Mesh(boxGeo, woodM3)
+        bench.scale.set(2.2, 0.09, 0.85)
+        bench.position.set(bx, gy + 0.94, bz)
+        bench.castShadow = hi; bench.receiveShadow = hi
+        staticRoot.add(bench)
+        for (const [ox, oz] of [[-0.95, -0.3], [0.95, -0.3], [-0.95, 0.3], [0.95, 0.3]] as [number, number][]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6), woodM3)
+          leg.position.set(bx + ox, gy + 0.45, bz + oz)
+          staticRoot.add(leg)
+        }
+        colliders.push({ kind: 'box', cx: bx, cz: bz, y0: gy, y1: gy + 0.98, hx: 1.1, hz: 0.42 })
+        // тиски
+        const vice = new THREE.Mesh(boxGeo, steelM2)
+        vice.scale.set(0.22, 0.26, 0.12)
+        vice.position.set(bx + 0.7, gy + 1.13, bz - 0.1)
+        vice.castShadow = hi
+        staticRoot.add(vice)
+        // канистра у ножки
+        const can = new THREE.Mesh(boxGeo, rustM2)
+        can.scale.set(0.36, 0.44, 0.22)
+        can.position.set(bx - 1.5, gy + 0.22, bz + 0.3)
+        can.rotation.y = 0.4
+        can.castShadow = hi
+        staticRoot.add(can)
+        colliders.push({ kind: 'box', cx: bx - 1.5, cz: bz + 0.3, y0: gy, y1: gy + 0.44, hx: 0.2, hz: 0.14 })
+        // лут на верстаке
+        lootSpots.push({ x: bx, z: bz, y: gy + 1.1, tier: 'common', inside: false })
+        lootSpots.push({ x: bx - 0.8, z: bz + 0.1, y: gy + 1.1, tier: 'common', inside: false })
+      }
+
+      // ---- шины стопками (южнее ряда B, на площадке) ----
+      {
+        const stacks: [number, number, number][] = [[-608, -97.2, 3], [-616, -96.6, 2], [-623, -97.4, 3]]
+        for (const [tx, tz, n] of stacks) {
+          for (let k = 0; k < n; k++) {
+            const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.21, 12), tireM)
+            tire.position.set(tx + (k % 2) * 0.05, gy + 0.11 + k * 0.21, tz)
+            tire.rotation.y = k * 0.35
+            tire.castShadow = hi
+            staticRoot.add(tire)
+          }
+          colliders.push({ kind: 'box', cx: tx, cz: tz, y0: gy, y1: gy + 0.21 * n, hx: 0.38, hz: 0.38 })
+        }
+      }
+
+      // ---- бочки ГСМ у эстакады + аккумуляторный стеллаж ----
+      {
+        for (const [bx, bz] of [[-598.2, -107.2], [-597.2, -108.6]] as [number, number][]) {
+          const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.88, 12), rustM2)
+          barrel.position.set(bx, gy + 0.44, bz)
+          barrel.castShadow = hi
+          staticRoot.add(barrel)
+          colliders.push({ kind: 'cylinder', cx: bx, cz: bz, y0: gy, y1: gy + 0.88, r: 0.34 })
+        }
+        // стеллаж АКБ у северной стены ряда A (в проулке, между воротами)
+        const [sx, sz] = [-610.4, -116.6]
+        const shelf = new THREE.Mesh(boxGeo, steelM2)
+        shelf.scale.set(1.8, 0.06, 0.5)
+        shelf.position.set(sx, gy + 0.5, sz)
+        shelf.castShadow = hi
+        staticRoot.add(shelf)
+        const shelf2 = shelf.clone()
+        shelf2.position.y = gy + 0.98
+        staticRoot.add(shelf2)
+        for (const px of [-0.8, 0, 0.8]) {
+          const post = new THREE.Mesh(boxGeo, steelM2)
+          post.scale.set(0.06, 1.05, 0.06)
+          post.position.set(sx + px, gy + 0.52, sz - 0.22)
+          staticRoot.add(post)
+        }
+        // «аккумуляторы» на полке
+        for (const px of [-0.55, 0.1, 0.62]) {
+          const bat = new THREE.Mesh(boxGeo, darkM3)
+          bat.scale.set(0.28, 0.2, 0.2)
+          bat.position.set(sx + px, gy + 0.63, sz)
+          staticRoot.add(bat)
+        }
+        colliders.push({ kind: 'box', cx: sx, cz: sz, y0: gy, y1: gy + 1.05, hx: 0.9, hz: 0.3 })
+        lootSpots.push({ x: sx, z: sz, y: gy + 1.1, tier: 'common', inside: false })
+      }
+
+      // ---- фонари проулка (2 столба с головками — декор) ----
+      {
+        for (const [lx, lz] of [[-626, -114.6], [-602, -105.4]] as [number, number][]) {
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 4.2, 8), steelM2)
+          pole.position.set(lx, gy + 2.1, lz)
+          pole.castShadow = hi
+          staticRoot.add(pole)
+          colliders.push({ kind: 'cylinder', cx: lx, cz: lz, y0: gy, y1: gy + 4.2, r: 0.12 })
+          const head = new THREE.Mesh(boxGeo, darkM3)
+          head.scale.set(0.5, 0.14, 0.24)
+          head.position.set(lx, gy + 4.22, lz)
+          staticRoot.add(head)
+          const lens = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: 0xd8c890 }))
+          lens.scale.set(0.42, 0.05, 0.16)
+          lens.position.set(lx, gy + 4.14, lz)
+          staticRoot.add(lens)
+        }
+      }
+
+      // ---- арка входа (западный подъезд) + щит-паспорт ----
+      {
+        const ax = -638.0
+        for (const az of [-114.4, -105.6]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 3.4, 8), woodM3)
+          post.position.set(ax, gy + 1.7, az)
+          post.castShadow = hi
+          staticRoot.add(post)
+          colliders.push({ kind: 'cylinder', cx: ax, cz: az, y0: gy, y1: gy + 3.4, r: 0.2 })
+        }
+        const beam = new THREE.Mesh(boxGeo, steelM2)
+        beam.scale.set(0.24, 0.24, 9.2)
+        beam.position.set(ax, gy + 3.5, -110)
+        beam.castShadow = hi
+        staticRoot.add(beam)
+        const sign = textPanel(2.6, 1.0, (gc, w, h) => {
+          gc.fillStyle = '#2e5a35'
+          gc.fillRect(0, 0, w, h)
+          gc.strokeStyle = '#ffffff'
+          gc.lineWidth = 5
+          gc.strokeRect(5, 5, w - 10, h - 10)
+          gc.fillStyle = '#ffd84d'
+          gc.font = 'bold 17px Arial'
+          gc.textAlign = 'center'
+          gc.textBaseline = 'middle'
+          gc.fillText('ГСК', w / 2, 24)
+          gc.fillStyle = '#ffffff'
+          gc.font = 'bold 13px Arial'
+          gc.fillText('БОКСОВ 14 · ШИНОМОНТАЖ', w / 2, 50)
+          gc.fillStyle = '#a8c4a0'
+          gc.font = '11px Arial'
+          gc.fillText('ПРОПУСК ОБЯЗАТЕЛЕН', w / 2, h - 16)
+        })
+        sign.position.set(ax, gy + 4.1, -110)
+        sign.rotation.y = Math.PI / 2
+        staticRoot.add(sign)
+      }
+
+      // ---- ЛУТ ГСК: открытые боксы + эстакада + ГАРАНТИРОВАННЫЙ схрон ----
+      {
+        // бокс A1 (открыт): mid внутри
+        lootSpots.push({ x: -621.2, z: -118.6, y: gy + 0.3, tier: 'mid', inside: true })
+        // бокс A5 (открыт): common + mid
+        lootSpots.push({ x: -606.8, z: -119.3, y: gy + 0.3, tier: 'common', inside: true })
+        lootSpots.push({ x: -607.9, z: -118.2, y: gy + 0.3, tier: 'mid', inside: true })
+        // бокс B3 (открыт, южная дальняя): ГАРАНТИРОВАННЫЙ военный схрон
+        lootSpots.push({ x: -614, z: -101.5, y: gy + 0.3, tier: 'military', inside: true, guaranteed: true })
+        lootSpots.push({ x: -615.2, z: -100.6, y: gy + 0.3, tier: 'mid', inside: true })
+        // эстакада: mid на платформе
+        lootSpots.push({ x: GARAGES.rampX, z: GARAGES.rampZ, y: gy + 0.75, tier: 'mid', inside: false })
+        // караулка: ГАРАНТИРОВАННАЯ аптечка (генератор добавит свой лут)
+        lootSpots.push({ x: -635.8, z: -121.2, y: gy + 0.35, tier: 'mid', inside: true, guaranteed: true, forceId: 'firstaid' })
+      }
+    }
+  }
+  // ============================================================
   // v65 «ВЫСОТКА»: ВЫСОТКА «ДОЛГОСТРОЙ» — 31-я локация, восточная
   // окраина ЖЕЛЕЗНОГОРСКА (130 м от центра; здания города не
   // выходят за ~106 м — генератор держит след в плоском круге).
@@ -18761,13 +19091,51 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillText('ВЫСОТКА', px, py + 6)
   }
 
+  // v71 «КОНТУР»: ГСК — две арки-«ракушки» (верхние полуэллипсы
+  // с ножками) по бокам проулка, штрихи ворот + короткая подпись
+  {
+    const px = toPx(-614), py = toPx(-110)
+    const hIc = Math.max(6, size / 60)
+    g.strokeStyle = 'rgba(185,172,148,0.95)'
+    g.lineWidth = Math.max(1.4, size / 300)
+    for (const sgn of [-1, 1]) {
+      const cy = py + sgn * hIc * 0.42        // центр ряда
+      const baseY = cy - sgn * hIc * 0.14     // линия стен
+      // ножки-стены
+      g.beginPath()
+      g.moveTo(px - hIc * 0.85, baseY); g.lineTo(px - hIc * 0.85, cy + sgn * hIc * 0.3)
+      g.moveTo(px + hIc * 0.85, baseY); g.lineTo(px + hIc * 0.85, cy + sgn * hIc * 0.3)
+      g.stroke()
+      // арочная кровля (верхняя полуокружность)
+      g.beginPath()
+      g.arc(px, baseY, hIc * 0.85, Math.PI, 0, false)
+      g.stroke()
+    }
+    // штрихи ворот в проулок
+    g.strokeStyle = 'rgba(150,140,125,0.9)'
+    for (let i = -1; i <= 1; i++) {
+      g.beginPath()
+      g.moveTo(px + i * hIc * 0.55, py - hIc * 0.1)
+      g.lineTo(px + i * hIc * 0.55, py + hIc * 0.1)
+      g.stroke()
+    }
+    g.font = 'bold 8px Arial'
+    g.textAlign = 'center'
+    g.textBaseline = 'top'
+    g.lineWidth = 2.2
+    g.strokeStyle = 'rgba(30,26,22,0.85)'
+    g.strokeText('ГСК', px, py + hIc * 0.95)
+    g.fillStyle = 'rgba(255,220,170,0.95)'
+    g.fillText('ГСК', px, py + hIc * 0.95)
+  }
+
   // подписи локаций
   // v54 БАГФИКС «двойные подписи»: спец-локации (ветропарк/тюрьма/
   // водокачка/парк) рисуют свою пиктограмму с именем ВЫШЕ по коду —
   // общий цикл подписывал их ПОВТОРНО полным именем («ТЮРЬМА» +
   // «ТЮРЬМА «ЮЖНАЯ»» в ~35 м друг от друга). Точку оставляем, имя —
   // только локациям без собственного блока
-  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island', 'signal', 'camp', 'elevator', 'highrise'])
+  const SKIP_NAMES: Set<string> = new Set(['windfarm', 'prison', 'watertower', 'park', 'oilfield', 'ges', 'island', 'signal', 'camp', 'elevator', 'highrise', 'garages'])
   for (const t of TOWNS_LAYOUT) {
     const px = toPx(t.x)
     const py = toPx(t.z)

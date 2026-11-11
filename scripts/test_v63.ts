@@ -126,7 +126,7 @@ const inv = fs.readFileSync('src/components/game/InventoryUI.tsx', 'utf8')
   check('обелиск «Аллея героев» со звездой', /ОБЕЛИСК «Аллея героев»/.test(world) && /OctahedronGeometry/.test(world))
   check('щит у входа Р-22', /ПИОНЕРЛАГЕРЬ «ВЁСНА»', w2 \/ 2, 38\)/.test(world))
   check('миникарта: пиктограмма-костёр + подпись ВЁСНА', /g\.fillText\('ВЁСНА', px, py \+ 5\)/.test(world) && /пламя — остроконечный треугольник/.test(world))
-  check('SKIP_NAMES += camp (без двойных подписей; v68: chapel → elevator)', /'signal', 'camp', 'elevator', 'highrise'\]/.test(world))
+  check('SKIP_NAMES += camp (без двойных подписей; v68: chapel → elevator; v71: +garages)', /'signal', 'camp', 'elevator', 'highrise', 'garages'\]/.test(world))
   // изоляция флаттена от соседей (новая площадка -330,-180)
   const LUG = [-180, -160], OBS = [-150, -420], PRI = [-430, -380], MET = [-265, -296], KAR = [-455, -75], CAMP = [-330, -180]
   const d = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1])

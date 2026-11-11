@@ -283,6 +283,11 @@ async function main() {
       // ракета упирается в ствол). Прицел — в грудь, динамически
       const b = g.bots.bots.find(x => x.alive)
       if (!b) return { setup: false }
+      // v71: нормализация стрелка — после водных секций игрок мог
+      // остаться в swim/hp<100 → tryFire холостой (поймано повтором:
+      // «зачёт 0» без выстрела)
+      p.state = 'ground'; p.grounded = true; p.hp = 100
+      p.vel.set(0, 0, 0)
       const py = window.__terr(-84, 234) + 0.02
       const by = window.__terr(-84, 226.5)
       p.pos.set(-84, py, 234)
@@ -299,7 +304,11 @@ async function main() {
       g.debugSkipRender = true
       const orig = g.clock.getDelta.bind(g.clock)
       g.clock.getDelta = () => 0.05
-      for (let i = 0; i < 40; i++) g.update()
+      // v71: бот ПРИКОЛОТ к точке каждый кадр — roam уводил его с
+      // линии огня за 0.18 с полёта (изолированная проба v71_probe_rpg
+      // с фиксом: dmg 124 — прямое попадание живо)
+      b.waypoint = b.pos.clone(); b.stateTimer = 99; b.aimTimer = 99
+      for (let i = 0; i < 40; i++) { b.pos.set(-84, by, 226.5); g.update() }
       g.clock.getDelta = orig
       g.debugSkipRender = false
       return { setup: true, dmg: hp0 - b.hp, hit: p.stats.shotsFired - f0 }

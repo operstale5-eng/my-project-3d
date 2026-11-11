@@ -136,7 +136,10 @@ async function main() {
   // лут-споты элеватора: гарантированная аптечка в весовой + военные на галерее силосов
   const lootElev = await page.evaluate(() => {
     const g = window.__gameRef.current
-    return g.loot.entities.filter(l => Math.hypot(l.pos.x - 370, l.pos.z - 30) < 26).map(l => l.item.kind + ':' + l.item.id + '@' + l.pos.y.toFixed(1))
+    // v71: в строку добавлен TIER (раньше k.includes('military') не
+    // могло сработать никогда — kind/id его не содержат; лут жив,
+    // проверено v71_probe_elev: 3 military на галерее y>25)
+    return g.loot.entities.filter(l => Math.hypot(l.pos.x - 370, l.pos.z - 30) < 26).map(l => l.tier + ':' + l.item.kind + ':' + l.item.id + '@' + l.pos.y.toFixed(1))
   })
   check('лут элеватора: гарантированная аптечка в весовой', lootElev.some(k => k.includes('medkit')), lootElev.join(',') + ' (остальные — вероятностные)')
   check('лут элеватора: военные на галерее силосов (y≈31)', lootElev.filter(k => k.includes('military')).length >= 2, `military=${lootElev.filter(k => k.includes('military')).length}`)
