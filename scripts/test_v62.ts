@@ -55,7 +55,7 @@ const bots = fs.readFileSync('src/lib/game/bots.ts', 'utf8')
   check('скип случайных пропсов у вышки', /if \(t\.kind === 'signal'\) continue/.test(world))
   const sb = world.indexOf("towns.find(t => t.kind === 'signal')")
   check('блок геометрии вышки строится', sb >= 0)
-  const block = world.slice(sb, sb + 14000)
+  const block = world.slice(sb, sb + 17000) // v67: окно расширено — анкер троса «ФАКЕЛ» (2.7 КБ) в блоке
   check('вышка: 4 наклонных бревна-ноги + коллайдеры', /const bx = CX \+ lx \* 1\.0, bz = CZ \+ lz \* 1\.30/.test(block) && /kind: 'cylinder', cx: \(bx \+ tx\) \/ 2/.test(block))
   check('вышка: два марша по 29 ступеней', /addStairs\(CX - 9\.05, CZ \+ 4\.3, gy, 29, 'e'\)/.test(block) && /addStairs\(CX \+ 5\.75, CZ - 2\.0, gy \+ H1, 29, 'w'\)/.test(block))
   check('кабина: пол + парапет с проёмом под верхнюю ступень', /mkPar\(CX - 8\.5, CZ - 0\.85, 1\.4, true, 0\.45\)/.test(block))

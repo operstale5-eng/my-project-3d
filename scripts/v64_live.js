@@ -67,8 +67,8 @@ async function main() {
     }, { x: s.x, y: s.y, z: s.z })
     await sleep(400)
     // спам: два быстрых F — второй должен отклониться
-    const r1 = await page.evaluate(() => window.__gameRef.current.interact())
-    const r2 = await page.evaluate(() => window.__gameRef.current.interact())
+      const r1 = await page.evaluate(() => window.__gameRef.current.interact())
+      const r2 = await page.evaluate(() => window.__gameRef.current.interact())
     check('щелчок 1 + спам отклонён («НЕ СПЕШИ»)', /ДИСК 1\/4/.test(r1) && /НЕ СПЕШИ/.test(r2), `r1="${r1}" r2="${r2}"`)
     await sleep(600)
     const lootBefore = await page.evaluate(() => {
@@ -77,7 +77,7 @@ async function main() {
       g.loot.entities.forEach(() => n++)
       return n
     })
-    const r3 = await page.evaluate(() => window.__gameRef.current.interact())
+      const r3 = await page.evaluate(() => window.__gameRef.current.interact())
     await sleep(600)
     const r4 = await page.evaluate(() => window.__gameRef.current.interact())
     await sleep(600)
@@ -90,7 +90,10 @@ async function main() {
   }
 
   // ---- 3. КОЛОКОЛ ----
-  const bells = await page.evaluate(() => window.__bells)
+  // v67-фикс теста: сырой __bells тащит THREE.Group (pivot → вся
+  // сцена, кольцевые ссылки) в сериализацию playwright → OOM
+  // рендерера на изношенной сессии. Маппим примитивы ВНУТРИ страницы
+  const bells = await page.evaluate(() => window.__bells.map(b => ({ x: b.x, y: b.y, z: b.z, ringT: b.ringT })))
   check('колокол один — звонница «НИКОЛА»', bells.length === 1, JSON.stringify(bells.map(b => [b.x, b.y, b.z])))
   if (bells.length) {
     const b = bells[0]
