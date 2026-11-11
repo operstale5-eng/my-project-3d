@@ -32,8 +32,8 @@ const hudSrc = fs.readFileSync('src/components/game/HUD.tsx', 'utf8')
 // 1. КОНСТАНТЫ СЕТИ
 // ============================================================
 {
-  check('СЕТЬ: 5 линий с именами', ZIPLINES.length === 5
-    && ['СТРЕЛА', 'ВЁСНА', 'МАГИСТРАЛЬ', 'ФАКЕЛ', 'СЕВЕР'].every((n, i) => ZIPLINES[i].name === n),
+  check('СЕТЬ: 6 линий с именами (v69: +ПОБЕГ)', ZIPLINES.length === 6
+    && ['СТРЕЛА', 'ВЁСНА', 'МАГИСТРАЛЬ', 'ФАКЕЛ', 'СЕВЕР', 'ПОБЕГ'].every((n, i) => ZIPLINES[i].name === n),
     ZIPLINES.map(z => z.name).join('/'))
   check('v52-совместимость: ZIPLINE = ZIPLINES[0] (СТРЕЛА, старые тесты живы)',
     ZIPLINE === ZIPLINES[0] && ZIPLINE.ax === -252.1 && ZIPLINE.sag === 1.4)
@@ -50,7 +50,7 @@ const hudSrc = fs.readFileSync('src/components/game/HUD.tsx', 'utf8')
 // 2. ГЕОМЕТРИЯ ТРАСС — живая математика (как зонд v67_probe3)
 // ============================================================
 {
-  const wantLen = [138, 106, 393, 119, 223]
+  const wantLen = [138, 106, 393, 119, 223, 50]
   for (let i = 0; i < ZIPLINES.length; i++) {
     const z = ZIPLINES[i]
     const L = Math.hypot(z.bx - z.ax, z.bz - z.az)

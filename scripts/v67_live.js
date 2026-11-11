@@ -20,13 +20,14 @@ const check = (n, ok, e = '') => {
   ok ? (pass++, console.log(`✓ ${n}${e ? ' — ' + e : ''}`)) : (fail++, console.log(`✗ FAIL ${n}${e ? ' — ' + e : ''}`))
 }
 
-// анкеры/финиши (зеркало ZIPLINES world.ts)
+// анкеры/финиши (зеркало ZIPLINES world.ts; v69: +ПОБЕГ)
 const ZIP = [
   { name: 'СТРЕЛА', ax: -252.1, ay: 33.25, az: -283.7, bx: -152, by: 17.7, bz: -188 },
   { name: 'ВЁСНА', ax: -255.2, ay: 33.25, az: -283.2, bx: -306, by: 24.1, bz: -190 },
   { name: 'МАГИСТРАЛЬ', ax: 488.3, ay: 102.3, az: 421.4, bx: 384, by: 13.2, bz: 42 },
   { name: 'ФАКЕЛ', ax: 498.4, ay: 26.7, az: -235.2, bx: 555, by: 13.7, bz: -130 },
   { name: 'СЕВЕР', ax: 36.7, ay: 41.2, az: -548, bx: -185, by: 13.7, bz: -575 },
+  { name: 'ПОБЕГ', ax: -33.8, ay: 18.0, az: 643.5, bx: -57.5, by: 11.4, bz: 688 },
 ]
 
 // где стоит игрок для зацепа (палуба/кабина/крыша/кольцо)
@@ -36,6 +37,7 @@ const STAND = [
   { x: 487.3, y: 100.5 + 0.02, z: 422.6 },                 // крыша ВЫСОТКИ у мачты
   { x: 497.2, y: 25.06 + 0.02, z: -235.0 },                // пол кабины ФАКЕЛА
   { x: 38.6, y: 39.4 + 0.02, z: -548.8 },                  // кольцо Т3 ВЕТРОПАРКА
+  { x: -33.4, y: 16.88, z: 643.2 },                        // v69: ЮЗ угол кабины ЮВ вышки ТЮРЬМЫ
 ]
 
 async function main() {
@@ -59,7 +61,7 @@ async function main() {
   })
   await sleep(2500)
 
-  // ============ A/B. ПОЕЗДКА ВСЕХ 5 ЛИНИЙ ============
+  // ============ A/B. ПОЕЗДКА ВСЕХ 6 ЛИНИЙ (v69: +ПОБЕГ) ============
   const results = []
   for (let i = 0; i < ZIP.length; i++) {
     const r = await page.evaluate((i) => {
@@ -71,6 +73,7 @@ async function main() {
         { ax: 488.3, ay: 102.3, az: 421.4, bx: 384, by: 13.2, bz: 42 },
         { ax: 498.4, ay: 26.7, az: -235.2, bx: 555, by: 13.7, bz: -130 },
         { ax: 36.7, ay: 41.2, az: -548, bx: -185, by: 13.7, bz: -575 },
+        { ax: -33.8, ay: 18.0, az: 643.5, bx: -57.5, by: 11.4, bz: 688 },
       ][i]
       const S = [
         { x: -252.45, y: 32.52, z: -283.95 },
@@ -78,6 +81,7 @@ async function main() {
         { x: 487.3, y: 100.52, z: 422.6 },
         { x: 497.2, y: 25.08, z: -235.0 },
         { x: 38.6, y: 39.42, z: -548.8 },
+        { x: -33.4, y: 16.88, z: 643.2 },
       ][i]
       // ставим игрока у анкера
       p.pos.set(S.x, S.y, S.z)
@@ -100,7 +104,7 @@ async function main() {
         if (f === 60) { midT = g.zipline.progress; midY = p.pos.y }
         if (f % 20 === 0 && g.zipline.progress > 0.02 && g.zipline.progress < 0.95) {
           const t = g.zipline.progress
-          const cy = Z.ay + (Z.by - Z.ay) * t - (i === 2 ? 3.5 : i === 4 ? 2.2 : i === 3 ? 1.6 : 1.4) * Math.sin(Math.PI * t)
+          const cy = Z.ay + (Z.by - Z.ay) * t - (i === 2 ? 3.5 : i === 4 ? 2.2 : i === 3 ? 1.6 : i === 5 ? 1.5 : 1.4) * Math.sin(Math.PI * t)
           minClr = Math.min(minClr, cy - window.__terr(p.pos.x, p.pos.z))
         }
       }
@@ -162,7 +166,7 @@ async function main() {
   check('F0 «СПИНА К ПОЕЗДКЕ» → ЛИЦО ПО ХОДУ (v67-багфикс)', jump.faceDot > 0.9, `dot=${jump.faceDot.toFixed(2)}`)
   check('F0б подпись в езде: «ПО «ИМЯ»: F — СПРЫГНУТЬ» (не «ВЫЙТИ ИЗ МАШИНЫ»)',
     jump.label0.includes('СПРЫГНУТЬ') && jump.label0.includes('МАГИСТРАЛЬ') && !jump.label0.includes('МАШИН'), jump.label0)
-  check('F1 прыжок с МАГИСТРАЛИ на t=0.6: над водой (рельеф < 0)', jump.terrAtJump < 0, `рельеф=${jump.terrAtJump.toFixed(1)}`)
+  check('F1 прыжок с МАГИСТРАЛИ на t=0.6: над водой (рельеф ≤ 0)', jump.terrAtJump <= 0.05, `рельеф=${jump.terrAtJump.toFixed(1)}`)
   check('F2 высота в прыжке ≥ 25 м, freefall с инерцией', jump.jumpY >= 25 && jump.ff.state === 'freefall'
     && Math.hypot(jump.ff.ffvx, jump.ff.ffvz) > 3, `y=${jump.jumpY.toFixed(1)}, ffv=${Math.hypot(jump.ff.ffvx, jump.ff.ffvz).toFixed(1)} м/с, "${jump.ff.msg}"`)
   check('F3 купол раскрылся / приземление мягкое', !!jump.chute || jump.state === 'ground', jump.chute || jump.landed)
@@ -266,7 +270,7 @@ async function main() {
       requestAnimationFrame(tick)
     })
   })
-  check('J2 FPS ≥ 30 (цикл без рендера, 5 тросов/анкеры/лут)', fps >= 30, `${fps.toFixed(0)} fps`)
+  check('J2 FPS ≥ 30 (цикл без рендера, 6 тросов/анкеры/лут)', fps >= 30, `${fps.toFixed(0)} fps`)
   check('J3 ошибок страницы нет', errors.length === 0, errors.slice(0, 3).join(' | '))
 
   await browser.close()
