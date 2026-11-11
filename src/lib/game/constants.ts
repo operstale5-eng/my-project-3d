@@ -345,7 +345,11 @@ export interface ZonePhase {
 }
 
 export const ZONE_PHASES: ZonePhase[] = [
-  { wait: 50, shrink: 45, radiusMul: 0.62, dps: 1 },
+  // v70 «ЗАПАСКУ» (репорт «сближение зоны с первых секунд»):
+  // wait 50 отсчитывался ОТ ПРЫЖКА — спуск съедал 25–35 с, и на
+  // земле до первого сужения оставалось 15–25 с. wait 90: после
+  // приземления ~60 с на высадку/зачистку/лут, темп фаз 2–8 не тронут
+  { wait: 90, shrink: 45, radiusMul: 0.62, dps: 1 },
   { wait: 35, shrink: 40, radiusMul: 0.60, dps: 2 },
   { wait: 30, shrink: 35, radiusMul: 0.55, dps: 4 },
   { wait: 25, shrink: 30, radiusMul: 0.55, dps: 7 },
