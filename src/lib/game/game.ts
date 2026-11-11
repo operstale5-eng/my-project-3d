@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestBell, updateBells, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, BELLS, CHAPEL, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, ZIPLINES } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, ZIPLINES } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -876,9 +876,16 @@ export class Game {
       ;(window as unknown as { __rcVeh?: typeof raycastVehicle }).__rcVeh = raycastVehicle
       // v56 «КЛЁВ»: споты рыбалки — живой тест пресноводного улова
       ;(window as unknown as { __fishing?: { name: string; x: number; z: number; y: number; yaw: number }[] }).__fishing = FISHING_SPOTS
-      // v64 «ФАСАД»: сейфы/колокола — для живых тестов взлома и звона
+      // v64 «ФАСАД»/v68 «КОЛОС»: сейфы/нории — для живых тестов
+      // взлома и пуска грохота
       ;(window as unknown as { __safes?: { x: number; y: number; z: number; dial: number; opened: boolean }[] }).__safes = SAFES
-      ;(window as unknown as { __bells?: { x: number; y: number; z: number; ringT: number }[] }).__bells = BELLS
+      ;(window as unknown as { __noria?: { runT: number; grains: number; lever: { x: number; y: number; z: number }; lureR: number; belt: boolean } }).__noria = {
+        get runT() { return ELEVATOR_ANIM.runT },
+        get grains() { return ELEVATOR_ANIM.grains.length },
+        lever: { x: ELEVATOR.x + ELEVATOR.leverDx, y: ELEVATOR.baseH + 1.2, z: ELEVATOR.z + ELEVATOR.leverDz },
+        lureR: ELEVATOR.lureR,
+        get belt() { return !!ELEVATOR_ANIM.beltTex },
+      }
       // v65: подъёмник — для живых тестов (остановки/ездит/коллайдеры)
       ;(window as unknown as { __hoists?: unknown[] }).__hoists = HOISTS
       // v53: коллайдеры вокруг точки — живая дефектовка лестниц
@@ -3689,15 +3696,19 @@ export class Game {
       return `СЕЙФ «ШИФР»: ДИСК ${safe.dial}/4`
     }
 
-    // v64 «ФАСАД»: КОЛОКОЛ звонницы «НИКОЛА» — верёвка у столба:
-    // [F] → БЛАГОВЕСТ. Звон РАЗНОСИТСЯ — боты в 170 м бегут на звук
-    // (ловушка-приманка: занять позицию и встретить гостей)
-    const bell = nearestBell(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.4)
-    if (bell) {
-      bell.ringT = 2.6
-      audio.bell()
-      this.bots.alertAirdrop(new THREE.Vector3(bell.x, bell.y + 2, bell.z), CHAPEL.lureR)
-      return `БЛАГОВЕСТ! — звон приманивает ботов в ${CHAPEL.lureR} м`
+    // v68 «КОЛОС»: РЫЧАГ НОРИИ в весовой элеватора — [F] → ПУСК:
+    // грохот привода + лента бежит + зерно сыплется из жёлоба —
+    // ГРОХОТ разносится, боты в 120 м бегут на звук (ловушка-
+    // приманка — преемник колокола-«БЛАГОВЕСТ» v64)
+    if (nearestElevatorLever(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.4)) {
+      ELEVATOR_ANIM.runT = 4
+      audio.elevatorRun()
+      this.bots.alertAirdrop(new THREE.Vector3(
+        ELEVATOR.x + ELEVATOR.leverDx,
+        ELEVATOR.baseH + 1.2,
+        ELEVATOR.z + ELEVATOR.leverDz,
+      ), ELEVATOR.lureR)
+      return `ГРОХОТ НОРИИ! — приманивает ботов в ${ELEVATOR.lureR} м`
     }
 
     // дверь
@@ -3968,9 +3979,10 @@ export class Game {
     // v64 «ФАСАД»: подсказка сейфа (после двери: у стены внутри)
     const safeLbl = nearestSafe(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.1)
     if (safeLbl && !safeLbl.opened) return `СЕЙФ «ШИФР»: [F] — ДИСК ${safeLbl.dial}/4`
-    // v64: верёвка колокола — у южного столба звонницы
-    const bellLbl = nearestBell(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.4)
-    if (bellLbl) return 'ВЕРЁВКА ЗВОННИЦЫ: [F] — БЛАГОВЕСТ (приманит ботов)'
+    // v68: рычаг нории — у северной стены весовой элеватора
+    if (nearestElevatorLever(this.player.pos.x, this.player.pos.z, this.player.pos.y, 2.4)) {
+      return 'РЫЧАГ НОРИИ: [F] — ПУСК (приманит ботов)'
+    }
     const v = this.vehicles.nearest(this.player.pos, 3.4)
     if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : v.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : 'БАГГИ «ШИЛО»'}`
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
@@ -4254,8 +4266,9 @@ export class Game {
 
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
-    // v64 «ФАСАД»: качание колоколов звонницы (затухание после звона)
-    updateBells(dt)
+    // v68 «КОЛОС»: нория элеватора — лента бежит, зерно сыплется,
+    // грохот затухает (преемник качания колоколов v64)
+    updateElevatorAnim(dt)
     // v65 «ВЫСОТКА»: ход люльки подъёмника (двигает динамические
     // коллайдеры палубы/поручней) + стук ярусов и гул лебёдки
     updateHoists(dt)

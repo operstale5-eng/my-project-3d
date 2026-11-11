@@ -276,18 +276,48 @@ export class GameAudio {
   // ---------------- Разное ----------------
   click() { this.tone(700, 0.04, 0.12, 'square') }
 
-  /** v64 «ФАСАД»: БЛАГОВЕСТ — удар колокола звонницы «НИКОЛА».
-   *  Низкий «бонг» с частичными тонами (основной + квинта +
-   *  октава) и двумя повторными ударами набата */
-  bell() {
-    this.tone(392, 1.5, 0.3, 'sine')
-    this.tone(523.25, 1.0, 0.16, 'sine')
-    this.tone(784, 0.55, 0.08, 'sine')
-    this.later(850, () => {
-      this.tone(392, 1.3, 0.26, 'sine')
-      this.tone(523.25, 0.9, 0.13, 'sine')
+  /** v68 «КОЛОС»: ПУСК НОРИИ элеватора — грохот привода на 4 с:
+   *  мотор 58 Гц + шнек-скрежет 118 Гц с тремоло (зерно в ковшах),
+   *  лязг пуска вверх; к хвосту — спад и стук выбега */
+  elevatorRun() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    osc.frequency.value = 58
+    const osc2 = ctx.createOscillator()
+    osc2.type = 'square'
+    osc2.frequency.value = 118
+    // тремоло — ковши проходят шнек
+    const lfo = ctx.createOscillator()
+    lfo.type = 'sine'
+    lfo.frequency.value = 6.5
+    const lfoG = ctx.createGain()
+    lfoG.gain.value = 0.018
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = 700
+    const g = ctx.createGain()
+    g.gain.value = 0
+    g.gain.setTargetAtTime(0.05, t, 0.2)
+    g.gain.setTargetAtTime(0, t + 3.2, 0.5)
+    osc.connect(lp)
+    osc2.connect(lp)
+    lfo.connect(lfoG)
+    lfoG.connect(g.gain)
+    lp.connect(g)
+    g.connect(this.master)
+    osc.start(t); osc2.start(t); lfo.start(t)
+    osc.stop(t + 4.3); osc2.stop(t + 4.3); lfo.stop(t + 4.3)
+    osc.onended = () => { try { g.disconnect(); lp.disconnect(); lfoG.disconnect() } catch { /* noop */ } }
+    this.release(osc, g, lp)
+    // лязг пуска + стук выбега
+    this.tone(190, 0.06, 0.08, 'square')
+    this.later(300, () => this.tone(150, 0.07, 0.05, 'square'))
+    this.later(3900, () => {
+      this.tone(120, 0.09, 0.07, 'square')
+      this.later(120, () => this.tone(96, 0.12, 0.05, 'square'))
     })
-    this.later(1650, () => this.tone(392, 1.1, 0.2, 'sine'))
   }
 
   /** v26 «СОСНА»: замах ближнего боя — «вжух» рассекаемого воздуха.

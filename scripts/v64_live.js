@@ -1,10 +1,12 @@
-// v64_live.js — живой тест v64 «ФАСАД»:
+// v64_live.js — живой тест v64 «ФАСАД» (обновлён под v68 «КОЛОС»:
+// часовня снесена — колокол/храм заменены норией/элеватором):
 //  1. ДВЕРИ: все полотна 2.14 м (гигантских 5.34 нет)
 //  2. СЕЙФ «ШИФР»: 4 щелчка с паузами → вскрыт, лут у ног,
 //     спам-щелчок отклоняется, повторный F после вскрытия — пусто
-//  3. КОЛОКОЛ: [F] у верёвки → ringT > 0, звук-флаг, боты оповещены
-//  4. ЧАСОВНЯ «НИКОЛА»: терраса 11.5, дверь открывается, лут-споты
-//     (аптечка гарантированно), звонница/погост/ограда на месте
+//  3. НОРИЯ элеватора: [F] у рычага → runT 4, зерно-струя видна,
+//     грохот затухает; __bells больше НЕТ (колокол снесен)
+//  4. ЭЛЕВАТОР «КОЛОС»: флаттен 11.5, лут-споты (аптечка
+//     гарантированно в весовой, военные на галерее силосов)
 //  5. РЕГРЕССИЯ: десант жив, полёт пули, NaN-чистка, FPS
 const fs = require('fs')
 const log = s => fs.appendFileSync('/tmp/v64_live.log', s + '\n')
@@ -52,7 +54,7 @@ async function main() {
     }
     return out
   })
-  check('двери: все 76+ полотен человеческой высоты 2.14', doors.length >= 76 && doors.every(d => Math.abs(d.ph - 2.14) < 0.02), `total=${doors.length} max=${Math.max(...doors.map(d => d.ph))}`)
+  check('двери: все 70+ полотен человеческой высоты 2.14', doors.length >= 70 && doors.every(d => Math.abs(d.ph - 2.14) < 0.02), `total=${doors.length} max=${Math.max(...doors.map(d => d.ph))}`)
 
   // ---- 2. СЕЙФ «ШИФР» ----
   const safes = await page.evaluate(() => window.__safes)
@@ -89,57 +91,55 @@ async function main() {
     check('после вскрытия F больше не звенит (не сейф)', !/ДИСК/.test(r6), `r6="${r6}"`)
   }
 
-  // ---- 3. КОЛОКОЛ ----
-  // v67-фикс теста: сырой __bells тащит THREE.Group (pivot → вся
-  // сцена, кольцевые ссылки) в сериализацию playwright → OOM
-  // рендерера на изношенной сессии. Маппим примитивы ВНУТРИ страницы
-  const bells = await page.evaluate(() => window.__bells.map(b => ({ x: b.x, y: b.y, z: b.z, ringT: b.ringT })))
-  check('колокол один — звонница «НИКОЛА»', bells.length === 1, JSON.stringify(bells.map(b => [b.x, b.y, b.z])))
-  if (bells.length) {
-    const b = bells[0]
+  // ---- 3. НОРИЯ ЭЛЕВАТОРА (v68: преемник колокола на слоте ловушки) ----
+  const noria = await page.evaluate(() => window.__noria)
+  check('нория жива: рычаг/лента/зерно (в весовой элеватора)', !!noria && noria.belt === true && noria.lureR === 120, JSON.stringify({ belt: noria?.belt, lureR: noria?.lureR, grains: noria?.grains }))
+  check('колокол снесен вместе с часовней (__bells нет)', await page.evaluate(() => window.__bells) === undefined)
+  if (noria) {
+    // телепорт к рычагу (весовая, северная стена изнутри)
     await page.evaluate(({ x, y, z }) => {
       const g = window.__gameRef.current, p = g.player
-      p.pos.set(x, y + 0.2, z + 0.9)
+      p.pos.set(x, y + 0.2, z + 1.0)
       p.yaw = 0; p.pitch = 0
-    }, { x: b.x, y: b.y, z: b.z })
+    }, { x: noria.lever.x, y: noria.lever.y, z: noria.lever.z })
     await sleep(400)
-    const rb = await page.evaluate(() => window.__gameRef.current.interact())
-    check('звон: [F] у верёвки → БЛАГОВЕСТ', /БЛАГОВЕСТ/.test(rb), `rb="${rb}"`)
-    const ring = await page.evaluate(() => window.__bells[0].ringT)
-    check('качание запущено (ringT > 0)', ring > 0, `ringT=${ring.toFixed(2)}`)
-    // ждём затухания (2.6с звона + затухание)
+    const rn = await page.evaluate(() => window.__gameRef.current.interact())
+    check('пуск: [F] у рычага → ГРОХОТ НОРИИ', /ГРОХОТ НОРИИ/.test(rn), `rn="${rn}"`)
+    const run1 = await page.evaluate(() => ({ t: window.__noria.runT, grains: window.__noria.grains }))
+    check('грохот запущен (runT > 0) + зерно-струя видна', run1.t > 0 && run1.grains >= 8, `runT=${run1.t.toFixed(2)} grains=${run1.grains}`)
+    // ждём выбега (4 с)
     await sleep(5200)
-    const ring2 = await page.evaluate(() => ({ t: window.__bells[0].ringT, ang: window.__bells[0].pivot ? undefined : 0 }))
-    check('звон затух (ringT → 0)', ring2.t === 0, `ringT=${ring2.t}`)
+    const run2 = await page.evaluate(() => ({ t: window.__noria.runT, grains: window.__noria.grains }))
+    check('грохот затух (runT → 0)', run2.t === 0, `runT=${run2.t}`)
+    const lbl = await page.evaluate(() => window.__gameRef.current.interactLabel())
+    check('лейбл рычага подсказывает ПУСК', /РЫЧАГ НОРИИ/.test(String(lbl)), `lbl="${lbl}"`)
   }
 
-  // ---- 4. ЧАСОВНЯ ----
+  // ---- 4. ЭЛЕВАТОР «КОЛОС» (v68: на месте часовни) ----
   const ch = await page.evaluate(() => {
     const terr = window.__terr
     return {
       gy: +terr(370, 30).toFixed(1),
       gyE: +terr(376, 34).toFixed(1),
       gyW: +terr(362, 26).toFixed(1),
-      door: (typeof window.__gameRef.current.interact === 'function'),
     }
   })
-  check('терраса часовни: 11.5 (флаттен)', Math.abs(ch.gy - 11.5) < 0.4, `gy=${ch.gy}, вост ${ch.gyE}, запад ${ch.gyW}`)
-  // дверь часовни: телепорт к крыльцу
-  const rdoor = await page.evaluate(() => {
+  check('площадка элеватора: 11.5 (флаттен наследован)', Math.abs(ch.gy - 11.5) < 0.4, `gy=${ch.gy}, вост ${ch.gyE}, запад ${ch.gyW}`)
+  // арка входа с ЗАПАДА: проход внутрь башни без двери
+  const rin = await page.evaluate(() => {
     const g = window.__gameRef.current, p = g.player
-    p.pos.set(370, window.__terr(370, 30) + 0.8, 27.5 + 2.3 + 1.0)
+    p.pos.set(370 - 5.2, window.__terr(365, 30) + 0.8, 30)
     p.yaw = 0
     return g.interact()
   })
-  check('дверь часовни открывается [F]', /ДВЕРЬ ОТКРЫТА/.test(rdoor), `"${rdoor}"`)
-  // лут-споты часовни: гарантированная аптечка
-  const lootChapel = await page.evaluate(() => {
+  check('арка запада: холостой проход (дверей у порта нет)', !/БЛАГОВЕСТ|ВЕРЁВКА/.test(String(rin)), `rin="${rin}"`)
+  // лут-споты элеватора: гарантированная аптечка в весовой + военные на галерее силосов
+  const lootElev = await page.evaluate(() => {
     const g = window.__gameRef.current
-    return g.loot.entities.filter(l => Math.hypot(l.pos.x - 370, l.pos.z - 30) < 16).map(l => l.item.kind + ':' + l.item.id)
+    return g.loot.entities.filter(l => Math.hypot(l.pos.x - 370, l.pos.z - 30) < 26).map(l => l.item.kind + ':' + l.item.id + '@' + l.pos.y.toFixed(1))
   })
-  // контракт: ГАРАНТИРОВАННАЯ аптечка у алтаря — всегда; +1 mid внутри
-  // и +1 common на погосте — вероятностные (78% каждый), не требуем
-  check('лут часовни: гарантированная аптечка у алтаря', lootChapel.some(k => k.includes('medkit')), lootChapel.join(',') + ' (mid/common — 78% каждый)')
+  check('лут элеватора: гарантированная аптечка в весовой', lootElev.some(k => k.includes('medkit')), lootElev.join(',') + ' (остальные — вероятностные)')
+  check('лут элеватора: военные на галерее силосов (y≈31)', lootElev.filter(k => k.includes('military')).length >= 2, `military=${lootElev.filter(k => k.includes('military')).length}`)
 
   // ---- 5. СКРИНШОТЫ ----
   await page.evaluate(() => {
@@ -161,18 +161,18 @@ async function main() {
     await page.evaluate(() => { window.__gameRef.current.debugSkipRender = true })
     log('shot: ' + name)
   }
-  // часовня с юго-востока (фасад + звонница + погост)
-  await shot('v64_chapel_se', 384, 11.5 + 2.2, 44, 370, 13.5, 28)
-  // часовня крупно: крыльцо/дверь/окна с переплётами + главка
-  await shot('v64_chapel_front', 370, 11.5 + 2.0, 37, 370, 14.5, 27.5)
-  // звонница + колокол
-  await shot('v64_bell', 361.5, 11.5 + 1.8, 40, 361.5, 15, 35.5)
+  // элеватор с юго-востока (башня + силосы + мост с лентой)
+  await shot('v64_elev_se', 384, 11.5 + 2.2, 44, 360, 20, 26)
+  // элеватор крупно: арка входа + табличка-паспорт с запада
+  await shot('v64_elev_west', 362, 11.5 + 2.0, 30, 368, 14, 30)
+  // весовая изнутри: шкаф-пускатель + РЫЧАГ НОРИИ + стол
+  await shot('v64_noria', 360.5, 11.5 + 1.8, 44.5, 360.5, 12.9, 39.5)
   // сейф (вскрытый) в интерьере
   if (safes.length) {
     const s = safes[0]
     await shot('v64_safe', s.x, s.y + 1.7, s.z + 2.6, s.x, s.y + 0.6, s.z)
   }
-  // миникарта с пиктограммой НИКОЛА (большая карта?)
+  // миникарта с пиктограммой КОЛОС
   await shot('v64_map', 370, 11.5 + 1.6, 36, 360, 12, 25)
 
   // ---- 6. NaN / ошибки / FPS ----

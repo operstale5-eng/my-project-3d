@@ -1,4 +1,6 @@
-// test_v64.ts — юнит-тесты v64 «ФАСАД»:
+// test_v64.ts — юнит-тесты v64 «ФАСАД» (обновлён под v68 «КОЛОС»:
+// часовня «НИКОЛА» снесена по репорту игрока — колокол/храм заменены
+// норией/элеватором, ассерты секций 6-7 переписаны по конвенции):
 //  1. ДВЕРИ: проём 2.2 (HUMAN_DOOR) у всех жилых, полотно под проём,
 //     наличники, фрамуга над входом; ворота — только склад/амбар
 //  2. КРЫЛЬЦА: платформа + столбы + козырёк с уклоном наружу;
@@ -9,11 +11,11 @@
 //     ставни за габаритом окна, труба стройнее
 //  5. СЕЙФ «ШИФР»: 4 щелчка ≥0.45 с, каждый слышат боты в 95 м,
 //     вскрытие → 2×mid + 1×military у ног
-//  6. КОЛОКОЛ: БЛАГОВЕСТ [F], приманка ботов 170 м, качание с
-//     затуханием, аудио (основной тон + квинта + октава + набат)
-//  7. ЧАСОВНЯ «НИКОЛА»: 30-я локация (храм/звонница/погост),
-//     ГАРАНТИРОВАННАЯ аптечка у алтаря, пиктограмма-главка на карте
-//  8. СБРОС: SAFES/BELLS очищаются между матчами
+//  6. НОРИЯ (v68): ПУСК [F] — грохот/лента/зерно, приманка ботов
+//     120 м (преемник колокола на том же слоте шумовой ловушки)
+//  7. ЭЛЕВАТОР «КОЛОС» (v68): на месте часовни — башня/силосы/
+//     весовая, ГАРАНТИРОВАННАЯ аптечка, пиктограмма на карте
+//  8. СБРОС: SAFES/ELEVATOR_ANIM очищаются между матчами
 import * as fs from 'fs'
 
 let pass = 0, fail = 0
@@ -104,52 +106,66 @@ const audio = fs.readFileSync('src/lib/game/audio.ts', 'utf8')
 }
 
 // ============================================================
-// 6. КОЛОКОЛ
+// 6. НОРИЯ ЭЛЕВАТОРА (v68 «КОЛОС» — преемник колокола)
 // ============================================================
 {
-  check('BellEntity: pivot/ringT', /export interface BellEntity \{\s*pivot: THREE\.Group\s*\/\/[^\n]*\n\s*x: number; y: number; z: number\s+ringT: number\s*\/\/[^\n]*\n\s*\}/.test(world))
-  check('BELLS[] + nearestBell', /export const BELLS: BellEntity\[\] = \[\]/.test(world) && /export function nearestBell\(x: number, z: number, y: number, maxD: number\): BellEntity \| null/.test(world))
-  check('гейт по высоте ±3.5 м', /if \(Math\.abs\(y - b\.y\) > 3\.5\) continue/.test(world))
-  check('updateBells: качание sin×9.5 с затуханием', /export function updateBells\(dt: number\)/.test(world) && /b\.pivot\.rotation\.z = Math\.sin\(b\.ringT \* 9\.5\) \* amp/.test(world) && /b\.ringT = Math\.max\(0, b\.ringT - dt\)/.test(world))
-  check('звон: ringT 2.6 + аудио', /bell\.ringT = 2\.6/.test(game) && /audio\.bell\(\)/.test(game))
-  check('звон приманивает ботов (lureR 170)', /alertAirdrop\(new THREE\.Vector3\(bell\.x, bell\.y \+ 2, bell\.z\), CHAPEL\.lureR\)/.test(game))
-  check('лейбл верёвки + тост БЛАГОВЕСТ', /ВЕРЁВКА ЗВОННИЦЫ: \[F\] — БЛАГОВЕСТ/.test(game) && /БЛАГОВЕСТ! — звон приманивает ботов в \$\{CHAPEL\.lureR\} м/.test(game))
-  check('updateBells в игровом цикле', /updateBells\(dt\)/.test(game))
-  check('аудио: тон 392 + квинта 523.25 + октава 784', /bell\(\) \{/.test(audio) && /this\.tone\(392, 1\.5, 0\.3, 'sine'\)/.test(audio) && /this\.tone\(523\.25, 1\.0, 0\.16, 'sine'\)/.test(audio) && /this\.tone\(784, 0\.55, 0\.08, 'sine'\)/.test(audio))
-  check('аудио: два повторных удара набата', /this\.later\(850,/.test(audio) && /this\.later\(1650, \(\) => this\.tone\(392, 1\.1, 0\.2, 'sine'\)\)/.test(audio))
+  check('ElevatorAnim: beltTex/grains/runT', /export interface ElevatorAnim \{[\s\S]*?beltTex: THREE\.Texture \| null[\s\S]*?grains: THREE\.Mesh\[\][\s\S]*?runT: number[\s\S]*?\}/.test(world))
+  check('ELEVATOR_ANIM + nearestElevatorLever', /export const ELEVATOR_ANIM: ElevatorAnim = \{ beltTex: null, grains: \[\], runT: 0 \}/.test(world) && /export function nearestElevatorLever\(x: number, z: number, y: number, maxD: number\): boolean/.test(world))
+  check('гейт по высоте ±2.5 м', /if \(Math\.abs\(y - ly\) > 2\.5\) return false/.test(world))
+  check('updateElevatorAnim: лента бежит + зерно падает', /export function updateElevatorAnim\(dt: number\)/.test(world) && /a\.beltTex\.offset\.x \+= dt \* 1\.35 \* \(a\.runT > 0 \? 1 : 0\.25\)/.test(world) && /g\.position\.y = ELEVATOR\.grainY0 - p \* ELEVATOR\.grainDrop/.test(world))
+  check('пуск: runT 4 + аудио', /ELEVATOR_ANIM\.runT = 4/.test(game) && /audio\.elevatorRun\(\)/.test(game))
+  check('грохот приманивает ботов (lureR 120)', /alertAirdrop\(new THREE\.Vector3\(\s*ELEVATOR\.x \+ ELEVATOR\.leverDx,\s*ELEVATOR\.baseH \+ 1\.2,\s*ELEVATOR\.z \+ ELEVATOR\.leverDz,\s*\), ELEVATOR\.lureR\)/.test(game))
+  check('лейбл рычага + тост ГРОХОТ НОРИИ', /РЫЧАГ НОРИИ: \[F\] — ПУСК \(приманит ботов\)/.test(game) && /ГРОХОТ НОРИИ! — приманивает ботов в \$\{ELEVATOR\.lureR\} м/.test(game))
+  check('updateElevatorAnim в игровом цикле', /updateElevatorAnim\(dt\)/.test(game))
+  check('аудио: мотор 58 Гц + шнек 118 Гц + тремоло 6.5', /elevatorRun\(\) \{/.test(audio) && /osc\.frequency\.value = 58/.test(audio) && /osc2\.frequency\.value = 118/.test(audio) && /lfo\.frequency\.value = 6\.5/.test(audio))
+  check('аудио: лязг пуска 190 + стук выбега', /this\.tone\(190, 0\.06, 0\.08, 'square'\)/.test(audio) && /this\.later\(3900,/.test(audio) && /this\.tone\(96, 0\.12, 0\.05, 'square'\)/.test(audio))
+  check('зачистка: bell()/BELLS/nearestBell из движка удалены', /audio\.bell\(\)/.test(game) === false && /export const BELLS/.test(world) === false && /nearestBell\(/.test(world) === false)
 }
 
 // ============================================================
-// 7. ЧАСОВНЯ «НИКОЛА» — 30-я локация
+// 7. ЭЛЕВАТОР «КОЛОС» — 30-я локация (v68: на месте часовни)
 // ============================================================
 {
-  check('CHAPEL: (370, 30), baseH 11.5, bellY 3.4, lureR 170', /export const CHAPEL = \{/.test(world) && /x: 370, z: 30, baseH: 11\.5/.test(world) && /bellY: 3\.4/.test(world) && /lureR: 170/.test(world))
-  check('TOWNS_LAYOUT: ЧАСОВНЯ «НИКОЛА», kind chapel, buildingCount 0', /\{ name: 'ЧАСОВНЯ «НИКОЛА»', x: 370, z: 30, flat: 46, baseH: 11\.5, tier: 'mid', buildingCount: 0, radius: 30, kind: 'chapel' \}/.test(world))
-  check('TownKind += chapel', /'signal' \| 'camp' \| 'chapel'/.test(world))
-  check('buildingType fallback: shed', /case 'chapel': return 'shed'/.test(world))
-  check('случайные бочки/машины на погосте не место', /if \(t\.kind === 'chapel'\) continue/.test(world))
-  check('храм: коробка 6.0×4.6, вход с ЮГА, дверь 2.2', /коробка 6\.0×4\.6, вход с ЮГА/.test(world) && /const doorW = 1\.25, doorH = 2\.2/.test(world))
-  check('главка-луковка: барабан + луковица + крест', /SphereGeometry\(0\.52, 12, 10\)/.test(world) && /onion\.scale\.set\(1, 1\.28, 1\)/.test(world) && /crossV\.position\.set\(drumX, ridgeY \+ 2\.1, bz\)/.test(world))
-  check('звонница: 4 столба + шатёр + шип', /ЗВОННИЦА: столбовая, 4 столба \+ шатёр/.test(world) && /ConeGeometry\(2\.05, 1\.5, 4\)/.test(world))
-  check('колокол: бронза + язык + губа-тор', /CylinderGeometry\(0\.26, 0\.34, 0\.4, 10\)/.test(world) && /TorusGeometry\(0\.34, 0\.035, 6, 12\)/.test(world))
-  check('верёвка звонаря до южного столба', /CylinderGeometry\(0\.016, 0\.016, 2\.0, 5\)/.test(world) && /rope\.position\.set\(bx, gy \+ 1\.15, bz \+ 0\.42\)/.test(world))
-  check('BELLS.push при постройке', /BELLS\.push\(\{ pivot: bellPiv, x: bx, y: gy, z: bz, ringT: 0 \}\)/.test(world))
-  check('погост: 7 надгробий (плита + полукружье + крест + холмик)', /ПОГОСТ: 7 надгробий, ограда с калиткой/.test(world) && /const graves: \[number, number, number\]\[\] = \[/.test(world) && /CylinderGeometry\(0\.31, 0\.31, 0\.14, 10, 1, false, 0, Math\.PI\)/.test(world))
-  check('лут: ГАРАНТИРОВАННАЯ аптечка у алтаря', /lootSpots\.push\(\{ x: bx \+ 1\.2, z: bz - d \/ 2 \+ 0\.9, y: gy \+ 0\.55, tier: 'mid', inside: true, guaranteed: true, forceId: 'medkit' \}\)/.test(world))
-  check('лут: +1 mid внутри +1 common на погосте', /lootSpots\.push\(\{ x: bx - 1\.4, z: bz \+ 0\.6, y: gy \+ 0\.55, tier: 'mid', inside: true \}\)/.test(world) && /tier: 'common', inside: false/.test(world))
-  check('алтарь + подсвечники с пламенем', /altar\.scale\.set\(1\.3, 0\.85, 0\.6\)/.test(world) && /ConeGeometry\(0\.03, 0\.1, 5\)/.test(world))
-  check('дверь часовни в DOORS (открывается [F])', /DOORS\.push\(\{ pivot, baseRot, openSign, angle: 0, open: false, cx: bx, cz: bz \+ d \/ 2/.test(world))
-  check('миникарта: пиктограмма-главка + подпись НИКОЛА', /strokeText\('НИКОЛА', px, py \+ 6\)/.test(world) && /bezierCurveTo\(px \+ 2\.2, py - 1\.6/.test(world))
-  check('SKIP_NAMES: chapel (без двойных подписей)', /'signal', 'camp', 'chapel', 'highrise'\]/.test(world))
+  check('ELEVATOR: (370, 30), baseH 11.5, galleryY 22.08, lureR 120', /export const ELEVATOR = \{\s*x: 370, z: 30, baseH: 11\.5,/.test(world) && /galleryY: 22\.08/.test(world) && /siloY: 19\.44/.test(world) && /lureR: 120/.test(world) && /leverDx: -9\.5, leverDz: 11\.2/.test(world) && /grainY0: 15\.4/.test(world) && /grainDrop: 2\.6/.test(world))
+  check('CHAPEL-алиас = ELEVATOR (v64-совместимость)', /export const CHAPEL = ELEVATOR/.test(world))
+  check('TOWNS_LAYOUT: ЭЛЕВАТОР «КОЛОС», kind elevator, buildingCount 0', /\{ name: 'ЭЛЕВАТОР «КОЛОС»', x: 370, z: 30, flat: 46, baseH: 11\.5, tier: 'mid', buildingCount: 0, radius: 46, kind: 'elevator' \}/.test(world))
+  check('TownKind += elevator (chapel убран)', /'signal' \| 'camp' \| 'elevator'/.test(world) && /'chapel'/.test(world) === false)
+  check('buildingType fallback: shed', /case 'elevator': return 'shed'/.test(world))
+  check('случайные бочки/машины на элеваторе не место', /if \(t\.kind === 'elevator'\) continue/.test(world))
+  check('башня: кирпичная 7×7×22.08, стены по 2 тона', /const W = 7, D = 7, H = 22\.08, T = 0\.35/.test(world) && /brickM2/.test(world))
+  check('окна-щели 3 ярусов (5.5/11/16.5) + пояса 7.4/14.7', /for \(const wy of \[5\.5, 11, 16\.5\]\)/.test(world) && /for \(const by of \[7\.4, 14\.7\]\)/.test(world))
+  check('арка входа с ЗАПАДА + порог-ступень', /запад — арка входа \(2 сегмента \+ перемычка \+ наличники\)/.test(world))
+  check('нория-стояк: цилиндр r0.55 до плиты + воронка-приёмник', /CylinderGeometry\(0\.55, 0\.55, 21\.1, 10\)/.test(world) && /ConeGeometry\(1\.15, 0\.9, 10\)/.test(world))
+  check('лестница-обход: 4 марша 16+16+16+20 = 68 ступеней 0.32', /addSteelStairs\(CX - 4\.65, CZ \+ 4\.35, gy, 16, 'e'\)/.test(world) && /addSteelStairs\(CX \+ 4\.35, CZ \+ 4\.65, gy \+ 5\.12, 16, 'n'\)/.test(world) && /addSteelStairs\(CX \+ 4\.65, CZ - 4\.35, gy \+ 10\.24, 16, 'w'\)/.test(world) && /addSteelStairs\(CX - 4\.35, CZ - 4\.65, gy \+ 15\.36, 20, 's'\)/.test(world))
+  check('стальные ступени: коллайдеры stair + подкосы', /colliders\.push\(\{ kind: 'box', cx: px, cz: pz, y0: y1 - 0\.32, y1, hx: ew \? 0\.25 : 0\.575, hz: ew \? 0\.575 : 0\.25, stair: true \}\)/.test(world) && /addBrace\(/.test(world))
+  check('галерея башни: плита 9×9 на 22.08 + перила + головка нории', /plat\.scale\.set\(9, 0\.4, 9\)/.test(world) && /const platY = gy \+ ELEVATOR\.galleryY/.test(world) && /ГОЛОВКА нории над плитой/.test(world))
+  check('силосный ряд: 3 × r2.2 h19.2 + хомуты + конус-крыша', /const siloXs = \[-9, -13\.4, -17\.8\]/.test(world) && /CylinderGeometry\(2\.2, 2\.2, 19\.2, 16\)/.test(world) && /TorusGeometry\(2\.24, 0\.05, 6, 20\)/.test(world))
+  check('надсилосная галерея-короб: пол 13.6×2.4 на 19.44', /floor\.scale\.set\(13\.6, 0\.24, 2\.4\)/.test(world) && /floor\.position\.set\(gcx, gy \+ 19\.2 \+ 0\.12, gcz\)/.test(world))
+  check('лут военный: ГАРАНТИРОВАННО 2 military на галерее силосов', /lootSpots\.push\(\{ x: gcx - 5\.4, z: gcz - 0\.5, y: gy \+ 19\.74, tier: 'military', inside: false, guaranteed: true \}\)/.test(world) && /lootSpots\.push\(\{ x: gcx - 4\.2, z: gcz \+ 0\.5, y: gy \+ 19\.74, tier: 'military', inside: false, guaranteed: true \}\)/.test(world))
+  check('лут галереи башни: 1 military + 1 mid', /lootSpots\.push\(\{ x: CX \+ 3\.4, z: CZ - 3\.4, y: platY \+ 0\.3, tier: 'military', inside: false \}\)/.test(world) && /lootSpots\.push\(\{ x: CX - 0\.9, z: CZ \+ 2\.6, y: platY \+ 0\.3, tier: 'mid', inside: false \}\)/.test(world))
+  check('лут башни внутри: 1 mid + 1 common', /lootSpots\.push\(\{ x: CX \+ 1\.9, z: CZ \+ 1\.4, y: gy \+ 0\.7, tier: 'mid', inside: true \}\)/.test(world) && /lootSpots\.push\(\{ x: CX - 1\.9, z: CZ \+ 1\.6, y: gy \+ 0\.7, tier: 'common', inside: true \}\)/.test(world))
+  check('мост башня↔силосы: 8 ступеней + БЕГУЩАЯ ЛЕНТА (repeat 4)', /addSteelStairs\(CX - 7\.1, CZ - 1, gy \+ 19\.44, 8, 'e'\)/.test(world) && /beltTex\.repeat\.set\(4, 1\)/.test(world) && /ELEVATOR_ANIM\.beltTex = beltTex/.test(world))
+  check('лента в scene (не staticRoot — анимация живёт)', /\(mesh в scene, НЕ в staticRoot — bake замораживает матрицы\)/.test(world) && /scene\.add\(belt\)/.test(world))
+  check('весовая ЮЗ: 4×3.2, вход-проём 1.1×2.05, весы-платформа', /const \[wx, wz\] = P\(-9\.5, 11\)/.test(world) && /scales\.scale\.set\(1\.5, 0\.12, 1\.5\)/.test(world))
+  check('шкаф-пускатель + РЫЧАГ + табличка НОРИЯ [F]', /lever\.rotation\.x = 0\.7/.test(world) && /gc\.fillText\('НОРИЯ \[F\]', w2 \/ 2, h2 \/ 2\)/.test(world))
+  check('жёлоб: люк 2-го яруса → зерно-горка, струя из 8 квадриков', /ЗЕРНО-ГОРКА: конус \+ подсыпь \+ мешки \+ цин/.test(world) && /ConeGeometry\(2\.4, 1\.3, 14\)/.test(world) && /ELEVATOR_ANIM\.grains\.push\(g\)/.test(world))
+  check('мешки ×6 у горки + цин с зерном', /sack\.scale\.set\(0\.8, 0\.42, 0\.45\)/.test(world) && /binGrain\.scale\.set\(0\.82, 0\.08, 0\.52\)/.test(world))
+  check('лут весовой: ГАРАНТИРОВАННАЯ аптечка у шкафа', /lootSpots\.push\(\{ x: wx - 0\.6, z: wz - 0\.9, y: gy \+ 0\.5, tier: 'mid', inside: true, guaranteed: true, forceId: 'medkit' \}\)/.test(world))
+  check('лут горки: 2 common у мешков/цина', /lootSpots\.push\(\{ x: hx - 2\.9, z: hz - 1\.4, y: gy \+ 0\.6, tier: 'common', inside: false \}\)/.test(world) && /lootSpots\.push\(\{ x: hx \+ 3\.6, z: hz \+ 0\.8, y: gy \+ 0\.75, tier: 'common', inside: false \}\)/.test(world))
+  check('табличка-паспорт у арки: ЭЛЕВАТОР «КОЛОС» ЗАГОТПУНКТ', /gc\.fillText\('ЭЛЕВАТОР «КОЛОС»', w \/ 2, 40\)/.test(world) && /ЗАГОТПУНКТ · ПРИЁМ ЗЕРНА 8–20/.test(world))
+  check('погрузочная плита + мешки у арки', /погрузочная плита у арки \+ пара мешков у входа/.test(world))
+  check('миникарта: пиктограмма-башня+силосы + подпись КОЛОС', /g\.strokeText\('КОЛОС', px, py \+ 6\)/.test(world) && /g\.strokeRect\(px - 1\.4, py - 8\.4, 2\.8, 6\.2\)/.test(world) && /ряд силосов — 3 кружка западнее/.test(world))
+  check('SKIP_NAMES: elevator (chapel убран, без двойных подписей)', /'signal', 'camp', 'elevator', 'highrise'\]/.test(world))
+  check('часовня удалена: храм/звонница/погост/колокол в коде НЕТ', /ЗВОННИЦА: столбовая, 4 столба \+ шатёр/.test(world) === false && /ПОГОСТ: 7 надгробий, ограда с калиткой/.test(world) === false && /колокол: бронза \+ язык \+ губа-тор/.test(world) === false && /'ЧАСОВНЯ «НИКОЛА»', x: 370/.test(world) === false)
 }
 
 // ============================================================
 // 8. СБРОС МЕЖДУ МАТЧАМИ + ТЕСТОВЫЕ ГЛОБАЛЫ
 // ============================================================
 {
-  check('SAFES/BELLS очищаются между матчами', /SAFES\.length = 0/.test(world) && /BELLS\.length = 0/.test(world))
-  check('сейф из прошлого матча не таскается', /взломанный в прошлом матче/.test(world))
-  check('__safes/__bells — глобалы для живых тестов', /__safes/.test(game) && /__bells/.test(game))
+  check('SAFES/ELEVATOR_ANIM очищаются между матчами', /SAFES\.length = 0/.test(world) && /ELEVATOR_ANIM\.runT = 0/.test(world) && /ELEVATOR_ANIM\.grains\.length = 0/.test(world))
+  check('сейф/грохот из прошлого матча не тянется', /взломанный в прошлом матче/.test(world) && /остановленный грохот не тянется в новый матч/.test(world))
+  check('__safes/__noria — глобалы для живых тестов', /__safes/.test(game) && /__noria/.test(game))
 }
 
 console.log(`\nИТОГ: ${pass}/${pass + fail}`)
