@@ -3606,8 +3606,21 @@ export class Game {
     }
 
     {
+      // v69 «ПОБЕГ»: в кабине ЮВ вышки ТЮРЬМЫ зоны «УТЁСА» (r 1.75
+      // от центра) и анкера троса L6 (boardR 2.4, ЮЗ угол) ПЕРЕКРЫВАЮТСЯ
+      // — [F] идёт БЛИЖАЙШЕМУ: у угла — трос, у центра/севера — пулемёт.
+      // ДО фикса турель глотала F по всей кабине: доехал до люльки,
+      // хотел на трос — садился за пулемёт (репорт «не могу войти»-цикл:
+      // подсказка HUD показывала ТРОС, а interact сажал за УТЁС)
       const tr = this.turretNear()
       if (tr) {
+        const zl = this.zipline.boardable(this.player.pos)
+        if (zl >= 0) {
+          const zs = ZIPLINES[zl]
+          const dZ = Math.hypot(this.player.pos.x - zs.ax, this.player.pos.z - zs.az)
+          const dT = Math.hypot(this.player.pos.x - tr.x, this.player.pos.z - tr.z)
+          if (dZ < dT) return this.zipline.board(this.player, zl)
+        }
         this.enterTurret(tr)
         return '«УТЁС» 12,7 ММ: ЛКМ — ОЧЕРЕДЬ · СЛЕДИ ЗА ПЕРЕГРЕВОМ'
       }
@@ -3944,12 +3957,17 @@ export class Game {
       && Math.hypot(this.player.pos.x - this.trike.pos.x, this.player.pos.z - this.trike.pos.z) < TRIKE.boardR) {
       return 'МОТОДЕЛЬТАПЛАН «ИКАР» [F]'
     }
-    // v52 «СТРЕЛА»/v67 «СЕТЬ»: подсказка у анкера любой линии
+    // v52 «СТРЕЛА»/v67 «СЕТЬ»: подсказка у анкера любой линии;
+    // v69: в кабине вышки с «УТЁСОМ» — БЛИЖАЙШИЙ анкер/пулемёт
     if (!this.player.driving) {
       const zl = this.zipline.boardable(this.player.pos)
       if (zl >= 0) {
         const zs = ZIPLINES[zl]
-        return `ТРОС «${zs.name}»: [F] — ПОЕХАЛИ → ${zs.to}`
+        const tr = this.turretNear()
+        if (!tr) return `ТРОС «${zs.name}»: [F] — ПОЕХАЛИ → ${zs.to}`
+        const dZ = Math.hypot(this.player.pos.x - zs.ax, this.player.pos.z - zs.az)
+        const dT = Math.hypot(this.player.pos.x - tr.x, this.player.pos.z - tr.z)
+        if (dZ < dT) return `ТРОС «${zs.name}»: [F] — ПОЕХАЛИ → ${zs.to}`
       }
     }
     if (!this.player.driving && this.turretNear()) return 'ЗАСТУПИТЬ ЗА «УТЁС» [F]'

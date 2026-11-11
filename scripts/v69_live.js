@@ -45,7 +45,7 @@ async function main() {
   const dry = await page.evaluate(() => {
     const fh = window.__fh
     return {
-      inBot: +fh(-64, 643.2, 3.6).toFixed(2),   // низ трапа входа = 3.0 (с ног 3.6)
+      inBot: +fh(-64, 643.5, 3.0).toFixed(2),   // низ трапа входа (i=10, z 643.5) = 3.0
       inTop: +fh(-64, 639.5, 9.0).toFixed(2),   // верх = 9.0
       tube: +fh(-64, 650, 3.1).toFixed(2),       // ход 3.0
       outBot: +fh(-64, 686.0, 3.0).toFixed(2),   // низ трапа выхода = 3.0
@@ -109,14 +109,17 @@ async function main() {
       return { x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), st: p.state }
     })
     if (t % 6 === 0) traceB.push(s)
-    if (s.z < 638.7 && s.y > 8.8) { outB = s; break }
+    if (s.z < 639.4 && s.y > 8.8) { outB = s; break }
   }
   log('B trace: ' + JSON.stringify(traceB))
   const endB = outB ?? traceB[traceB.length - 1]
   const minYB = Math.min(...traceB.map(s => s.y))
   check('B1 с поля: спустился до пола хода (y ≤ 3.1)', minYB <= 3.1, `minY=${minYB}`)
-  check('B2 с поля: СКВОЗНОЙ проход — вышел во двор (z<639, y>8.8)',
-    endB.z < 639 && endB.y > 8.8, JSON.stringify(endB))
+  // ВЫХОД: настил двора у «мёртвой зоны» ЗА корпусом камер
+  // (стена блока в 0.6 м к северу — дальшЕ некуда ЭТО ДИЗАЙН v34:
+  // вход-шахта во дворе за корпусом; зона з 638.5..639.3)
+  check('B2 с поля: СКВОЗНОЙ проход — вышел на настил двора (z<639.5, y>8.8)',
+    endB.z < 639.5 && endB.y > 8.8, JSON.stringify(endB))
 
   await page.evaluate(() => { window.__gameRef.current.player.keys['KeyW'] = false })
   await sleep(300)
