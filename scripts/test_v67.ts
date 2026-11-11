@@ -5,7 +5,7 @@
 //     уклоны 11/9/23/11/12%, клиренс троса ≥2 м на t 0.02..0.95
 //     (провис включён), финишные площадки ровные/сухие/вне полотен
 //  3. ФИНИШИ НА ФЛАТТЕНАХ: terrainHeight(bx,bz) = baseH своей
-//     локации (ВЁСНА 22 / ЧАСОВНЯ 11.5 / АЭРОДРОМ 12 / РУИНЫ 12)
+//     локации (ВЁСНА 22 / ЭЛЕВАТОР 11.5 / АЭРОДРОМ 12 / РУИНЫ 12)
 //  4. МУЛЬТИЛИНИЯ zipline.ts: boardable→индекс (ближайший анкер),
 //     board(player, idx), lineName/lineLen, per-line backD/backDy
 //     в ранней высадке, физика v52 не тронута (v-гейт/push/hangH)
@@ -99,7 +99,7 @@ const hudSrc = fs.readFileSync('src/components/game/HUD.tsx', 'utf8')
 {
   const want = [
     { z: ZIPLINES[1], h: 22, town: 'ПИОНЕРЛАГЕРЬ «ВЁСНА»' },
-    { z: ZIPLINES[2], h: 11.5, town: 'ЧАСОВНЯ «НИКОЛА»' },
+    { z: ZIPLINES[2], h: 11.5, town: 'ЭЛЕВАТОР «КОЛОС» (v68: на месте часовни)' },
     { z: ZIPLINES[3], h: 12, town: 'АЭРОДРОМ «БЕРЁЗА»' },
     { z: ZIPLINES[4], h: 12, town: 'РУИНЫ «СТАРЫЙ ФОРТ»' },
   ]
@@ -191,7 +191,7 @@ const hudSrc = fs.readFileSync('src/components/game/HUD.tsx', 'utf8')
   check('ВЫСОТКА: анкер-мачта «МАГИСТРАЛЬ» на СВ углу крыши',
     /АНКЕР-МАЧТА троса «МАГИСТРАЛЬ» — СВ угол/.test(world)
     && /const z3 = ZIPLINES\[2\]/.test(world)
-    && /→ ЧАСОВНЯ · 393 М/.test(world))
+    && /→ ЭЛЕВАТОР · 393 М/.test(world))
   check('ФАКЕЛ: анкер на восточном парапете кабины + щиток на столе',
     /АНКЕР троса «ФАКЕЛ» — кронштейн ВОСТОЧНОГО/.test(world)
     && /const z4 = ZIPLINES\[3\]/.test(world)

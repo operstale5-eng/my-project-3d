@@ -34,7 +34,7 @@ const audio = fs.readFileSync('src/lib/game/audio.ts', 'utf8')
 {
   check('локация в реестре: ВЫСОТКА «ДОЛГОСТРОЙ» (478,428, flat 46, baseH 10.5, radius 34, kind highrise)',
     /\{ name: 'ВЫСОТКА «ДОЛГОСТРОЙ»', x: 478, z: 428, flat: 46, baseH: 10\.5, tier: 'mid', buildingCount: 0, radius: 34, kind: 'highrise' \}/.test(world))
-  check('kind highrise в типе TownKind', /'camp' \| 'chapel' \| 'highrise'/.test(world))
+  check('kind highrise в типе TownKind (v68: chapel → elevator)', /'camp' \| 'elevator' \| 'highrise'/.test(world))
   check('кейс раскладки зданий для highrise', /case 'highrise': return 'shed'/.test(world))
   check('тридцать этажей × 3 м = 90 м стен', /const FLOOR_H = 3, FLOORS = 30/.test(world) && /TOP = G \+ FLOOR_H \* FLOORS/.test(world))
 }
@@ -130,7 +130,7 @@ const audio = fs.readFileSync('src/lib/game/audio.ts', 'utf8')
 // ============================================================
 {
   check('HOISTS очищается между матчами', /HOISTS\.length = 0/.test(world))
-  check('highrise в SKIP_NAMES (нет двойной подписи)', /'camp', 'chapel', 'highraise'/.test(world) === false && /'camp', 'chapel', 'highrise'\]\)/.test(world))
+  check('highrise в SKIP_NAMES (нет двойной подписи; v68: chapel → elevator)', /'camp', 'chapel', 'highraise'/.test(world) === false && /'camp', 'elevator', 'highrise'\]\)/.test(world))
   check('пиктограмма-высотка + кран на миникарте', /g\.fillRect\(px - 2\.1, py - 8\.5, 4\.2, 11\)/.test(world) && /g\.strokeText\('ВЫСОТКА', px, py \+ 6\)/.test(world))
   check('забор стройплощадки + ворота (запад от Ж-ска, юг к берегу)', /fenceLine\(454, 446, 502, 446, 475, 479\)/.test(world) && /fenceLine\(454, 410, 454, 446, 426, 430\)/.test(world))
   check('бытовка с лутом + щит-паспорт стройки', /БЫТОВКА \(вагончик у северной плиты, лут внутри\)/.test(world) && /щит-паспорт стройки у западных ворот/.test(world))
