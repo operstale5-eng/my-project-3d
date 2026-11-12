@@ -2234,6 +2234,10 @@ export interface WorldData {
   skyUniforms: { topColor: { value: THREE.Color }; bottomColor: { value: THREE.Color } }
   roads: THREE.Group
   clouds: THREE.Group
+  /** v76 «ЦИКЛОН»: материал облаков — game.ts каждый кадр
+   * затемняет/сгущает вату фронтами (дождь/гроза) и возвращает
+   * к белизне в ясность */
+  cloudMat: THREE.MeshLambertMaterial
   /** v17 «БЕРЁЗА»: стаи чаек — живой фон у побережий (кружат) */
   birds: THREE.Group[]
   /** v60 «ПЛАВНОСТЬ»: стационарные НЕзапечённые группы мира
@@ -3571,8 +3575,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // ---------- Облака (объёмные «ватные» кластеры, медленно дрейфуют).
   // ОПТИМИЗАЦИЯ: пуфы каждого облака склеены в 1 меш (56 → 14 мешей) ----------
   const clouds = new THREE.Group()
+  const cloudMat = new THREE.MeshLambertMaterial({ color: 0xf6f8fa, transparent: true, opacity: 0.88 })
   {
-    const cloudMat = new THREE.MeshLambertMaterial({ color: 0xf6f8fa, transparent: true, opacity: 0.88 })
     const puffGeo = new THREE.SphereGeometry(1, 8, 6)
     for (let i = 0; i < 14; i++) {
       const blob = new THREE.Group()
@@ -18458,7 +18462,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return true
   })
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
 }
 
 // ------------------------------------------------------------
