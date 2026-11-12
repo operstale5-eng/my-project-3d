@@ -2651,6 +2651,9 @@ function materialSignature(m: THREE.Material): string {
   return `${m.type}|${col}|${emi}|${map}|${alphaMap}|${m.vertexColors ? 1 : 0}`
     + `|${m.transparent ? 1 : 0}|${m.opacity ?? 1}|${m.side}`
     + `|${m.blending}|${m.depthWrite ? 1 : 0}|${m.alphaTest ?? 0}|${(any.fog === false) ? 'nf' : 'f'}`
+    // v74 «КЕРАМИКА»: детальные материалы (кирпич/черепица/доски)
+    // различаются кастомной программой — не сливать их в один бакет
+    + `|${m.customProgramCacheKey()}`
 }
 
 function bakeStaticRoot(root: THREE.Group, scene: THREE.Scene, noMerge: Set<THREE.Material>): THREE.Mesh[] {
@@ -2682,6 +2685,11 @@ function bakeStaticRoot(root: THREE.Group, scene: THREE.Scene, noMerge: Set<THRE
     if (mat.alphaTest) return false
     if (any.polygonOffset) return false
     if (any.fog === false) return false
+    // v74 «КЕРАМИКА»: трипланарная деталь (кирпич/черепица/доски)
+    // в VC-бакете теряет onBeforeCompile — стены становились плоской
+    // заливкой (баг родом из v60: жил 1 детальный материал из ~30).
+    // Детальные материалы уходят в сигнатурный путь — шейдер жив
+    if (any.__detail) return false
     if (any.emissive && (any.emissive as THREE.Color).getHex() !== 0) return false
     if (!(any.color instanceof THREE.Color)) return false
     return true
@@ -4152,10 +4160,18 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     warehouse: new THREE.MeshLambertMaterial({ color: 0x62676b }),
     ruin: new THREE.MeshLambertMaterial({ color: 0x6d6d66 }),
   }
+  // v74 «КЕРАМИКА»: коньковая черепица — чуть светлее ската (контур
+  // гребня читается отдельным элементом, VLM-урок: «простая грань»)
+  const ridgeTileMat = new THREE.MeshLambertMaterial({ color: 0x7d6a53 })
   const winMat = new THREE.MeshLambertMaterial({ color: 0x1c2b3a })
   const winMatLit = new THREE.MeshLambertMaterial({ color: 0x2c4356, emissive: 0x1a2733 })
   const frameMat = new THREE.MeshLambertMaterial({ color: 0xd8d2c2 })
   const foundationMat = new THREE.MeshLambertMaterial({ color: 0x8a8578 })
+  // v74 «КЕРАМИКА»: кирпичный цоколь (twostory/townhouse) и печная
+  // труба — отдельные материалы с трипланарной кладкой (не lam-кэш:
+  // у каждого свой onBeforeCompile; v71-труба была из досок — странно)
+  const foundationBrickMat = new THREE.MeshLambertMaterial({ color: 0x6e6a5e })
+  const chimneyBrickMat = new THREE.MeshLambertMaterial({ color: 0x7c624c })
   const woodFloorMat = new THREE.MeshLambertMaterial({ color: 0x8a6a48 })
   const concreteFloorMat = new THREE.MeshLambertMaterial({ color: 0x74777b })
   const seamMat = new THREE.MeshLambertMaterial({ color: 0x6e523a })
@@ -4171,11 +4187,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   applyWorldTexture(wallMats.shed, makePlankTexture(), 0.32, 0.5)
   applyWorldTexture(wallMats.barn, makePlankTexture(), 0.26, 0.55)
   applyWorldTexture(wallMats.ruin, makeBrickTexture(), 0.4, 0.6)
-  applyWorldTexture(roofMats.house, makeShingleTexture(), 0.5, 0.6)
+  applyWorldTexture(roofMats.house, makeShingleTexture(), 0.35, 0.68)
+  applyWorldTexture(ridgeTileMat, makeShingleTexture(), 0.35, 0.68)
   applyWorldTexture(roofMats.barn, makePlankTexture(), 0.3, 0.55)
   applyWorldTexture(roofMats.warehouse, makeMetalTexture(), 0.24, 0.6)
   applyWorldTexture(roofMats.ruin, makeConcreteTexture(), 0.24, 0.45)
   applyWorldTexture(foundationMat, makeConcreteTexture(), 0.22, 0.5)
+  applyWorldTexture(foundationBrickMat, makeBrickTexture(), 0.38, 0.58)
+  applyWorldTexture(chimneyBrickMat, makeBrickTexture(), 0.18, 0.65)
   applyWorldTexture(woodFloorMat, makePlankTexture(), 0.34, 0.75)
   applyWorldTexture(concreteFloorMat, makeConcreteTexture(), 0.26, 0.55)
 
@@ -4322,6 +4341,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     ridge.scale.set(w + 0.9, 0.22, 0.34)
     ridge.position.set(cx, baseY + h + rise + 0.05, cz)
     staticRoot.add(ridge)
+    // v74 «КЕРАМИКА»: КОНЁК-ЧЕРЕПИЦА — скруглённый полуцилиндр вдоль
+    // гребня (нижняя половина скрыта в коньковом брусе) посветлее
+    // ската — читается как ряд коньковых черепиц
+    const ridgeCap = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, w + 0.9, 12), ridgeTileMat)
+    ridgeCap.rotation.z = Math.PI / 2
+    ridgeCap.position.set(cx, baseY + h + rise + 0.2, cz)
+    ridgeCap.castShadow = hi
+    staticRoot.add(ridgeCap)
     // фронтоны — торцы больше не просвечивают
     let gableMat = gableMatCache.get(wallMat)
     if (!gableMat) {
@@ -4575,7 +4602,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
             : (doorSide % 2 === 0 ? wallMats.house : wallMats.house2)
 
     // ---- фундамент-цоколь (закрывает стык с рельефом) ----
-    const foundation = new THREE.Mesh(boxGeo, foundationMat)
+    // v74: кирпичным домам — кирпичный цоколь (кладка видна у земли)
+    const foundation = new THREE.Mesh(boxGeo,
+      type === 'twostory' || type === 'townhouse' ? foundationBrickMat : foundationMat)
     foundation.scale.set(w + 0.35, 0.95, d + 0.35)
     foundation.position.set(cx, y0 + 0.08, cz)
     foundation.castShadow = hi
@@ -4842,7 +4871,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const chx = cx + (rand01(cx, cz) < 0.5 ? -1 : 1) * w * 0.22
       const chz = cz + (rand01(cx, cz + 7) < 0.5 ? -1 : 1) * d * 0.15
       const chH = rise + 1.6
-      const chim = new THREE.Mesh(boxGeo, wallMats.house2)
+      const chim = new THREE.Mesh(boxGeo, chimneyBrickMat)
       chim.scale.set(0.44, chH, 0.44)
       chim.position.set(chx, baseY + h + chH / 2 - 0.35, chz)
       chim.castShadow = hi
@@ -7484,6 +7513,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         const legMat = lam(0x4a4438)
         const tankMat = lam(0x7d8288)
         const roofMat = lam(0x5c3a2e)
+        // v74 «КЕРАМИКА»: клёпаный стальной бак — профлист с
+        // заклёпками и потёками ржавчины (трипланар, Lambert)
+        applyWorldTexture(tankMat, makeMetalTexture(), 0.3, 0.62)
         // 4 опоры-ноги (крест-накрест раскосы)
         for (const [lx, lz] of [[-2.1, -2.1], [2.1, -2.1], [-2.1, 2.1], [2.1, 2.1]] as [number, number][]) {
           const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 7.6, 8), legMat)
@@ -13336,6 +13368,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const P = (dx: number, dz: number) => [CX + dx, CZ + dz] as [number, number]
       const brickM = lam(0x9a6248)      // кирпич (север/запад)
       const brickM2 = lam(0x8a573e)     // кирпич (восток/юг — перемежка)
+      // v74 «КЕРАМИКА»: НАСТОЯЩАЯ кладка на башне элеватора
+      // (v33/v68 строили её из плоского lam() — была гладкая)
+      applyWorldTexture(brickM, makeBrickTexture(), 0.42, 0.62)
+      applyWorldTexture(brickM2, makeBrickTexture(), 0.4, 0.6)
       const concM = lam(0x8f8b84)       // бетон: пояса/плиты/фундамент
       const steelM = lam(0x9aa0a6)       // светлая сталь: жёлоб/весы
       const steelDkM = lam(0x565b60)    // тёмная сталь: лестница/нория
