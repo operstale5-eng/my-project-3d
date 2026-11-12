@@ -126,6 +126,85 @@ export function makePlankTexture(): THREE.CanvasTexture {
 }
 
 // ------------------------------------------------------------
+// v75 «ДЕРЕВО»: фактура прикладов/цевьёв оружия. В отличие от
+// plank (доски заборов) — НЕ делим на доски: один массив дерева
+// с длинным волокном ВДОЛЬ ОСИ U (на боксах ±X граней U идёт
+// вдоль оси оружия → волокно ляжет по длине приклада/цевья, как
+// у настоящего ложа). Цвет — тёплый множитель (близок к 1.0):
+// сочетается с existing цветом MAT.wood/woodDark, палитра
+// оружия не меняется. Два варианта: светлый (орех) и тёмный.
+// ------------------------------------------------------------
+
+let gunWoodTexLight: THREE.CanvasTexture | null = null
+let gunWoodTexDark: THREE.CanvasTexture | null = null
+
+export function makeGunWoodTexture(dark: boolean): THREE.CanvasTexture {
+  const cached = dark ? gunWoodTexDark : gunWoodTexLight
+  if (cached) return cached
+  const [cv, g] = makeCanvas(256)
+  // базовый тон: чуть тёплый, около единицы (множитель)
+  const base = dark ? 176 : 214
+  g.fillStyle = `rgb(${base},${Math.round(base * 0.96)},${Math.round(base * 0.9)})`
+  g.fillRect(0, 0, 256, 256)
+  // фоновой градиент тона — плашки светлее/темнее (полосы вдоль волокна)
+  for (let i = 0; i < 7; i++) {
+    const y = rnd(0, 256)
+    const h = rnd(18, 60)
+    const d = Math.round(rnd(-26, 22))
+    const v = Math.max(90, base + d)
+    g.fillStyle = `rgba(${v},${Math.round(v * 0.94)},${Math.round(v * 0.85)},${rnd(0.25, 0.5).toFixed(2)})`
+    g.fillRect(0, y, 256, h)
+  }
+  // длинное волокно: волнистые нити ВДОЛЬ U (по горизонтали кадра),
+  // с пережимами — как живые годовые слои
+  for (let i = 0; i < 46; i++) {
+    const y = rnd(0, 256)
+    const lw = rnd(0.6, 1.8)
+    const a = rnd(0.08, 0.26)
+    const light = Math.random() < 0.4
+    g.strokeStyle = light
+      ? `rgba(255,235,205,${a.toFixed(2)})`
+      : `rgba(60,32,12,${(a * 1.35).toFixed(2)})`
+    g.lineWidth = lw
+    const bend = rnd(-9, 9)
+    g.beginPath()
+    g.moveTo(0, y)
+    g.bezierCurveTo(64, y + bend * 0.5, 176, y - bend * 0.6, 256, y + bend * 0.3)
+    g.stroke()
+  }
+  // сучки: 1-2 штуки — тёмный овал с «кольцами» вокруг
+  const knots = Math.random() < 0.75 ? (Math.random() < 0.3 ? 2 : 1) : 0
+  for (let k = 0; k < knots; k++) {
+    const kx = rnd(40, 216), ky = rnd(40, 216)
+    g.lineWidth = 1
+    for (let r = 5; r >= 1; r--) {
+      g.strokeStyle = `rgba(70,40,16,${(0.10 + (5 - r) * 0.055).toFixed(2)})`
+      g.beginPath()
+      g.ellipse(kx, ky, r * 2.4, r * 1.5, 0, 0, Math.PI * 2)
+      g.stroke()
+    }
+    g.fillStyle = 'rgba(52,26,10,0.55)'
+    g.beginPath(); g.ellipse(kx, ky, 2.6, 1.9, rnd(0, 3), 0, Math.PI * 2); g.fill()
+  }
+  // поры — мелкие тёмные чёрточки вдоль волокна
+  for (let i = 0; i < 90; i++) {
+    g.fillStyle = `rgba(50,28,12,${rnd(0.1, 0.26).toFixed(2)})`
+    g.fillRect(rnd(0, 248), rnd(0, 254), rnd(2, 7), rnd(0.6, 1.4))
+  }
+  // финальное лёгкое «шелковистое» затемнение краёв кадра —
+  // на повторе текстуры шов почти незаметен
+  const vg = g.createLinearGradient(0, 0, 0, 256)
+  vg.addColorStop(0, 'rgba(0,0,0,0.10)')
+  vg.addColorStop(0.5, 'rgba(0,0,0,0)')
+  vg.addColorStop(1, 'rgba(0,0,0,0.10)')
+  g.fillStyle = vg
+  g.fillRect(0, 0, 256, 256)
+  const t = toTexture(cv, 8)
+  if (dark) gunWoodTexDark = t; else gunWoodTexLight = t
+  return t
+}
+
+// ------------------------------------------------------------
 // Штукатурка: мелкая пестрота + паутинные трещины
 // ------------------------------------------------------------
 export function makePlasterTexture(): THREE.CanvasTexture {

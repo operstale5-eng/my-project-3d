@@ -110,32 +110,36 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
           const toPx = (x: number, z: number): [number, number] =>
             [(x - mapX0) / viewM * size, (z - mapZ0) / viewM * size]
 
-          // зона
-          const [zx, zy] = toPx(game.zone.center.x, game.zone.center.y)
-          const zr = game.zone.radius / viewM * size
-          g.strokeStyle = '#4da6ff'
-          g.lineWidth = 2
-          g.beginPath(); g.arc(zx, zy, Math.max(2, zr), 0, Math.PI * 2); g.stroke()
-          g.fillStyle = 'rgba(77,166,255,0.08)'
-          g.fill()
+          // v75 «СВОБОДНЫЙ МИР»: кругов зоны/красной зоны на карте нет
+          // (plane path ниже уже null-safe: самолёта в режиме нет)
+          if (!game.freeMode) {
+            // зона
+            const [zx, zy] = toPx(game.zone.center.x, game.zone.center.y)
+            const zr = game.zone.radius / viewM * size
+            g.strokeStyle = '#4da6ff'
+            g.lineWidth = 2
+            g.beginPath(); g.arc(zx, zy, Math.max(2, zr), 0, Math.PI * 2); g.stroke()
+            g.fillStyle = 'rgba(77,166,255,0.08)'
+            g.fill()
 
-          // следующая зона (белая)
-          if (game.zone.nextRadius < game.zone.radius - 1) {
-            const [nx, ny] = toPx(game.zone.nextCenter.x, game.zone.nextCenter.y)
-            const nr = game.zone.nextRadius / viewM * size
-            g.strokeStyle = 'rgba(255,255,255,0.85)'
-            g.lineWidth = 1.5
-            g.beginPath(); g.arc(nx, ny, Math.max(2, nr), 0, Math.PI * 2); g.stroke()
-          }
+            // следующая зона (белая)
+            if (game.zone.nextRadius < game.zone.radius - 1) {
+              const [nx, ny] = toPx(game.zone.nextCenter.x, game.zone.nextCenter.y)
+              const nr = game.zone.nextRadius / viewM * size
+              g.strokeStyle = 'rgba(255,255,255,0.85)'
+              g.lineWidth = 1.5
+              g.beginPath(); g.arc(nx, ny, Math.max(2, nr), 0, Math.PI * 2); g.stroke()
+            }
 
-          // красная зона
-          if (game.zone.redActive) {
-            const [rx, ry] = toPx(game.zone.redCenter.x, game.zone.redCenter.y)
-            const rr = game.zone.redRadius / viewM * size
-            g.fillStyle = 'rgba(220,50,40,0.25)'
-            g.strokeStyle = 'rgba(220,50,40,0.8)'
-            g.lineWidth = 1.5
-            g.beginPath(); g.arc(rx, ry, Math.max(2, rr), 0, Math.PI * 2); g.fill(); g.stroke()
+            // красная зона
+            if (game.zone.redActive) {
+              const [rx, ry] = toPx(game.zone.redCenter.x, game.zone.redCenter.y)
+              const rr = game.zone.redRadius / viewM * size
+              g.fillStyle = 'rgba(220,50,40,0.25)'
+              g.strokeStyle = 'rgba(220,50,40,0.8)'
+              g.lineWidth = 1.5
+              g.beginPath(); g.arc(rx, ry, Math.max(2, rr), 0, Math.PI * 2); g.fill(); g.stroke()
+            }
           }
 
           // путь самолёта
@@ -394,7 +398,7 @@ function Minimap({ gameRef, big = false }: { gameRef: React.RefObject<Game | nul
 // ------------------------------------------------------------
 // Компас (v12: синий ромб — направление на центр синей зоны)
 // ------------------------------------------------------------
-function Compass({ yaw, zoneRel, redRel }: { yaw: number; zoneRel: number; redRel: number | null }) {
+function Compass({ yaw, zoneRel, redRel }: { yaw: number; zoneRel: number | null; redRel: number | null }) {
   const deg = ((-yaw * 180 / Math.PI) % 360 + 360) % 360
   const marks: { d: number; label: string }[] = []
   const names = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ']
@@ -405,11 +409,15 @@ function Compass({ yaw, zoneRel, redRel }: { yaw: number; zoneRel: number; redRe
     if (d % 45 !== 0) marks.push({ d, label: '' })
   }
   // v12: метка зоны — относительный азимут (0 = прямо, +90 = справа)
-  let zoneRelDeg = zoneRel * 180 / Math.PI
-  if (zoneRelDeg > 180) zoneRelDeg -= 360
-  if (zoneRelDeg < -180) zoneRelDeg += 360
-  const zoneVisible = Math.abs(zoneRelDeg) <= 55
-  const zoneX = 50 + zoneRelDeg / 55 * 50
+  // v75 «СВОБОДНЫЙ МИР»: зоны нет (null) — ромб не рисуем
+  let zoneRelDeg: number | null = null
+  if (zoneRel !== null) {
+    zoneRelDeg = zoneRel * 180 / Math.PI
+    if (zoneRelDeg > 180) zoneRelDeg -= 360
+    if (zoneRelDeg < -180) zoneRelDeg += 360
+  }
+  const zoneVisible = zoneRelDeg !== null && Math.abs(zoneRelDeg) <= 55
+  const zoneX = 50 + (zoneRelDeg ?? 0) / 55 * 50
   // v18 «БАРРАЖ»: красная зона — ромб-тревога на компасе
   let redRelDeg: number | null = null
   if (redRel !== null) {
@@ -694,15 +702,24 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
 
       {/* ------- Верх: живые + зона ------- */}
       <div className="absolute top-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 z-10">
-        {hud.state !== 'plane' && (
+        {hud.state !== 'plane' && !hud.freeMode && (
           <div className="bg-black/50 px-4 py-1 rounded border border-white/20 flex gap-4 items-center">
             <span className="text-sm"><span className="text-yellow-300 font-bold">{hud.alive}</span> <span className="text-white/70 text-xs">В ЖИВЫХ</span></span>
             <span className="text-sm"><span className="text-yellow-300 font-bold">{hud.kills}</span> <span className="text-white/70 text-xs">УБИЙСТВ</span></span>
           </div>
         )}
-        <div className={`px-3 py-0.5 rounded text-xs ${hud.zoneLabel.includes('СУЖА') ? 'bg-red-900/70 text-red-200 animate-pulse' : 'bg-black/45 text-white/75'}`}>
-          {hud.zoneLabel}
-        </div>
+        {/* v75 «СВОБОДНЫЙ МИР»: вместо счётчика живых — плачка режима */}
+        {hud.state !== 'plane' && hud.freeMode && (
+          <div className="bg-black/50 px-4 py-1 rounded border border-emerald-400/30 flex gap-3 items-center">
+            <span className="text-sm text-emerald-300 font-bold tracking-widest">СВОБОДНЫЙ МИР</span>
+            <span className="text-white/45 text-[10px] tracking-wider">БЕЗ ЗОНЫ И БОТОВ</span>
+          </div>
+        )}
+        {!hud.freeMode && (
+          <div className={`px-3 py-0.5 rounded text-xs ${hud.zoneLabel.includes('СУЖА') ? 'bg-red-900/70 text-red-200 animate-pulse' : 'bg-black/45 text-white/75'}`}>
+            {hud.zoneLabel}
+          </div>
+        )}
       </div>
 
       {/* ------- Компас ------- */}
