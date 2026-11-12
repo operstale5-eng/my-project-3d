@@ -16,6 +16,7 @@ import type { ExplosiveBarrel } from './barrels'
 import type { GameAudio } from './audio'
 import type { EffectsSystem } from './effects'
 import { buildWeaponModel } from './weapons3d'
+import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, type SoldierKit, type SoldierAnim } from './soldier'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 // v59: scratch-вектор «глаз бота» (гашение GC-давления в бою)
@@ -181,6 +182,28 @@ function mergedMesh(geos: THREE.BufferGeometry[]): THREE.Mesh {
   return mesh
 }
 
+// v78: парашют бота — купол + стропы одним LineSegments (v60: 4 линии
+// = 1 draw call). Вынесен из buildBotMesh: ставится и ящик-боту, и
+// скелетному солдату (в userData.rig.chute)
+function buildChute(): THREE.Group {
+  const chute = new THREE.Group()
+  chute.name = 'chute'
+  const chuteMat = new THREE.MeshLambertMaterial({ color: 0xc8bca0, side: THREE.DoubleSide })
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(2.6, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2.3), chuteMat)
+  canopy.position.y = 5.6
+  chute.add(canopy)
+  const lineMat = new THREE.LineBasicMaterial({ color: 0x2a2a2a })
+  const linePts: number[] = []
+  for (const [lx, lz] of [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8]] as [number, number][]) {
+    linePts.push(lx * 0.12, 1.5, lz * 0.12, lx, 5.0, lz)
+  }
+  const lg = new THREE.BufferGeometry()
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3))
+  chute.add(new THREE.LineSegments(lg, lineMat))
+  chute.visible = false
+  return chute
+}
+
 function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string): THREE.Group {
   const g = new THREE.Group()
 
@@ -323,25 +346,9 @@ function buildBotMesh(vestLevel: number, helmetLevel: number, weaponId: string):
   gun.name = 'gun'
   g.add(gun)
 
-  // ---- парашют (виден только в фазе спуска) ----
-  const chute = new THREE.Group()
-  chute.name = 'chute'
-  const chuteMat = new THREE.MeshLambertMaterial({ color: 0xc8bca0, side: THREE.DoubleSide })
-  const canopy = new THREE.Mesh(new THREE.SphereGeometry(2.6, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2.3), chuteMat)
-  canopy.position.y = 5.6
-  chute.add(canopy)
-  const lineMat = new THREE.LineBasicMaterial({ color: 0x2a2a2a })
-  // v60 «ПЛАВНОСТЬ»: стропы одним LineSegments — 4 линии = 1 draw call
-  // вместо 4 (на десанте 29 ботов × 4 стропы = 116 вызовов только
-  // стропами; каждая Line — отдельный вызов драйверу GPU)
-  const linePts: number[] = []
-  for (const [lx, lz] of [[-1.8, -1.8], [1.8, -1.8], [-1.8, 1.8], [1.8, 1.8]] as [number, number][]) {
-    linePts.push(lx * 0.12, 1.5, lz * 0.12, lx, 5.0, lz)
-  }
-  const lg = new THREE.BufferGeometry()
-  lg.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3))
-  chute.add(new THREE.LineSegments(lg, lineMat))
-  chute.visible = false
+  // ---- парашют (виден только в фазе спуска) — общий для ящик-бота
+  // и солдата v78 (купол + стропы одним LineSegments) ----
+  const chute = buildChute()
   g.add(chute)
 
   // кэш ссылок на части рига (без getObjectByName каждый кадр)
@@ -406,6 +413,8 @@ export class BotManager {
    * список машин для укрытий — в vehicles выше) */
   vehicleMgr: VehicleManager | null = null
 
+  private rand: () => number = Math.random
+
   constructor(
     scene: THREE.Scene,
     zone: ZoneManager,
@@ -415,6 +424,7 @@ export class BotManager {
     rand: () => number,
     count: number,
   ) {
+    this.rand = rand
     this.scene = scene
     this.zone = zone
     this.colliders = colliders
@@ -495,6 +505,55 @@ export class BotManager {
       bot.mesh.visible = false
       scene.add(bot.mesh)
       this.bots.push(bot)
+    }
+
+    // v78 «ШТУРМОВИК»: как только GLB солдата (Mixamo-риг three.js)
+    // загружен — все боты пересобираются в скелетных бойцов.
+    // Ящик-модель остаётся фолбэком, если файл не взялся (оффлайн/
+    // сбой сети): игра тогда полностью идентична v77.
+    loadSoldierKit().then(kit => {
+      if (!kit || this.disposed || this.bots.length === 0) return
+      this.soldierKit = kit
+      this.swapAllToSoldiers()
+    })
+  }
+
+  /** v78: комплект солдата (заполняется после загрузки GLB) */
+  soldierKit: SoldierKit | null = null
+  private soldierSwapped = false
+  private disposed = false
+  /** снятые с бокс-ботов меши: их геометрии частично ОБЩИЕ с кэшем
+   * оружия (weaponProtoCache) — диспозим только в dispose() матча,
+   * как раньше делалось всем ботам разом */
+  private retiredMeshes: THREE.Group[] = []
+
+  /** v78: пересобрать визуалы всех ботов в анимированных солдат.
+   *  Позиция/поворок/видимость/парашют/вспышка — переносятся;
+   *  интерфейс bot.mesh не меняется (syncMesh/смерть/наблюдение
+   *  продолжают работать без правок) */
+  private swapAllToSoldiers() {
+    if (this.soldierSwapped) return
+    this.soldierSwapped = true
+    for (const bot of this.bots) {
+      const kit = this.soldierKit
+      if (!kit) break
+      const old = bot.mesh
+      const next = createSoldierVisual(kit, bot.weaponId, this.rand)
+      next.position.copy(old.position)
+      next.rotation.copy(old.rotation)
+      next.visible = old.visible
+      // контракт рига: парашют в userData.rig.chute (killBot/syncMesh)
+      const chute = buildChute()
+      next.add(chute)
+      next.userData.rig = { chute }
+      this.scene.remove(old)
+      this.retiredMeshes.push(old)
+      this.scene.add(next)
+      bot.mesh = next
+      // вспышка на дуле (как при спавне ящик-бота)
+      const gunObj = next.getObjectByName('gun')
+      const fl = gunObj?.getObjectByName('flash')
+      bot.flashMesh = fl instanceof THREE.Mesh ? fl : null
     }
   }
 
@@ -1788,6 +1847,28 @@ export class BotManager {
     // дальний бот не виден — анимацию поз можно не гнать (экономия CPU)
     if (!bot.mesh.visible) return
 
+    // v78 «ШТУРМОВИК»: скелетный солдат — клипы Mixamo, синхрон
+    // со скоростью (mixer.update только у видимых ботов)
+    const soldier = bot.mesh.userData.soldier as SoldierAnim | undefined
+    if (soldier) {
+      updateSoldierAnim(bot, soldier, dt)
+      bot.speedNow = Math.max(0, bot.speedNow - dt * 8)
+      // вспышка на дуле бота (общий хвост, ниже — для ящик-бота)
+      if (bot.flashMesh) {
+        const fm = bot.flashMesh.material as THREE.MeshBasicMaterial
+        if (bot.flashT > 0) {
+          bot.flashT -= dt
+          fm.opacity = 0.95
+          bot.flashMesh.scale.setScalar(2.2 + Math.random() * 1.6)
+          bot.flashMesh.rotation.z += 2.5
+        } else if (fm.opacity > 0) {
+          fm.opacity = 0
+          bot.flashMesh.scale.setScalar(1)
+        }
+      }
+      return
+    }
+
     const legL = rig?.legL
     const legR = rig?.legR
     const shinL = rig?.shinL
@@ -1875,18 +1956,21 @@ export class BotManager {
     // не видел, и ~10 геометрий × 30 ботов за матч оставались в
     // памяти видеокарты. Диспозим всё явно (с дедупом: материалы
     // у ботов общие — BOT_BODY_MAT и парочка на бот)
+    this.disposed = true
     const geos = new Set<THREE.BufferGeometry>()
     const mats = new Set<THREE.Material>()
-    for (const b of this.bots) {
-      b.mesh.traverse(o => {
+    // v78: снятые ящик-меши (свап на солдат) — тем же порядком
+    for (const g of [...this.bots.map(b => b.mesh), ...this.retiredMeshes]) {
+      g.traverse(o => {
         const m = o as THREE.Mesh
         if (m.geometry) geos.add(m.geometry)
         const mm = m.material as THREE.Material | THREE.Material[] | undefined
         if (Array.isArray(mm)) mm.forEach(x => mats.add(x))
         else if (mm) mats.add(mm)
       })
-      this.scene.remove(b.mesh)
+      this.scene.remove(g)
     }
+    this.retiredMeshes.length = 0
     for (const g of geos) g.dispose()
     for (const m of mats) m.dispose()
     this.bots.length = 0

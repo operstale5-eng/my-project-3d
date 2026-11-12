@@ -1,60 +1,46 @@
-// v78_diag.js — где дуги на экране (NDC) и что в текстуре (альфа)
+// v78_diag.js — почему gun не найден и видимость ботов
+const fs = require('fs')
 const { chromium } = require('/home/z/.npm-global/lib/node_modules/playwright')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 async function main() {
   const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader'] })
   const page = await browser.newPage({ viewport: { width: 1024, height: 576 } })
+  page.on('pageerror', e => console.log('PAGEERR:', e.message))
   await page.goto('http://localhost:3000', { waitUntil: 'domcontentloaded', timeout: 120000 })
   await sleep(20000)
-  await page.getByRole('button', { name: '▲ СВОБОДНЫЙ МИР' }).click({ timeout: 90000 })
-  for (let i = 0; i < 200; i++) {
-    if (await page.evaluate(() => window.__gameRef?.current?.phase) === 'playing') break
+  await page.getByRole('button', { name: '▶ НАЧАТЬ МАТЧ' }).click({ timeout: 90000 })
+  for (let i = 0; i < 300; i++) {
+    const ok = await page.evaluate(() => {
+      const g = window.__gameRef?.current
+      return g && g.bots.bots[0] && g.bots.bots[0].mesh.userData.soldier ? true : false
+    })
+    if (ok) break
     await sleep(300)
   }
-  await page.evaluate(() => { window.__gameRef.current.weather.seed = 1 })
-  await page.evaluate(() => {
-    const g = window.__gameRef.current
-    g.matchTime = 340; g.player.yaw = Math.PI; g.player.pitch = 0.12
-    g.update()
-  })
-  await sleep(2000)
   const r = await page.evaluate(() => {
     const g = window.__gameRef.current
-    const w = g.world
-    const out = {}
-    // 1) NDC-проекция вершин первой дуги
-    const m = w.aurora.children[0]
-    m.updateMatrixWorld(true)
-    const pos = m.geometry.attributes.position
-    const v = new (window.__gameRef.current.player.pos.constructor)()
-    const ndc = []
-    for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 10))) {
-      v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld)
-      v.project(g.camera)
-      ndc.push([+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(3)])
+    const b = g.bots.bots[0]
+    const names = []
+    let gun = null, hand = null, anchor = null
+    b.mesh.traverse(o => {
+      if (/RightHand$/.test(o.name)) { hand = o.name; }
+      if (o.name === 'gun') gun = o
+      if (o.name === 'handAnchor') anchor = o
+      if (o.name) names.push(o.name)
+    })
+    return {
+      soldier: !!b.mesh.userData.soldier,
+      gun: !!gun, anchor: !!anchor, handName: hand,
+      rightHandLike: names.filter(n => /RightHand/.test(n)).slice(0, 5),
+      totalNames: names.length,
+      sampleNames: names.slice(0, 12),
+      visible: b.mesh.visible,
+      state: b.state,
+      distanceToPlayer: b.pos.distanceTo(g.player.pos),
+      cullDist: g.bots.cullDist,
     }
-    out.ndc = ndc
-    out.camFar = g.camera.far
-    out.mat = { op: m.material.opacity, visible: m.visible, groupVis: w.aurora.visible, map: !!m.material.map }
-    // 2) альфа-канал текстуры
-    const img = m.material.map.image
-    const c = document.createElement('canvas')
-    c.width = img.width; c.height = img.height
-    const cx = c.getContext('2d')
-    cx.drawImage(img, 0, 0)
-    let alpha = []
-    for (const [x, y] of [[10, 460], [512, 400], [512, 256], [512, 100], [1000, 60], [512, 505]]) {
-      alpha.push(cx.getImageData(x, y, 1, 1).data)
-    }
-    out.texPixels = alpha
-    // 3) размеры групп
-    out.children = w.aurora.children.length
-    out.groupPos = [w.aurora.position.x.toFixed(0), w.aurora.position.y.toFixed(0), w.aurora.position.z.toFixed(0)]
-    out.sky = { visible: w.skyMesh.visible, order: w.skyMesh.renderOrder, transparent: w.skyMesh.material.transparent }
-    out.starsOrder = w.stars.renderOrder
-    return out
   })
-  console.log(JSON.stringify(r, null, 1).slice(0, 1600))
+  console.log(JSON.stringify(r, null, 1))
   await browser.close()
 }
 main().catch(e => { console.error(e); process.exit(1) })

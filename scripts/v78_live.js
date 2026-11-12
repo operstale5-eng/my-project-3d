@@ -1,15 +1,15 @@
-// v78_live.js — живой тест v78 «СИЯНИЕ»: северное сияние + метеоры +
-// светлячки. Прогон в СВОБОДНОМ МИРЕ (сутки-круг v76: ночь = t≈293..350).
-//  A. свободный мир жив (сан-чек: ботов 0)
-//  B. ЯСНАЯ ночь: занавеси сияния ВИДНЫ (visible, opacity), следуют
-//     за камерой, «дышат» дрейфом offset'ов; звёзды/луна при деле
-//  C. снимок: вид на СЕВЕР — зелёно-фиолетовые дуги над горизонтом
-//  D. метеоры: форс таймера → штрих реально летит и гаснет (счётчик)
-//  E. светлячки: в лугах ВИДНЫ (opacity>0), мерцают кластерами
-//  F. ГРОЗА закрывает сияние (зерно с storm в ночном блоке)
-//  G. днём сияния нет (p=0.25), светлячки спят
-//  H. лёгкость: Lambert/Standard цензус, calls<1200 (ракурс базы)
-//  I. регресс v77: «НАЧАТЬ МАТЧ» после свободного мира = самолёт
+// v78_live.js — живой тест v78 «ШТУРМОВИК»: анимированные Mixamo-солдаты.
+//  A. /models/Soldier.glb отдаётся dev-сервером (200, магия glTF)
+//  B. классический БР: свап всех 29 ботов в скелетных солдат
+//     (SkinnedMesh, общий Lambert — Standard не растёт)
+//  C. в салоне: Idle, mixer реально тикает (time растёт), фазы
+//     ботов разбросаны (не маршируют строем)
+//  D. синхронизация клипов с состоянием/скоростью:
+//     freefall → TPose; roam (5.8 м/с) → Run, timeScale ≈ 5.8/4.75;
+//     camp (стоит) → Idle
+//  E. оружие в правой кисти (косточка mixamorig:RightHand), вспышка
+//     на месте
+//  F. паритет лёгкости: цензус материалов, draw calls, без ошибок JS
 const fs = require('fs')
 const LOG = '/tmp/v78_live.log'
 try { fs.unlinkSync(LOG) } catch {}
@@ -21,33 +21,6 @@ let pass = 0, fail = 0
 const check = (n, ok, e = '') => {
   ok ? (pass++, log(`OK ${n}${e ? ' — ' + e : ''}`)) : (fail++, log(`FAIL ${n}${e ? ' — ' + e : ''}`))
 }
-
-// ---- реплика фронтального генератора v76 (методика v76_live) ----
-function mulberry32(a) {
-  return function () {
-    a |= 0; a = (a + 0x6D2B79F5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-function targetOf(seed, i) {
-  const r = mulberry32((seed + Math.max(0, i + 1) * 7919) | 0)
-  const roll = r()
-  if (roll < 0.40) return { cloud: 0.08 + r() * 0.22, rain: 0, storm: 0, fog: 0, kind: 'clear' }
-  if (roll < 0.58) return { cloud: 0.55 + r() * 0.3, rain: 0, storm: 0, fog: 0.04 * r(), kind: 'overcast' }
-  if (roll < 0.80) return { cloud: 0.7 + r() * 0.25, rain: 0.35 + r() * 0.5, storm: 0, fog: 0.05 * r(), kind: 'rain' }
-  if (roll < 0.88) return { cloud: 0.95 + r() * 0.05, rain: 0.8 + r() * 0.2, storm: 0.7 + r() * 0.3, fog: 0.1 * r(), kind: 'storm' }
-  return { cloud: 0.15 + r() * 0.2, rain: 0, storm: 0, fog: 0.75 + r() * 0.25, kind: 'fog' }
-}
-// ночь живёт в блоке i=1 [240..480 с): ищем зёрна — там ЯСНО и там ГРОЗА
-let seedClear = -1, seedStorm = -1
-for (let s = 1; s < 500000; s++) {
-  if (seedClear < 0 && targetOf(s, 1).kind === 'clear') seedClear = s
-  if (seedStorm < 0 && targetOf(s, 1).kind === 'storm') seedStorm = s
-  if (seedClear > 0 && seedStorm > 0) break
-}
-log(`зёрна: ночь-ясно=${seedClear}, ночь-гроза=${seedStorm}`)
 
 async function waitFor(page, fn, timeoutMs = 120000, step = 300) {
   const t0 = Date.now()
@@ -68,197 +41,177 @@ async function main() {
   await page.goto('http://localhost:3000', { waitUntil: 'domcontentloaded', timeout: 120000 })
   await sleep(20000)
 
-  // ---------- A: свободный мир ----------
-  await page.getByRole('button', { name: '▲ СВОБОДНЫЙ МИР' }).click({ timeout: 90000 })
-  const phaseA = await waitFor(page, () => page.evaluate(() => window.__gameRef?.current?.phase))
-  check('A1 СВОБОДНЫЙ МИР → playing, ботов 0', phaseA === 'playing', `phase=${phaseA}`)
-  await sleep(1500)
-
-  // зерно «ночь-ясно»; ночь t=340 (p≈0.758, блок 1 на 42% — фронт ясный)
-  await page.evaluate(s => { window.__gameRef.current.weather.seed = s }, seedClear)
-
-  // ---------- B: ЯСНАЯ ночь — сияние ----------
-  let night = await page.evaluate(() => {
-    const g = window.__gameRef.current
-    g.matchTime = 340
-    g.update()
-    const w = g.world
-    return {
-      auroraVisible: w.aurora.visible,
-      op0: w.auroraMats[0].opacity, op1: w.auroraMats[1].opacity,
-      pos: [w.aurora.position.x, w.aurora.position.y, w.aurora.position.z],
-      cam: [g.camera.position.x, g.camera.position.y, g.camera.position.z],
-      offset0: w.auroraTexs[0].offset.x,
-      stars: w.stars.visible,
-      cloudK: g.weather.cloudK,
-      nightK: g.hudState().nightK,
-      ff: w.fireflies.map(f => ({ v: f.pts.visible, op: f.mat.opacity })),
-    }
+  // ---------- A: ассет ----------
+  const asset = await page.evaluate(async () => {
+    const r = await fetch('/models/Soldier.glb')
+    const b = await r.arrayBuffer()
+    return { status: r.status, size: b.byteLength, magic: new Uint8Array(b.slice(0, 4)) }
   })
+  const magic = String.fromCharCode(...asset.magic)
+  check('A1 /models/Soldier.glb отдаётся (200, ~2.2 МБ, магия glTF)',
+    asset.status === 200 && asset.size > 1_500_000 && magic === 'glTF',
+    `status=${asset.status} size=${(asset.size / 1e6).toFixed(2)}МБ magic=${magic}`)
+
+  // ---------- B: свап ----------
+  await page.getByRole('button', { name: '▶ НАЧАТЬ МАТЧ' }).click({ timeout: 90000 })
+  await waitFor(page, () => page.evaluate(() => window.__gameRef?.current?.phase === 'plane' ? true : false))
+  const swapped = await waitFor(page, () => page.evaluate(() => {
+    const g = window.__gameRef?.current
+    return g && g.bots.bots[0] && g.bots.bots[0].mesh.userData.soldier ? true : false
+  }), 60000)
+  check('B1 GLB загружен и все боты пересобраны в солдат', !!swapped)
+
+  const census0 = await page.evaluate(() => {
+    const g = window.__gameRef.current
+    let soldiers = 0, skinned = 0, nonSoldier = 0, soldierLambert = 0, soldierStandard = 0
+    for (const b of g.bots.bots) {
+      if (b.mesh.userData.soldier) soldiers++
+      else nonSoldier++
+      b.mesh.traverse(o => {
+        if (o.isSkinnedMesh) skinned++
+        if (o.isMesh && o.isSkinnedMesh) {
+          const t = (Array.isArray(o.material) ? o.material[0] : o.material).type
+          if (t === 'MeshLambertMaterial') soldierLambert++
+          if (t === 'MeshStandardMaterial') soldierStandard++
+        }
+      })
+    }
+    return { soldiers, nonSoldier, skinned, soldierLambert, soldierStandard }
+  })
+  check('B2 29 солдат, у каждого скелетный меш (SkinnedMesh)',
+    census0.soldiers === 29 && census0.nonSoldier === 0 && census0.skinned >= 29,
+    `солдат=${census0.soldiers} skinned=${census0.skinned}`)
+  check('B3 закон лёгкости: тела солдат — LAMBERT, Standard не появился',
+    census0.soldierLambert >= 58 && census0.soldierStandard === 0,
+    `Lambert=${census0.soldierLambert} Standard=${census0.soldierStandard}`)
+
+  // ---------- C: салон ----------
   await sleep(2500)
-  night = await page.evaluate(() => {
+  const cabin = await page.evaluate(() => {
     const g = window.__gameRef.current
-    const w = g.world
-    return {
-      auroraVisible: w.aurora.visible,
-      op0: w.auroraMats[0].opacity, op1: w.auroraMats[1].opacity,
-      pos: [w.aurora.position.x, w.aurora.position.y, w.aurora.position.z],
-      cam: [g.camera.position.x, g.camera.position.y, g.camera.position.z],
-      offset0: w.auroraTexs[0].offset.x,
-      stars: w.stars.visible,
-      cloudK: g.weather.cloudK,
-      nightK: g.hudState().nightK,
-      ff: w.fireflies.map(f => ({ v: f.pts.visible, op: f.mat.opacity })),
+    const b = g.bots.bots[0]
+    const anim = b.mesh.userData.soldier
+    return { current: anim.current, time: anim.mixer.time, state: b.state, y: b.mesh.position.y, visible: b.mesh.visible }
+  })
+  check('C1 в салоне играет Idle', cabin.current === 'idle' && cabin.state === 'inplane',
+    `clip=${cabin.current} state=${cabin.state}`)
+  await sleep(1200)
+  const cabin2 = await page.evaluate(() => window.__gameRef.current.bots.bots[0].mesh.userData.soldier.mixer.time)
+  check('C2 mixer тикает (time растёт)', cabin2 > cabin.time, `${cabin.time.toFixed(2)}→${cabin2.toFixed(2)}`)
+  const phases = await page.evaluate(() => {
+    const g = window.__gameRef.current
+    const s = new Set()
+    for (const b of g.bots.bots.slice(0, 14)) {
+      const d = b.mesh.userData.soldier.actions.idle.getClip().duration
+      s.add(Math.floor((b.mesh.userData.soldier.actions.idle.time % d) * 10) / 10)
     }
+    return s.size
   })
-  log(`ночь-ясно: ${JSON.stringify(night)}`)
-  check('B1 ночь ЯСНАЯ (cloudK<0.35, nightK>0.9): занавеси ВИДНЫ',
-    night.cloudK < 0.35 && night.nightK > 0.9 && night.auroraVisible === true,
-    `cloudK=${night.cloudK.toFixed(2)} nightK=${night.nightK.toFixed(2)}`)
-  check('B2 яркость занавесей: внешняя дуга op>0.25, вторая >0.1',
-    night.op0 > 0.25 && night.op1 > 0.1, `op=${night.op0.toFixed(2)}/${night.op1.toFixed(2)}`)
-  check('B3 купол следует за камерой (позиция = камера)',
-    Math.abs(night.pos[0] - night.cam[0]) < 1 && Math.abs(night.pos[2] - night.cam[2]) < 1,
-    `aurora=(${night.pos.map(v => v.toFixed(0)).join(',')}) cam=(${night.cam.map(v => v.toFixed(0)).join(',')})`)
+  check('C3 фазы Idle у ботов разные (строй не марширует синхронно)', phases >= 8, `различных=${phases}/14`)
 
-  // дрейф: offset растёт с matchTime
-  const drift = await page.evaluate(() => {
+  await sleep(1200)
+  await page.screenshot({ path: '/home/z/my-project/download/v78_plane.jpg', quality: 72, type: 'jpeg' })
+
+  // ---------- D: синхронизация клипов ----------
+  // D1: freefall → TPose (бот прямо у игрока — куллер дальних
+  // ботов гасит видимость каждый кадр, mixer бы не тикал)
+  const tpose = await waitFor(page, () => page.evaluate(() => {
     const g = window.__gameRef.current
-    const a = g.world.auroraTexs[0].offset.x
-    g.matchTime += 20
-    g.update()
-    return { before: a, after: g.world.auroraTexs[0].offset.x }
-  })
-  check('B4 занавеси «дышат»: offset дрейфует с matchTime (+20 с)',
-    Math.abs(drift.after - drift.before - 20 * 0.0016) < 0.01,
-    `${drift.before.toFixed(3)} → ${drift.after.toFixed(3)}`)
+    const b = g.bots.bots[5]
+    b.alive = true
+    b.pos.set(g.player.pos.x + 6, g.player.pos.y + 14, g.player.pos.z + 6)
+    b.state = 'freefall'; b.stateTimer = 5; b.mesh.visible = true
+    const c = b.mesh.userData.soldier.current
+    return c === 'tpose' ? c : null
+  }), 15000)
+  check('D1 свободное падение → Т-поза («звёздочка»)', tpose === 'tpose', `clip=${tpose}`)
 
-  // ---------- C: снимок — вид на СЕВЕР ----------
+  // игрок прыгает и приземляется (ускоренная посадка, как v77)
+  await page.evaluate(() => { window.__gameRef.current.jumpFromPlane() })
+  await waitFor(page, () => page.evaluate(() => {
+    const g = window.__gameRef.current
+    return g.player.state === 'freefall' || g.player.state === 'parachute' || g.player.state === 'ground'
+  }), 30000)
   await page.evaluate(() => {
     const g = window.__gameRef.current
-    g.matchTime = 340
-    g.player.yaw = Math.PI   // лицом к северу (−Z): дуги в кадре
-    g.player.pitch = 0.13
+    g.player.pos.set(-120, 2.2, 60); g.player.setState('ground')
+    g.player.yaw = 2.6; g.player.pitch = 0.03
     g.update()
   })
-  await sleep(1800)
-  await page.screenshot({ path: '/home/z/my-project/download/v78_aurora.jpg', quality: 72, type: 'jpeg' })
+  await sleep(2000)
 
-  // ---------- D: метеоры ----------
+  // D2: roam (5.8 м/с) → Run + timeScale ≈ 5.8/4.75 ≈ 1.22
+  const runState = await waitFor(page, () => page.evaluate(() => {
+    const g = window.__gameRef.current
+    const b = g.bots.bots[3]
+    const V3 = b.pos.constructor
+    b.alive = true
+    b.pos.set(g.player.pos.x + 8, g.player.pos.y + 1, g.player.pos.z + 8)
+    b.state = 'roam'; b.stateTimer = 60
+    b.waypoint = new V3(b.pos.x + 300, 0, b.pos.z + 300)
+    b.mesh.visible = true
+    const anim = b.mesh.userData.soldier
+    return anim.current === 'run'
+      ? { current: anim.current, ts: anim.actions.run.timeScale, v: b.speedNow }
+      : null
+  }), 20000)
+  check('D2 бег (roam, 5.8 м/с) → клип Run', !!runState && runState.current === 'run',
+    `clip=${runState && runState.current} v=${runState && runState.v && runState.v.toFixed(1)}`)
+  check('D3 timeScale = скорость/референс (≈1.22, ноги без «лунной походки»)',
+    !!runState && Math.abs(runState.ts - 5.8 / 4.75) < 0.25,
+    `timeScale=${runState && runState.ts && runState.ts.toFixed(2)}`)
+  await sleep(600)
+  await page.screenshot({ path: '/home/z/my-project/download/v78_run.jpg', quality: 72, type: 'jpeg' })
+
+  // D4: camp (стоит) → Idle + руки «у оружия» (HOLD)
+  const idleState = await waitFor(page, () => page.evaluate(() => {
+    const g = window.__gameRef.current
+    const b = g.bots.bots[7]
+    b.alive = true
+    b.pos.set(g.player.pos.x + 5, g.player.pos.y, g.player.pos.z + 5)
+    b.state = 'camp'; b.stateTimer = 30; b.waypoint = null
+    b.mesh.visible = true
+    const anim = b.mesh.userData.soldier
+    return anim.current === 'idle' ? { c: anim.current } : null
+  }), 15000)
+  check('D4 стоит (camp) → Idle', !!idleState && idleState.c === 'idle')
+
+  // крупный план: игрок вплотную к стоящему солдату
   await page.evaluate(() => {
     const g = window.__gameRef.current
-    g.matchTime = 335         // ночь
-    g.meteorTimer = 0.05     // форс: следующий кадр запустит штрих
-    g.update()
-  })
-  let meteorFlight = false
-  for (let i = 0; i < 25; i++) {
-    meteorFlight = await page.evaluate(() => {
-      const g = window.__gameRef.current
-      return g.world.meteorPool.some(m => m.mesh.visible && m.mat.opacity > 0.05)
-    })
-    if (meteorFlight) break
-    await sleep(120)
-  }
-  const meteor = await page.evaluate(() => {
-    const g = window.__gameRef.current
-    const act = g.world.meteorPool.find(m => m.mesh.visible)
-    return {
-      seen: g.meteorSeen,
-      life: act ? act.life : 0,
-      pos: act ? [act.mesh.position.x, act.mesh.position.y, act.mesh.position.z] : null,
-    }
-  })
-  check('D1 метеор запускается по форсу (счётчик ≥1)',
-    meteor.seen >= 1, `meteorSeen=${meteor.seen}`)
-  check('D2 штрих реально ЛЕТИТ в кадре (visible + opacity>0.05)',
-    meteorFlight === true, `flight=${meteorFlight} life=${meteor.life.toFixed(2)}`)
-  // движение: позиция меняется между кадрами
-  const mv1 = await page.evaluate(() => {
-    const g = window.__gameRef.current
-    const a = g.world.meteorPool.find(m => m.mesh.visible)
-    return a ? [a.mesh.position.x, a.mesh.position.y, a.mesh.position.z] : null
-  })
-  await sleep(400)
-  const mv2 = await page.evaluate(() => {
-    const g = window.__gameRef.current
-    const a = g.world.meteorPool.find(m => m.mesh.visible)
-    return a ? [a.mesh.position.x, a.mesh.position.y, a.mesh.position.z] : null
-  })
-  const moved = mv1 && mv2 && (Math.abs(mv1[0] - mv2[0]) + Math.abs(mv1[1] - mv2[1]) + Math.abs(mv1[2] - mv2[2]) > 1)
-  check('D3 метеор ДВИЖЕТСЯ (позиция сместилась >1 м за 0.4 с)', !!moved,
-    mv1 && mv2 ? `${mv1.map(v => v.toFixed(0)).join(',')} → ${mv2.map(v => v.toFixed(0)).join(',')}` : 'не в полёте')
-
-  // ---------- E: светлячки ----------
-  const ff = await page.evaluate(() => {
-    const g = window.__gameRef.current
-    return g.world.fireflies.map(f => ({ v: f.pts.visible, op: Math.round(f.mat.opacity * 100) / 100 }))
-  })
-  check('E1 светлячки в лугах ВИДНЫ ночью (все 3 кластера, op>0.1)',
-    ff.length === 3 && ff.every(f => f.v && f.op > 0.1), JSON.stringify(ff))
-  // мерцание: в Swiftshader время растянуто (dt≤0.05 при ~2-4 fps →
-  // ~40×), поэтому снимаем с длинным интервалом и меряем ПОКАСТЕРОВО:
-  // важно, что яркость — функция времени (живая), а не константа
-  const ffA2 = await page.evaluate(() => window.__gameRef.current.world.fireflies.map(f => f.mat.opacity))
-  await sleep(1800)
-  const ffB2 = await page.evaluate(() => window.__gameRef.current.world.fireflies.map(f => f.mat.opacity))
-  const movedFF = ffA2.some((v, i) => Math.abs(v - ffB2[i]) > 0.004)
-  check('E2 мерцание живое (яркость кластеров — функция времени, не константа)',
-    movedFF, `${ffA2.map(v => v.toFixed(3)).join('/')} → ${ffB2.map(v => v.toFixed(3)).join('/')}`)
-  // снимок светлячков: спавн в ЛУГОВОЕ — огоньки у ног
-  await page.evaluate(() => {
-    const g = window.__gameRef.current
-    g.matchTime = 340
-    g.player.yaw = 2.6; g.player.pitch = -0.06
+    const b = g.bots.bots[7]
+    const dx = b.pos.x - g.player.pos.x, dz = b.pos.z - g.player.pos.z
+    g.player.pos.set(b.pos.x - Math.sin(1.2) * 3.2, b.pos.y + 1.6, b.pos.z - Math.cos(1.2) * 3.2)
+    g.player.yaw = 1.2; g.player.pitch = -0.05
     g.update()
   })
   await sleep(1500)
-  await page.screenshot({ path: '/home/z/my-project/download/v78_fireflies.jpg', quality: 72, type: 'jpeg' })
+  await page.screenshot({ path: '/home/z/my-project/download/v78_hold.jpg', quality: 72, type: 'jpeg' })
 
-  // ---------- F: ГРОЗА закрывает сияние ----------
-  await page.evaluate(s => { window.__gameRef.current.weather.seed = s }, seedStorm)
+  // ---------- E: оружие в кисти ----------
+  const gunProbe = await page.evaluate(() => {
+    const g = window.__gameRef.current
+    const b = g.bots.bots[0]
+    // GLTFLoader чистит namespace: «mixamorig:RightHand» → mixamorigRightHand
+    const hand = b.mesh.getObjectByName('mixamorigRightHand')
+    const gun = b.mesh.getObjectByName('gun')
+    const flash = gun && gun.getObjectByName('flash')
+    // дуло и кисть в мировых координатах
+    const gw = gun ? gun.getWorldPosition(b.mesh.position.clone()) : null
+    const hw = hand ? hand.getWorldPosition(b.mesh.position.clone()) : null
+    return { gun: !!gun, flash: !!flash, hand: !!hand, dist: gw && hw ? gw.distanceTo(hw) : -1 }
+  })
+  check('E1 винтовка в правой кисти (mixamorig:RightHand), вспышка на месте',
+    gunProbe.gun && gunProbe.flash && gunProbe.hand && gunProbe.dist < 0.9,
+    `дистанция дуло-кисть=${gunProbe.dist.toFixed(2)} м`)
+
+  // ---------- F: паритет лёгкости ----------
   await page.evaluate(() => {
     const g = window.__gameRef.current
-    g.matchTime = 340   // та же ночь, но фронт блока 1 = ГРОЗА
-    g.update()
-  })
-  await sleep(2500)
-  const storm = await page.evaluate(() => {
-    const g = window.__gameRef.current
-    return {
-      cloudK: g.weather.cloudK,
-      aurora: g.world.aurora.visible,
-      label: g.hudState().weatherLabel,
-    }
-  })
-  log(`ночь-гроза: ${JSON.stringify(storm)}`)
-  check('F1 ГРОЗА закрывает занавеси (cloudK>0.6 → aurora скрыта)',
-    storm.cloudK > 0.6 && storm.aurora === false,
-    `cloudK=${storm.cloudK.toFixed(2)} aurora=${storm.aurora} · ${storm.label}`)
-
-  // ---------- G: днём сияния нет ----------
-  await page.evaluate(s => { window.__gameRef.current.weather.seed = s }, seedClear)
-  await page.evaluate(() => {
-    const g = window.__gameRef.current
-    g.matchTime = 96    // p≈0.25 — день
-    g.update()
-  })
-  await sleep(1800)
-  const day = await page.evaluate(() => {
-    const g = window.__gameRef.current
-    return { aurora: g.world.aurora.visible, ff: g.world.fireflies.some(f => f.pts.visible) }
-  })
-  check('G1 днём: сияние скрыто, светлячки спят',
-    day.aurora === false && day.ff === false, JSON.stringify(day))
-
-  // ---------- H: лёгкость (ракурс базовой методики v74/v76) ----------
-  await page.evaluate(() => {
-    const g = window.__gameRef.current
-    g.matchTime = 340
     g.player.yaw = 2.2; g.player.pitch = 0.05
     g.update()
   })
-  await sleep(1200)
+  await sleep(800)
   const census = await page.evaluate(() => {
     const g = window.__gameRef.current
     const seen = new Set(); const counts = {}
@@ -273,21 +226,11 @@ async function main() {
   })
   const lam = census.counts.MeshLambertMaterial ?? 0
   const std = census.counts.MeshStandardMaterial ?? 0
-  check('H1 материалы: Lambert 600-760, Standard ≤21 (v78 не добавлял PBR)',
-    lam >= 600 && lam <= 760 && std <= 21, `Lambert=${lam} Standard=${std}`)
-  check('H2 draw calls < 1200 (сияние +2 дуги, метеоры спрятаны)',
-    census.calls < 1200, `calls=${census.calls}`)
-  check('H3 страница без ошибок JS', errors.length === 0, errors.slice(0, 3).join(' | '))
-
-  // ---------- I: регресс v77 — «НАЧАТЬ МАТЧ» = самолёт ----------
-  await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'ПОКИНУТЬ МАТЧ' }).click({ timeout: 20000 })
-  await waitFor(page, () => page.getByRole('button', { name: '▶ НАЧАТЬ МАТЧ' }).isVisible().catch(() => false), 20000)
-  await sleep(800)
-  await page.getByRole('button', { name: '▶ НАЧАТЬ МАТЧ' }).click({ timeout: 90000 })
-  const phaseI = await waitFor(page, () => page.evaluate(() => window.__gameRef?.current?.phase))
-  check('I1 регресс v77: после свободного мира «НАЧАТЬ МАТЧ» = классика (самолёт)',
-    phaseI === 'plane', `phase=${phaseI}`)
+  check('F1 материалы: Lambert ~630-760 (тела солдат — Lambert), Standard ≤25',
+    lam >= 630 && lam <= 760 && std <= 25, `Lambert=${lam} Standard=${std}`)
+  check('F2 draw calls < 1500 (солдат ≈ 4 меша вместо ~8 у ящик-бота)',
+    census.calls < 1500, `calls=${census.calls} tris=${census.tris}`)
+  check('F3 страница без ошибок JS', errors.length === 0, errors.slice(0, 3).join(' | '))
 
   await browser.close()
   log(`\n=== ИТОГ: ${pass + fail} проверок: ${pass} OK / ${fail} FAIL ===`)

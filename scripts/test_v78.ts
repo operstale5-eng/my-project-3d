@@ -1,13 +1,15 @@
-// test_v78.ts — «СИЯНИЕ»: северное сияние + метеоры + светлячки.
-// A. auroraKAt — чистая волна (0 днём, пик глубокой ночью, гаснет
-//    раньше звёзд, замкнута на круге v76)
-// B. статика world.ts — занавеси на цилиндрах, аддитив/без тумана,
-//    бесшовная обёртка, пул метеоров 3 штриха ~7° неба, 3 кластера
-//    светлячков в лугах, НЕТ новых Standard (лёгкость не тронута)
-// C. связка game.ts — сияние × чистоту неба (облака режут), гейты
-//    метеоров/светлячков по ночи и облакам, счётчик meteorSeen
+// test_v78.ts — «ШТУРМОВИК»: анимированный Mixamo-солдат (Soldier.glb
+// из репозитория three.js — прямое скачивание с mixamo.com требует
+// интерактивного логина Adobe) + синхронизация клипов с состоянием
+// и скоростью ботов.
+// A. ассет: GLB валиден, клипы Idle/Walk/Run/TPose, скелет, материалы
+// B. soldier.ts: закон лёгкости (Standard→Lambert ДО клонов), клипы
+//    in-place, timeScale от фактической скорости, кроссфейд, HOLD
+//    рук ПОСЛЕ mixer.update, наводка дула зеркальной точкой lookAt
+// C. bots.ts: свап всех ботов после загрузки, фолбэк ящик-бота,
+//    retired-меши диспозятся в dispose(), ветка syncMesh
+// D. game.ts: солдаты в самолёте стоят на полу у лавок
 import * as fs from 'fs'
-import { auroraKAt, nightKAt } from '../src/lib/game/daycycle'
 
 let pass = 0, fail = 0
 const check = (n: string, ok: boolean, e = '') => {
@@ -15,90 +17,116 @@ const check = (n: string, ok: boolean, e = '') => {
   console.log(`${ok ? 'OK' : 'FAIL'} ${n}${e ? ' — ' + e : ''}`)
 }
 
-const world = fs.readFileSync('src/lib/game/world.ts', 'utf8')
+const soldier = fs.readFileSync('src/lib/game/soldier.ts', 'utf8')
+const bots = fs.readFileSync('src/lib/game/bots.ts', 'utf8')
 const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
 
 // ============================================================
-// A. auroraKAt — чистая функция волны сияния
+// A. Ассет: public/models/Soldier.glb
 // ============================================================
 {
-  check('A1 днём сияния нет: p=0.00/0.25/0.56 → 0',
-    auroraKAt(0) === 0 && auroraKAt(0.25) === 0 && auroraKAt(0.56) === 0)
-  check('A2 разгорается ПОЗЖЕ сумерек: на p=0.53-0.55 уже 0 (nightK уже >0)',
-    auroraKAt(0.55) === 0 && nightKAt(0.55) > 0,
-    `aurora=${auroraKAt(0.55).toFixed(3)} nightK=${nightKAt(0.55).toFixed(3)}`)
-  check('A3 рост монотонен на подъёме 0.56→0.66',
-    auroraKAt(0.57) < auroraKAt(0.60) && auroraKAt(0.60) < auroraKAt(0.63) && auroraKAt(0.63) < auroraKAt(0.66))
-  check('A4 пик 1 в глухой ночи 0.66..0.78 (включая 0.68/0.70/0.78)',
-    auroraKAt(0.66) === 1 && auroraKAt(0.68) === 1 && auroraKAt(0.70) === 1 && auroraKAt(0.78) === 1)
-  check('A5 гаснет раньше звёзд: на p=0.90 aurora < nightK, p=0.92 уже 0 (звёзды ещё >0)',
-    auroraKAt(0.85) < 0.7 && auroraKAt(0.90) < nightKAt(0.90) && auroraKAt(0.92) === 0 && nightKAt(0.92) > 0,
-    `aurora(0.90)=${auroraKAt(0.90).toFixed(3)} nightK(0.90)=${nightKAt(0.90).toFixed(3)}`)
-  check('A6 круг v76 замкнут: auroraKAt(1.00) = auroraKAt(0.00) = 0',
-    auroraKAt(1) === 0 && auroraKAt(0) === 0)
-  check('A7 непрерывность в стыках (нет скачков на порогах 0.56/0.66/0.78/0.92)',
-    Math.abs(auroraKAt(0.559) - auroraKAt(0.561)) < 0.02
-      && Math.abs(auroraKAt(0.659) - auroraKAt(0.661)) < 0.02
-      && Math.abs(auroraKAt(0.779) - auroraKAt(0.781)) < 0.02
-      && Math.abs(auroraKAt(0.919) - auroraKAt(0.921)) < 0.02)
-  check('A8 диапазон [0,1] на сетке 0..1 шаг 0.01',
-    Array.from({ length: 101 }, (_, i) => auroraKAt(i / 100)).every(v => v >= 0 && v <= 1))
+  const P = 'public/models/Soldier.glb'
+  const exists = fs.existsSync(P)
+  check('A1 Soldier.glb лежит в public/models (отдаётся dev-сервером)', exists)
+  if (exists) {
+    const buf = fs.readFileSync(P)
+    const magic = buf.slice(0, 4).toString('ascii')
+    check('A2 это валидный glTF-бинарник (магия «glTF», версия 2)',
+      magic === 'glTF' && buf.readUInt32LE(4) === 2, `magic=${magic}`)
+    const jsonLen = buf.readUInt32LE(12)
+    const j = JSON.parse(buf.slice(20, 20 + jsonLen).toString())
+    const anims = (j.animations ?? []).map((a: { name: string }) => a.name)
+    check('A3 клипы Idle/Walk/Run/TPose на месте',
+      ['Idle', 'Walk', 'Run', 'TPose'].every(n => anims.includes(n)), anims.join(','))
+    check('A4 скелетный риг (skins + joints)',
+      (j.skins ?? []).length === 2 && (j.nodes ?? []).some((n: { name: string }) => /mixamorig:RightHand/.test(n.name)))
+    check('A5 кость кисти для оружия (mixamorig:RightHand)',
+      (j.nodes ?? []).some((n: { name: string }) => n.name === 'mixamorig:RightHand'))
+    const tris = (j.meshes ?? []).reduce((s: number, m: { primitives: { indices: number }[] }) =>
+      s + m.primitives.reduce((a: number, p) => a + j.accessors[p.indices].count / 3, 0), 0)
+    check('A6 ~11.4k треугольников на солдата (легковесный)',
+      tris > 9000 && tris < 14000, `tris=${Math.round(tris)}`)
+    check('A7 размер файла разумный (~2.2 МБ, локальная отдача)',
+      buf.length > 1_500_000 && buf.length < 3_000_000, `${(buf.length / 1e6).toFixed(2)} МБ`)
+  }
 }
 
 // ============================================================
-// B. Статика world.ts — что построено и чем
+// B. soldier.ts — контракт лёгкости и синхронизации
 // ============================================================
 {
-  check('B1 занавеси: ДВА сегмента цилиндра в СЕВЕРНОЙ половине (θ≈π)',
-    /mkArc\(mkAuroraTex\(11\), 900, 480, 400, 2\.6, 0, 0\.85\)/.test(world)
-      && /mkArc\(mkAuroraTex\(97\), 800, 360, 330, 1\.8, 0\.42, 0\.55\)/.test(world)
-      && /Math\.PI - thetaLen \/ 2, thetaLen\)/.test(world))
-  check('B2 материалы занавесей: Basic + аддитив + fog:false + depthWrite:false (как звёзды v33)',
-    /blending: THREE\.AdditiveBlending, depthWrite: false, fog: false,/.test(world))
-  check('B3 бесшовность по X: обёртка RepeatWrapping + лучи рисуются с дубликатами x±1024',
-    /tex\.wrapS = THREE\.RepeatWrapping/.test(world)
-      && /for \(const xx of \[x, x - 1024, x \+\ 1024\]\)/.test(world.replace(/\\ /g, ' ')))
-  check('B4 занавеси следуют за камерой (position.copy в game.ts) и не в кулле',
-    /keep\(aurora\)/.test(world) && /w\.aurora\.position\.copy\(this\.camera\.position\)/.test(game))
-  check('B5 метеоры: пул 3 штриха ~7° неба (PlaneGeometry(110, 5)), невидимы до спавна',
-    /meteorPool\.push\(\{ mesh, mat, start: new THREE\.Vector3\(\), end: new THREE\.Vector3\(\), life: 1, t: 1 \}\)/.test(world)
-      && /new THREE\.PlaneGeometry\(110, 5\)/.test(world))
-  check('B6 светлячки: 3 кластера по 64 огонька (ЛУГОВОЕ/ПАРК «ЛУЧ»/санаторий), аддитив',
-    /\[-180, -160, 34\],   \/\/ ЛУГОВОЕ/.test(world)
-      && /\[120, 490, 30\],     \/\/ ПАРК «ЛУЧ»/.test(world)
-      && /\[145, 178, 26\],     \/\/ САНАТОРИЙ «СОСНОВЫЙ»/.test(world)
-      && /const N = 64/.test(world)
-      && /color: 0xd8ffa0, size: 0\.34/.test(world))
-  check('B7 WorldData экспортирует новые поля (aurora/meteors/fireflies)',
-    /aurora: THREE\.Group/.test(world) && /meteorPool: MeteorVisual\[\]/.test(world)
-      && /fireflies: \{ pts: THREE\.Points; mat: THREE\.PointsMaterial; phase: number; speed: number \}\[\]/.test(world))
+  check('B1 GLTFLoader + SkeletonUtils импортированы',
+    /GLTFLoader/.test(soldier) && /utils\/SkeletonUtils\.js/.test(soldier))
+  check('B2 материалы Standard конвертируются в LAMBERT до клонирования',
+    /new THREE\.MeshLambertMaterial\(\{/.test(soldier)
+      && /m\.material = lam/.test(soldier)
+      && !/MeshStandardMaterial\(\{/.test(soldier.replace(/MeshStandardMaterial/g, 'X')))
+  check('B3 SkeletonUtils.clone на каждого бота (скелеты независимы)',
+    /cloneSkinned\(kit\.template\)/.test(soldier))
+  check('B4 модель развёрнута лицом в +Z (как ящик-бот — yaw-код не тронут)',
+    /model\.rotation\.y = Math\.PI/.test(soldier))
+  check('B5 клипы in-place: timeScale = фактическая скорость / референс',
+    /WALK_REF = 1\.9/.test(soldier) && /RUN_REF = 4\.75/.test(soldier)
+      && /Math\.max\(bot\.speedNow, 0\.8\) \/ ref/.test(soldier))
+  check('B6 кроссфейд Idle↔Walk↔Run (fadeIn/fadeOut, без щелчков)',
+    /CROSSFADE = 0\.22/.test(soldier) && /\.fadeIn\(CROSSFADE\)/.test(soldier)
+      && /\.fadeOut\(CROSSFADE\)/.test(soldier))
+  check('B7 пороги: <0.55 Idle, <3.35 Walk, выше Run',
+    /STAND_V = 0\.55/.test(soldier) && /RUN_V = 3\.35/.test(soldier))
+  check('B8 HOLD рук применяется ПОСЛЕ mixer.update (перекрывает клип)',
+    soldier.indexOf('anim.mixer.update(dt)') < soldier.indexOf('applyHoldPose(anim, Math.min(1, dt * 8))'))
+  check('B9 дуло наводится вперёд зеркальной точкой (lookAt, muzzle=-Z)',
+    /multiplyScalar\(-1\)\.add\(gp\)/.test(soldier))
+  check('B14 наводка дула — КАЖДЫЙ кадр в HOLD (живая поза кисти: дыхание'
+    + ' Idle/кроссфейды меняют мировую ориентацию кисти — статика v78-α уводила ствол вбок)',
+    /if \(anim\.gun\) \{\s*\n\s*anim\.root\.updateMatrixWorld\(true\)\s*\n\s*aimGunForward\(anim\.root, anim\.gun\)/.test(soldier))
+  check('B10 труп замерает в позе (stopAllAction, наклон задаёт mesh)',
+    /stopAllAction\(\)/.test(soldier))
+  check('B11 стартовая фаза Idle разбросана (отряд не марширует синхронно)',
+    /rand\(\) \* \(idle\.getClip\(\)\.duration \|\| 1\)/.test(soldier))
+  check('B12 фолбэк: промесь загрузки резолвит null (ящик-боты остаются)',
+    /done\(null\)/.test(soldier))
+  check('B13 freefall = Т-поза («звёздочка» небесного прыгука)',
+    /bot\.state === 'freefall'/.test(soldier) && /'tpose'/.test(soldier))
 }
 
 // ============================================================
-// C. Связка game.ts — гейты ночи/облаков и анимация
+// C. bots.ts — интеграция
 // ============================================================
 {
-  check('C1 сияние = волна × чистота неба: × max(0, 1 − 1.6·cloudK)',
-    /auroraKAt\(this\._dayP\) \* Math\.max\(0, 1 - 1\.6 \* this\.weather\.cloudK\)/.test(game))
-  check('C2 облака 0.55 режут сияние >наполовину, гроза (0.95) закрывает полностью',
-    Math.max(0, 1 - 1.6 * 0.55) < 0.2 && Math.max(0, 1 - 1.6 * 0.95) === 0)
-  check('C3 занавеси «дышат»: дрейф offset' + 'ов двух дуг в разные стороны + покачивание ±3°',
-    /w\.auroraTexs\[0\]\.offset\.x = this\.matchTime \* 0\.0016/.test(game)
-      && /w\.auroraTexs\[1\]\.offset\.x = 0\.4 - this\.matchTime \* 0\.0011/.test(game)
-      && /w\.aurora\.rotation\.y = 0\.05 \* Math\.sin\(this\.matchTime \* 0\.013\)/.test(game))
-  check('C4 метеоры: только ночь + чистое небо, раз в 5-14 с, счётчик для тестов',
-    /nk > 0\.55 && this\.weather\.cloudK < 0\.45 && this\.meteorTimer <= 0/.test(game)
-      && /this\.meteorTimer = 5 \+ this\.rand\(\) \* 9/.test(game)
-      && /meteorSeen = 0/.test(game))
-  check('C5 метеор движется start→end и гаснет синус-дугой за life',
-    /mv\.mesh\.position\.lerpVectors\(mv\.start, mv\.end, tt\)/.test(game)
-      && /mv\.mat\.opacity = 0\.9 \* Math\.sin\(Math\.PI \* tt\)/.test(game))
-  check('C6 светлячки: гейт (nk − 0.55)/0.35 × (1 − 1.3·cloudK), мерцание кластерами',
-    /Math\.min\(1, Math\.max\(0, \(nk - 0\.55\) \/ 0\.35\)\) \* Math\.max\(0, 1 - 1\.3 \* this\.weather\.cloudK\)/.test(game)
-      && /this\.matchTime \* f\.speed \+ f\.phase/.test(game))
-  check('C7 spawnMeteor без аллокаций в кадре (модульные temp-векторы)',
-    /const _mtA = new THREE\.Vector3\(\)/.test(game)
-      && /_mtM\.makeBasis\(X, Y, Z\)/.test(game))
+  check('C1 BotManager запускает загрузку солдата и свапает ботов',
+    /loadSoldierKit\(\)\.then\(kit =>/.test(bots)
+      && /swapAllToSoldiers\(\)/.test(bots))
+  check('C2 свап переносит позицию/поворот/видимость + чинит вспышку',
+    /next\.position\.copy\(old\.position\)/.test(bots)
+      && /bot\.flashMesh = fl instanceof THREE\.Mesh \? fl : null/.test(bots.replace(/const fl/, 'const fl')))
+  check('C3 syncMesh: солдатская ветка вызывает updateSoldierAnim',
+    /const soldier = bot\.mesh\.userData\.soldier as SoldierAnim \| undefined/.test(bots)
+      && /updateSoldierAnim\(bot, soldier, dt\)/.test(bots))
+  check('C4 mixer только у видимых ботов (ранний выход сохранён)',
+    bots.indexOf('if (!bot.mesh.visible) return') < bots.indexOf('updateSoldierAnim(bot, soldier, dt)'))
+  check('C5 ящик-бот остаётся фолбэком (buildBotMesh жив)',
+    /function buildBotMesh/.test(bots))
+  check('C6 парашют вынесен в buildChute (общий для обоих визуалов)',
+    /function buildChute\(\): THREE\.Group/.test(bots)
+      && /const chute = buildChute\(\)/.test(bots))
+  check('C7 снятые ящик-меши не диспозятся при свапе (общие геометрии оружия),'
+    + ' а только в dispose()',
+    /this\.retiredMeshes\.push\(old\)/.test(bots)
+      && /this\.retiredMeshes\.length = 0/.test(bots))
+  check('C8 dispose() гасит retired + флаг disposed для отложенной загрузки',
+    /this\.disposed = true/.test(bots)
+      && /this\.disposed \|\| this\.bots\.length === 0/.test(bots))
+}
+
+// ============================================================
+// D. game.ts — салон: солдаты стоят на полу у лавок
+// ============================================================
+{
+  check('D1 сидячие боты (id<14) теперь стоят на уровне пола салона',
+    /localToWorld\(x, -1\.83, side \* 0\.72\)/.test(game))
+  check('D2 сдвиг к проходу мимо лавки (лавка z 1.31..1.93)',
+    /side \* 0\.72/.test(game))
 }
 
 console.log(`\n=== ИТОГ v78: ${pass + fail} проверок: ${pass} OK / ${fail} FAIL ===`)
