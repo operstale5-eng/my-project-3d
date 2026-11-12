@@ -24,11 +24,14 @@ function toTexture(cv: HTMLCanvasElement, aniso = 4): THREE.CanvasTexture {
 }
 
 // ------------------------------------------------------------
-// Кирпич (тычковая кладка). grayscale-множитель
+// Кирпич (тычковая кладка). grayscale-множитель.
+// v74 «КЕРАМИКА»: ЗАПЕЧЁННЫЙ рельеф — фаски-блики сверху,
+// тень снизу/в швах: кирпич «выпуклый» при любом освещении,
+// без bumpMap и без PBR (нагрузка — ноль, это всё тот же canvas)
 // ------------------------------------------------------------
 export function makeBrickTexture(): THREE.CanvasTexture {
   const [cv, g] = makeCanvas(256)
-  g.fillStyle = '#9b9b9b' // раствор
+  g.fillStyle = '#8a8a8a' // раствор (темнее кирпича — швы утоплены)
   g.fillRect(0, 0, 256, 256)
   const rows = 8
   const bh = 256 / rows
@@ -36,16 +39,43 @@ export function makeBrickTexture(): THREE.CanvasTexture {
     const off = (r % 2) * 32
     for (let bx = -32; bx < 256; bx += 64) {
       const x = bx + off
+      const y = r * bh
       const v = Math.round(rnd(178, 235))
-      g.fillStyle = `rgb(${v},${v},${v})`
-      g.fillRect(x + 2, r * bh + 2, 60, bh - 4)
+      // выпуклый кирпич: верх ловит свет, низ уходит в тень
+      const grad = g.createLinearGradient(0, y, 0, y + bh)
+      const vt = Math.min(255, v + 24)
+      grad.addColorStop(0, `rgb(${vt},${vt},${vt})`)
+      grad.addColorStop(0.5, `rgb(${v},${v},${v})`)
+      grad.addColorStop(1, `rgb(${v - 30},${v - 30},${v - 30})`)
+      g.fillStyle = grad
+      g.fillRect(x + 2, y + 2, 60, bh - 4)
+      // верхняя фаска-блик (свет ловит кромка)
+      g.fillStyle = 'rgba(255,255,255,0.14)'
+      g.fillRect(x + 2, y + 2, 60, 2)
+      // скосы у вертикальных швов (кромка кирпича)
+      g.fillStyle = 'rgba(0,0,0,0.20)'
+      g.fillRect(x + 2, y + 2, 2, bh - 4)
+      g.fillRect(x + 60, y + 2, 2, bh - 4)
       // лёгкая пестрота внутри кирпича
       for (let i = 0; i < 14; i++) {
         const dv = Math.round(rnd(-22, 22))
         g.fillStyle = `rgba(${dv > 0 ? 255 : 0},${dv > 0 ? 255 : 0},${dv > 0 ? 255 : 0},${Math.abs(dv) / 255})`
         g.fillRect(x + 2 + rnd(0, 56), r * bh + 2 + rnd(0, bh - 6), rnd(2, 7), rnd(1, 3))
       }
+      // скол угла (реже)
+      if (Math.random() < 0.28) {
+        const cx = Math.random() < 0.5 ? x + 3 : x + 59
+        g.fillStyle = 'rgba(0,0,0,0.25)'
+        g.beginPath()
+        g.moveTo(cx, y + 3)
+        g.lineTo(cx + (cx < x + 30 ? 5 : -5), y + 3)
+        g.lineTo(cx, y + 9)
+        g.closePath(); g.fill()
+      }
     }
+    // тень ряда: раствор под кирпичами глубже (перекрытие кладки)
+    g.fillStyle = 'rgba(0,0,0,0.16)'
+    g.fillRect(0, r * bh + bh - 4, 256, 4)
   }
   // потёки
   for (let i = 0; i < 5; i++) {
@@ -156,34 +186,75 @@ export function makeMetalTexture(): THREE.CanvasTexture {
 }
 
 // ------------------------------------------------------------
-// Черепица-«гонг»: ряды перекрывающихся лепестков
+// КЕРАМИЧЕСКАЯ ЧЕРЕПИЦА: ряды перекрывающихся лепестков с
+// запечённым рельефом — гребень лепестка ловит свет, низ
+// уходит в тень нахлёста, продольные желобки-«волны»,
+// тёплый терракотовый подтон и мох в тенях (v74 «КЕРАМИКА»)
 // ------------------------------------------------------------
 export function makeShingleTexture(): THREE.CanvasTexture {
-  const [cv, g] = makeCanvas(256)
+  const [cv, g] = makeCanvas(512)
   g.fillStyle = '#8f8f8f'
-  g.fillRect(0, 0, 256, 256)
+  g.fillRect(0, 0, 512, 512)
   const rows = 6
-  const rh = 256 / rows
+  const rh = 512 / rows
+  const tw = 85
   for (let r = 0; r < rows; r++) {
-    const off = (r % 2) * 21
-    for (let x = -42; x < 256; x += 42) {
-      const v = Math.round(rnd(160, 225))
-      g.fillStyle = `rgb(${v},${Math.round(v * 0.97)},${Math.round(v * 0.93)})`
-      g.beginPath()
+    const off = (r % 2) * (tw / 2)   // шахматный стык рядов — как кладка
+    for (let x = -tw; x < 512; x += tw) {
       const px = x + off, py = r * rh
-      g.moveTo(px, py)
-      g.lineTo(px + 42, py)
-      g.lineTo(px + 42, py + rh - 3)
-      g.quadraticCurveTo(px + 21, py + rh + 5, px, py + rh - 3)
+      const v = Math.round(rnd(140, 250))
+      // тёплая керамика: краснее к синему каналу (сильный подтон)
+      const grad = g.createLinearGradient(0, py, 0, py + rh)
+      grad.addColorStop(0, `rgb(${v},${Math.round(v * 0.955)},${Math.round(v * 0.90)})`)
+      grad.addColorStop(0.55, `rgb(${v - 18},${Math.round((v - 18) * 0.92)},${Math.round((v - 18) * 0.85)})`)
+      grad.addColorStop(1, `rgb(${v - 62},${Math.round((v - 62) * 0.90)},${Math.round((v - 62) * 0.82)})`)
+      g.fillStyle = grad
+      g.beginPath()
+      g.moveTo(px, py + 1)
+      g.lineTo(px + tw, py + 1)
+      g.lineTo(px + tw, py + rh - 6)
+      g.quadraticCurveTo(px + tw / 2, py + rh + 10, px, py + rh - 6)
       g.closePath()
       g.fill()
-      g.strokeStyle = 'rgba(0,0,0,0.35)'
-      g.lineWidth = 1
+      // вертикальный шов между лепестками (шахма читается как кладка)
+      g.fillStyle = 'rgba(0,0,0,0.25)'
+      g.fillRect(px, py + 2, 3, rh - 12)
+      // жёлоба-«волны» глиняного лепестка (2 дуги на плитку)
+      g.strokeStyle = 'rgba(0,0,0,0.30)'
+      g.lineWidth = 5
+      g.beginPath()
+      g.moveTo(px + 24, py + 2)
+      g.quadraticCurveTo(px + 24, py + rh - 10, px + 16, py + rh - 4)
+      g.stroke()
+      g.beginPath()
+      g.moveTo(px + 60, py + 2)
+      g.quadraticCurveTo(px + 60, py + rh - 10, px + 68, py + rh - 4)
+      g.stroke()
+      // блик на гребне ряда
+      g.fillStyle = 'rgba(255,255,255,0.12)'
+      g.fillRect(px + 2, py + 2, tw - 4, 4)
+      // мох в тени нахлёста (редко)
+      if (Math.random() < 0.18) {
+        g.fillStyle = 'rgba(58,72,40,0.12)'
+        g.beginPath()
+        g.ellipse(px + rnd(8, 76), py + rh - rnd(6, 14), rnd(4, 10), rnd(2, 4), 0, 0, Math.PI * 2)
+        g.fill()
+      }
+    }
+  }
+  // ТЕНИ НАХЛЁСТА — ФИГУРНЫЕ ПОЛУМЕСЯЦЫ вдоль нижней кромки каждого
+  // лепестка (VLM-урок v74: прямая полоса = «доски», изогнутая = черепица)
+  for (let r = 0; r < rows; r++) {
+    const off = (r % 2) * (tw / 2)
+    for (let x = -tw; x < 512; x += tw) {
+      const px = x + off, py = r * rh
+      g.beginPath()
+      g.moveTo(px, py + rh - 7)
+      g.quadraticCurveTo(px + tw / 2, py + rh + 10, px + tw, py + rh - 7)
+      g.lineWidth = 15
+      g.strokeStyle = 'rgba(0,0,0,0.48)'
       g.stroke()
     }
-    // тень под рядом
-    g.fillStyle = 'rgba(0,0,0,0.20)'
-    g.fillRect(0, r * rh + rh - 4, 256, 3)
   }
   return toTexture(cv)
 }
@@ -326,6 +397,10 @@ export function applyWorldTexture(
         }`,
       )
   }
+  // v74 «КЕРАМИКА»: маркер детального материала — запечка VC
+  // (bakeStaticRoot) такие материалы НЕ склеивает: в VC-бакете
+  // onBeforeCompile теряется и стены становятся плоской заливкой
+  ;(mat as unknown as { __detail?: boolean }).__detail = true
   // разные текстуры → разные варианты программы
   mat.customProgramCacheKey = () => `wtex_${tex.uuid}_${scale.toFixed(3)}_${strength.toFixed(3)}_${mode}`
   return mat
