@@ -560,6 +560,15 @@ export class GameAudio {
     this.rainNodes = { src, gain: g }
   }
 
+  /** v76 «ЦИКЛОН»: громкость дождя — по интенсивности фронта
+   * (морось 0.35 → тихий шелест ~0.023, ливень 1.0 → полные
+   * 0.085; стартовый разгон 0.9 с уже мягкий) */
+  rainSet(k: number) {
+    if (!this.ctx || !this.rainNodes) return
+    const v = 0.085 * (0.12 + 0.88 * k * k)
+    try { this.rainNodes.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.6) } catch { /* noop */ }
+  }
+
   stopRain() {
     if (!this.rainNodes) return
     try { this.rainNodes.src.stop() } catch { /* noop */ }

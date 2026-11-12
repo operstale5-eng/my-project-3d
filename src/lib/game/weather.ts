@@ -1,27 +1,69 @@
 // ============================================================
-// Погода: дождь (штрихи-LineSegments в коробке вокруг камеры)
-// + редкие вспышки молний. Один draw call, без аллокаций в кадре.
-// Дождь выпадает примерно в трети матчей — атмосфера + вариативность.
-// v15 «ШТУРМ»: + ТУМАН (~1 матч из 5) — молочная дымка, снайперский
-// матч превращается в игру на подступах.
+// Погода. v76 «ЦИКЛОН»: погода ЖИВЁТ — фронтами.
+// Вместо одной брошенной кости «дождь/туман/ясно» на весь матч
+// остров получает график ключевых кадров (облачность, дождь,
+// гроза, туман 0..1), который плавно разворачивается во времени:
+// ясно → пасмурно → морось/ливень → прояснение. Фронты приходят
+// и уходят, туман рассеивается, гроза гремит только в грозе.
+//
+// В БР — 2-3 фронта за матч (период 330 с); в СВОБОДНОМ МИРЕ
+// фронтовал rollers бесконечно (период 240 с): погода меняется
+// каждые ~4 минуты, как настоящий остров.
+//
+// Рендер прежний и лёгкий: дождь — ОДИН LineSegments в коробке
+// вокруг камеры (интенсивность = доля нарисованных штрихов через
+// setDrawRange, без аллокаций), молнии — ленты-каналы v14.
+// Модуль детерминирован от rand-зерна матча (для юнит-тестов).
 // ============================================================
 
 import * as THREE from 'three'
 import { terrainHeight, waterSurfaceAt } from './world'
 
-export class WeatherSystem {
-  active: boolean
-  /** v15: туман — отдельный режим (взаимоисключающ с дождём) */
-  foggy = false
-  /** v15: множитель видимости для ИИ (в тумане — 0.45) */
-  get visibilityK(): number { return this.foggy ? 0.45 : 1 }
+/** состояние погоды в каналах 0..1 */
+export interface WVec {
+  cloud: number   // облачность (0 ясный круг → 1 свинцовое небо)
+  rain: number    // дождь (морось 0.3 → ливень 1.0)
+  storm: number   // гроза (молнии только > 0.55)
+  fog: number     // туман (видимость 950 → 250 м)
+}
 
+/** детерминированный PRNG (тот же mulberry32, что в world.ts —
+ * свой, чтобы weather.ts не тянул 19k строк мира в тесты) */
+function mulberry32(a: number) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const sm = (k: number) => k * k * (3 - 2 * k)   // smoothstep 0..1
+
+export class WeatherSystem {
+  // текущие значения (обновляются в update; game.ts читает)
+  cloudK = 0.15
+  rainK = 0
+  stormK = 0
+  fogK = 0
+
+  /** совместимость v74: «идёт дождь» (HUD/звук/гейты) */
+  get active(): boolean { return this.rainK > 0.12 }
+  /** совместимость v15: «туман» */
+  get foggy(): boolean { return this.fogK > 0.55 }
+  /** v76: видимость ИИ — плавно (лёгкая дымка уже мешает);
+   * полная = 0.45 (контракт v15 сохранён) */
+  get visibilityK(): number { return 1 - 0.55 * this.fogK }
+
+  private mode: 'br' | 'free'
+  private period: number      // длина одного фронта, с
+  private seed: number
   private mesh: THREE.LineSegments | null = null
   private geo: THREE.BufferGeometry | null = null
   private positions: Float32Array | null = null
   private count = 0
   private vel = 26        // скорость падения, м/с
-  private wind = 5        // снос по ветру, м/с
+  private wind = 5        // снос по ветру, м/с (живой — с порывами)
   private boltT = 0       // таймер до следующей молнии
   private flashT = 0      // сколько ещё держится вспышка
   // v14 «ГРОЗА»: видимый болт — ЛЕНТА-канал (к ядру и свечению)
@@ -33,13 +75,15 @@ export class WeatherSystem {
   private boltPts: THREE.Vector3[] = []
   onThunder?: (dist: number) => void
 
-  constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra', rand: () => number) {
-    // v15: расклад погоды — 32% дождь, 18% туман, 50% ясно
-    const roll = rand()
-    this.active = roll < 0.32
-    this.foggy = !this.active && roll < 0.5
-    if (!this.active) return
+  constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
+    rand: () => number, mode: 'br' | 'free' = 'br') {
+    this.mode = mode
+    this.period = mode === 'free' ? 240 : 330
+    this.seed = Math.floor(rand() * 2 ** 31) || 12345
 
+    // v76: сетку дождя создаём ВСЕГДА — фронт может прийти и
+    // на 300-й секунде (раньше в «ясных» матчах меша не было и
+    // дождь не смог бы начаться). Интенсивность — drawRange.
     this.count = quality === 'low' ? 240 : quality === 'high' ? 420 : 640
     const pos = new Float32Array(this.count * 6)
     for (let i = 0; i < this.count; i++) {
@@ -60,6 +104,7 @@ export class WeatherSystem {
     })
     this.mesh = new THREE.LineSegments(this.geo, mat)
     this.mesh.frustumCulled = false
+    this.mesh.visible = false        // включается первым дождём
     scene.add(this.mesh)
     this.boltT = 10 + Math.random() * 14
 
@@ -95,42 +140,123 @@ export class WeatherSystem {
     for (let i = 0; i < 16; i++) this.boltPts.push(new THREE.Vector3())
   }
 
-  /** Обновление: дождь следует за камерой; возвращает силу вспышки молнии 0..1 */
-  update(dt: number, cameraPos: THREE.Vector3): { flash: number } {
-    if (!this.active || !this.positions || !this.mesh || !this.geo) return { flash: 0 }
+  /** v76: цель фронта №i (i = −1 — стартовое состояние матча).
+   * Коррелировано по-настоящему: гроза без ливня не бывает,
+   * туман — под низкая облачность без дождя, как на острове */
+  private target(i: number): WVec {
+    const r = mulberry32((this.seed + Math.max(0, i + 1) * 7919) | 0)
+    const roll = r()
+    if (roll < 0.40) {          // ясный фронт
+      return { cloud: 0.08 + r() * 0.22, rain: 0, storm: 0, fog: 0 }
+    }
+    if (roll < 0.58) {          // пасмурный фронт
+      return { cloud: 0.55 + r() * 0.3, rain: 0, storm: 0, fog: 0.04 * r() }
+    }
+    if (roll < 0.80) {          // дождливый фронт
+      return { cloud: 0.7 + r() * 0.25, rain: 0.35 + r() * 0.5, storm: 0, fog: 0.05 * r() }
+    }
+    if (roll < 0.88) {          // ГРОЗА
+      return { cloud: 0.95 + r() * 0.05, rain: 0.8 + r() * 0.2, storm: 0.7 + r() * 0.3, fog: 0.1 * r() }
+    }
+    // туманный фронт (утренняя дымка с моря)
+    return { cloud: 0.15 + r() * 0.2, rain: 0, storm: 0, fog: 0.75 + r() * 0.25 }
+  }
 
-    const fall = this.vel * dt
-    const drift = this.wind * dt
-    for (let i = 0; i < this.count; i++) {
-      const i6 = i * 6
-      this.positions[i6 + 1] -= fall
-      this.positions[i6 + 4] -= fall
-      this.positions[i6] += drift
-      this.positions[i6 + 3] += drift
-      if (this.positions[i6 + 4] < -4) {
-        // упавшая капля «рождается» сверху в случайной точке коробки
-        const x = (Math.random() - 0.5) * 70
-        const z = (Math.random() - 0.5) * 70
-        const y = 30 + Math.random() * 8
-        const len = 0.55 + Math.random() * 0.35
-        this.positions[i6] = x; this.positions[i6 + 1] = y; this.positions[i6 + 2] = z
-        this.positions[i6 + 3] = x + this.wind * 0.022
-        this.positions[i6 + 4] = y - len
-        this.positions[i6 + 5] = z
+  /** v76: состояние погоды в момент t (сек матча). Блок i —
+   * переход от фронта (i−1) к фронту i за период: конец блока
+   * стыкуется с началом следующего БЕЗ шва (обе точки — target(i)).
+   * Первый блок разгоняется в 1.6 раза быстрее — стартовое
+   * состояние («что было за дверью») успевает смениться к прыжку */
+  stateAt(t: number): WVec {
+    const i = Math.max(0, Math.floor(t / this.period))
+    const frac = (t - i * this.period) / this.period
+    const a = this.target(i - 1)
+    const b = this.target(i)
+    const k = sm(Math.min(1, i === 0 ? frac * 1.6 : frac))
+    return {
+      cloud: a.cloud + (b.cloud - a.cloud) * k,
+      rain: a.rain + (b.rain - a.rain) * k,
+      storm: a.storm + (b.storm - a.storm) * k,
+      fog: a.fog + (b.fog - a.fog) * k,
+    }
+  }
+
+  /** v76: погода словами — для HUD */
+  label(): string {
+    if (this.fogK > 0.6) return 'ТУМАН'
+    if (this.stormK > 0.55) return 'ГРОЗА'
+    if (this.rainK > 0.65) return 'ЛИВЕНЬ'
+    if (this.rainK > 0.12) return 'ДОЖДЬ'
+    if (this.cloudK > 0.62) return 'ПАСМУРНО'
+    if (this.cloudK > 0.32) return 'ОБЛАЧНО'
+    return 'ЯСНО'
+  }
+
+  /** Обновление: дождь следует за камерой; интенсивность фронтов;
+   * возвращает силу вспышки молнии 0..1 + каналы погоды */
+  update(dt: number, cameraPos: THREE.Vector3, t: number): {
+    flash: number; cloud: number; rain: number; storm: number; fog: number
+  } {
+    const s = this.stateAt(t)
+    this.cloudK = s.cloud
+    this.rainK = s.rain
+    this.stormK = s.storm
+    this.fogK = s.fog
+
+    const raining = this.rainK > 0.02
+    if (this.mesh && this.geo && this.positions) {
+      this.mesh.visible = raining
+      if (raining) {
+        // ветер живёт: бриз + порывы, сильнее в дождь/грозу
+        this.wind = (2.5 + 6.5 * this.rainK + 3 * this.stormK)
+          * (0.8 + 0.25 * Math.sin(t * 0.31) + 0.12 * Math.sin(t * 1.7))
+        const fall = this.vel * (0.85 + 0.3 * this.rainK) * dt
+        const drift = this.wind * dt
+        // все капли падают всегда (чтобы усиление дождя не
+        // «выпрыгивало» из воздуха) — рисуется только доля
+        for (let i = 0; i < this.count; i++) {
+          const i6 = i * 6
+          this.positions[i6 + 1] -= fall
+          this.positions[i6 + 4] -= fall
+          this.positions[i6] += drift
+          this.positions[i6 + 3] += drift
+          if (this.positions[i6 + 4] < -4) {
+            const x = (Math.random() - 0.5) * 70
+            const z = (Math.random() - 0.5) * 70
+            const y = 30 + Math.random() * 8
+            const len = 0.55 + Math.random() * 0.35
+            this.positions[i6] = x; this.positions[i6 + 1] = y; this.positions[i6 + 2] = z
+            this.positions[i6 + 3] = x + this.wind * 0.022
+            this.positions[i6 + 4] = y - len
+            this.positions[i6 + 5] = z
+          }
+        }
+        this.geo.attributes.position.needsUpdate = true
+        this.mesh.position.copy(cameraPos)
+        // v76: интенсивность = сколько штрихов рисуем (drawRange
+        // — ноль аллокаций) + плотнее цвет в ливень
+        const activeN = Math.round(this.count * Math.min(1, this.rainK * 1.15))
+        this.geo.setDrawRange(0, activeN * 2)
+        const mat = this.mesh.material as THREE.LineBasicMaterial
+        mat.opacity = 0.34 * (0.25 + 0.75 * Math.min(1, this.rainK))
       }
     }
-    this.geo.attributes.position.needsUpdate = true
-    this.mesh.position.copy(cameraPos)
 
-    // молнии: вспышка + видимый болт + гром (со задержкой, как в жизни)
+    // молнии: только в ГРОЗЕ (stormK > 0.55), чаще при пике;
+    // вспышка + видимый болт + гром (с задержкой, как в жизни)
     let flash = 0
-    this.boltT -= dt
-    if (this.boltT <= 0) {
-      this.boltT = 14 + Math.random() * 24
-      this.flashT = 0.22
-      const dist = 150 + Math.random() * 600
-      this.spawnBolt(cameraPos, dist)
-      this.onThunder?.(dist)
+    if (this.stormK > 0.55) {
+      this.boltT -= dt
+      if (this.boltT <= 0) {
+        this.boltT = (14 + Math.random() * 24) * (1.25 - 0.55 * this.stormK)
+        this.flashT = 0.22
+        const dist = 150 + Math.random() * 600
+        this.spawnBolt(cameraPos, dist)
+        this.onThunder?.(dist)
+      }
+    } else {
+      // фронт ушёл — следующая гроза начинается «с нуля»
+      this.boltT = Math.max(this.boltT, 8)
     }
     if (this.flashT > 0) {
       this.flashT -= dt
@@ -150,7 +276,7 @@ export class WeatherSystem {
         this.boltBranch.visible = false
       }
     }
-    return { flash }
+    return { flash, cloud: this.cloudK, rain: this.rainK, storm: this.stormK, fog: this.fogK }
   }
 
   /** v14 «ГРОЗА»: ломаный канал от неба до земли + ветвь.

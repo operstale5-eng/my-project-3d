@@ -29,7 +29,7 @@ const store = read('src/store/gameStore.ts')
 
 let pass = 0, fail = 0
 function check(name: string, ok: boolean, extra = '') {
-  if (!ok) fail++
+  if (ok) pass++; else fail++
   console.log(`${ok ? '✓' : '✗ FAIL'} ${name}${extra ? ' — ' + extra : ''}`)
   if (!ok && extra) console.log(`   ${extra}`)
 }
@@ -38,10 +38,13 @@ function check(name: string, ok: boolean, extra = '') {
 // A. ДЕРЕВО — текстура
 // ============================================================
 {
-  const fn = tex.slice(tex.indexOf('makeGunWoodTexture'), tex.indexOf('makePlasterTexture'))
+  // v76: slice теперь от «export function» — раньше срез начинался
+  // с имени и «export function» в проверку не попадал (ложный FAIL)
+  const fn = tex.slice(
+    tex.indexOf('// v75 «ДЕРЕВО»'), tex.indexOf('makePlasterTexture'))
 
   check('A1 makeGunWoodTexture экспортируется с кэшем двух вариантов',
-    /export function makeGunWoodTexture\(dark: boolean\)/.test(fn)
+    /export function makeGunWoodTexture\(dark: boolean\)/.test(tex)
       && /gunWoodTexLight/.test(fn) && /gunWoodTexDark/.test(fn))
 
   check('A2 волокно ВДОЛЬ ОСИ U: безье из (0,y) в (256,·) — на боковых'
@@ -87,7 +90,11 @@ function check(name: string, ok: boolean, extra = '') {
   check('B4 buildWeaponModel(\'akm\') в Node жив (мердж не падает без DOM)',
     meshes.length > 0, `мешей: ${meshes.length}`)
 
-  const woodMats = new Set(meshes.map(m => m.material).filter(m =>
+  // v76: mergeWeaponMeshes вешает на слитый меш МАССИВ материалов —
+  // разворачиваем массивы (раньше фильтр их выкидывал: ложный FAIL)
+  const flatMats = meshes.flatMap(m =>
+    Array.isArray(m.material) ? m.material : [m.material])
+  const woodMats = new Set(flatMats.filter(m =>
     m instanceof THREE.MeshStandardMaterial && (m.color.getHex() === 0x7a4a26 || m.color.getHex() === 0x5c3a1e)))
   check('B5 у АКМ есть деревянные части (материалы 0x7a4a26/0x5c3a1e)',
     woodMats.size >= 1, `вариантов: ${woodMats.size}`)

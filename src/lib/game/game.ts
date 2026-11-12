@@ -14,7 +14,7 @@ import { ZiplineSystem } from './zipline'
 import { FishingSystem } from './fishing'
 import { FaunaSystem, type Animal } from './fauna'
 import { BirdSystem, ButterflySystem, type Bird } from './birds'
-import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul } from './daycycle'
+import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul, DAY_LOOP, DAY_FREE_START, dayPhaseLabel } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData, TurretVisual } from './world'
 import { LootManager, Airdrop, makeLootItem } from './loot'
@@ -113,6 +113,12 @@ export interface HUDState {
   lean: number            // v17 «ШТОРМА»: заглядывание Q/E (−1..1)
   rain: boolean           // идёт дождь
   fog: boolean            // v15 «ШТУРМ»: туман — видимость снижена
+  /** v76 «ЦИКЛОН»: погода словами («ЯСНО/ОБЛАЧНО/ПАСМУРНО/ДОЖДЬ/
+   *  ЛИВЕНЬ/ГРОЗА/ТУМАН») — фронт сейчас, для HUD */
+  weatherLabel: string
+  /** v76: время суток словами («УТРО/ДЕНЬ/…/НОЧЬ/РАССВЕТ») —
+   *  в свободном мире это главные «часы» игрока */
+  dayLabel: string
   stamina: number         // v15 «ШТУРМ»: выносливость спринта 0..100
   hitSeq: number          // v15: номер попадания — ключ анимации урона
   nick: string            // v15 «ПОЗЫВНОЙ»: ник игрока
@@ -728,6 +734,16 @@ export class Game {
   // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
   private weather!: WeatherSystem
   private rainStarted = false
+  /** v76 «ЦИКЛОН»: прогресс суток 0..1 — БР: min(1,t/630);
+   *  свободный мир: непрерывный круг DAY_LOOP (день→ночь→РАССВЕТ) */
+  private _dayP = 0
+  /** v76: базовые границы тумана (погода водит их каждый кадр) */
+  private _fogBaseNear = 140
+  private _fogBaseFar = 950
+  /** v76 «ЦИКЛОН»: погодные множители света текущего кадра
+   *  (для отладочных проб и согласования с внешним светом) */
+  private _sunW = 1
+  private _ambW = 1
   private ambientBase = 1
 
   // ---- ДЫМОВЫЕ ГРАНАТЫ: активные завесы ----
@@ -837,6 +853,11 @@ export class Game {
     const skyColor = new THREE.Color(0x9db8c9)
     this.scene.background = skyColor
     this.scene.fog = new THREE.Fog(skyColor, 140, ultra ? 1150 : hiQ ? 950 : 620)
+    // v76 «ЦИКЛОН»: база тумана по качеству — фронтальная погода
+    // теперь водит near/far КАЖДЫЙ КАДР (дождь придвигает, туман
+    // сжимает до 250 м, ясность возвращает)
+    this._fogBaseNear = 140
+    this._fogBaseFar = ultra ? 1150 : hiQ ? 950 : 620
 
     this.camera = new THREE.PerspectiveCamera(settings.fov, window.innerWidth / window.innerHeight, 0.1, 3000)
 
@@ -912,8 +933,14 @@ export class Game {
       ;(window as unknown as { __dc?: unknown[] }).__dc = dynamicColliders
     }
 
-    // ---------- погода (дождь + молнии в трети матчей; v15: + туман) ----------
-    this.weather = new WeatherSystem(this.scene, settings.quality, this.rand)
+    // ---------- погода. v76 «ЦИКЛОН»: ФРОНТАЛЬНАЯ живая погода —
+    // облачность/дождь/гроза/туман разворачиваются по графику
+    // ключевых кадров (2-3 фронта за матч БР; в свободном мире
+    // валы крутятся вечно). Все эффекты на СВЕТ/ТУМАН/НЕБО теперь
+    // применяются КАЖДЫЙ КАДР (раньше — одна брошенная кость
+    // на старте и статика на весь матч) ----------
+    this.weather = new WeatherSystem(this.scene, settings.quality, this.rand,
+      this.freeMode ? 'free' : 'br')
     this.weather.onThunder = dist => {
       // гром приходит с задержкой — как в жизни
       // v13 БАГФИКС: если матч уже закрыт (вышли в меню) — звук не играем
@@ -922,28 +949,17 @@ export class Game {
       // греметь через 2.6 с, дальняя — через 0.7 с)
       setTimeout(() => { if (!this.disposed) audio.thunder(dist) }, dist / 343 * 1000)
     }
-    if (this.weather.active) {
-      // пасмурное небо: меньше света, туман ближе
-      this.ambientLight.intensity *= 0.66
-      this.sunLight.intensity *= 0.45
-      if (this.scene.fog instanceof THREE.Fog) {
-        this.scene.fog.near = 80
-        this.scene.fog.far = Math.min(this.scene.fog.far, 640)
-      }
-    }
-    // v15 «ШТУРМ» — ТУМАН: молочная дымка до ~240 м. Снайперская
-    // перестрелка превращается в ближний бой; боты видят игрока
-    // заметно хуже (детект × 0.45), дальние меши отрезаются раньше
-    if (this.weather.foggy) {
-      this.ambientLight.intensity *= 0.9
-      this.sunLight.intensity *= 0.6
-      if (this.scene.fog instanceof THREE.Fog) {
-        this.scene.fog.near = 22
-        this.scene.fog.far = 250
-      }
+    // v76: стартовое состояние фронтов применяем сразу (первый
+    // кадр чуть позже всё равно повторит) — чтобы первые секунды
+    // матча (в самолёте) не были «ясными по ошибке»
+    {
+      const s0 = this.weather.stateAt(0)
+      this.weather.cloudK = s0.cloud; this.weather.rainK = s0.rain
+      this.weather.stormK = s0.storm; this.weather.fogK = s0.fog
     }
     this.ambientBase = this.ambientLight.intensity
-    // v29 «ЗАКАТ»: база солнца (с уже учтённой погодой) + стартовое направление
+    // v29 «ЗАКАТ»: база солнца + стартовое направление (погодные
+    // множители теперь живут в кадре, а не спечены на старте)
     this._sunBase = this.sunLight.intensity
     this._sunDir.copy(SUN_DIR)
     this._sunOff.copy(SUN_DIR).multiplyScalar(173)
@@ -1015,10 +1031,13 @@ export class Game {
     this.bots.effects = this.effects
     // v14: отсечение мешей ботов — по дальности тумана (было жёстко
     // 480 м: на high/ultra боты исчезали задолго до тумана, а стрелять
-    // по ним было можно — снайперская игра >480 м была невозможна)
+    // по ним было можно — снайперская игра >480 м была невозможна).
+    // v76: туман теперь живой (фронт) — cullDist обновляется каждый
+    // кадр вместе с погодой, НЕ одноразово на старте
     if (this.scene.fog instanceof THREE.Fog) this.bots.cullDist = this.scene.fog.far * 0.95
     // v15: в тумане боты замечают игрока/друг друга заметно хуже
-    this.bots.detectMul = this.weather.foggy ? 0.45 : 1
+    // (v76: тоже каждый кадр — плавно с плотностью тумана)
+    this.bots.detectMul = this.weather.visibilityK
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
     // v60 «ПЛАВНОСТЬ»: техника отсекается по той же дальности тумана
     // (900+ м — неразличимые точки; каждая машина ~15-20 draw calls)
@@ -1721,7 +1740,7 @@ export class Game {
     this.spectateBot = null
     this.cycleSpectate()
     // дождь продолжает шуметь и в наблюдении
-    if (this.weather.active && this.rainStarted) audio.startRain()
+    if (this.weather.rainK > 0.12) audio.startRain()
   }
 
   cycleSpectate() {
@@ -4175,8 +4194,16 @@ export class Game {
     const dt = Math.min(0.05, rawDt)
     if (dt <= 0) return true
     this.matchTime += dt
-    // v29 «ЗАКАТ»: состояние дня — в начале кадра (до всех consumers)
-    dayStateAt(Math.min(1, this.matchTime / 630), this._dayState)
+    // v29 «ЗАКАТ»/v76 «ЦИКЛОН»: состояние дня — в начале кадра (до
+    // всех consumers). БР: расписание 630 с ОДНОСТОРОННЕЕ (утро→
+    // ночь, эндшпиль в темноте — контракт v33 не тронут). СВОБОДНЫЙ
+    // МИР: сутки ЗАМКНУТЫ в круг DAY_LOOP=480 с — за 8 минут
+    // проживается полный день, включая РАССВЕТ после ночи
+    const dayP = this.freeMode
+      ? (DAY_FREE_START + this.matchTime / DAY_LOOP) % 1
+      : Math.min(1, this.matchTime / 630)
+    this._dayP = dayP
+    dayStateAt(dayP, this._dayState)
 
     // ---- ФПС + адаптивное разрешение (стабильный фреймрейт) ----
     // скользящее окно ~60 кадров; единичные фризы (>0.5 c — загрузки,
@@ -4277,7 +4304,11 @@ export class Game {
         this.meteoWindDir += (Math.sin(this.matchTime * 0.061) * 0.6
           + Math.sin(this.matchTime * 0.017 + 2.4) * 0.4) * dt * 0.5
         const gust = 1 + Math.sin(this.matchTime * 0.9) * 0.25 + Math.sin(this.matchTime * 2.3 + 1.7) * 0.15
-        const spin = (this.weather.active ? 7.5 : 2.6) * gust
+        // v76: ветер — НЕ бинарь: сила фронта (дождь+гроза 0..1)
+        // крутит анемометр/натягивает конусы плавно (морось — уже
+        // заметный ветер, ливень с грозой — полный шквал)
+        const windy = Math.min(1, this.weather.rainK * 0.8 + this.weather.stormK)
+        const spin = (2.6 + 4.9 * windy) * gust
         ma.anemometer.rotation.y += spin * dt
         let diff = this.meteoWindDir - ma.vane.rotation.y
         while (diff > Math.PI) diff -= Math.PI * 2
@@ -4292,7 +4323,7 @@ export class Game {
           while (wd > Math.PI) wd -= Math.PI * 2
           while (wd < -Math.PI) wd += Math.PI * 2
           ma.windsock.rotation.y += wd * Math.min(1, dt * 1.5)
-          const strength = (this.weather.active ? 0.85 : 0.45)
+          const strength = (0.45 + 0.4 * Math.min(1, this.weather.rainK * 0.8 + this.weather.stormK))
             + Math.sin(this.matchTime * 1.1) * 0.1 + Math.sin(this.matchTime * 2.7 + 0.6) * 0.06
           // v52: штиль повисает ЗАМЕТНО (до ~28°), шквал — горизонт
           const sag = Math.max(0.1, 1 - strength) * 0.85
@@ -4307,7 +4338,7 @@ export class Game {
           while (wd2 > Math.PI) wd2 -= Math.PI * 2
           while (wd2 < -Math.PI) wd2 += Math.PI * 2
           pa.towerSock.rotation.y += wd2 * Math.min(1, dt * 1.5)
-          const strength2 = (this.weather.active ? 0.85 : 0.45)
+          const strength2 = (0.45 + 0.4 * Math.min(1, this.weather.rainK * 0.8 + this.weather.stormK))
             + Math.sin(this.matchTime * 1.1) * 0.1 + Math.sin(this.matchTime * 2.7 + 0.6) * 0.06
           const sag2 = Math.max(0.1, 1 - strength2) * 0.85
           if (pa.towerSockCone) pa.towerSockCone.rotation.z = -sag2
@@ -4826,21 +4857,42 @@ export class Game {
     // ---- эффекты (трассеры, декали, дым, вспышки, кольца) ----
     this.effects.update(dt)
 
-    // ---- погода: дождь следует за камерой, молнии бьют вспышкой ----
-    const wres = this.weather.update(dt, this.camera.position)
+    // ---- погода: фронталы живой погоды (облачность/дождь/гроза/
+    // туман), дождь следует за камерой, молнии бьют вспышкой ----
+    const wres = this.weather.update(dt, this.camera.position, this.matchTime)
+    // v76: погодные множители света — плавно с фронтами (раньше
+    // спекались один раз на старте матча). Дождь 1.0: солнце ×~0.45,
+    // ambient ×~0.63 — численно совпадает со старым раскладом;
+    // теперь то же самое приходит/уходит вместе с фронтом
+    const wCloud = Math.max(0, wres.cloud - 0.35)
+    const sunW = (1 - 0.42 * wres.rain) * (1 - 0.45 * wCloud) * (1 - 0.5 * wres.fog)
+    const ambW = (1 - 0.34 * wres.rain) * (1 - 0.27 * wCloud) * (1 - 0.12 * wres.fog)
+    this._sunW = sunW
+    this._ambW = ambW
     // v29: множитель ambient от времени суток (вычислен в начале кадра)
-    // умножается на вспышку молнии
-    this.ambientLight.intensity = this.ambientBase * this._dayState.ambI * (1 + wres.flash * 2.4)
+    // умножается на вспышку молнии (v76: + погоду фронта)
+    this.ambientLight.intensity = this.ambientBase * this._dayState.ambI * ambW * (1 + wres.flash * 2.4)
     // v38 «СОВА»: молния через ЭОП — пелена на миг (усилитель
     // усиливает и её). Без ПНВ молния глаз не слепит — как в жизни
     if (this.nvOn && wres.flash > 0.55) {
       this.playerFlashT = Math.max(this.playerFlashT, NV.boltFlashT)
       this.playerFlashPower = Math.max(this.playerFlashPower, 0.75)
     }
-    // звук дождя включается при приземлении
-    if (this.weather.active && !this.rainStarted && this.player.state === 'ground') {
+    // v76: звук дождя — ЖИВЁТ с фронтом: включается при
+    // приземлении (как раньше), но теперь и громкость вслед
+    // интенсивности (морось шелестит, ливень гремит), и
+    // выключается когда фронт ушёл
+    if (!this.rainStarted && wres.rain > 0.12 && this.player.state === 'ground') {
       this.rainStarted = true
       audio.startRain()
+    }
+    if (this.rainStarted) {
+      if (wres.rain > 0.05) {
+        audio.rainSet(wres.rain)
+      } else {
+        this.rainStarted = false
+        audio.stopRain()
+      }
     }
 
     // ---- частицы (пул: умершие возвращаются в пул) ----
@@ -4858,10 +4910,17 @@ export class Game {
       }
     }
 
-    // ---- облака дрейфуют, вода волнуется ----
+    // ---- облака дрейфуют, вода волнуется; вата перекрашивается
+    // фронтом (в дождь/грозу темнеет и густеет, в ясность белеет;
+    // Lambert — свет/оттенок времени суток они получают как все) ----
     for (const c of this.world.clouds.children) {
-      c.position.x += (c.userData.speed ?? 2) * dt
+      c.position.x += (c.userData.speed ?? 2) * dt * (1 + wres.rain * 0.6)
       if (c.position.x > 1300) c.position.x = -1300
+    }
+    {
+      const cg = Math.max(0.45, 1 - 0.42 * wres.rain - 0.22 * wCloud)
+      this.world.cloudMat.color.setHex(0xf6f8fa).multiplyScalar(cg)
+      this.world.cloudMat.opacity = Math.min(0.97, 0.8 + 0.14 * wres.cloud + 0.08 * wres.storm)
     }
     // v17 «ЧАЙКИ»: стаи кружат над побережьями + лёгкое покачивание
     for (const fl of this.world.birds) {
@@ -4904,7 +4963,9 @@ export class Game {
     this._sunDir.copy(day.sunDir)
     this._sunOff.copy(day.sunDir).multiplyScalar(173)
     this.sunLight.color.copy(day.sun)
-    this.sunLight.intensity = this._sunBase * day.sunI
+    // v76: × _sunW — фронтальная погода (пасмурно/ливень/туман
+    // душат солнце плавно, как и рассеивают при прояснении)
+    this.sunLight.intensity = this._sunBase * day.sunI * this._sunW
     this.ambientLight.color.copy(day.ambSky)
     this.ambientLight.groundColor.copy(day.ambGround)
     this._dayAmbI = day.ambI
@@ -4996,7 +5057,8 @@ export class Game {
       // v33: боты в темноте видят хуже (×0.45 в полной ночи,
       // как в тумане); СМЕНЫ погоды теперь учитываются каждый
       // кадр (раньше detectMul ставился один раз на старте)
-      this.bots.detectMul = (this.weather.foggy ? 0.45 : 1) * nightVisionMul(nk)
+      // v76: и туман ПЛАВНЫЙ — видимость × (1 − 0.55·fogK)
+      this.bots.detectMul = this.weather.visibilityK * nightVisionMul(nk)
       // включённый фонарик демаскирует игрока (×1.55);
       // v35: фара-искатель «БАРСА» — ещё хуже (×1.75, берём максимум);
       // v36 «КАРАУЛ»: очередь «УТЁСА» — вспышки 12.7 мм на позиции
@@ -5108,15 +5170,30 @@ export class Game {
       }
     }
 
-    // ---- атмосферное: палитра неба по времени суток; в дождь — пасмурно ----
-    const rainK = this.weather.active ? 0.55 : 1
-    // v15: в туман небо высветлено в молочно-серое (цвет тумана = низ неба)
-    const fogK = this.weather.foggy ? 0.96 : 1
-    this.world.skyUniforms.topColor.value.copy(day.top).multiplyScalar(rainK * fogK)
-    this.world.skyUniforms.bottomColor.value.copy(day.bot).multiplyScalar(rainK)
-    if (this.weather.foggy) this.world.skyUniforms.bottomColor.value.lerp(this._milkColor, 0.75)
+    // ---- атмосферное: палитра неба по времени суток; фронты
+    // затемняют небо ПЛАВНО (ливень ×0.55 — как было в «дожде» v15,
+    // морось — чуть-чуть; туман — молочный низ) ----
+    const rainTop = 1 - 0.45 * wres.rain
+    this.world.skyUniforms.topColor.value.copy(day.top).multiplyScalar(rainTop)
+    this.world.skyUniforms.bottomColor.value.copy(day.bot).multiplyScalar(rainTop)
+    // v15/v76: туман высветляет низ неба в молочно-серое — теперь
+    // по ПЛОТНОСТИ фронта (0.55 уже «туман», 1.0 — полное молоко)
+    if (wres.fog > 0.01) {
+      this.world.skyUniforms.bottomColor.value.lerp(this._milkColor, 0.75 * Math.min(1, wres.fog * 1.6))
+    }
     if (this.scene.fog) (this.scene.fog as THREE.Fog).color.copy(this.world.skyUniforms.bottomColor.value)
     if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.world.skyUniforms.bottomColor.value)
+    // v76: ТУМАН живёт — near/far водит фронт каждый кадр (ливень
+    // придвигает к 640 м как v14, туман сжимает до 250 м как v15,
+    // ясность возвращает базу по качеству). Отсечение ботов (cullDist)
+    // следует за туманом — погода теперь режет и видимость ИИ
+    if (this.scene.fog instanceof THREE.Fog) {
+      const nearM = (1 - 0.43 * wres.rain) * (1 - 0.84 * wres.fog)
+      const farM = (1 - 0.33 * wres.rain) * (1 - 0.737 * wres.fog)
+      this.scene.fog.near = this._fogBaseNear * nearM
+      this.scene.fog.far = this._fogBaseFar * farM
+      this.bots.cullDist = this.scene.fog.far * 0.95
+    }
     // v29: вода у горизонта отражает текущее небо (днём синева,
     // на закате — медь)
     this.world.waterUniforms.uSkyTint.value.copy(day.waterTint)
@@ -5282,6 +5359,8 @@ export class Game {
       stance: this.player.stance(),
       lean: this.player.lean,
       rain: this.weather.active,
+      weatherLabel: this.weather.label(),
+      dayLabel: dayPhaseLabel(this._dayP),
       fog: this.weather.foggy,
       stamina: Math.round(this.player.stamina),
       hitSeq: this.hitSeqVal,
