@@ -396,7 +396,7 @@ class Plane {
     return this.localToWorld(2.2, -0.25, 0)
   }
 
-  // поза бота внутри салона: первые 14 — на лавках (сидя),
+  // поза бота внутри салона: первые 14 — у лавок (стоя, v78),
   // остальные — стоят в проходе лицом к рампе
   seatPose(i: number): { pos: THREE.Vector3; yaw: number } {
     const th = this.mesh.rotation.y
@@ -404,8 +404,11 @@ class Plane {
       const side = i % 2 === 0 ? -1.62 : 1.62
       const row = Math.floor(i / 2)
       const x = -4.3 + row * 1.95
-      // лицом к проходу (внутрь салона)
-      return { pos: this.localToWorld(x, -1.22, side), yaw: i % 2 === 0 ? th : th + Math.PI }
+      // v78 «ШТУРМОВИК»: Mixamo-солдат стоит (сидячих клипов нет —
+      // сидящий скелет утонул бы в лавку на 0.6 м): уровень пола
+      // (−1.83) и сдвиг к проходу (лавка занимает z 1.31..1.93),
+      // лицом внутрь салона
+      return { pos: this.localToWorld(x, -1.83, side * 0.72), yaw: i % 2 === 0 ? th : th + Math.PI }
     }
     const j = i - 14
     const x = -5.4 + (j % 8) * 1.6
