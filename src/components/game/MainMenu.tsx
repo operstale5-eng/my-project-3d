@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import { useGameStore } from '@/store/gameStore'
 import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor } from '@/lib/game/constants'
 
-export default function MainMenu({ onStart }: { onStart: () => void }) {
+export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') => void }) {
   const stats = useGameStore(s => s.stats)
   const settings = useGameStore(s => s.settings)
   const setSettings = useGameStore(s => s.setSettings)
@@ -84,12 +84,25 @@ export default function MainMenu({ onStart }: { onStart: () => void }) {
             {tab === 'main' && (
               <>
                 <button
-                  onClick={onStart}
+                  onClick={() => onStart()}
                   className="group relative px-6 py-4 bg-yellow-500 hover:bg-yellow-400 active:bg-yellow-600 text-black font-black text-xl rounded tracking-wider transition-all overflow-hidden"
                 >
                   <span className="relative z-10">▶ НАЧАТЬ МАТЧ</span>
                   <span className="absolute inset-0 bg-gradient-to-r from-transparent via-white/30 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-500" />
                 </button>
+
+                {/* v75 «СВОБОДНЫЙ МИР»: прогулка по острову без зоны и ботов */}
+                <button
+                  onClick={() => onStart('free')}
+                  className="group relative px-6 py-3 bg-black/60 hover:bg-black/40 active:bg-black/80 border border-emerald-400/40 hover:border-emerald-300/70 text-emerald-300 font-bold text-base rounded tracking-wider transition-all overflow-hidden"
+                >
+                  <span className="relative z-10">▲ СВОБОДНЫЙ МИР</span>
+                  <span className="absolute inset-0 bg-gradient-to-r from-transparent via-emerald-400/15 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-500" />
+                </button>
+                <div className="text-[10px] text-white/35 leading-snug -mt-1">
+                  СВОБОДНЫЙ МИР: без зоны, ботов и самолёта — исследуй остров
+                  (лут и транспорт работают, после гибели — возрождение в ЛУГОВОМ)
+                </div>
 
                 {/* сложность */}
                 <div>

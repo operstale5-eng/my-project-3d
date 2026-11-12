@@ -6,6 +6,7 @@
 
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { makeGunWoodTexture } from './textures'
 
 // ------------------------------------------------------------
 // Общие материалы (PBR: металл/шероховатость + окружение)
@@ -21,13 +22,34 @@ function M(color: number, metalness = 0.15, roughness = 0.72): THREE.MeshStandar
   return m
 }
 
+// v75 «ДЕРЕВО»: приклады/цевья — то же ДВА Standard-материала
+// (количество материалов/драв-колов не менялось), но с canvas-
+// фактурой: волокно вдоль ложи, сучки, поры. Урок v72 учтён:
+// это map на УЖЕ существующих материалах оружия (оружейный PBR
+// — узкий изолированный слой, ~21 Standard на всю сцену), а не
+// bumpMap/roughnessMap на весь мир. Лениво: юнит-тесты оружия
+// гоняют модуль в Node без DOM — там материал остаётся цветным
+function mkWoodMat(dark: boolean): THREE.MeshStandardMaterial {
+  if (typeof document === 'undefined') {
+    return new THREE.MeshStandardMaterial({ color: dark ? 0x5c3a1e : 0x7a4a26, metalness: 0.03, roughness: 0.58 })
+  }
+  return new THREE.MeshStandardMaterial({
+    color: dark ? 0x5c3a1e : 0x7a4a26,
+    map: makeGunWoodTexture(dark),
+    metalness: 0.03,
+    roughness: dark ? 0.6 : 0.55,
+  })
+}
+let _woodM: THREE.MeshStandardMaterial | null = null
+let _woodDarkM: THREE.MeshStandardMaterial | null = null
+
 const MAT = {
   gunmetal: M(0x2a2c2e, 0.55, 0.42),   // воронёная сталь
   steel: M(0x43464a, 0.6, 0.38),       // светлый металл
   polymer: M(0x303336, 0.06, 0.82),    // полимер чёрный
   polymerTan: M(0x8a7a5c, 0.06, 0.8),  // полимер песочный
-  wood: M(0x7a4a26, 0.03, 0.58),       // дерево светлое
-  woodDark: M(0x5c3a1e, 0.03, 0.58),   // дерево тёмное
+  get wood() { return _woodM ??= mkWoodMat(false) },
+  get woodDark() { return _woodDarkM ??= mkWoodMat(true) },
   brass: M(0x9a7c3a, 0.7, 0.35),       // латунь/патроны
   glass: M(0x1a3a5c, 0.5, 0.18),       // оптика
   rubber: M(0x1c1c1c, 0.0, 0.9),       // резина

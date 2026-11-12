@@ -1,0 +1,598 @@
+     1→// ============================================================
+     2→// GameShell: монтирует движок, ввод (мышь/клавиатура), пауза
+     3→// ============================================================
+     4→
+     5→'use client'
+     6→
+     7→import { useEffect, useRef, useCallback, useState } from 'react'
+     8→import { Game } from '@/lib/game/game'
+     9→import type { GameSettings } from '@/lib/game/game'
+    10→import { audio } from '@/lib/game/audio'
+    11→import { useGameStore } from '@/store/gameStore'
+    12→import HUD from './HUD'
+    13→import InventoryUI from './InventoryUI'
+    14→import EndScreen from './EndScreen'
+    15→import MainMenu from './MainMenu'
+    16→
+    17→declare global {
+    18→  interface Window { __gameRef?: { current: Game | null } }
+    19→}
+    20→
+    21→export default function GameShell() {
+    22→  const screen = useGameStore(s => s.screen)
+    23→  const setScreen = useGameStore(s => s.setScreen)
+    24→  const setHUD = useGameStore(s => s.setHUD)
+    25→  const addKill = useGameStore(s => s.addKill)
+    26→  const setResult = useGameStore(s => s.setResult)
+    27→  const recordResult = useGameStore(s => s.recordResult)
+    28→  const setInventoryOpen = useGameStore(s => s.setInventoryOpen)
+    29→  const setMapOpen = useGameStore(s => s.setMapOpen)
+    30→  const inventoryOpen = useGameStore(s => s.inventoryOpen)
+    31→  const mapOpen = useGameStore(s => s.mapOpen)
+    32→  const paused = useGameStore(s => s.paused)
+    33→  const result = useGameStore(s => s.result)
+    34→  const setSpectating = useGameStore(s => s.setSpectating)
+    35→  const setPaused = useGameStore(s => s.setPaused)
+    36→  const settings = useGameStore(s => s.settings)
+    37→  const setSettings = useGameStore(s => s.setSettings)
+    38→  const setLootPrompt = useGameStore(s => s.setLootPrompt)
+    39→  const setPickupToast = useGameStore(s => s.setPickupToast)
+    40→  // v15 «ШТУРМ»: сброс протекающего UI + боевые тосты
+    41→  const resetTransient = useGameStore(s => s.resetTransient)
+    42→  const pushEventToast = useGameStore(s => s.pushEventToast)
+    43→
+    44→  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+    45→  const gameRef = useRef<Game | null>(null)
+    46→  const rafRef = useRef(0)
+    47→  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+    48→  const [gameKey, setGameKey] = useState(0)
+    49→  const [mouseLocked, setMouseLocked] = useState(false)
+    50→  // v61 «ПУСК»: сбой создания движка (WebGL/GPU) — вместо белого экрана
+    51→  const [engineError, setEngineError] = useState<string | null>(null)
+    52→
+    53→  useEffect(() => {
+    54→    window.__gameRef = gameRef
+    55→    // v15 БАГФИКС «ESC не открывает паузу»: при захваченной мыши браузер
+    56→    // ПЕРВЫЙ ESC съедает сам (выход из lock) — keydown до страницы не
+    57→    // доходит, и обещанная подсказкой пауза не открывалась. Теперь потеря
+    58→    // lock-а в игре без открытого UI = запрос паузы (как в десктопных играх)
+    59→    const onLockChange = () => {
+    60→      const locked = document.pointerLockElement === canvasRef.current
+    61→      setMouseLocked(locked)
+    62→      if (!locked) {
+    63→        const st = useGameStore.getState()
+    64→        const inGame = st.screen === 'game' && !st.inventoryOpen && !st.mapOpen
+    65→          && !st.paused && st.result === null
+    66→        if (inGame && gameRef.current && !gameRef.current.spectating) setPaused(true)
+    67→      }
+    68→    }
+    69→    document.addEventListener('pointerlockchange', onLockChange)
+    70→    return () => {
+    71→      document.removeEventListener('pointerlockchange', onLockChange)
+    72→      if (window.__gameRef) window.__gameRef.current = null
+    73→    }
+    74→  }, [setPaused])
+    75→
+    76→  // ------------------------------------------------------------
+    77→  // Запуск матча: игра создаётся в эффекте ниже после монтирования канваса
+    78→  // ------------------------------------------------------------
+    79→  const startMatch = useCallback(() => {
+    80→    if (gameRef.current) {
+    81→      gameRef.current.dispose()
+    82→      gameRef.current = null
+    83→    }
+    84→    // v15 БАГФИКС «прошлый матч протекает в новый»: HP/патроны/килл-фид
+    85→    // и тосты прошлого матча оставались на экране первые секунды нового
+    86→    resetTransient()
+    87→    setResult(null)
+    88→    setSpectating(false)
+    89→    setInventoryOpen(false)
+    90→    setMapOpen(false)
+    91→    setPaused(false)
+    92→    setGameKey(k => k + 1)
+    93→    setScreen('game')
+    94→  }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused, resetTransient])
+    95→
+    96→  // ------------------------------------------------------------
+    97→  // Создание игры + игровой цикл (один эффект — без setState внутри)
+    98→  // v15 КРИТ. БАГФИКС «замерзание при смене настроек»: settings был в
+    99→  // зависимостях эффекта — любое движение ползунка в паузе
+   100→  // пересоздавало эффект, cleanup гасил RAF-цикл, а guard
+   101→  // (gameRef.current уже создан) не давал запустить его заново —
+   102→  // мир замирал навсегда. Теперь настройки читаются из стора
+   103→  // ВНУТРИ эффекта, а эффект зависит только от screen/gameKey.
+   104→  // ------------------------------------------------------------
+   105→  useEffect(() => {
+   106→    if (screen !== 'game' || !canvasRef.current || gameRef.current) return
+   107→    const st0 = useGameStore.getState()
+   108→    // v15 «ПОЗЫВНОЙ»: ник из меню finally доезжает до движка — раньше
+   109→    // собирался в меню, но нигде не использовался (килл-фид всегда «ВЫ»)
+   110→    let nick = 'ВЫ'
+   111→    try { nick = (window.localStorage.getItem('br_nick') ?? '').trim().toUpperCase() || 'ВЫ' } catch { /* noop */ }
+   112→    const s: GameSettings = { ...st0.settings, nick }
+   113→    // v61 «ПУСК»: ЛЮБАЯ ошибка создания мира (WebGL недоступен,
+   114→    // сбой GPU/драйвера, OOM на слабой машине, битые настройки
+   115→    // после стрима превью в чате) раньше роняла ВЕСЬ React-апгрейд
+   116→    // до белого экрана «игра не запускается». Теперь — экран ошибки
+   117→    // с кнопкой «в меню»: пользователь может попробовать снова
+   118→    // (например, после перезапуска превью) вместо вечной загрузки
+   119→    let game: Game | null = null
+   120→    try {
+   121→      game = new Game(canvasRef.current, s, {
+   122→      onHUD: h => setHUD(h),
+   123→      onKillFeed: e => addKill(e),
+   124→      // v15 БАГФИКС «невидимый курсор на экране смерти»: раньше замок
+   125→      // мыши не снимался — итоговый экран рисовался с заблокированным
+   126→      // (невидимым) курсором, и первой ESC «съедался» браузером
+   127→      onMatchEnd: r => {
+   128→        document.exitPointerLock?.()
+   129→        setResult(r)
+   130→        recordResult(r)
+   131→      },
+   132→      onLootPrompt: p => setLootPrompt(p),
+   133→      onEventToast: (title, sub) => pushEventToast(title, sub),
+   134→      onSpectateEnd: () => {
+   135→        // матч в наблюдении закончился — показываем итог с победителем
+   136→        document.exitPointerLock?.()
+   137→        setSpectating(false)
+   138→        const g = gameRef.current
+   139→        if (g?.result) setResult(g.result)
+   140→      },
+   141→    })
+   142→    } catch (err) {
+   143→      console.error('[СТАЛЬНОЙ РЕВЕРС] не удалось создать движок:', err)
+   144→      setEngineError(String((err as Error)?.message ?? err ?? 'неизвестная ошибка'))
+   145→      return
+   146→    }
+   147→    const game1 = game
+   148→    gameRef.current = game1
+   149→    game1.start()
+   150→
+   151→    // v61 «ПУСК»: исключение в кадре (граничный случай физики, битые
+   152→    // настройки после сбоя стрима-превью, OOM посреди матча) раньше
+   153→    // убивало RAF-цикл НАВСЕГДА — картинка замирала в «игра не
+   154→    // запускается» без единого сообщения. Теперь: единичный кадр падает —
+   155→    // логируем и живём дальше; ЛАВИНА (120 подряд, ~2 с) — движок
+   156→    // останавливаем и честно показываем панель сбоя
+   157→    let frameErrors = 0
+   158→
+   159→    const loop = () => {
+   160→      const g = gameRef.current
+   161→      if (g && !g.isDisposed()) {
+   162→        const st = useGameStore.getState()
+   163→        // в режиме наблюдателя матч жив — ввод игрока отключён, но ESC работает
+   164→        const anyUi = st.inventoryOpen || st.mapOpen || st.paused
+   165→          || (st.result !== null && !st.spectating)
+   166→        if (anyUi) {
+   167→          g.player.keys = {}
+   168→          g.player.firing = false
+   169→        }
+   170→        // v54: pointer lock потерян (alt-tab/ESC браузера) — спуск
+   171→        // обязан отжаться, иначе автоогонь (теперь в game.update,
+   172→        // а не в setInterval) продолжился бы без прицела
+   173→        if (!document.pointerLockElement) g.player.firing = false
+   174→        // v15 БАГФИКС «пауза не останавливает мир»: раньше боты/зона/
+   175→        // гранаты жили при открытом меню паузы — игрока могли убить
+   176→        // «во время паузы». Пауза теперь ДЕЙСТВИТЕЛЬНО замораживает
+   177→        // матч (инвентарь и карта, как в PUBG, игру НЕ ставят)
+   178→        if (!st.paused) {
+   179→          try {
+   180→            g.update()
+   181→            frameErrors = 0
+   182→          } catch (err) {
+   183→            console.error('[СТАЛЬНОЙ РЕВЕРС] кадр упал:', err)
+   184→            if (++frameErrors > 120) {
+   185→              setEngineError(String((err as Error)?.message ?? err ?? 'движок упал в кадре'))
+   186→              try { g.dispose() } catch { /* уже мёртв — просто отпускаем */ }
+   187→              gameRef.current = null
+   188→              return
+   189→            }
+   190→          }
+   191→        }
+   192→        // v22: свободный обзор гасим при любом UI (залипание ALT)
+   193→        if (anyUi) g.player.freeLook = false
+   194→      }
+   195→      rafRef.current = requestAnimationFrame(loop)
+   196→    }
+   197→    rafRef.current = requestAnimationFrame(loop)
+   198→    return () => cancelAnimationFrame(rafRef.current)
+   199→    // v15: settings СОЗНАТЕЛЬНО исключён из зависимостей (см. комментарий выше);
+   200→    // ник — только при создании матча, дальше не меняется
+   201→    // eslint-disable-next-line react-hooks/exhaustive-deps
+   202→  }, [screen, gameKey, setHUD, addKill, setResult, recordResult, setLootPrompt, pushEventToast])
+   203→
+   204→  // ------------------------------------------------------------
+   205→  // Ввод
+   206→  // ------------------------------------------------------------
+   207→  useEffect(() => {
+   208→    if (screen !== 'game') return
+   209→
+   210→    const onKeyDown = (e: KeyboardEvent) => {
+   211→      const g = gameRef.current
+   212→      if (!g) return
+   213→      // v49 БАГФИКС «клавиатура за экраном победы»: anyUi в keyDown не
+   214→      // учитывал result — победитель мог кидать гранаты/садиться за
+   215→      // пулемёт «сквозь» итоговый экран (в RAF-цикле и кликах гейт
+   216→      // был). Синхронизировано с loop/onMouseDown
+   217→      const anyUi = useGameStore.getState().inventoryOpen || useGameStore.getState().mapOpen || useGameStore.getState().paused
+   218→        || (useGameStore.getState().result !== null && !useGameStore.getState().spectating)
+   219→      // v54 БАГФИКС «автоповтор клавиш»: keyDown не фильтровал e.repeat —
+   220→      // залипшая/удерживаемая клавиша дёргала ДИСКРЕТНЫЕ действия: G
+   221→      // выбрасывала весь запас гранат «кластером», ESC мигала меню.
+   222→      // Движение не страдает: первый keydown уже записал keys[]=true
+   223→      if (e.repeat) {
+   224→        if (e.code === 'Tab') e.preventDefault()
+   225→        return
+   226→      }
+   227→      if (e.code === 'Tab') {
+   228→        e.preventDefault()
+   229→        // v54: за экраном итога (не в наблюдении) интерфейсы закрыты
+   230→        if (useGameStore.getState().result !== null && !useGameStore.getState().spectating) return
+   231→        const cur = useGameStore.getState().inventoryOpen
+   232→        setInventoryOpen(!cur)
+   233→        setMapOpen(false)
+   234→        document.exitPointerLock?.()
+   235→        return
+   236→      }
+   237→      if (e.code === 'KeyM') {
+   238→        if (useGameStore.getState().result !== null && !useGameStore.getState().spectating) return
+   239→        const cur = useGameStore.getState().mapOpen
+   240→        setMapOpen(!cur)
+   241→        setInventoryOpen(false)
+   242→        document.exitPointerLock?.()
+   243→        return
+   244→      }
+   245→      if (e.code === 'Escape') {
+   246→        e.preventDefault()
+   247→        // v54 БАГФИКС «ESC в наблюдении открывал паузу»: HUD обещает
+   248→        // «ESC — ВЫЙТИ» — теперь честно выходим с итоговым экраном.
+   249→        // Пауза из наблюдения недоступна (матч ещё идёт — как в PUBG)
+   250→        if (gameRef.current?.spectating) {
+   251→          gameRef.current.exitSpectate()
+   252→          return
+   253→        }
+   254→        // v54: на экране итога ESC не поднимает паузу «под» оверлей
+   255→        if (useGameStore.getState().result !== null) return
+   256→        const cur = useGameStore.getState().paused
+   257→        setPaused(!cur)
+   258→        setInventoryOpen(false)
+   259→        setMapOpen(false)
+   260→        if (!cur) document.exitPointerLock?.()
+   261→        return
+   262→      }
+   263→      // в режиме наблюдателя F переключает ботов
+   264→      if (gameRef.current?.spectating) {
+   265→        if (e.code === 'KeyF') gameRef.current.cycleSpectate()
+   266→        return
+   267→      }
+   268→      if (anyUi) return
+   269→
+   270→      g.player.keys[e.code] = true
+   271→      // v22 «ПОЛДЕНЬ»: СВОБОДНЫЙ ОБЗОР — удерживаем ALT, мышь крутит
+   272→      // голову (камеру), корпус и прицеливание не меняются.
+   273→      // preventDefault: без него keyup ALT в некоторых браузерах
+   274→      // уводит фокус в главное меню страницы
+   275→      if (e.code === 'AltLeft' || e.code === 'AltRight') {
+   276→        e.preventDefault()
+   277→        g.player.freeLook = true
+   278→        return
+   279→      }
+   280→      // v12: ПРОБЕЛ тоже раскрывает парашют (раньше — только ЛКМ,
+   281→      // хотя подсказка в HUD обещала F)
+   282→      // v58 «ДЕСАНТ»: под куполом у земли ПРОБЕЛ = ВЫРАВНИВАНИЕ (фларе) —
+   283→      // резкий выброс строп гасит скорости для мягкой посадки
+   284→      if (e.code === 'Space') {
+   285→        if (g.player.state === 'freefall') {
+   286→          g.player.openParachute()
+   287→          return
+   288→        }
+   289→        if (g.player.state === 'parachute' && g.player.agl() <= 10) {
+   290→          g.player.flare()
+   291→          return
+   292→        }
+   293→      }
+   294→      if (e.code === 'KeyF') {
+   295→        // прыжок с самолёта, парашют или подбор
+   296→        if (g.phase === 'plane' && !(g as unknown as { planeJumped: boolean }).planeJumped) {
+   297→          g.jumpFromPlane()
+   298→        } else if (g.player.state === 'freefall') {
+   299→          g.player.openParachute()
+   300→        } else {
+   301→          const label = g.interact()
+   302→          if (label) {
+   303→            setPickupToast(label)
+   304→            if (toastTimer.current) clearTimeout(toastTimer.current)
+   305→            toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
+   306→          }
+   307→        }
+   308→      }
+   309→      if (e.code === 'KeyZ') g.player.toggleProne()
+   310→      // v33 «НОЧНАЯ СМЕНА»: фонарик — конус света от камеры;
+   311→      // ночью ДЕМАСКИРУЕТ (боты замечают с ×1.55 дистанции)
+   312→      if (e.code === 'KeyL') {
+   313→        const label = g.toggleFlashlight()
+   314→        if (label) {
+   315→          setPickupToast(label)
+   316→          if (toastTimer.current) clearTimeout(toastTimer.current)
+   317→          toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
+   318→        }
+   319→      }
+   320→      // v38 «СОВА»: ПНВ — пассивная ночная оптика: не демаскирует,
+   321→      // но батарея тает (90 с), а «ЗАРЯ»/молния слепят сильнее
+   322→      if (e.code === 'KeyN') {
+   323→        const label = g.toggleNV()
+   324→        if (label) {
+   325→          setPickupToast(label)
+   326→          if (toastTimer.current) clearTimeout(toastTimer.current)
+   327→          toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
+   328→        }
+   329→      }
+   330→      if (e.code === 'KeyR') g.player.tryReload()
+   331→      if (e.code === 'Digit1') g.player.switchSlot(0)
+   332→      if (e.code === 'Digit2') g.player.switchSlot(1)
+   333→      if (e.code === 'Digit3') g.player.switchSlot(2)
+   334→      if (e.code === 'Digit4') g.player.switchSlot(3)
+   335→      if (e.code === 'KeyG') g.throwGrenade()
+   336→      if (e.code === 'KeyH') g.throwSmoke()
+   337→      if (e.code === 'KeyJ') g.throwMolotov()
+   338→      // v13 «ЗАРЯ»: светошумовая граната
+   339→      if (e.code === 'KeyK') g.throwFlash()
+   340→      // v37 «ЗАПАДНЯ»: постановка мины «ЛЕПЕСТОК» — с тостом-результатом
+   341→      // (лимит/вода/стена — игроку видно ПОЧЕМУ не поставилось)
+   342→      if (e.code === 'KeyB') {
+   343→        const label = g.placeMine()
+   344→        if (label) {
+   345→          setPickupToast(label)
+   346→          if (toastTimer.current) clearTimeout(toastTimer.current)
+   347→          toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
+   348→        }
+   349→      }
+   350→      // v63 «ФИЛИН»: запуск/отзыв разведдрона — [V]
+   351→      if (e.code === 'KeyV') {
+   352→        const label = g.toggleDrone()
+   353→        if (label) {
+   354→          setPickupToast(label)
+   355→          if (toastTimer.current) clearTimeout(toastTimer.current)
+   356→          toastTimer.current = setTimeout(() => setPickupToast(null), 2600)
+   357→        }
+   358→      }
+   359→      // v12 БАГФИКС: медпакет был без хоткея — предмет нельзя было применить
+   360→      if (e.code === 'Digit5') g.player.useHeal('medkit')
+   361→      if (e.code === 'Digit6') g.player.useHeal('fish')   // v46: улов с рыбалки
+   362→      // v49: дичь с охоты — Т (трапеза); раньше предмет подбирался, но
+   363→      // НЕ имел ни хоткея, ни строчки в инвентаре — «мёртвый лут»
+   364→      if (e.code === 'KeyT') g.player.useHeal('meat')
+   365→      // v50 «ГРИБ»: тихая охота — трапеза грибами с лесной поляны
+   366→      if (e.code === 'KeyY') g.player.useHeal('mushroom')
+   367→      if (e.code === 'Digit7') g.player.useHeal('bandage')
+   368→      if (e.code === 'Digit8') g.player.useHeal('firstaid')
+   369→      if (e.code === 'Digit9') g.player.useHeal('energy')
+   370→      if (e.code === 'Digit0') g.player.useHeal('painkiller')
+   371→    }
+   372→
+   373→    const onKeyUp = (e: KeyboardEvent) => {
+   374→      const g = gameRef.current
+   375→      if (!g) return
+   376→      g.player.keys[e.code] = false
+   377→      // v22: отпустили ALT — голова плавно возвращается (в player.update)
+   378→      if (e.code === 'AltLeft' || e.code === 'AltRight') {
+   379→        g.player.freeLook = false
+   380→      }
+   381→    }
+   382→
+   383→    const onMouseDown = (e: MouseEvent) => {
+   384→      const g = gameRef.current
+   385→      if (!g) return
+   386→      const st = useGameStore.getState()
+   387→      // v15 КРИТ. БАГФИКС «кнопки итогового экрана не нажимаются»:
+   388→      // раньше result не учитывался — клик по «В ЛОББИ» сначала
+   389→      // захватывал pointer lock, и click улетал в канвас: кнопка не
+   390→      // срабатывала (soft-lock на экране смерти/победы)
+   391→      const anyUi = st.inventoryOpen || st.mapOpen || st.paused
+   392→        || (st.result !== null && !st.spectating)
+   393→      if (anyUi) return
+   394→      // клик по канвасу → pointer lock
+   395→      if (document.pointerLockElement !== canvasRef.current) {
+   396→        canvasRef.current?.requestPointerLock?.()
+   397→        audio.resume()
+   398→        return
+   399→      }
+   400→      if (e.button === 0) {
+   401→        // v63 «ФИЛИН»: оператор у пульта — без оружия в руках
+   402→        if (g.drone?.active) return
+   403→        g.player.firing = true
+   404→        if (g.player.state === 'freefall') g.player.openParachute()
+   405→        else g.player.tryFire()
+   406→      }
+   407→      if (e.button === 2) g.player.ads = true
+   408→    }
+   409→
+   410→    const onMouseUp = (e: MouseEvent) => {
+   411→      const g = gameRef.current
+   412→      if (!g) return
+   413→      if (e.button === 0) g.player.firing = false
+   414→      if (e.button === 2) g.player.ads = false
+   415→    }
+   416→
+   417→    const onMouseMove = (e: MouseEvent) => {
+   418→      const g = gameRef.current
+   419→      if (!g) return
+   420→      if (document.pointerLockElement === canvasRef.current) {
+   421→        // v63 «ФИЛИН»: за пультом оператора мышь ведёт FPV борта
+   422→        if (g.drone?.active) g.droneMouse(e.movementX, e.movementY)
+   423→        else g.player.onMouseMove(e.movementX, e.movementY)
+   424→      }
+   425→    }
+   426→
+   427→    const onContext = (e: Event) => e.preventDefault()
+   428→    const onWheel = (e: WheelEvent) => {
+   429→      const g = gameRef.current
+   430→      if (!g) return
+   431→      // v51 БАГФИКС «скролл за экраном победы»: anyUi в keyDown/кликах
+   432→      // (v49) учитывал паузу и result — здесь НЕТ: скролл при открытом
+   433→      // меню/итоге менял слот (щелчок + СБРОС идущей перезарядки —
+   434→      // switchSlot обнуляет reloadTimer). Тот же гейт, что в keyDown
+   435→      const st = useGameStore.getState()
+   436→      const anyUi = st.inventoryOpen || st.mapOpen || st.paused
+   437→        || (st.result !== null && !st.spectating)
+   438→      if (anyUi) return
+   439→      const dir = e.deltaY > 0 ? 1 : -1
+   440→      let slot = g.player.inv.activeSlot
+   441→      for (let i = 0; i < 4; i++) {
+   442→        slot = (slot + dir + 4) % 4
+   443→        if (g.player.inv.slots[slot].weaponId !== null) break
+   444→      }
+   445→      g.player.switchSlot(slot)
+   446→    }
+   447→
+   448→    document.addEventListener('keydown', onKeyDown)
+   449→    document.addEventListener('keyup', onKeyUp)
+   450→    document.addEventListener('mousedown', onMouseDown)
+   451→    document.addEventListener('mouseup', onMouseUp)
+   452→    document.addEventListener('mousemove', onMouseMove)
+   453→    document.addEventListener('contextmenu', onContext)
+   454→    document.addEventListener('wheel', onWheel, { passive: true })
+   455→
+   456→    return () => {
+   457→      document.removeEventListener('keydown', onKeyDown)
+   458→      document.removeEventListener('keyup', onKeyUp)
+   459→      document.removeEventListener('mousedown', onMouseDown)
+   460→      document.removeEventListener('mouseup', onMouseUp)
+   461→      document.removeEventListener('mousemove', onMouseMove)
+   462→      document.removeEventListener('contextmenu', onContext)
+   463→      document.removeEventListener('wheel', onWheel as EventListener)
+   464→    }
+   465→  }, [screen, setInventoryOpen, setMapOpen, setPaused, setPickupToast])
+   466→
+   467→  // ------------------------------------------------------------
+   468→  // v54 БАГФИКС: автоогонь перенесён В КАДР (game.update) — интервал
+   469→  // 50 мс квантовал темп: БИЗОН терял 34% в/с, М-416 −12%. Код выше,
+   470→  // useEffect удалён (RAF-цикл уже гасит player.firing на anyUi/потере
+   471→  // pointer lock)
+   472→  // ------------------------------------------------------------
+   473→
+   474→  // ------------------------------------------------------------
+   475→  const exitToLobby = () => {
+   476→    if (gameRef.current) {
+   477→      gameRef.current.dispose()
+   478→      gameRef.current = null
+   479→    }
+   480→    resetTransient()
+   481→    setResult(null)
+   482→    setSpectating(false)
+   483→    setPaused(false)
+   484→    setInventoryOpen(false)
+   485→    setMapOpen(false)
+   486→    setScreen('menu')
+   487→    document.exitPointerLock?.()
+   488→  }
+   489→
+   490→  // ------------------------------------------------------------
+   491→  return (
+   492→    <div className="fixed inset-0 bg-black">
+   493→      {screen === 'menu' && <MainMenu onStart={startMatch} />}
+   494→
+   495→      {screen === 'game' && (
+   496→        <>
+   497→          <canvas
+   498→            key={gameKey}
+   499→            ref={canvasRef}
+   500→            className="absolute inset-0 w-full h-full block cursor-crosshair"
+   501→          />
+   502→
+   503→          {/* v61 «ПУСК»: сбой движка (WebGL/GPU/OOM/лавина ошибок кадра) —
+   504→              вместо белого/вечно-загружающегося экрана честная панель */}
+   505→          {engineError && (
+   506→            <div className="absolute inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center font-mono p-4">
+   507→              <div className="bg-neutral-900/95 border border-red-500/40 rounded-lg p-6 w-[26rem] max-w-full text-white space-y-4 text-center">
+   508→                <h2 className="text-lg font-bold text-red-300 tracking-widest">СБОЙ ДВИЖКА</h2>
+   509→                <p className="text-xs text-white/60 leading-relaxed">
+   510→                  WebGL не смог создать или вести мир матча. Обычно это перегруженный
+   511→                  GPU после превью в чате («качественная печать» делит видеочип) или
+   512→                  севшая память браузера. Закройте тяжёлые вкладки и повторите запуск.
+   513→                </p>
+   514→                <p className="text-[10px] text-white/40 break-words">{engineError}</p>
+   515→                <button
+   516→                  onClick={() => { setEngineError(null); startMatch() }}
+   517→                  className="w-full py-2.5 bg-yellow-500 hover:bg-yellow-400 text-black font-bold rounded text-sm tracking-wider"
+   518→                >
+   519→                  ПОВТОРИТЬ ЗАПУСК
+   520→                </button>
+   521→                <button
+   522→                  onClick={() => { setEngineError(null); exitToLobby() }}
+   523→                  className="w-full py-2.5 bg-black/50 border border-white/20 hover:border-red-400/60 text-white/80 font-bold rounded text-sm tracking-wider"
+   524→                >
+   525→                  В МЕНЮ
+   526→                </button>
+   527→              </div>
+   528→            </div>
+   529→          )}
+   530→
+   531→          {/* Подсказка захвата мыши */}
+   532→          {!mouseLocked && !paused && !inventoryOpen && !mapOpen && !result && (
+   533→            <div className="absolute inset-0 z-[38] flex items-center justify-center pointer-events-none">
+   534→              <div className="bg-black/70 border border-white/25 rounded-lg px-8 py-4 text-center font-mono text-white">
+   535→                <div className="text-lg font-bold tracking-widest">КЛИКНИТЕ, ЧТОБЫ ЗАХВАТИТЬ МЫШЬ</div>
+   536→                <div className="text-xs text-white/60 mt-1">WASD — движение · ЛКМ — огонь · ПКМ — прицел · F — прыжок/подбор/пулемёт · Q/E — заглядывание · ALT — осмотреться · C/Z — стойка · L — фонарик · G/H/J/K — гранаты · B — мина · V — дрон «ФИЛИН» · ESC — пауза</div>
+   537→              </div>
+   538→            </div>
+   539→          )}
+   540→
+   541→          <HUD gameRef={gameRef} />
+   542→          <InventoryUI gameRef={gameRef} />
+   543→
+   544→          {/* Пауза */}
+   545→          {paused && (
+   546→            <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center font-mono">
+   547→              <div className="bg-neutral-900/95 border border-white/15 rounded-lg p-6 w-80 text-white space-y-4">
+   548→                <h2 className="text-lg font-bold text-yellow-100 text-center tracking-widest">ПАУЗА</h2>
+   549→
+   550→                <label className="block text-xs">
+   551→                  <span className="text-white/60">Чувствительность: {settings.sensitivity.toFixed(1)}</span>
+   552→                  <input type="range" min={0.3} max={3} step={0.1} value={settings.sensitivity}
+   553→                    onChange={e => {
+   554→                      setSettings({ sensitivity: parseFloat(e.target.value) })
+   555→                      if (gameRef.current) gameRef.current.player.sensitivity = parseFloat(e.target.value)
+   556→                    }}
+   557→                    className="w-full mt-1 accent-yellow-500" />
+   558→                </label>
+   559→                <label className="block text-xs">
+   560→                  <span className="text-white/60">Громкость: {Math.round(settings.volume * 100)}%</span>
+   561→                  <input type="range" min={0} max={1} step={0.05} value={settings.volume}
+   562→                    onChange={e => {
+   563→                      const v = parseFloat(e.target.value)
+   564→                      setSettings({ volume: v })
+   565→                      audio.setVolume(v)
+   566→                    }}
+   567→                    className="w-full mt-1 accent-yellow-500" />
+   568→                </label>
+   569→
+   570→                <button
+   571→                  onClick={() => { setPaused(false); canvasRef.current?.requestPointerLock?.() }}
+   572→                  className="w-full py-2.5 bg-yellow-500 hover:bg-yellow-400 text-black font-bold rounded text-sm tracking-wider"
+   573→                >
+   574→                  ПРОДОЛЖИТЬ
+   575→                </button>
+   576→                <button
+   577→                  onClick={exitToLobby}
+   578→                  className="w-full py-2.5 bg-black/50 border border-white/20 hover:border-red-400/60 text-white/80 font-bold rounded text-sm tracking-wider"
+   579→                >
+   580→                  ПОКИНУТЬ МАТЧ
+   581→                </button>
+   582→              </div>
+   583→            </div>
+   584→          )}
+   585→
+   586→          <EndScreen onLobby={exitToLobby} onSpectate={() => {
+   587→            gameRef.current?.startSpectate()
+   588→            setSpectating(true)
+   589→          }} />
+   590→
+   591→          {/* Затемнение при открытом UI */}
+   592→          {(inventoryOpen || mapOpen) && !paused && <div className="absolute inset-0 bg-black/40 z-[35]" />}
+   593→        </>
+   594→      )}
+   595→    </div>
+   596→  )
+   597→}
+   598→

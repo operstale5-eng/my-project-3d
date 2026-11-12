@@ -52,6 +52,10 @@ export interface GameSettings {
   difficulty: string
   botCount: number
   nick?: string   // v15 «ПОЗЫВНОЙ»: ник игрока в килл-фиде
+  /** v75 «СВОБОДНЫЙ МИР»: 'free' — прогулка по острову БЕЗ зоны,
+  *  ботов и самолёта; смерть = возрождение в ЛУГОВОМ (снаряжение
+  *  сохраняется). По умолчанию (undefined/'br') — обычный матч */
+  mode?: 'br' | 'free'
 }
 
 export interface KillFeedEntry { killer: string; victim: string; weapon: string; t: number }
@@ -116,7 +120,7 @@ export interface HUDState {
   spectateName: string    // за кем наблюдаем
   place: string           // v9: ближайшая локация и дистанция («КАМЕНКА · 240 м»)
   spreadNow: number       // v12: динамический прицел — текущий разброс (рад)
-  zoneRel: number         // v12: азимут на центр зоны относительно взгляда (рад)
+  zoneRel: number | null   // v12: азимут на центр зоны относительно взгляда (рад); v75: null в свободном мире
   flashT: number          // v13 «ЗАРЯ»: сколько ещё секунд «белым бело» (0 = зрение в норме)
   flashPower: number      // v13: сила ослепления 0..1 (насколько плотная пелена)
   inRed: boolean          // v18 «БАРРАЖ»: игрок в круге обстрела
@@ -138,6 +142,9 @@ export interface HUDState {
   /** v34 «ПОДКОП»: игрок в подземном ходе ИТК-9 — темно и днём,
    * HUD подсказывает включить фонарик (L) */
   tunnelIn: boolean
+  /** v75 «СВОБОДНЫЙ МИР»: панель HUD сверху — «N В ЖИВЫХ» и метка
+   *  зоны заменяются на плашку режима; компас без ромба зоны */
+  freeMode: boolean
   riding: boolean         // v28 «ВЫСОТА»: едем в кабинке канатки
   cableAlt: number        // v28: высота кабины над рельефом (м)
   cableLeft: number       // v28: до конца трассы (м)
@@ -621,6 +628,11 @@ export class Game {
 
   phase: GamePhase = 'plane'
   matchTime = 0
+  /** v75 «СВОБОДНЫЙ МИР»: без зоны/ботов/самолёта; смерть —
+   *  возрождение в стартовой точке. Публично для HUD/миникарты */
+  freeMode = false
+  /** v75: точка старта/возрождения свободного мира (улица ЛУГОВОЕ) */
+  private freeSpawn = { x: 0, y: 0, z: 0, yaw: 0 }
   // v55 «ПРИЛИВ»: такт впрыска спрея водослива (частицы)
   private gesSprayT = 0
   result: MatchResult = null
@@ -798,6 +810,8 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, settings: GameSettings, callbacks: GameCallbacks) {
     this.settings = settings
     this.callbacks = callbacks
+    // v75 «СВОБОДНЫЙ МИР»: ветка конструктора ниже (без самолёта)
+    this.freeMode = settings.mode === 'free'
     this.rand = mulberryRandom(20261024 + Math.floor(Math.random() * 100000))
 
     // ---------- рендерер (УЛЬТРА: ACES-тонмаппинг, мягкие тени, bloom) ----------
@@ -953,6 +967,14 @@ export class Game {
     this.loot = new LootManager(this.scene, this.rand)
     this.loot.spawnAll(this.world.lootSpots)
     this.zone = new ZoneManager(this.scene, this.rand)
+    // v75 «СВОБОДНЫЙ МИР»: стены зоны не рисуем (синий цилиндр
+    // вокруг острова торчал бы из воды у берега); сам менеджер
+    // живёт — его состояние просто никогда не тикает (update ниже
+    // загейтен), а боты со ссылкой на зону отсутствуют
+    if (this.freeMode) {
+      this.zone.wallMesh.visible = false
+      this.zone.nextWallMesh.visible = false
+    }
     // v42 «ФАУНА»: олени (3 стада) + кабаны (5 одиночек); таран
     // кабана бьёт игрока и отбрасывает (как выстрел в спину)
     this.fauna = new FaunaSystem(this.scene, this.rand)
@@ -981,7 +1003,9 @@ export class Game {
         }
       }
     }
-    this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, settings.botCount)
+    // v75 «СВОБОДНЫЙ МИР»: ботов нет вовсе (BotManager с count=0 —
+    // все его циклы/жеребьёнки вырождаются в пустоту, апдейт — noop)
+    this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, this.freeMode ? 0 : settings.botCount)
     this.bots.assignDrops(
       // v59 БАГФИКС «робинзоны на острове»: ОСТРОВ «КАРАСЬ» участвовал
       // в жеребьёвке десанта — севший туда бот не мог сойти с суши
@@ -1400,18 +1424,33 @@ export class Game {
     }
 
     // ---------- самолёт ----------
-    this.plane = new Plane(this.scene, this.rand)
-    this.phase = 'plane'
-    // боты сидят/стоят в салоне, пока самолёт летит
-    this.bots.inPlanePose = (bot) => this.plane!.seatPose(bot.id)
-    // игрок стоит в грузовом отсеке и смотрит в сторону открытой рампы
-    const pd = this.plane.dir()
-    this.player.yaw = Math.atan2(pd.x, pd.y)
-    this.player.pitch = -0.15
-    audio.init()
-    audio.setVolume(settings.volume)
-    audio.planeHum()
-    this.player.setState('plane')
+    if (this.freeMode) {
+      // v75 «СВОБОДНЫЙ МИР»: без самолёта — сразу на земле, в ЛУГОВОМ
+      // (подбор точки без пересечений со зданиями — см. pickFreeSpawn)
+      this.plane = null
+      this.phase = 'playing'
+      this.planeJumped = true
+      this.pickFreeSpawn()
+      this.applyFreeSpawn(false)
+      audio.init()
+      audio.setVolume(settings.volume)
+      // никакого planeHum; лёгкий амбиент — тишина + птицы/дождь погоды
+      // (ветер живёт на высоте, на земле он не запускается)
+      this.player.setState('ground')
+    } else {
+      this.plane = new Plane(this.scene, this.rand)
+      this.phase = 'plane'
+      // боты сидят/стоят в салоне, пока самолёт летит
+      this.bots.inPlanePose = (bot) => this.plane!.seatPose(bot.id)
+      // игрок стоит в грузовом отсеке и смотрит в сторону открытой рампы
+      const pd = this.plane.dir()
+      this.player.yaw = Math.atan2(pd.x, pd.y)
+      this.player.pitch = -0.15
+      audio.init()
+      audio.setVolume(settings.volume)
+      audio.planeHum()
+      this.player.setState('plane')
+    }
 
     // события зоны
     this.zone.onWarn = () => audio.zoneWarning()
@@ -1515,9 +1554,71 @@ export class Game {
     audio.wind()
   }
 
-  private endMatch(win: boolean) {
-    if (this.phase === 'over') return
-    this.phase = 'over'
+  // ------------------------------------------------------------
+  // v75 «СВОБОДНЫЙ МИР»: старт/возрождение без самолёта
+  // ------------------------------------------------------------
+  /** точка на улице ЛУГОВОЕ: на суше, вне радиусов зданий
+   *  (перебор углов/дистанций до первой свободной — дёшево,
+   *  один раз при старте режима) */
+  private pickFreeSpawn() {
+    const t = this.world.towns.find(tw => tw.name === 'ЛУГОВОЕ') ?? this.world.towns[0]
+    if (!t) return
+    const clearR = (x: number, z: number): boolean => {
+      if (waterSurfaceAt(x, z) !== null || terrainHeight(x, z) < 0.8) return false
+      for (const b of t.buildings) {
+        const rr = Math.hypot(b.w, b.d) / 2 + 1.2
+        if (Math.hypot(x - b.cx, z - b.cz) < rr) return false
+      }
+      return true
+    }
+    // сначала улица — центральная площадка, потом по кольцам наружу
+    const cands: { x: number; z: number; yaw: number }[] = []
+    for (let ring = 0; ring <= 3; ring++) {
+      const dist = t.radius * (0.25 + ring * 0.22)
+      for (let a = 0; a < 16; a++) {
+        const ang = a / 16 * Math.PI * 2
+        const x = t.x + Math.cos(ang) * dist
+        const z = t.z + Math.sin(ang) * dist
+        if (!clearR(x, z)) continue
+        cands.push({ x, z, yaw: Math.atan2(t.x - x, t.z - z) })
+        if (cands.length >= 6) break
+      }
+      if (cands.length >= 6) break
+    }
+    const c = cands[0] ?? { x: t.x, z: t.z, yaw: 0 }
+    this.freeSpawn = { x: c.x, y: terrainHeight(c.x, c.z) + 0.25, z: c.z, yaw: c.yaw }
+  }
+
+  /** поставить игрока в точку свободного мира (respawn=true —
+   *  восстановление после гибели: HP/стамина/таймеры, снаряжение
+   *  сохраняется, тост «ВОЗРОЖДЕНИЕ») */
+  private applyFreeSpawn(respawn: boolean) {
+    const p = this.player
+    p.pos.set(this.freeSpawn.x, this.freeSpawn.y, this.freeSpawn.z)
+    p.vel.set(0, 0, 0)
+    p.ffVel.set(0, 0, 0)
+    p.yaw = this.freeSpawn.yaw
+    p.pitch = 0
+    p.grounded = true
+    p.setState('ground')
+    if (respawn) {
+      p.hp = 100
+      p.boost = 0
+      p.stamina = 100
+      p.reloadTimer = 0
+      p.healTimer = 0
+      p.healItemId = null
+      this.playerKiller = ''
+      this.damageDirs.length = 0
+      this.callbacks.onEventToast?.('ВОЗРОЖДЕНИЕ', 'ЛУГОВОЕ · снаряжение сохранено')
+      this.callbacks.onHUD?.(this.hudState())
+    }
+  }
+
+  /** v75: снятие игрока со ВСЕХ «посадочных мест» (машина/канатка/
+   *  аттракцион/дрезина/удочка/дельтаплан/трос/дрон/пулемёт) —
+   *  общий хвост endMatch и возрождения свободного мира */
+  private detachPlayerFromAll() {
     // если игрок за рулём — высаживаем
     if (this.player.driving) {
       const v = this.vehicles.current()
@@ -1541,6 +1642,20 @@ export class Game {
     // v36 «КАРАУЛ»: за пулемётом — сходим (дальше камера наблюдателя
     // свободна, HUD не показывает панель «УТЁСА» после смерти)
     if (this.player.manning) this.exitTurret()
+  }
+
+  private endMatch(win: boolean) {
+    // v75 «СВОБОДНЫЙ МИР»: матча нет — гибель (падение/кабан/
+    //  утопление/огонь/взрыв) возрождает в ЛУГОВОМ. Все пути смерти
+    //  игрока сходятся сюда, поэтому перехват один — здесь
+    if (this.freeMode && !win) {
+      this.detachPlayerFromAll()
+      this.applyFreeSpawn(true)
+      return
+    }
+    if (this.phase === 'over') return
+    this.phase = 'over'
+    this.detachPlayerFromAll()
     const place = win ? 1 : this.bots.aliveCount() + 1
     const total = this.bots.bots.length + 1
     const st = this.player.stats
@@ -1647,7 +1762,9 @@ export class Game {
       return
     }
     const alive = this.bots.aliveCount() + (this.player.state === 'dead' ? 0 : 1)
-    if (alive <= 1 && this.player.state !== 'dead') {
+    // v75 «СВОБОДНЫЙ МИР»: победителя нет — 0 ботов не значит «последний
+    //  выживший» (иначе матч «выигрывался» мгновенно)
+    if (!this.freeMode && alive <= 1 && this.player.state !== 'dead') {
       this.endMatch(true)
     }
   }
@@ -4508,7 +4625,9 @@ export class Game {
     this.sunLight.target.position.copy(this.camera.position)
 
     // ---- зона ----
-    if (this.phase !== 'plane') {
+    // v75 «СВОБОДНЫЙ МИР»: зона не тикает вовсе — сжатия/красной
+    //  зоны/урона нет, аирдроп-триггер (phaseIndex>=2) не сработает
+    if (this.phase !== 'plane' && !this.freeMode) {
       this.zone.update(dt, this.player.pos)
       // урон от зоны игроку
       // v59 БАГФИКС «зона не тикает в воздухе»: гейт state==='ground'
@@ -5030,11 +5149,12 @@ export class Game {
     const eff = this.player.effectiveStats()
     const drv = this.vehicles.current()
     // v12 «ЗОНА НА КОМПАСЕ»: азимут на центр зоны относительно взгляда
+    // v75 «СВОБОДНЫЙ МИР»: зоны нет — ромб компаса скрыт (null)
     const lookX = -Math.sin(this.player.yaw), lookZ = -Math.cos(this.player.yaw)
     const zvx = this.zone.center.x - this.player.pos.x
     const zvz = this.zone.center.y - this.player.pos.z
     const zvl = Math.hypot(zvx, zvz) || 1
-    const zoneRel = Math.atan2(
+    const zoneRel: number | null = this.freeMode ? null : Math.atan2(
       (lookX * zvz - lookZ * zvx) / zvl,
       (lookX * zvx + lookZ * zvz) / zvl,
     )
@@ -5106,7 +5226,9 @@ export class Game {
       weaponCls: w.cls,
       alive: this.bots.aliveCount() + (this.player.state === 'dead' ? 0 : 1),
       kills: this.player.stats.kills,
-      zoneLabel: this.zone.label(),
+      zoneLabel: this.freeMode ? 'СВОБОДНЫЙ МИР' : this.zone.label(),
+      // v75 «СВОБОДНЫЙ МИР»: плачка режима вместо «N В ЖИВЫХ»
+      freeMode: this.freeMode,
       state: this.player.state,
       reloading: this.player.reloadTimer > 0,
       healing: this.player.healTimer > 0,
