@@ -494,14 +494,17 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         {hud.renderPct < 100 && (
           <span className="text-white/50"> · рендер {hud.renderPct}%</span>
         )}
-        {hud.rain && (
-          <span className="text-sky-300/80"> · ДОЖДЬ</span>
+        {/* v76 «ЦИКЛОН»: время суток (в свободном мире — главные часы) */}
+        {hud.dayLabel && (
+          <span className={hud.dayLabel === 'НОЧЬ' || hud.dayLabel === 'ПРЕДРАССВЕТ' || hud.dayLabel === 'РАССВЕТ' || hud.dayLabel === 'СУМЕРКИ' ? 'text-indigo-300/80' : 'text-white/55'}>
+            {' · '}{hud.dayLabel}
+          </span>
         )}
-        {hud.fog && (
-          <span className="text-neutral-300/80"> · ТУМАН</span>
-        )}
-        {hud.nightK > 0.55 && (
-          <span className="text-indigo-300/80"> · НОЧЬ</span>
+        {/* v76: живая погода фронтом — только не «ЯСНО» (места не жаль) */}
+        {hud.weatherLabel && hud.weatherLabel !== 'ЯСНО' && (
+          <span className={hud.weatherLabel === 'ГРОЗА' || hud.weatherLabel === 'ЛИВЕНЬ' ? 'text-sky-300/90 font-bold' : 'text-sky-300/70'}>
+            {' · '}{hud.weatherLabel}
+          </span>
         )}
         {hud.flashOn && (
           <span className="text-amber-200 font-bold"> · ФОНАРИК ВКЛ</span>
