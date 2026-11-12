@@ -2219,6 +2219,19 @@ export function generateTowns(): Town[] {
 // ------------------------------------------------------------
 // Построение сцены
 // ------------------------------------------------------------
+
+/** v78 «СИЯНИЕ»: метеор из пула — штрих «падающей звезды»
+ * (start→end за life секунд; quat ставится при спавне так, что
+ * длинная ось плоскости смотрит вдоль полёта, а лицом — к камере) */
+export interface MeteorVisual {
+  mesh: THREE.Mesh
+  mat: THREE.MeshBasicMaterial
+  start: THREE.Vector3
+  end: THREE.Vector3
+  life: number
+  t: number
+}
+
 export interface WorldData {
   colliders: Collider[]
   lootSpots: LootSpot[]
@@ -2262,6 +2275,18 @@ export interface WorldData {
   /** v33: полоса Млечного Пути — ОТДЕЛЬНЫЙ Points (крупнее/плотнее) */
   milky: THREE.Points
   milkyMat: THREE.PointsMaterial
+  /** v78 «СИЯНИЕ»: северное сияние — занавеси-дуги над северным
+   * горизонтом (аддитив, следует за камерой; opacity = auroraK ×
+   * чистота неба в game.ts); два меша с userData.base */
+  aurora: THREE.Group
+  auroraMats: THREE.MeshBasicMaterial[]
+  auroraTexs: THREE.Texture[]
+  /** v78: пул метеоров — редкие «падающие звёзды» (3 штриха,
+   * спавн/анимация в game.ts; для тестов: g.meteorSeen) */
+  meteorPool: MeteorVisual[]
+  /** v78: светлячки — мерцающие огоньки в лугах/парках (ЛУГОВОЕ,
+   * ПАРК «ЛУЧ», санаторий); каждый кластер мерцает со своей фазой */
+  fireflies: { pts: THREE.Points; mat: THREE.PointsMaterial; phase: number; speed: number }[]
   /** v33: луна — бледный диск с гало и «морями»; материалы с
    * userData.baseOpacity — полная яркость в ночь */
   moonGroup: THREE.Group
@@ -3571,6 +3596,173 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return pts
   })()
   scene.add(milky)
+
+  // ---------- v78 «СИЯНИЕ»: СЕВЕРНОЕ СИЯНИЕ — занавеси-дуги над
+  // северным горизонтом. ВСЁ свечение запечено в canvas (как звёзды
+  // v33): вертикальная свеча зелёный→teal→фиолет + ~96 лучей-полос
+  // с бесшовной обёрткой по X; вешаем на ДВА сегмента цилиндра
+  // (разные радиусы/ширины/дрейф) — занавеси «дышат» offset'ом и
+  // медленным поворотом группы в game.ts. Аддитив, depthWrite off,
+  // fog off (радиус 880 — туман их всё равно не должен есть) ----------
+  const aurora = new THREE.Group()
+  const auroraMats: THREE.MeshBasicMaterial[] = []
+  const auroraTexs: THREE.Texture[] = []
+  {
+    const mkAuroraTex = (seed: number) => {
+      const cv = document.createElement('canvas')
+      cv.width = 1024; cv.height = 512
+      const g = cv.getContext('2d')!
+      // вертикальная свеча: яркое ЗЕЛЁНОЕ «острие» у НИЖНЕЙ кромки
+      // (резкая граница занавеса) → teal → фиолет вверх; зелень —
+      // доминанта (в драфте рай «светил» синим — выровнено)
+      const grad = g.createLinearGradient(0, 512, 0, 0)
+      grad.addColorStop(0.00, 'rgba(40,255,110,0)')
+      grad.addColorStop(0.05, 'rgba(70,255,120,0.60)')
+      grad.addColorStop(0.14, 'rgba(80,240,190,0.42)')
+      grad.addColorStop(0.45, 'rgba(90,190,240,0.22)')
+      grad.addColorStop(0.80, 'rgba(120,120,255,0.14)')
+      grad.addColorStop(1.00, 'rgba(150,130,255,0)')
+      g.fillStyle = grad
+      g.fillRect(0, 0, 1024, 512)
+      // лучи-занавеси: вертикальные полосы (светятся «lighter»),
+      // каждая рисуется трижды (x, x−1024, x+1024) — цилиндр бесшовен
+      g.globalCompositeOperation = 'lighter'
+      let s = seed % 2147483647
+      if (s <= 0) s = 1
+      const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647 }
+      for (let i = 0; i < 96; i++) {
+        const x = rnd() * 1024
+        const w = 4 + rnd() * 22
+        const a = 0.10 + rnd() * 0.30
+        for (const xx of [x, x - 1024, x + 1024]) {
+          const rg = g.createLinearGradient(0, 512, 0, 0)
+          rg.addColorStop(0.00, `rgba(170,255,200,${a.toFixed(3)})`)
+          rg.addColorStop(0.10, `rgba(50,255,140,${a.toFixed(3)})`)
+          rg.addColorStop(0.55, `rgba(70,210,200,${(a * 0.4).toFixed(3)})`)
+          rg.addColorStop(1.00, 'rgba(110,110,255,0)')
+          g.fillStyle = rg
+          g.fillRect(xx - w / 2, 0, w, 512)
+        }
+      }
+      // волнистая нижняя кромка: вырезаем «destination-out» полосу
+      // с двумя синусами — занавес висит над горизонтом неровно
+      g.globalCompositeOperation = 'destination-out'
+      g.beginPath()
+      g.moveTo(0, 512)
+      for (let x = 0; x <= 1024; x += 16) {
+        const y = 500 - Math.sin(x / 1024 * Math.PI * 4 + seed) * 9
+          - Math.sin(x / 1024 * Math.PI * 9) * 5
+        g.lineTo(x, y)
+      }
+      g.lineTo(1024, 512)
+      g.closePath()
+      g.fill()
+      const tex = new THREE.CanvasTexture(cv)
+      tex.wrapS = THREE.RepeatWrapping
+      tex.anisotropy = 2
+      return tex
+    }
+    // дуга в СЕВЕРНОЙ половине неба: CylinderGeometry θ вокруг Y,
+    // центр дуги на θ=π → (0, y, −1) = «север»
+    const mkArc = (tex: THREE.CanvasTexture, radius: number, height: number,
+      yMid: number, thetaLen: number, rotY: number, base: number) => {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+        side: THREE.DoubleSide,
+      })
+      mat.userData.base = base
+      const geo = new THREE.CylinderGeometry(radius, radius, height, 48, 1, true,
+        Math.PI - thetaLen / 2, thetaLen)
+      const mesh = new THREE.Mesh(geo, mat)
+      mesh.position.y = yMid
+      mesh.rotation.y = rotY
+      mesh.frustumCulled = false
+      mesh.renderOrder = -96
+      auroraMats.push(mat)
+      auroraTexs.push(tex)
+      aurora.add(mesh)
+    }
+    mkArc(mkAuroraTex(11), 900, 480, 400, 2.6, 0, 0.85)
+    mkArc(mkAuroraTex(97), 800, 360, 330, 1.8, 0.42, 0.55)
+    aurora.visible = false
+    scene.add(aurora)
+  }
+
+  // ---------- v78: МЕТЕОРЫ — редкие белые «падающие звёзды».
+  // Пул 3 штрихов (canvas-градиент хвост→голова); спавн и анимация
+  // в game.ts: длинная ось вдоль полёта, лицо — к камере ----------
+  const meteorPool: MeteorVisual[] = []
+  {
+    const cv = document.createElement('canvas')
+    cv.width = 128; cv.height = 16
+    const g = cv.getContext('2d')!
+    const grad = g.createLinearGradient(0, 0, 128, 0)
+    grad.addColorStop(0, 'rgba(120,200,255,0)')
+    grad.addColorStop(0.55, 'rgba(160,220,255,0.55)')
+    grad.addColorStop(0.9, 'rgba(255,255,255,0.95)')
+    grad.addColorStop(1, 'rgba(255,255,255,1)')
+    g.fillStyle = grad
+    g.fillRect(0, 0, 128, 16)
+    const tex = new THREE.CanvasTexture(cv)
+    // длина 110 м на дистанции ~860 м = ~7° неба: «комета» читается
+    // глазом (штрих 3 м давал бы 0.2° — незаметно)
+    const geo = new THREE.PlaneGeometry(110, 5)
+    for (let i = 0; i < 3; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+        side: THREE.DoubleSide,
+      })
+      const mesh = new THREE.Mesh(geo, mat)
+      mesh.frustumCulled = false
+      mesh.renderOrder = -94
+      mesh.visible = false
+      meteorPool.push({ mesh, mat, start: new THREE.Vector3(), end: new THREE.Vector3(), life: 1, t: 1 })
+    }
+  }
+
+  // ---------- v78: СВЕТЛЯЧКИ — тёплые мерцающие огоньки в лугах
+  // (ЛУГОВОЕ — точка спавна свободного мира, ПАРК «ЛУЧ», луг
+  // санатория). Три Points-кластера мерцают со СВОЕЙ фазой/частотой
+  // (в game.ts) — толпа не «мигает» синхронно ----------
+  const fireflies: { pts: THREE.Points; mat: THREE.PointsMaterial; phase: number; speed: number }[] = []
+  {
+    const FF_AT: [number, number, number][] = [
+      [-180, -160, 34],   // ЛУГОВОЕ (деревня + поле спуска «СТРЕЛА»)
+      [120, 490, 30],     // ПАРК «ЛУЧ»
+      [145, 178, 26],     // САНАТОРИЙ «СОСНОВЫЙ» (луг у бухты)
+    ]
+    const rnd = Math.random
+    let ci = 0
+    for (const [cx, cz, r] of FF_AT) {
+      const N = 64
+      const pos = new Float32Array(N * 3)
+      for (let i = 0; i < N; i++) {
+        const a = rnd() * Math.PI * 2
+        const d = Math.sqrt(rnd()) * r
+        const x = cx + Math.cos(a) * d
+        const z = cz + Math.sin(a) * d
+        pos[i * 3] = x
+        pos[i * 3 + 1] = terrainHeight(x, z) + 0.5 + rnd() * 1.7
+        pos[i * 3 + 2] = z
+      }
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+      const mat = new THREE.PointsMaterial({
+        color: 0xd8ffa0, size: 0.34, sizeAttenuation: true,
+        transparent: true, opacity: 0, depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+      const pts = new THREE.Points(geo, mat)
+      pts.frustumCulled = false
+      pts.renderOrder = -93
+      pts.visible = false
+      fireflies.push({ pts, mat, phase: ci * 2.1, speed: 1.3 + ci * 0.4 })
+      scene.add(pts)
+      ci++
+    }
+  }
 
   // ---------- Облака (объёмные «ватные» кластеры, медленно дрейфуют).
   // ОПТИМИЗАЦИЯ: пуфы каждого облака склеены в 1 меш (56 → 14 мешей) ----------
@@ -18416,6 +18608,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const noCull = new Set<THREE.Object3D>()
     const keep = (o: THREE.Object3D | null | undefined) => { if (o) noCull.add(o) }
     keep(skyMesh); keep(sunGroup); keep(moonGroup); keep(stars); keep(milky); keep(clouds)
+    // v78: сияние/метеоры/светлячки — камера-следящие и управляемые
+    // флагом видимости из game.ts — в дистанционный кулл не идут
+    keep(aurora)
+    for (const mv of meteorPool) keep(mv.mesh)
+    for (const f of fireflies) keep(f.pts)
     keep(terrainMesh); keep(waterMesh)
     for (const b of beacons) keep(b)
     for (const t of turbines) keep(t)
@@ -18462,7 +18659,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return true
   })
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, aurora, auroraMats, auroraTexs, meteorPool, fireflies, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
 }
 
 // ------------------------------------------------------------

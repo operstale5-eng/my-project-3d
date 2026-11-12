@@ -14,7 +14,7 @@ import { ZiplineSystem } from './zipline'
 import { FishingSystem } from './fishing'
 import { FaunaSystem, type Animal } from './fauna'
 import { BirdSystem, ButterflySystem, type Bird } from './birds'
-import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul, DAY_LOOP, DAY_FREE_START, dayPhaseLabel } from './daycycle'
+import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul, DAY_LOOP, DAY_FREE_START, dayPhaseLabel, auroraKAt } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData, TurretVisual } from './world'
 import { LootManager, Airdrop, makeLootItem } from './loot'
@@ -634,6 +634,10 @@ export class Game {
 
   phase: GamePhase = 'plane'
   matchTime = 0
+  // v78 «СИЯНИЕ»: метеоры — редкие «падающие звёзды» по ночному
+  // небу; таймер до следующего и счётчик для живых тестов
+  private meteorTimer = 9
+  meteorSeen = 0
   /** v75 «СВОБОДНЫЙ МИР»: без зоны/ботов/самолёта; смерть —
    *  возрождение в стартовой точке. Публично для HUD/миникарты */
   freeMode = false
@@ -4185,6 +4189,41 @@ export class Game {
     return label
   }
 
+  /** v78 «СИЯНИЕ»: запустить метеор из пула — белую «падающую
+   *  звезду» по чистому ночному небу: штрих длиной ~230 м за
+   *  ~0.7-1.2 с; длинная ось вдоль полёта, плоскость — лицом к
+   *  камере (базис X=направление, Z=к_камере, Y=ортогональ) */
+  private spawnMeteor() {
+    const w = this.world
+    for (const mv of w.meteorPool) {
+      if (mv.mesh.visible) continue
+      const az = this.rand() * Math.PI * 2
+      const elev = 0.35 + this.rand() * 0.5
+      const ce = Math.cos(elev)
+      mv.start.set(Math.sin(az) * ce, Math.sin(elev), Math.cos(az) * ce)
+        .multiplyScalar(860).add(this.camera.position)
+      const vy = -(0.05 + this.rand() * 0.4)
+      const vaz = this.rand() * Math.PI * 2
+      const h = Math.sqrt(Math.max(0, 1 - vy * vy))
+      mv.end.set(Math.cos(vaz) * h, vy, Math.sin(vaz) * h)
+        .multiplyScalar(230).add(mv.start)
+      mv.life = 0.7 + this.rand() * 0.5
+      mv.t = 0
+      // ориентация: локальный X (длинная ось штриха) — вдоль полёта
+      const X = _mtA.copy(mv.end).sub(mv.start).normalize()
+      const mid = _mtB.copy(mv.start).add(mv.end).multiplyScalar(0.5)
+      const Z = _mtC.copy(this.camera.position).sub(mid)
+      Z.addScaledVector(X, -Z.dot(X)).normalize()
+      const Y = _mtD.crossVectors(Z, X).normalize()
+      mv.mesh.quaternion.setFromRotationMatrix(_mtM.makeBasis(X, Y, Z))
+      mv.mesh.position.copy(mv.start)
+      mv.mat.opacity = 0
+      mv.mesh.visible = true
+      this.meteorSeen++
+      return
+    }
+  }
+
   // ------------------------------------------------------------
   // Главный цикл
   // ------------------------------------------------------------
@@ -5036,6 +5075,46 @@ export class Game {
         w.milky.position.copy(this.camera.position)
         w.milkyMat.opacity = 0.8 * nk
       }
+      // ---- v78 «СИЯНИЕ»: северное сияние, метеоры, светлячки ----
+      // занавеси-дуги над СЕВЕРНЫМ горизонтом: глухая ночь + ЧИСТОЕ
+      // небо (облака 0.55 уже режут наполовину, гроза — закрывает);
+      // «дышат» дрейфом offset'ов двух дуг и лёгким покачиванием
+      const aK = auroraKAt(this._dayP) * Math.max(0, 1 - 1.6 * this.weather.cloudK)
+      w.aurora.visible = aK > 0.03
+      if (w.aurora.visible) {
+        w.aurora.position.copy(this.camera.position)
+        for (const m of w.auroraMats) m.opacity = (m.userData.base as number) * aK
+        w.auroraTexs[0].offset.x = this.matchTime * 0.0016
+        w.auroraTexs[1].offset.x = 0.4 - this.matchTime * 0.0011
+        // лёгкое покачивание ±3° (занавеси висят над СЕВЕРОМ —
+        // вращать их по всему небу было ошибкой v78-драфта: дуги
+        // уезжали из кадра, а края читались как «шов купола»)
+        w.aurora.rotation.y = 0.05 * Math.sin(this.matchTime * 0.013)
+      }
+      // метеоры: раз в 5-14 с по чистому ночному небу
+      this.meteorTimer -= dt
+      if (nk > 0.55 && this.weather.cloudK < 0.45 && this.meteorTimer <= 0) {
+        this.spawnMeteor()
+        this.meteorTimer = 5 + this.rand() * 9
+      }
+      for (const mv of w.meteorPool) {
+        if (!mv.mesh.visible) continue
+        mv.t += dt / mv.life
+        if (mv.t >= 1) { mv.mesh.visible = false; mv.mat.opacity = 0; continue }
+        const tt = Math.min(1, Math.max(0, mv.t))
+        mv.mesh.position.lerpVectors(mv.start, mv.end, tt)
+        mv.mat.opacity = 0.9 * Math.sin(Math.PI * tt)
+      }
+      // светлячки: тёплые огоньки в лугах — мерцают кластерами
+      // (у каждого своя фаза/частота — толпа не мигает синхронно)
+      const ffK = Math.min(1, Math.max(0, (nk - 0.55) / 0.35)) * Math.max(0, 1 - 1.3 * this.weather.cloudK)
+      for (const f of w.fireflies) {
+        f.pts.visible = ffK > 0.04
+        if (f.pts.visible) {
+          const tw = 0.5 + 0.5 * Math.sin(this.matchTime * f.speed + f.phase)
+          f.mat.opacity = ffK * (0.38 + 0.62 * tw)
+        }
+      }
       // луна: вечерняя — поднимается на ЗАПАДЕ, следует за камерой
       w.moonGroup.visible = nk > 0.02
       if (w.moonGroup.visible) {
@@ -5573,6 +5652,14 @@ export class Game {
 // Утилиты
 // ------------------------------------------------------------
 const UP_NORMAL = new THREE.Vector3(0, 1, 0)
+
+// v78 «СИЯНИЕ»: временные векторы/матрица для ориентации метеора
+// (модульный уровень — без аллокаций в кадре)
+const _mtA = new THREE.Vector3()
+const _mtB = new THREE.Vector3()
+const _mtC = new THREE.Vector3()
+const _mtD = new THREE.Vector3()
+const _mtM = new THREE.Matrix4()
 
 function mulberryRandom(seed: number): () => number {
   let t = seed

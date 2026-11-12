@@ -123,9 +123,11 @@ function check(name: string, ok: boolean, extra = '') {
       && /onClick=\{\(\) => onStart\(\)\}/.test(menu)
       && /СВОБОДНЫЙ МИР: без зоны, ботов и самолёта/.test(menu))
 
-  check('C4 GameShell.startMatch(mode) пишет режим в стор ДО смены экрана',
+  check('C4 GameShell.startMatch(mode) пишет режим в стор ДО смены экрана'
+    + ' (v77: ВСЕГДА явно — mode ?? \'br\'; прилипание «free» после одного'
+    + ' захода в свободный мир убивало классический БР)',
     /startMatch = useCallback\(\(mode\?: 'br' \| 'free'\)/.test(shell)
-      && /if \(mode\) useGameStore\.getState\(\)\.setSettings\(\{ mode \}\)/.test(shell))
+      && /useGameStore\.getState\(\)\.setSettings\(\{ mode: mode \?\? 'br' \}\)/.test(shell))
 
   check('C5 конструктор: freeMode = settings.mode === \'free\'',
     /this\.freeMode = settings\.mode === 'free'/.test(game))
