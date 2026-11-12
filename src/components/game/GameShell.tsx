@@ -75,12 +75,16 @@ export default function GameShell() {
 
   // ------------------------------------------------------------
   // Запуск матча: игра создаётся в эффекте ниже после монтирования канваса
+  // v75 «СВОБОДНЫЙ МИР»: тот же конвейер, но settings.mode='free'
   // ------------------------------------------------------------
-  const startMatch = useCallback(() => {
+  const startMatch = useCallback((mode?: 'br' | 'free') => {
     if (gameRef.current) {
       gameRef.current.dispose()
       gameRef.current = null
     }
+    // v75: режим пишем ДО смены экрана — эффект ниже читает настройки
+    // из стора при создании Game (v15-паттерн «настройки внутри эффекта»)
+    if (mode) useGameStore.getState().setSettings({ mode })
     // v15 БАГФИКС «прошлый матч протекает в новый»: HP/патроны/килл-фид
     // и тосты прошлого матча оставались на экране первые секунды нового
     resetTransient()

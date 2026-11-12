@@ -103,6 +103,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
     quality: 'high',
     difficulty: 'normal',
     botCount: 29,
+    // v75 «СВОБОДНЫЙ МИР»: 'br' (обычный матч) по умолчанию;
+    // кнопка «СВОБОДНЫЙ МИР» в меню переключает перед стартом
+    mode: 'br',
   },
   stats: loadStats(),
 
