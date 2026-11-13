@@ -22,6 +22,7 @@ import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
 import { BotManager } from './bots'
 import type { Bot } from './bots'
+import { loadRealGuns } from './weapons3d'
 import { PlayerController } from './player'
 import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
@@ -1254,6 +1255,10 @@ export class Game {
       },
     }
     this.player = new PlayerController(audio)
+    // v80 «СТВОЛЫ КАК В РЕАЛЕ»: настоящий арсенал (Quaternius, CC0)
+    // грузится локально из /models/weapons; боты ждут его вместе с
+    // солдатским китом, вьюмодель и лут подписаны сами (singleton)
+    loadRealGuns()
     this.player.sensitivity = settings.sensitivity
     this.player.fovBase = settings.fov
     this.playerNick = (settings.nick ?? '').trim() || 'ВЫ'
