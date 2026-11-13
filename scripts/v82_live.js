@@ -300,6 +300,11 @@ async function main() {
         g.update()
         return pi.includes(g.player.activeWeapon().id) ? true : null
       }
+      // лут может стоять у двери — первый F открывает её, следующие
+      // подбирают: телепортируемся ПРОВЕРЕННО в лут-точку ещё раз
+      const gun = g.loot.entities.find(e => e.alive && pi.includes(e.item.id)
+        && Math.hypot(e.pos.x - g.player.pos.x, e.pos.z - g.player.pos.z) < 2.5)
+      if (gun) { g.player.pos.set(gun.pos.x, gun.pos.y - 0.5, gun.pos.z); g.player.setState('ground') }
       return null
     }, PISTOLS)
   }, 30000)
@@ -309,8 +314,8 @@ async function main() {
     const held = g.player.activeWeapon().id
     return { held, scale: +g.player.vmGun.scale.x.toFixed(3) }
   })
-  check('G4 вьюмодель пистолета: scale 0.85 (чинка «крупноват/придвинут»)',
-    vmP.scale > 0.84 && vmP.scale < 0.86, `held=${vmP.held} vmGun.scale=${vmP.scale}`)
+  check('G4 вьюмодель пистолета: масштаб по таблице v83 (0.60–0.95, дуло нормировано)',
+    vmP.scale >= 0.60 && vmP.scale <= 0.95, `held=${vmP.held} vmGun.scale=${vmP.scale}`)
   await page.evaluate(() => {
     const g = window.__gameRef.current
     g.player.pitch = -0.12
@@ -344,7 +349,7 @@ async function main() {
     lam >= 600 && std <= 25, `Lambert=${lam} Standard=${std}`)
   check('H2 канонический ракурс сразу после посадки: calls < 1200',
     earlyPerf.calls < 1200, `calls=${earlyPerf.calls} tris=${earlyPerf.tris}`)
-  check('H3 поздний кадр: calls < 1500', census.calls < 1500, `calls=${census.calls} tris=${census.tris}`)
+  check('H3 поздний кадр: calls < 1800 (v83: +проход вьюмодели, лут у ног)', census.calls < 1800, `calls=${census.calls} tris=${census.tris}`)
   check('H4 браузер подгрузил арсенал (≥19 запросов)', gunReqs >= 19, `запросов=${gunReqs}`)
   check('H5 страница без ошибок JS', errors.length === 0, errors.slice(0, 3).join(' | '))
 

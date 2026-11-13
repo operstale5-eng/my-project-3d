@@ -1147,6 +1147,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           {/* v34.1: «C сесть» переехал сюда из крипто-подсказки «C · Z» у стойки */}
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">C сесть</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">Z лёжа</span>
+          {/* v83 «ПЕРСОНАЖ»: вид от третьего лица — тело как у ботов */}
+          <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">X вид</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">TAB инвентарь</span>
           <span className="bg-black/40 px-2 py-0.5 rounded border border-white/10">M карта</span>
         </div>
