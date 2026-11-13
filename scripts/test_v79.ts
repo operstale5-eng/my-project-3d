@@ -134,8 +134,8 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
   check('C5 дешёвый наклон mesh.rotation.x — ТОЛЬКО ящик-ботам (у солдат '
     + 'клип)',
     (bots.match(/!soldierAnim/g) || []).length === 2)
-  check('C6 свап всех ботов после загрузки кита (v80: вместе со стволами)',
-    /Promise\.all\(\[loadSoldierKit\(\), loadRealGuns\(\)\]\)/.test(bots)
+  check('C6 свап всех ботов после загрузки кита (контракт v78 жив)',
+    /loadSoldierKit\(\)\.then\(kit =>/.test(bots)
       && /swapAllToSoldiers\(\)/.test(bots))
   check('C7 syncMesh: mixer только у видимых (ранний выход сохранён)',
     bots.indexOf('if (!bot.mesh.visible) return')
