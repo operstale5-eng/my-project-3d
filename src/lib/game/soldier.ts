@@ -51,7 +51,8 @@
 import * as THREE from 'three'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
-import { buildWeaponModel } from './weapons3d'
+import { buildWeaponModel, weaponLength } from './weapons3d'
+import { WEAPONS } from './constants'
 
 /** кроссфейд между позами (сек) */
 const CROSSFADE = 0.22
@@ -63,8 +64,6 @@ const FIRE_T = 0.6
 /** фолбэки естественной скорости клипа, если шаг не измерился */
 const WALK_REF_DEFAULT = 1.7
 const RUN_REF_DEFAULT = 4.3
-/** хват: рукоять на столько вперёд от правой кисти вдоль линии */
-const GRIP_FWD = 0.1
 /** минимальный разнос кистей, ниже которого винтовка не «в руках» */
 const HAND_SPAN_MIN = 0.22
 
@@ -91,6 +90,10 @@ export interface SoldierAnim {
   hands: { rHand: THREE.Object3D | null; lHand: THREE.Object3D | null }
   gun: THREE.Object3D | null
   refs: { walk: number; run: number }
+  /** v82: длина ствола и класс — центр модели ставится по классу
+   *  (винтовка — приклад в плечо, пистолет — ствол вперёд от кулака) */
+  gunLen: number
+  gunPistol: boolean
 }
 
 // ------------------------------------------------------------
@@ -330,16 +333,24 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
   _v3.divideScalar(span)
   // дуло — ВПЕРЁД ПО КУРСУ (бот стреляет вдоль yaw), а не строго по
   // диагонали кистей: смесь — руки дают естественный наклон винтовки,
-  // курс держит ствол на цели (прицел в игре — вдоль +Z обёртки)
+  // курс держит ствол на цели (прицел в игре — вдоль +Z обёртки).
+  // v82: пистолет держат ОДНОЙ рукой по курсу (руки в диагонали
+  // «крест-накрест» гнали его вбок — VLM: «плавает под странным
+  // углом, вросся в бедро»); винтовка — как было (0.55/0.45)
   anim.root.getWorldDirection(_v6)
   _v6.y = 0
   if (_v6.lengthSq() < 1e-6) _v6.set(0, 0, 1)
-  _v6.normalize().multiplyScalar(0.55).addScaledVector(_v3, 0.45)
+  const courseW = anim.gunPistol ? 0.85 : 0.55
+  _v6.normalize().multiplyScalar(courseW).addScaledVector(_v3, 1 - courseW)
   if (_v6.lengthSq() < 1e-6) _v6.set(0, 0, 1)
   _v6.normalize()
-  // рукоять чуть вперёд от правой ладони вдоль оси (мировые координаты)
-  // → в локальные координаты обёртки (винтовка — её ребёнок)
-  _v4.copy(_v1).addScaledVector(_v6, GRIP_FWD)
+  // v82 «вросся в бедро / плавает»: модель ЦЕНТРИРОВАНА (дуло −L/2,
+  // приклад +L/2), а центр ставился у кисти — приклад уходил в тело
+  // на полдлины. Центр по классу: винтовка — кисть на рукояти (30% от
+  // приклада → центр +0.20·L вперёд, приклад упирается в ПЛЕЧО),
+  // пистолет — кулак на рукояти у заднего среза (центр +0.45·L)
+  const gripFwd = anim.gunPistol ? 0.45 * anim.gunLen : 0.20 * anim.gunLen
+  _v4.copy(_v1).addScaledVector(_v6, gripFwd)
   anim.root.worldToLocal(_v4)
   gun.position.copy(_v4)
   // дуло (−Z оружия) вдоль найденного направления: lookAt наводит +Z
@@ -387,6 +398,8 @@ export function createSoldierVisual(
     playing: true,
     deathPlayed: false,
     root,
+    gunLen: 0,
+    gunPistol: false,
     hands: {
       rHand: model.getObjectByName('mixamorigRightHand') ?? null,
       lHand: model.getObjectByName('mixamorigLeftHand') ?? null,
@@ -408,6 +421,9 @@ export function createSoldierVisual(
   gun.visible = false
   root.add(gun)
   anim.gun = gun
+  // v82: параметры хвата ЭТОГО ствола (центр — по классу, см. ниже)
+  anim.gunLen = weaponLength(weaponId)
+  anim.gunPistol = WEAPONS[weaponId]?.cls === 'pistol'
 
   return root
 }

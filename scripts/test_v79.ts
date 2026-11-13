@@ -104,9 +104,10 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
   check('B17 разнос кистей < 22 см — винтовка убирается (поза без оружия)',
     /HAND_SPAN_MIN = 0\.22/.test(soldier))
   check('B18 дуло = смесь курса бота и линии кистей (ствол на цели, '
-    + 'руки дают наклон)',
+    + 'руки дают наклон; v82: пистолет 0.85/0.15 — одной рукой по курсу)',
     /getWorldDirection\(_v6\)/.test(soldier)
-      && /multiplyScalar\(0\.55\)\.addScaledVector\(_v3, 0\.45\)/.test(soldier))
+      && /const courseW = anim\.gunPistol \? 0\.85 : 0\.55/.test(soldier)
+      && /multiplyScalar\(courseW\)\.addScaledVector\(_v3, 1 - courseW\)/.test(soldier))
   check('B19 винтовка — ребёнок ОБЁРТКИ в метрах (якорь ×100 из v78 '
     + 'не нужен), дуло зеркальной точкой lookAt',
     /anim\.root\.worldToLocal\(_v4\)/.test(soldier)
@@ -134,8 +135,8 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
   check('C5 дешёвый наклон mesh.rotation.x — ТОЛЬКО ящик-ботам (у солдат '
     + 'клип)',
     (bots.match(/!soldierAnim/g) || []).length === 2)
-  check('C6 свап всех ботов после загрузки кита (контракт v78 жив)',
-    /loadSoldierKit\(\)\.then\(kit =>/.test(bots)
+  check('C6 свап всех ботов после загрузки кита (v80: вместе со стволами)',
+    /Promise\.all\(\[loadSoldierKit\(\), loadRealGuns\(\)\]\)/.test(bots)
       && /swapAllToSoldiers\(\)/.test(bots))
   check('C7 syncMesh: mixer только у видимых (ранний выход сохранён)',
     bots.indexOf('if (!bot.mesh.visible) return')
