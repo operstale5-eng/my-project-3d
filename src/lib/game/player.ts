@@ -9,7 +9,7 @@ import { DRONE } from './drone'
 import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
-import { buildWeaponModel, applyAttachments, onRealGunsLoaded } from './weapons3d'
+import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds } from './weapons3d'
 
 export interface WeaponSlot {
   weaponId: string | null
@@ -85,6 +85,44 @@ function vmScaleFor(cls: string): number {
     : cls === 'launcher' ? 0.72 : cls === 'crossbow' ? 0.95
     : cls === 'flare' ? 1.0 : 0.88
 }
+/** v83 «РАЗМЕР В КАДРЕ»: на каком удалении от РУКОЯТИ держится ДУЛО
+ *  в вьюмодели (м, HIP). Класс задаёт "сколько оружия в кадре",
+ *  конкретный ствол нормируется под ЭТУ величину — у М-416 (1.45 м)
+ *  и АКС-74У (0.68 м) автомат в кадре ОДИНАКОВОЙ длины, как в
+ *  настоящих шутерах (жалоба: "некоторые оружие все еще большие и
+ *  приближены к лицу" — M-416/РПК/АВМ вылезали вперёд до метра) */
+function vmMuzzleFwd(cls: string): number {
+  return cls === 'pistol' ? 0.20
+    : cls === 'smg' ? 0.36
+    : cls === 'ar' ? 0.46
+    : cls === 'dmr' || cls === 'sniper' ? 0.50
+    : cls === 'lmg' ? 0.54
+    : cls === 'shotgun' ? 0.44
+    : cls === 'crossbow' ? 0.42
+    : cls === 'launcher' ? 0.50
+    : cls === 'flare' ? 0.20
+    : cls === 'binocular' ? 0.14
+    : 0.34 // melee и прочее
+}
+
+/** v83: масштаб КОНКРЕТНОГО ствола в вьюмодели. Настоящие GLB
+ *  нормируются по оружию (пол 0.62 — руки не кукольные, потолок
+ *  1.08); процедурные (РПГ/арбалет/мачете/бинокль/ракетница) —
+ *  прежний классовый масштаб, их пропорции уже согласованы.
+ *  Дуло от рукояти в модели = 0.72·L (рукоять — 28% от приклада) */
+export function vmScaleForId(id: string, cls: string): number {
+  if (!isRealGunId(id)) return vmScaleFor(cls)
+  const L = weaponLength(id)
+  const s = vmMuzzleFwd(cls) / (0.72 * L)
+  return Math.min(1.08, Math.max(0.62, s))
+}
+
+let realGunIdSet: Set<string> | null = null
+function isRealGunId(id: string): boolean {
+  realGunIdSet ??= new Set(realGunIds())
+  return realGunIdSet.has(id)
+}
+
 /** v82: глубина РУКОЯТИ от камеры (м) — как в шутерах: руки в кадре
  *  на постоянном удалении, приклад уходит за нижний угол */
 const VM_GRIP_DEPTH = 0.42
@@ -307,9 +345,12 @@ export class PlayerController {
         // Ставим РУКОЯТЬ на фикс. глубину VM_GRIP_DEPTH: центр уводится
         // назад — приклад уходит за нижний угол кадра (как в шутерах),
         // дуло и руки — в кадре
+        // v83 «некоторые все еще большие и у лица»: масштаб теперь
+        // ПО ОРУЖИЮ (vmScaleForId — нормировка дула, а не только класс)
         const wd = WEAPONS[id]
         if (wd && wd.cls !== 'binocular') {
-          const sc = vmScaleFor(wd.cls)
+          const sc = vmScaleForId(id, wd.cls)
+          model.userData.vmS = sc
           const mesh = model.getObjectByName('merged') as THREE.Mesh | null
           const geo = mesh?.geometry as THREE.BufferGeometry | null
           if (geo) {
@@ -1435,7 +1476,11 @@ export class PlayerController {
     // бинокль наоборот крупнее — он маленький, а в руках должен читаться
     // v82 «большие» (VLM: «пистолет придвину к камере и крупноват»):
     // пистолет 1.0→0.85, остальное — как v79/v80
-    const scale = vmScaleFor(w.cls)
+    // v83 «некоторые стволы все еще большие и у лица»: масштаб
+    // КОНКРЕТНОГО ствола — дуло на одинаковом удалении в кадре
+    // (нормировка по оружию; процедурные — прежний классовый)
+    const curModel = this.weaponModels.get(w.id)
+    const scale = (curModel?.userData.vmS as number | undefined) ?? vmScaleFor(w.cls)
     this.vmGun.scale.setScalar(scale)
     // положение: у лица / от бедра (без аллокаций в кадре)
     this.viewModel.position.lerp(ads ? VM_POS_ADS : VM_POS_HIP, Math.min(1, dt * 10))

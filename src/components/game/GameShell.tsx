@@ -374,6 +374,16 @@ export default function GameShell() {
       if (e.code === 'KeyT') g.player.useHeal('meat')
       // v50 «ГРИБ»: тихая охота — трапеза грибами с лесной поляны
       if (e.code === 'KeyY') g.player.useHeal('mushroom')
+      // v83 «ПЕРСОНАЖ»: [X] — вид от первого/третьего лица (тело —
+      // тот же SWAT, что у ботов, ствол в руках)
+      if (e.code === 'KeyX') {
+        const label = g.toggleCamera()
+        if (label) {
+          setPickupToast(label)
+          if (toastTimer.current) clearTimeout(toastTimer.current)
+          toastTimer.current = setTimeout(() => setPickupToast(null), 1600)
+        }
+      }
       if (e.code === 'Digit7') g.player.useHeal('bandage')
       if (e.code === 'Digit8') g.player.useHeal('firstaid')
       if (e.code === 'Digit9') g.player.useHeal('energy')

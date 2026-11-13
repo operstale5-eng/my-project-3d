@@ -176,7 +176,7 @@ async function main() {
   // H. Проводка: запуск/подписки/свап
   // ============================================================
   check('H1 game.ts запускает loadRealGuns() при создании игрока',
-    /loadRealGuns\(\)/.test(srcGame) && /import \{ loadRealGuns \}/.test(srcGame))
+    /loadRealGuns\(\)/.test(srcGame) && /import \{ loadRealGuns,/.test(srcGame))
   check('H2 player.ts: подписка onRealGunsLoaded + сброс кэша вьюмодели',
     /onRealGunsLoaded\(\(\) => this\.refreshWeaponModels\(\)\)/.test(srcPlayer)
     && /private refreshWeaponModels\(\)/.test(srcPlayer))
