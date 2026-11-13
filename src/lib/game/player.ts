@@ -9,7 +9,7 @@ import { DRONE } from './drone'
 import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
-import { buildWeaponModel, applyAttachments, onRealGunsLoaded } from './weapons3d'
+import { buildWeaponModel, applyAttachments } from './weapons3d'
 
 export interface WeaponSlot {
   weaponId: string | null
@@ -76,9 +76,6 @@ export interface LandingInfo {
 // (раньше здесь аллоцировалось 2 Vector3 каждый кадр — мусор для GC)
 const VM_POS_ADS = new THREE.Vector3(0.001, -0.148, -0.30)
 const VM_POS_HIP = new THREE.Vector3(0.16, -0.20, -0.38)
-// v80: материалы кистей/рукавов вьюмодели настоящих стволов (общие)
-let vmHandMat: THREE.MeshLambertMaterial | null = null
-let vmSleeveMat: THREE.MeshLambertMaterial | null = null
 
 export class PlayerController {
   pos = new THREE.Vector3(0, 400, 0)      // ноги
@@ -249,22 +246,6 @@ export class PlayerController {
     this.vmGun.add(this.vmArms)
     this.viewModel.add(this.vmGun)
     this.rebuildWeaponModel('fists')
-    // v80 «СТВОЛЫ КАК В РЕАЛЕ»: когда настоящий арсенал подгружен —
-    // выкинуть кэш моделей: updateViewModel каждый кадр зовёт
-    // rebuildWeaponModel, и следующий кадр соберёт уже настоящие
-    // стволы (в том числе если игрок уже держит оружие)
-    onRealGunsLoaded(() => this.refreshWeaponModels())
-  }
-
-  /** v80: сброс кэша процедурных моделей вьюмодели — следующий кадр
-   *  rebuildWeaponModel возьмёт из кэша настоящие прототипы */
-  private refreshWeaponModels() {
-    if (this.weaponModels.size === 0) return
-    for (const m of this.weaponModels.values()) this.vmGun.remove(m)
-    this.weaponModels.clear()
-    this.vmCurrentId = ''
-    this.vmAttsKey = ''
-    this.vmFlash = null
   }
 
   /** Построить модель активного оружия и показать её */
@@ -275,53 +256,14 @@ export class PlayerController {
     let model = this.weaponModels.get(id)
     if (!model) {
       model = buildWeaponModel(id)
-      // v80: у настоящего ствола — СВОИ руки на его точках хвата +
-      // лёгкий кант (как в настоящих шутерах): кисть выходит в кадр,
-      // не прячется под стволом
-      if (model.userData.realGun) {
-        this.attachRealGunHands(model)
-        model.rotation.z = -0.16
-      }
       this.weaponModels.set(id, model)
       this.vmGun.add(model)
     }
     model.visible = true
-    // v80: у настоящих стволов руки свои (старые бокс-руки тонули
-    // в сплошном корпусе — ствол «висел в воздухе»)
-    this.vmArms.visible = id !== 'fists' && !model.userData.realGun
+    this.vmArms.visible = id !== 'fists'
     const fl = model.getObjectByName('flash')
     this.vmFlash = fl instanceof THREE.Mesh ? fl : null
     this.vmCurrentId = id
-  }
-
-  /** v80: кисти-перчатки + рукава на РЕАЛЬНЫЕ точки хвата ЭТОЙ модели:
-   *  правая — рукоять (~30% от приклада), левая — цевьё (~30% от дула),
-   *  рукава уходят вниз-назад за кадр — как в настоящих шутерах */
-  private attachRealGunHands(model: THREE.Group) {
-    const mesh = model.getObjectByName('merged') as THREE.Mesh | null
-    const geo = mesh?.geometry as THREE.BufferGeometry | null
-    if (!geo) return
-    if (!geo.boundingBox) geo.computeBoundingBox()
-    const bb = geo.boundingBox!
-    const span = Math.max(0.01, bb.max.z - bb.min.z)
-    vmHandMat ??= new THREE.MeshLambertMaterial({ color: 0x3a3d33 })
-    vmSleeveMat ??= new THREE.MeshLambertMaterial({ color: 0x5a6b48 })
-    const hands = new THREE.Group()
-    hands.name = 'vmHands'
-    const hR = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.098, 0.098), vmHandMat)
-    hR.position.set(0.028, bb.min.y + 0.078, bb.max.z - span * 0.28)
-    hR.rotation.set(0.18, 0, -0.1)
-    const hL = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.09, 0.108), vmHandMat)
-    hL.position.set(-0.028, bb.min.y + 0.05, bb.min.z + span * 0.34)
-    hL.rotation.set(0.32, 0, 0.14)
-    const sR = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.2), vmSleeveMat)
-    sR.position.set(0.05, bb.min.y - 0.045, bb.max.z - span * 0.28 + 0.1)
-    sR.rotation.set(-0.55, 0, -0.15)
-    const sL = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.2), vmSleeveMat)
-    sL.position.set(-0.03, bb.min.y - 0.045, bb.min.z + span * 0.34 + 0.11)
-    sL.rotation.set(-0.5, 0, 0.25)
-    hands.add(hR, hL, sR, sL)
-    model.add(hands)
   }
 
   setState(s: PlayerState) {
