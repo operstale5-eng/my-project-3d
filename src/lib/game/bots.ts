@@ -16,7 +16,7 @@ import type { ExplosiveBarrel } from './barrels'
 import type { GameAudio } from './audio'
 import type { EffectsSystem } from './effects'
 import { buildWeaponModel } from './weapons3d'
-import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, type SoldierKit, type SoldierAnim } from './soldier'
+import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, SOLDIER_FIRE_T, type SoldierKit, type SoldierAnim } from './soldier'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 // v59: scratch-вектор «глаз бота» (гашение GC-давления в бою)
@@ -52,6 +52,7 @@ export interface Bot {
   kills: number
   deathTime: number
   flashT: number            // таймер вспышки на дуле
+  fireT: number             // v79: окно «стреляет» (клип Firing_Rifle)
   flashMesh: THREE.Mesh | null
   jumpDist: number           // дистанция до точки, когда бот прыгает
   doorCheckT: number         // кулдаун автооткрытия дверей
@@ -477,6 +478,7 @@ export class BotManager {
         kills: 0,
         deathTime: 0,
         flashT: 0,
+        fireT: 0,
         flashMesh: null,
         jumpDist: 85 + rand() * 65,
         doorCheckT: Math.random() * 0.5,
@@ -833,18 +835,26 @@ export class BotManager {
     // на землю. Лут при этом спавнился по bot.pos в момент смерти —
     // наверху. Опора теперь та же, что у живых
     const floorY = floorHeight(bot.pos.x, bot.pos.z, bot.pos.y)
+    // v79 «КАК В РЕАЛЕ»: солдат с клипами Rifle умирает ПОЗОЙ
+    // Rifle_Death (падает с винтовкой сам) — дешёвый наклон
+    // mesh.rotation.x (ящик-боты v74) для солдат отключён
+    const soldierAnim = bot.mesh.userData.soldier as SoldierAnim | undefined
+    if (soldierAnim) updateSoldierAnim(bot, soldierAnim, dt)
     if (bot.pos.y > floorY + 0.02) {
       bot.deathFallV -= 16 * dt
       bot.pos.y = Math.max(floorY, bot.pos.y + bot.deathFallV * dt)
       // мёртвым syncMesh не зовётся — двигаем меш вручную
       bot.mesh.position.copy(bot.pos)
-      // лёгкий крен при падении
-      bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 1.2)
+      // лёгкий крен при падении (только ящик-боты)
+      if (!soldierAnim) {
+        bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 1.2)
+      }
       return
     }
     bot.deathFallV = 0
-    // падение замертво (пивот в ногах — корпус ложится наземь)
-    if (bot.mesh.rotation.x > -Math.PI / 2) {
+    // падение замертво (пивот в ногах — корпус ложится наземь;
+    // солдаты v79 падают клипом Rifle_Death, наклон не нужен)
+    if (!soldierAnim && bot.mesh.rotation.x > -Math.PI / 2) {
       bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 3)
     }
   }
@@ -1540,6 +1550,7 @@ export class BotManager {
 
       // ---- точка прицеливания с ошибкой + стена на пути пули ----
       bot.flashT = 0.07
+      bot.fireT = SOLDIER_FIRE_T
       const fx = Math.sin(bot.yaw), fz = Math.cos(bot.yaw)
       const muzzle = new THREE.Vector3(bot.pos.x + fx * 0.55, bot.pos.y + 1.32, bot.pos.z + fz * 0.55)
       // v14: прицеливание по стойке игрока — по лежачему трассеры

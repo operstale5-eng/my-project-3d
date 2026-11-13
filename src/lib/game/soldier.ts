@@ -1,46 +1,83 @@
 // ============================================================
-// v78 «ШТУРМОВИК»: анимированный Mixamo-солдат (SWAT) для ботов.
-// Источник: Soldier.glb из репозитория three.js (examples/models/
-// gltf/Soldier.glb) — тот же Mixamo-риг, что на mixamo.com; прямое
-// скачивание с Mixamo требует интерактивного логина Adobe, поэтому
-// взят официальный файл из GitHub three.js (лицензия MIT у примеров
-// распространяется на ассеты примеров). Клипы: Idle/Walk/Run/TPose.
+// v79 «КАК В РЕАЛЕ»: полный набор поз Mixamo + настоящий SWAT.
 //
-// ЖЕЛЕЗНЫЙ ЗАКОН ЛЁГКОСТИ (уроки v72/v73):
-//  • материалы Standard конвертируются в Lambert ДО клонирования —
-//    все 29 кланов делят ОДНИ И ТЕ ЖЕ 2 материала (тело + визор),
-//    цензус MeshStandardMaterial не растёт;
-//  • геометрия (~11.4k трис на солдата) общая для всех клонов;
-//  • SkeletonUtils.clone делит материалы и геометрию по ссылке,
-//    клонирует только скелет (костей ~57 на бота — дёшево);
-//  • анимации Mixamo — in-place (без root motion): бег/шаг
-//    подгоняются timeScale под ФАКТИЧЕСКУЮ скорость бота —
-//    ноги не «лунная походка».
+// Источник: прямой доступ к mixamo.com закрыт логином Adobe
+// (API отвечает «Api Key is required»). Модель «Swat Guy» и клипы
+// взяты с зеркала ВСЕЙ библиотеки Mixamo (2317 клипов, 114 ригов,
+// единый скелет mixamorig 65+ костей — любой клип гоняет любого
+// персонажа): Swat.glb + Rifle_Aiming_Idle / Rifle_Walk /
+// Rifle_Run / Firing_Rifle_2 / Rifle_Death / Sitting_Idle /
+// Fall_A_Loop (лицензия Adobe Mixamo Terms — использование в
+// играх разрешено).
+//
+// ПОЗЫ (жалоба «все позы которые нужно добавить»):
+//  • стоя       → Rifle_Aiming_Idle: боевая стойка, винтовка у плеча
+//  • ходьба/бег → Rifle_Walk / Rifle_Run: винтовка В ДВУХ РУКАХ
+//  • стрельба   → Firing_Rifle_2: отдача, оружие в руках дёргается
+//  • смерть     → Rifle_Death: падает с винтовкой (без дешёвого наклона)
+//  • самолёт    → Sitting_Idle: боец СИДИТ на лавке салона
+//  • прыжок     → Fall_A_Loop: поза падения/под куполом (руки вверх)
+//
+// ХВАТ «КАК В РЕАЛЕ» (жалоба «оружие странно лежит в руке»):
+// винтовка больше НЕ приклеена к кисти с принудительной наводкой
+// (v78: рука машет — оружие болтается). Теперь винтовка строится
+// ПО ЛИНИИ КИСТЕЙ: правая кисть на рукояти, левая — на цевье,
+// дуло вдоль линии кистей. Клипы Rifle держат руки именно так —
+// руки и винтовка совпадают в любом кадре: стойка, шаг, бег,
+// отдача, смерть. span кистей < 22 см (поза без оружия) —
+// винтовка убирается (прыжок/полёт).
+//
+// ЖЕЛЕЗНЫЙ ЗАКОН ЛЁГКОСТИ (уроки v72/v73/v78):
+//  • Standard → Lambert ДО клонирования, карты нормалей не
+//    читаются (Lambert) — текстуры только diffuse;
+//  • 29 клонов делят геометрию (~19.4k трис) и 3 материала
+//    по ссылке (SkeletonUtils.clone) — цензус Standard не растёт;
+//  • mixer.update только у видимых ботов; винтовка — 2 вектора
+//    на кадр, без иерархических хаков (×100-якорь v78 не нужен);
+//  • клипы in-place (XZ бёдер фиксированы) — бота ведёт игровая
+//    ИИ, лунной походки нет (timeScale = скорость/замер клипа).
+//
+// Автокалибровка при загрузке китa: стопы в бинде меряются миром
+// (модель ставится стопами на y=0 обёртки), затем первый кадр
+// стойки меряет расхождение конвенций GLB/FBX — бёдра клипов
+// сдвигаются на найденную дельту. Никаких ручных констант.
 //
 // Пайплайн: loadSoldierKit() один раз → createSoldierVisual() на
-// каждого бота → updateSoldierAnim() каждый кадр из syncMesh.
-// Если GLB не загрузился — бот остаётся ящик-солдатом v74 (фолбэк).
+// бота → updateSoldierAnim() каждый кадр (syncMesh живым,
+// updateDead мёртвым). Фолбэк: GLB/клипы не взялись — бот
+// остаётся ящик-солдатом v74.
 // ============================================================
 
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { buildWeaponModel } from './weapons3d'
 
-/** естественная скорость клипа Mixamo (м/с при timeScale=1) */
-const WALK_REF = 1.9
-const RUN_REF = 4.75
-/** кроссфейд Idle↔Walk↔Run (сек) */
+/** кроссфейд между позами (сек) */
 const CROSSFADE = 0.22
-/** ниже этой скорости стоит (Idle), выше 3.35 — бег */
+/** ниже 0.55 м/с — стоит; выше 3.35 — бег */
 const STAND_V = 0.55
 const RUN_V = 3.35
+/** окно «стреляет» (сек): клип Firing держится дольше вспышки */
+const FIRE_T = 0.6
+/** фолбэки естественной скорости клипа, если шаг не измерился */
+const WALK_REF_DEFAULT = 1.7
+const RUN_REF_DEFAULT = 4.3
+/** хват: рукоять на столько вперёд от правой кисти вдоль линии */
+const GRIP_FWD = 0.1
+/** минимальный разнос кистей, ниже которого винтовка не «в руках» */
+const HAND_SPAN_MIN = 0.22
 
-export type SoldierClipName = 'idle' | 'walk' | 'run' | 'tpose'
+export type SoldierClipName =
+  | 'aim' | 'walk' | 'run' | 'fire' | 'death' | 'sit' | 'fall'
 
 export interface SoldierKit {
   template: THREE.Object3D
   clips: Record<SoldierClipName, THREE.AnimationClip>
+  /** естественная скорость клипа (м/с, из замера корневого шага) */
+  refs: { walk: number; run: number }
+  /** вертикальная посадка модели в обёртке (стопы на y=0) */
+  modelY: number
 }
 
 export interface SoldierAnim {
@@ -48,112 +85,277 @@ export interface SoldierAnim {
   actions: Record<SoldierClipName, THREE.AnimationAction>
   current: SoldierClipName | null
   playing: boolean
-  /** обёртка (для наводки дула по курсу) */
+  /** смерть проиграна (клип once, замораживается в конце) */
+  deathPlayed: boolean
   root: THREE.Group
-  bones: {
-    rArm: THREE.Object3D | null
-    rFore: THREE.Object3D | null
-    lArm: THREE.Object3D | null
-    lFore: THREE.Object3D | null
-  }
+  hands: { rHand: THREE.Object3D | null; lHand: THREE.Object3D | null }
   gun: THREE.Object3D | null
+  refs: { walk: number; run: number }
 }
 
 // ------------------------------------------------------------
-// singleton-загрузчик (один GLB на страницу; клоны — SkeletonUtils)
+// singleton-загрузчик: Swat.glb + 7 клипов FBX (все локально)
 // ------------------------------------------------------------
 let kitPromise: Promise<SoldierKit | null> | null = null
+
+/** файлы клипов; файл обязателен, если не помечен «?» */
+const CLIP_FILES: Record<SoldierClipName, string> = {
+  aim: 'Rifle_Aiming_Idle.fbx',
+  walk: 'Rifle_Walk.fbx',
+  run: 'Rifle_Run.fbx',
+  fire: 'Firing_Rifle_2.fbx',
+  death: 'Rifle_Death.fbx',
+  sit: 'Sitting_Idle.fbx', // содержимое = Sitting_Idle_3 (сид «на стуле»:
+  // колени вниз, стопы под сиденьем — на лавке салона)
+  fall: 'Fall_A_Loop.fbx',
+}
+
+/** in-place-подготовка клипа: только кости, чистые имена,
+ *  XZ бёдер фиксированы (бота ведёт ИИ); flatY — заморозить и Y
+ *  (падение под куполом — вертикаль ведёт физика игры);
+ *  trimDeath — обрезать «хвост возврата в Т-позу» (экспорт Mixamo FBX
+ *  дописывает бинд в конец once-клипов: труп не должен вставать).
+ *  Возвращает шаг корня за цикл (до обнуления) — естественный темп */
+function preprocessClip(
+  clip: THREE.AnimationClip,
+  flatY: boolean,
+  trimDeath = false,
+): { stride: number } {
+  let hips: THREE.VectorKeyframeTrack | null = null
+  const tracks: THREE.KeyframeTrack[] = []
+  for (const t of clip.tracks) {
+    // только кости рига (треки корня/арматуры не трогаем)
+    if (!t.name.startsWith('mixamorig')) continue
+    // FBX хранит namespace «mixamorig:Hips», GLTFLoader у Swat
+    // двоеточия вычищает — приводим трек к очищенной форме
+    t.name = t.name.replace(/:/g, '')
+    if (t.name === 'mixamorigHips.position') {
+      hips = t as THREE.VectorKeyframeTrack
+    }
+    tracks.push(t)
+  }
+  clip.tracks = tracks
+  let stride = 0
+  if (hips) {
+    const v = hips.values
+    const n = hips.times.length
+    if (n >= 2) {
+      const dx = v[(n - 1) * 3] - v[0]
+      const dz = v[(n - 1) * 3 + 2] - v[2]
+      stride = Math.hypot(dx, dz)
+    }
+    // in-place: XZ на первом ключе, Y оставляем (посадка/присед —
+    // часть позы); для падения Y тоже фиксируем
+    const x0 = v[0], z0 = v[2]
+    for (let i = 0; i < n; i++) {
+      v[i * 3] = x0
+      v[i * 3 + 2] = z0
+      if (flatY) v[i * 3 + 1] = v[1]
+    }
+    // хвост смерти: последний кадр, где бёдра ещё «лежат» (низко),
+    // — дальше экспорт встаёт в Т-позу; длительность режем туда
+    if (trimDeath && hips) {
+      const y0 = v[1]
+      let cut = 0
+      for (let i = 0; i < hips.times.length; i++) {
+        if (v[i * 3 + 1] < y0 - 20) cut = hips.times[i]
+      }
+      if (cut > 0.1 && cut < clip.duration - 0.05) {
+        clip.duration = cut + 0.05
+      }
+    }
+  }
+  return { stride }
+}
+
+/** сдвиг Y трека бёдер (см в локальном пространстве арматуры) */
+function shiftHipsY(clip: THREE.AnimationClip, dCm: number) {
+  if (Math.abs(dCm) < 0.5) return
+  const t = clip.tracks.find(
+    k => k.name === 'mixamorigHips.position',
+  ) as THREE.VectorKeyframeTrack | undefined
+  if (!t) return
+  const v = t.values
+  for (let i = 1; i < v.length; i += 3) v[i] += dCm
+}
 
 export function loadSoldierKit(): Promise<SoldierKit | null> {
   if (kitPromise) return kitPromise
   kitPromise = new Promise(resolve => {
     const done = (kit: SoldierKit | null) => resolve(kit)
+    const fail = () => done(null)
     try {
-      new GLTFLoader().load(
-        '/models/Soldier.glb',
-        gltf => {
-          // конвертация Standard → Lambert (закон лёгкости): текстура
-          // запечённая, PBR тут ничего не давал (metallic=0/rough=1)
-          gltf.scene.traverse(o => {
-            const m = o as THREE.Mesh
-            if (!m.isMesh) return
-            const src = m.material as THREE.MeshStandardMaterial
-            const lam = new THREE.MeshLambertMaterial({
-              map: src?.map ?? null,
-              color: src?.color ? src.color.clone() : new THREE.Color(1, 1, 1),
+      // персонаж и клипы — ОДНА конвенция (Mixamo FBX, сантиметры,
+      // единый скелет mixamorig): клипы сразу гоняют риг без пересчёта
+      const charP = new FBXLoader().loadAsync('/models/Swat.fbx')
+      const fbxP = Promise.all(
+        Object.values(CLIP_FILES).map(f =>
+          new FBXLoader().loadAsync(`/models/anims/${f}`),
+        ),
+      )
+      Promise.all([charP, fbxP])
+        .then(([charRoot, fbxs]) => {
+          if (!charRoot || fbxs.some(f => !f.animations?.length)) {
+            fail()
+            return
+          }
+          // ---------- модель: FBX Phong → Lambert ----------
+          const template = charRoot
+          // риг в сантиметрах → метры обёртки
+          template.scale.multiplyScalar(0.01)
+          // имена узлов FBX могут нести namespace «mixamorig:» —
+          // чистим до трековой формы (у треков тоже почищено)
+          template.traverse(o => {
+            if (o.name && o.name.includes(':')) {
+              o.name = o.name.replace(/:/g, '')
+            }
+          })
+          // у меша может быть МАССИВ материалов (группы геометрии):
+          // каждый → свой Lambert (PBR/Phong в запечённой сцене ничего
+          // не давал — v72/v78; карты нормалей Lambert не читает)
+          const toLambert = (src: THREE.Material): THREE.MeshLambertMaterial => {
+            const s = src as THREE.MeshPhongMaterial
+            return new THREE.MeshLambertMaterial({
+              map: s?.map ?? null,
+              color: s?.color ? s.color.clone() : new THREE.Color(1, 1, 1),
               side: THREE.FrontSide,
             })
-            m.material = lam
+          }
+          template.traverse(o => {
+            const m = o as THREE.Mesh
+            if (!m.isMesh) return
+            m.material = Array.isArray(m.material)
+              ? (m.material as THREE.Material[]).map(x => toLambert(x))
+              : toLambert(m.material as THREE.Material)
             m.castShadow = true
-            // фрустум-каллинг: сфера bind-позы (Т-поза шире боевых
-            // in-place клипов — анимации остаются внутри неё)
             const geo = m.geometry as THREE.BufferGeometry
             if (geo && !geo.boundingSphere) geo.computeBoundingSphere()
-            if (geo?.boundingSphere) geo.boundingSphere.radius += 0.5
+            if (geo?.boundingSphere) geo.boundingSphere.radius += 2
           })
-          const byName = new Map(gltf.animations.map(a => [a.name, a]))
-          const idle = byName.get('Idle')
-          const walk = byName.get('Walk')
-          const run = byName.get('Run')
-          const tpose = byName.get('TPose')
-          if (idle && walk && run && tpose) {
-            done({ template: gltf.scene, clips: { idle, walk, run, tpose } })
-          } else {
-            done(null)
+
+          // ---------- клипы ----------
+          const raw = new Map<SoldierClipName, THREE.AnimationClip>()
+          const names = Object.keys(CLIP_FILES) as SoldierClipName[]
+          fbxs.forEach((f, i) => raw.set(names[i], f.animations[0]))
+          const strides = new Map<SoldierClipName, number>()
+          for (const nm of names) {
+            const { stride } = preprocessClip(
+              raw.get(nm)!, nm === 'fall', nm === 'death',
+            )
+            strides.set(nm, stride)
           }
-        },
-        undefined,
-        () => done(null), // сеть/файл недоступны — фолбэк на ящик-ботов
-      )
+
+          // ---------- автокалибровка ----------
+          // 1) стопы бинда на y=0 обёртки; 2) первый кадр стойки
+          // меряет расхождение конвенций GLB↔FBX — бёдра клипов
+          // сдвигаются на дельту (см) один раз, на все клипы
+          const probe = cloneSkinned(template)
+          const probeRoot = new THREE.Group()
+          probeRoot.add(probe)
+          probeRoot.updateMatrixWorld(true)
+          const foot =
+            probe.getObjectByName('mixamorigLeftFoot') ??
+            probe.getObjectByName('mixamorigRightFoot')
+          const fp = new THREE.Vector3()
+          const bindY = foot ? foot.getWorldPosition(fp).y : 0
+          probe.position.y -= bindY
+          const pm = new THREE.AnimationMixer(probe)
+          const pa = pm.clipAction(raw.get('aim')!)
+          pa.play()
+          pm.update(0)
+          probeRoot.updateMatrixWorld(true)
+          const animY = foot ? foot.getWorldPosition(fp).y : 0
+          if (Math.abs(animY) > 0.05) {
+            for (const nm of names) shiftHipsY(raw.get(nm)!, -animY * 100)
+          }
+          pm.stopAllAction()
+          pm.uncacheRoot(probe as unknown as THREE.Object3D)
+
+          const clips = {} as Record<SoldierClipName, THREE.AnimationClip>
+          for (const nm of names) clips[nm] = raw.get(nm)!
+          // шаг замерен в СМ (локальное пространство арматуры рига)
+          const walkStride = strides.get('walk') ?? 0
+          const runStride = strides.get('run') ?? 0
+          const refs = {
+            walk: walkStride > 20
+              ? walkStride / 100 / clips.walk.duration
+              : WALK_REF_DEFAULT,
+            run: runStride > 20
+              ? runStride / 100 / clips.run.duration
+              : RUN_REF_DEFAULT,
+          }
+          done({ template, clips, refs, modelY: -bindY })
+        })
+        .catch(fail)
     } catch {
-      done(null)
+      fail()
     }
   })
   return kitPromise
 }
 
 // ------------------------------------------------------------
-// поза «у оружия»: клипы Mixamo машут руками от бедра — когда бот
-// стоит (Idle), руки доворачиваем к винтовке. Применяется ПОСЛЕ
-// mixer.update — перекрывает анимацию только у этих 4 костей.
-// k — скорость доворота (0..1, lerp за кадр).
+// винтовка «в руках»: линия кистей = ось винтовки (правая кисть
+// на рукояти, левая на цевье — как в клипах Rifle)
 // ------------------------------------------------------------
-const HOLD_TARGETS = {
-  rArm: { x: -1.35, y: -0.3, z: -0.35 },
-  rFore: { x: -0.75, y: 0, z: 0 },
-  lArm: { x: -1.15, y: 0, z: 0.55 },
-  lFore: { x: -1.05, y: 0, z: -0.65 },
-}
+const _v1 = new THREE.Vector3()
+const _v2 = new THREE.Vector3()
+const _v3 = new THREE.Vector3()
+const _v4 = new THREE.Vector3()
+const _v5 = new THREE.Vector3()
+const _v6 = new THREE.Vector3()
+/** в каких позах кисти ДЕРЖАТ винтовку (иначе — убрать) */
+const HOLD_CLIPS: SoldierClipName[] =
+  ['aim', 'walk', 'run', 'fire', 'sit', 'death']
 
-function applyHoldPose(anim: SoldierAnim, k: number) {
-  const lerp = (o: THREE.Object3D | null, t: { x: number; y: number; z: number }) => {
-    if (!o) return
-    o.rotation.x += (t.x - o.rotation.x) * k
-    o.rotation.y += (t.y - o.rotation.y) * k
-    o.rotation.z += (t.z - o.rotation.z) * k
+function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
+  const gun = anim.gun
+  if (!gun) return
+  const rh = anim.hands.rHand
+  const lh = anim.hands.lHand
+  if (!rh || !lh || !HOLD_CLIPS.includes(target)) {
+    gun.visible = false
+    return
   }
-  lerp(anim.bones.rArm, HOLD_TARGETS.rArm)
-  lerp(anim.bones.rFore, HOLD_TARGETS.rFore)
-  lerp(anim.bones.lArm, HOLD_TARGETS.lArm)
-  lerp(anim.bones.lFore, HOLD_TARGETS.lFore)
-}
-
-/** навести дуло винтовки вперёд по курсу бота (один раз при сборке,
- *  в локальных осях якоря кисти — при HOLD-позе рук) */
-function aimGunForward(root: THREE.Group, gun: THREE.Object3D) {
-  const gp = new THREE.Vector3()
-  gun.getWorldPosition(gp)
-  // точка «впереди груди на 10 м» в мировых координатах обёртки
-  const ahead = root.localToWorld(new THREE.Vector3(0, 1.35, 10))
-  // Object3D.lookAt наводит +Z; дуло оружия смотрит в -Z →
-  // наводим на ЗЕРКАЛЬНУЮ точку (2·ствол − цель), тогда -Z вперёд
-  const mirrored = ahead.clone().sub(gp).multiplyScalar(-1).add(gp)
-  gun.lookAt(mirrored)
+  anim.root.updateMatrixWorld(true)
+  rh.getWorldPosition(_v1)
+  lh.getWorldPosition(_v2)
+  _v3.subVectors(_v2, _v1)
+  const span = _v3.length()
+  if (span < HAND_SPAN_MIN) {
+    // кисти не «на оружии» (поза сломалась) — не показывать
+    gun.visible = false
+    return
+  }
+  _v3.divideScalar(span)
+  // дуло — ВПЕРЁД ПО КУРСУ (бот стреляет вдоль yaw), а не строго по
+  // диагонали кистей: смесь — руки дают естественный наклон винтовки,
+  // курс держит ствол на цели (прицел в игре — вдоль +Z обёртки)
+  anim.root.getWorldDirection(_v6)
+  _v6.y = 0
+  if (_v6.lengthSq() < 1e-6) _v6.set(0, 0, 1)
+  _v6.normalize().multiplyScalar(0.55).addScaledVector(_v3, 0.45)
+  if (_v6.lengthSq() < 1e-6) _v6.set(0, 0, 1)
+  _v6.normalize()
+  // рукоять чуть вперёд от правой ладони вдоль оси (мировые координаты)
+  // → в локальные координаты обёртки (винтовка — её ребёнок)
+  _v4.copy(_v1).addScaledVector(_v6, GRIP_FWD)
+  anim.root.worldToLocal(_v4)
+  gun.position.copy(_v4)
+  // дуло (−Z оружия) вдоль найденного направления: lookAt наводит +Z
+  // на цель, поэтому цель — ЗЕРКАЛЬНАЯ точка (2×дуло − точка-впереди),
+  // тогда −Z смотрит вперёд (приём v78)
+  gun.getWorldPosition(_v5)
+  _v4.copy(_v5).addScaledVector(_v6, 10)
+  _v5.multiplyScalar(2).sub(_v4)
+  gun.lookAt(_v5)
+  gun.visible = true
 }
 
 // ------------------------------------------------------------
-// визуал: обёртка «лицом в +Z» (как у ящик-бота — весь код yaw/бега
-// v74 не менялся), внутри — скелетный клон; винтовка — в правой кисти
+// визуал: обёртка «лицом в +Z» (контракт ящик-бота v74), внутри —
+// скелетный Swat; винтовка — в обёртке (метры), позиция каждый
+// кадр по кистям
 // ------------------------------------------------------------
 export function createSoldierVisual(
   kit: SoldierKit,
@@ -164,96 +366,110 @@ export function createSoldierVisual(
   root.name = 'soldierVisual'
 
   const model = cloneSkinned(kit.template)
-  // нативно модель смотрит в -Z → разворот на 180°, вперёд = +Z
-  model.rotation.y = Math.PI
+  // Mixamo FBX нативно смотрит в +Z (в отличие от GLB-конверсии в
+  // three.js) — обёртка v74 тоже «лицом в +Z», разворот НЕ нужен
+  model.position.y = kit.modelY
   root.add(model)
 
   const mixer = new THREE.AnimationMixer(model)
-  const actions = {
-    idle: mixer.clipAction(kit.clips.idle),
-    walk: mixer.clipAction(kit.clips.walk),
-    run: mixer.clipAction(kit.clips.run),
-    tpose: mixer.clipAction(kit.clips.tpose),
-  } as Record<SoldierClipName, THREE.AnimationAction>
-  for (const a of Object.values(actions)) a.loop = THREE.LoopRepeat
+  const actions = {} as Record<SoldierClipName, THREE.AnimationAction>
+  for (const nm of Object.keys(kit.clips) as SoldierClipName[]) {
+    const a = mixer.clipAction(kit.clips[nm])
+    a.loop = nm === 'death' ? THREE.LoopOnce : THREE.LoopRepeat
+    if (nm === 'death') a.clampWhenFinished = true
+    actions[nm] = a
+  }
 
   const anim: SoldierAnim = {
     mixer,
     actions,
     current: null,
     playing: true,
+    deathPlayed: false,
     root,
-    bones: {
-      // имена в three.js БЕЗ двоеточия (GLTFLoader чистит namespace)
-      rArm: model.getObjectByName('mixamorigRightArm') ?? null,
-      rFore: model.getObjectByName('mixamorigRightForeArm') ?? null,
-      lArm: model.getObjectByName('mixamorigLeftArm') ?? null,
-      lFore: model.getObjectByName('mixamorigLeftForeArm') ?? null,
+    hands: {
+      rHand: model.getObjectByName('mixamorigRightHand') ?? null,
+      lHand: model.getObjectByName('mixamorigLeftHand') ?? null,
     },
     gun: null,
+    refs: kit.refs,
   }
   root.userData.soldier = anim
 
-  // старт: Idle с разбросом фазы — отряд не марширует синхронно
-  const idle = actions.idle
-  idle.play()
-  idle.time = rand() * (idle.getClip().duration || 1)
-  anim.current = 'idle'
+  // старт: боевая стойка с разбросом фазы (отряд не качается стройно)
+  const aim = actions.aim
+  aim.play()
+  aim.time = rand() * (aim.getClip().duration || 1)
+  anim.current = 'aim'
 
-  // ---- винтовка в правую кисть ----
-  // (GLTFLoader чистит имена узлов: двоеточия «mixamorig:» нет)
-  const hand = model.getObjectByName('mixamorigRightHand')
-  if (hand) {
-    const anchor = new THREE.Group()
-    anchor.name = 'handAnchor'
-    // риг в сантиметрах (root scale 0.01): якорь ×100 = метры
-    anchor.scale.setScalar(100)
-    hand.add(anchor)
-    const gun = buildWeaponModel(weaponId)
-    gun.name = 'gun'
-    gun.position.set(0, 0.03, 0.02)
-    anchor.add(gun)
-    anim.gun = gun
-    // стартовая наводка (дальше — каждый кадр в HOLD): поставить
-    // клип Idle, прокрутить mixer — поза станет настоящей, не Т-позой
-    mixer.update(0)
-    applyHoldPose(anim, 1)
-    root.updateMatrixWorld(true)
-    aimGunForward(root, gun)
-  }
+  // винтовка — в обёртке; «в руках» её ставит updateSoldierAnim
+  const gun = buildWeaponModel(weaponId)
+  gun.name = 'gun'
+  gun.visible = false
+  root.add(gun)
+  anim.gun = gun
 
   return root
 }
 
 // ------------------------------------------------------------
-// синхронизация анимации с состоянием/скоростью бота (каждый кадр
-// из syncMesh; скрытые боты сюда не доходят — mixer стоит, CPU цел)
+// синхронизация анимации с состоянием бота (живой — syncMesh,
+// мёртвый — updateDead; скрытые боты не доходят — CPU цел)
 // ------------------------------------------------------------
 export function updateSoldierAnim(
-  bot: { state: string; speedNow: number; alive: boolean },
+  bot: {
+    state: string
+    speedNow: number
+    alive: boolean
+    fireT: number
+    /** первые 14 — лавки салона (сидят), остальные стоят в проходе */
+    id: number
+  },
   anim: SoldierAnim,
   dt: number,
-) {
+): void {
   if (!bot.alive) {
-    // труп: замереть в текущей позе (наклон задаёт mesh.rotation.x)
-    if (anim.playing) {
-      anim.mixer.stopAllAction()
-      anim.playing = false
+    // смерть: клип Rifle_Death один раз, падает с винтовкой,
+    // замирает в конце (clampWhenFinished). Дешёвый наклон
+    // mesh.rotation.x (v74) для солдат отключён в bots.ts
+    if (!anim.deathPlayed) {
+      anim.deathPlayed = true
+      anim.playing = true
+      const d = anim.actions.death
+      d.reset()
+      d.fadeIn(0.14)
+      d.play()
+      const prev = anim.current
+      if (prev && prev !== 'death') anim.actions[prev]?.fadeOut(0.14)
+      anim.current = 'death'
     }
+    if (anim.playing) {
+      anim.mixer.update(dt)
+      if (!anim.actions.death.isRunning()) anim.playing = false
+    }
+    // винтовка следует за кистями и в смерти (боец падает с оружием)
+    updateGunInHands(anim, 'death')
     return
   }
   anim.playing = true
 
+  if (bot.fireT > 0) bot.fireT = Math.max(0, bot.fireT - dt)
+
   let target: SoldierClipName
-  if (bot.state === 'freefall') {
-    // «звёздочка» небесного прыгука — Т-поза (руки в стороны)
-    target = 'tpose'
-  } else if (bot.state === 'inplane' || bot.state === 'parachute') {
-    // в самолёте стоят по-строевому; на стропах — висят (Idle)
-    target = 'idle'
+  if (bot.state === 'freefall' || bot.state === 'parachute') {
+    // прыжок: поза падения — руки вверх-в стороны, ноги согнуты;
+    // под куполом она же = висит на стропах (руки подняты)
+    target = 'fall'
+  } else if (bot.state === 'inplane') {
+    // салон: на лавке — сидит; в проходе — СТОИТ с винтовкой (aim),
+    // лицом к рампе — как десант перед выходом
+    target = bot.id < 14 ? 'sit' : 'aim'
+  } else if (bot.fireT > 0) {
+    // стреляет: отдача в руках (винтовка дёргается — линия кистей)
+    target = 'fire'
   } else {
     const v = bot.speedNow
-    target = v < STAND_V ? 'idle' : v < RUN_V ? 'walk' : 'run'
+    target = v < STAND_V ? 'aim' : v < RUN_V ? 'walk' : 'run'
   }
 
   if (target !== anim.current) {
@@ -261,13 +477,14 @@ export function updateSoldierAnim(
     next.reset()
     next.fadeIn(CROSSFADE)
     next.play()
-    if (anim.current) anim.actions[anim.current].fadeOut(CROSSFADE)
+    const prev = anim.current
+    if (prev && prev !== target) anim.actions[prev]?.fadeOut(CROSSFADE)
     anim.current = target
   }
 
-  // ноги без «лунной походки»: темп клипа = фактическая скорость
+  // темп клипа = фактическая скорость (без лунной походки)
   if (target === 'walk' || target === 'run') {
-    const ref = target === 'walk' ? WALK_REF : RUN_REF
+    const ref = target === 'walk' ? anim.refs.walk : anim.refs.run
     anim.actions[target].timeScale = THREE.MathUtils.clamp(
       Math.max(bot.speedNow, 0.8) / ref, 0.55, 2.3,
     )
@@ -275,17 +492,9 @@ export function updateSoldierAnim(
 
   anim.mixer.update(dt)
 
-  // стоит — руки к винтовке (после mixer.update — перекрывает клип);
-  // дуло наводится по курсу КАЖДЫЙ кадр (поза кисти живая — Idle-дыхание
-  // и кроссфейды меняют её мировую ориентацию, статика уводила ствол вбок)
-  const hold = target === 'idle'
-    && bot.state !== 'parachute'
-    && bot.state !== 'freefall'
-  if (hold) {
-    applyHoldPose(anim, Math.min(1, dt * 8))
-    if (anim.gun) {
-      anim.root.updateMatrixWorld(true)
-      aimGunForward(anim.root, anim.gun)
-    }
-  }
+  // винтовка в руках — по линии кистей (стойка/шаг/бег/огонь/сидя)
+  updateGunInHands(anim, target)
 }
+
+/** длительность окна «стреляет» (записывает bots.ts при выстреле) */
+export const SOLDIER_FIRE_T = FIRE_T

@@ -43,14 +43,14 @@ async function main() {
 
   // ---------- A: ассет ----------
   const asset = await page.evaluate(async () => {
-    const r = await fetch('/models/Soldier.glb')
+    const r = await fetch('/models/Swat.fbx')
     const b = await r.arrayBuffer()
-    return { status: r.status, size: b.byteLength, magic: new Uint8Array(b.slice(0, 4)) }
+    return { status: r.status, size: b.byteLength, head: Array.from(new Uint8Array(b.slice(0, 13))) }
   })
-  const magic = String.fromCharCode(...asset.magic)
-  check('A1 /models/Soldier.glb отдаётся (200, ~2.2 МБ, магия glTF)',
-    asset.status === 200 && asset.size > 1_500_000 && magic === 'glTF',
-    `status=${asset.status} size=${(asset.size / 1e6).toFixed(2)}МБ magic=${magic}`)
+  const headStr = asset.head.map(c => String.fromCharCode(c)).join('')
+  check('A1 /models/Swat.fbx отдаётся (200, ~5.7 МБ, Kaydara FBX)',
+    asset.status === 200 && asset.size > 4_000_000 && headStr === 'Kaydara FBX B',
+    `status=${asset.status} size=${(asset.size / 1e6).toFixed(2)}МБ`)
 
   // ---------- B: свап ----------
   await page.getByRole('button', { name: '▶ НАЧАТЬ МАТЧ' }).click({ timeout: 90000 })
@@ -93,7 +93,7 @@ async function main() {
     const anim = b.mesh.userData.soldier
     return { current: anim.current, time: anim.mixer.time, state: b.state, y: b.mesh.position.y, visible: b.mesh.visible }
   })
-  check('C1 в салоне играет Idle', cabin.current === 'idle' && cabin.state === 'inplane',
+  check('C1 в салоне: на лавке играет Sitting_Idle', cabin.current === 'sit' && cabin.state === 'inplane',
     `clip=${cabin.current} state=${cabin.state}`)
   await sleep(1200)
   const cabin2 = await page.evaluate(() => window.__gameRef.current.bots.bots[0].mesh.userData.soldier.mixer.time)
@@ -102,29 +102,30 @@ async function main() {
     const g = window.__gameRef.current
     const s = new Set()
     for (const b of g.bots.bots.slice(0, 14)) {
-      const d = b.mesh.userData.soldier.actions.idle.getClip().duration
-      s.add(Math.floor((b.mesh.userData.soldier.actions.idle.time % d) * 10) / 10)
+      const a = b.mesh.userData.soldier.actions.aim
+      s.add(Math.floor((a.time % a.getClip().duration) * 10) / 10)
     }
     return s.size
   })
-  check('C3 фазы Idle у ботов разные (строй не марширует синхронно)', phases >= 8, `различных=${phases}/14`)
+  check('C3 фазы у ботов разные (строй не марширует синхронно)', phases >= 8, `различных=${phases}/14`)
+  // (v79: фазы считаются по клипу стойки aim)
 
   await sleep(1200)
-  await page.screenshot({ path: '/home/z/my-project/download/v78_plane.jpg', quality: 72, type: 'jpeg' })
+  await page.screenshot({ path: '/home/z/my-project/download/v78/v78_plane.jpg', quality: 72, type: 'jpeg' })
 
   // ---------- D: синхронизация клипов ----------
-  // D1: freefall → TPose (бот прямо у игрока — куллер дальних
+  // D1: freefall → Fall_A_Loop (бот прямо у игрока — куллер дальних
   // ботов гасит видимость каждый кадр, mixer бы не тикал)
-  const tpose = await waitFor(page, () => page.evaluate(() => {
+  const fallClip = await waitFor(page, () => page.evaluate(() => {
     const g = window.__gameRef.current
     const b = g.bots.bots[5]
     b.alive = true
     b.pos.set(g.player.pos.x + 6, g.player.pos.y + 14, g.player.pos.z + 6)
     b.state = 'freefall'; b.stateTimer = 5; b.mesh.visible = true
     const c = b.mesh.userData.soldier.current
-    return c === 'tpose' ? c : null
+    return c === 'fall' ? c : null
   }), 15000)
-  check('D1 свободное падение → Т-поза («звёздочка»)', tpose === 'tpose', `clip=${tpose}`)
+  check('D1 свободное падение → Fall_A_Loop (поза прыгука)', fallClip === 'fall', `clip=${fallClip}`)
 
   // игрок прыгает и приземляется (ускоренная посадка, как v77)
   await page.evaluate(() => { window.__gameRef.current.jumpFromPlane() })
@@ -152,18 +153,18 @@ async function main() {
     b.mesh.visible = true
     const anim = b.mesh.userData.soldier
     return anim.current === 'run'
-      ? { current: anim.current, ts: anim.actions.run.timeScale, v: b.speedNow }
+      ? { current: anim.current, ts: anim.actions.run.timeScale, v: b.speedNow, ref: anim.refs.run }
       : null
   }), 20000)
-  check('D2 бег (roam, 5.8 м/с) → клип Run', !!runState && runState.current === 'run',
+  check('D2 бег (roam, ~5.8 м/с) → клип Rifle_Run', !!runState && runState.current === 'run',
     `clip=${runState && runState.current} v=${runState && runState.v && runState.v.toFixed(1)}`)
-  check('D3 timeScale = скорость/референс (≈1.22, ноги без «лунной походки»)',
-    !!runState && Math.abs(runState.ts - 5.8 / 4.75) < 0.25,
-    `timeScale=${runState && runState.ts && runState.ts.toFixed(2)}`)
+  check('D3 timeScale = скорость/замер клипа (референс динамический)',
+    !!runState && Math.abs(runState.ts - runState.v / runState.ref) < 0.3,
+    `timeScale=${runState && runState.ts && runState.ts.toFixed(2)} ref=${runState && runState.ref.toFixed(2)}`)
   await sleep(600)
-  await page.screenshot({ path: '/home/z/my-project/download/v78_run.jpg', quality: 72, type: 'jpeg' })
+  await page.screenshot({ path: '/home/z/my-project/download/v78/v78_run.jpg', quality: 72, type: 'jpeg' })
 
-  // D4: camp (стоит) → Idle + руки «у оружия» (HOLD)
+  // D4: camp (стоит) → боевая стойка Rifle_Aiming_Idle
   const idleState = await waitFor(page, () => page.evaluate(() => {
     const g = window.__gameRef.current
     const b = g.bots.bots[7]
@@ -172,9 +173,9 @@ async function main() {
     b.state = 'camp'; b.stateTimer = 30; b.waypoint = null
     b.mesh.visible = true
     const anim = b.mesh.userData.soldier
-    return anim.current === 'idle' ? { c: anim.current } : null
+    return anim.current === 'aim' ? { c: anim.current } : null
   }), 15000)
-  check('D4 стоит (camp) → Idle', !!idleState && idleState.c === 'idle')
+  check('D4 стоит (camp) → Rifle_Aiming_Idle', !!idleState && idleState.c === 'aim')
 
   // крупный план: игрок вплотную к стоящему солдату
   await page.evaluate(() => {
@@ -186,23 +187,22 @@ async function main() {
     g.update()
   })
   await sleep(1500)
-  await page.screenshot({ path: '/home/z/my-project/download/v78_hold.jpg', quality: 72, type: 'jpeg' })
+  await page.screenshot({ path: '/home/z/my-project/download/v78/v78_hold.jpg', quality: 72, type: 'jpeg' })
 
-  // ---------- E: оружие в кисти ----------
+  // ---------- E: оружие в руках (v79: рукоять у правой кисти) ----------
   const gunProbe = await page.evaluate(() => {
     const g = window.__gameRef.current
     const b = g.bots.bots[0]
-    // GLTFLoader чистит namespace: «mixamorig:RightHand» → mixamorigRightHand
+    // имена у FBX-персонажа почищены от «mixamorig:»
     const hand = b.mesh.getObjectByName('mixamorigRightHand')
     const gun = b.mesh.getObjectByName('gun')
     const flash = gun && gun.getObjectByName('flash')
-    // дуло и кисть в мировых координатах
     const gw = gun ? gun.getWorldPosition(b.mesh.position.clone()) : null
     const hw = hand ? hand.getWorldPosition(b.mesh.position.clone()) : null
     return { gun: !!gun, flash: !!flash, hand: !!hand, dist: gw && hw ? gw.distanceTo(hw) : -1 }
   })
-  check('E1 винтовка в правой кисти (mixamorig:RightHand), вспышка на месте',
-    gunProbe.gun && gunProbe.flash && gunProbe.hand && gunProbe.dist < 0.9,
+  check('E1 винтовка у правой кисти (рукоять в ладони), вспышка на месте',
+    gunProbe.gun && gunProbe.flash && gunProbe.hand && gunProbe.dist < 0.5,
     `дистанция дуло-кисть=${gunProbe.dist.toFixed(2)} м`)
 
   // ---------- F: паритет лёгкости ----------
