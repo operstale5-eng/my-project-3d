@@ -73,9 +73,8 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
   check('B7 in-place: XZ бёдер фиксированы (бота ведёт ИИ)',
     /v\[i \* 3\] = x0/.test(soldier) && /v\[i \* 3 \+ 2\] = z0/.test(soldier))
   check('B8 естественный темп из замера шага, СМ→М (урок v79-α: лунная '
-    + 'походка от неучтённого масштаба)',
-    /walkStride \/ 100 \/ clips\.walk\.duration/.test(soldier)
-      && /runStride \/ 100 \/ clips\.run\.duration/.test(soldier))
+    + 'походка от неучтённого масштаба; v84: та же формула в refOf)',
+    /refOf\('walk'/.test(soldier) && /s \/ 100 \/ clips\[nm\]\.duration/.test(soldier))
   check('B9 хвост смерти режется (экспорт Mixamo встаёт в Т-позу — труп '
     + 'не должен подниматься)',
     /trimDeath/.test(soldier) && /clip\.duration = cut \+ 0\.05/.test(soldier))

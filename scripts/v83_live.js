@@ -92,8 +92,10 @@ async function main() {
       w: g.playerCharAnim.gun ? g.playerCharAnim.gun.name : null,
     }
   })
-  check('B3 старт в FP: тело скрыто, вьюмодель видна',
-    fpState.camMode === 'fp' && fpState.charVis === false && fpState.vmVis === true,
+  // v84: контракт изменён — тело ВИДНО и в FP (голова скрыта, винтовка
+  // тела спрятана): игрок видит себя взглядом вниз
+  check('B3 старт в FP: тело ВИДНО (v84), вьюмодель видна',
+    fpState.camMode === 'fp' && fpState.charVis === true && fpState.vmVis === true,
     `camMode=${fpState.camMode} тело=${fpState.charVis} vm=${fpState.vmVis}`)
 
   // ---------- канонический замер (протокол v80/v82) ----------
@@ -314,8 +316,8 @@ async function main() {
     const g = window.__gameRef.current
     return { camMode: g.camMode, charVis: g.playerChar.visible, vmVis: g.player.viewModel.visible }
   })
-  check('F7 [X] обратно в FP: тело скрыто, вьюмодель вернулась',
-    fp2.camMode === 'fp' && fp2.charVis === false && fp2.vmVis === true,
+  check('F7 [X] обратно в FP: тело ВИДНО (v84), вьюмодель вернулась',
+    fp2.camMode === 'fp' && fp2.charVis === true && fp2.vmVis === true,
     `camMode=${fp2.camMode} тело=${fp2.charVis} vm=${fp2.vmVis}`)
 
   // ---------- G: паритет ----------

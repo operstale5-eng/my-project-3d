@@ -1,22 +1,38 @@
 // ============================================================
-// v79 «КАК В РЕАЛЕ»: полный набор поз Mixamo + настоящий SWAT.
+// v79 «КАК В РЕАЛЕ» + v84 «ПОЛНЫЙ НАБОР ДВИЖЕНИЙ»: SWAT и вся
+// палитра поз Mixamo. Персонаж и клипы — снимок библиотеки
+// Mixamo на HuggingFace (Linzhan/Mixamo-Animations-Characters,
+// единый риг mixamorig — любой клип гоняет любого персонажа;
+// лицензия Adobe Mixamo Terms — использование в играх разрешено).
 //
-// Источник: прямой доступ к mixamo.com закрыт логином Adobe
-// (API отвечает «Api Key is required»). Модель «Swat Guy» и клипы
-// взяты с зеркала ВСЕЙ библиотеки Mixamo (2317 клипов, 114 ригов,
-// единый скелет mixamorig 65+ костей — любой клип гоняет любого
-// персонажа): Swat.glb + Rifle_Aiming_Idle / Rifle_Walk /
-// Rifle_Run / Firing_Rifle_2 / Rifle_Death / Sitting_Idle /
-// Fall_A_Loop (лицензия Adobe Mixamo Terms — использование в
-// играх разрешено).
-//
-// ПОЗЫ (жалоба «все позы которые нужно добавить»):
+// ПОЗЫ (v84 — жалоба «добавь анимации прыжка, вправо/влево,
+// назад и т.д.» — доскачаны клипы с того же снимка Mixamo):
 //  • стоя       → Rifle_Aiming_Idle: боевая стойка, винтовка у плеча
 //  • ходьба/бег → Rifle_Walk / Rifle_Run: винтовка В ДВУХ РУКАХ
-//  • стрельба   → Firing_Rifle_2: отдача, оружие в руках дёргается
-//  • смерть     → Rifle_Death: падает с винтовкой (без дешёвого наклона)
-//  • самолёт    → Sitting_Idle: боец СИДИТ на лавке салона
-//  • прыжок     → Fall_A_Loop: поза падения/под куполом (руки вверх)
+//  • ВЛЕВО/ВПРАВО → Rifle_Side_Step_L/R: приставной шаг вбок
+//  • НАЗАД     → Rifle_Back_Run: спина вперёд, темп = скорости
+//  • ПРЫЖОК    → Rifle_Jump: толчок, винтовка в руках, посадка
+//  • присед    → хвост Rifle_Idle_To_Crouch (дыхание) + Crouch_Walk
+//  • лёжа      → Rifle_Prone: стрельба лёжа
+//  • стрельба  → Firing_Rifle_2: отдача, оружие в руках дёргается
+//  • смерть    → Rifle_Death: падает с винтовкой
+//  • салон     → Sitting_Idle; высота/парашют → Fall_A_Loop
+//
+// v84 «ПРИКЛАД В ПЛЕЧЕ» (жалоба «при 3-м лице возле рук нового
+// облика видна старые руки»): A/B-тест (скрыть винтовку — бокс
+// у плеча исчез) доказал: «серо-зелёный бокс у подмышки» был
+// ПРИКЛАД длинного ствола (М-416 — 1.45 м), врощенный формулой
+// «центр у рукояти» на полдлины СКВОЗЬ плечо и спину. Теперь
+// приклад прижимается к плечевой кости: внедрение за неё вдоль
+// оси ствола вычисляется — ствол сдвигается вперёд ровно
+// настолько, чтобы приклад ЛЁГ на плечо. Кисти остаются на
+// рукояти/цевье, дуло — вперёд.
+//
+// v84 «ТЕЛО В ПЕРВОМ ЛИЦЕ» (жалоба «вид от первого лица не
+// видно»): SoldierAnim.fpBody — тело видно и из-за глаз (голова
+// и винтовка тела скрыты снаружи: ствол показывает вьюмодель
+// камеры на слое 1, она рисуется поверх мира вторым проходом —
+// тело рендерится в мировом проходе и НЕ конфликтует с вьюмоделью).
 //
 // ХВАТ «КАК В РЕАЛЕ» (жалоба «оружие странно лежит в руке»):
 // винтовка больше НЕ приклеена к кисти с принудительной наводкой
@@ -66,15 +82,18 @@ const WALK_REF_DEFAULT = 1.7
 const RUN_REF_DEFAULT = 4.3
 /** минимальный разнос кистей, ниже которого винтовка не «в руках» */
 const HAND_SPAN_MIN = 0.22
+/** v84: порог доминирования боковой/продольной скорости (м/с) */
+const DIR_V = 0.9
 
 export type SoldierClipName =
   | 'aim' | 'walk' | 'run' | 'fire' | 'death' | 'sit' | 'fall'
+  | 'jump' | 'strafeL' | 'strafeR' | 'back' | 'crouchIdle' | 'crouchWalk' | 'prone'
 
 export interface SoldierKit {
   template: THREE.Object3D
   clips: Record<SoldierClipName, THREE.AnimationClip>
   /** естественная скорость клипа (м/с, из замера корневого шага) */
-  refs: { walk: number; run: number }
+  refs: { walk: number; run: number; back: number; crouchWalk: number; strafeL: number; strafeR: number }
   /** вертикальная посадка модели в обёртке (стопы на y=0) */
   modelY: number
 }
@@ -89,15 +108,20 @@ export interface SoldierAnim {
   root: THREE.Group
   hands: { rHand: THREE.Object3D | null; lHand: THREE.Object3D | null }
   gun: THREE.Object3D | null
-  refs: { walk: number; run: number }
+  refs: { walk: number; run: number; back: number; crouchWalk: number; strafeL: number; strafeR: number }
   /** v82: длина ствола и класс — центр модели ставится по классу
    *  (винтовка — приклад в плечо, пистолет — ствол вперёд от кулака) */
   gunLen: number
   gunPistol: boolean
+  /** v84: правая плечевая кость — приклад винтовки прижимается к ней */
+  shoulder: THREE.Object3D | null
+  /** v84: тело в первом лице — винтовку в руках прячет (ствол
+   *  показывает вьюмодель камеры на слое 1); голова скрывается снаружи */
+  fpBody: boolean
 }
 
 // ------------------------------------------------------------
-// singleton-загрузчик: Swat.glb + 7 клипов FBX (все локально)
+// singleton-загрузчик: Swat.fbx + 14 клипов FBX (все локально)
 // ------------------------------------------------------------
 let kitPromise: Promise<SoldierKit | null> | null = null
 
@@ -111,6 +135,18 @@ const CLIP_FILES: Record<SoldierClipName, string> = {
   sit: 'Sitting_Idle.fbx', // содержимое = Sitting_Idle_3 (сид «на стуле»:
   // колени вниз, стопы под сиденьем — на лавке салона)
   fall: 'Fall_A_Loop.fbx',
+  // v84 «ПОЛНЫЙ НАБОР ДВИЖЕНИЙ» — тот же снимок Mixamo на HuggingFace
+  // (конвенция/риг совпадают побайтово — md5 Rifle_Walk совпал),
+  // все клипы — с винтовкой в руках. СТОРОНЫ выверены геометрией:
+  // персонаж смотрит в +Z локали, его ПРАВАЯ рука = −X локали
+  // (right = forward×up), значит корень −X = шаг ВПРАВО
+  jump: 'Rifle_Jump.fbx',           // прыжок с места: толчок→полёт→посадка
+  strafeL: 'Rifle_Side_Step_L.fbx', // шаг ВЛЕВО (корень +37 см = +X = лево)
+  strafeR: 'Rifle_Side_Step_R.fbx', // шаг ВПРАВО (корень −48 см = −X = право)
+  back: 'Rifle_Back_Run.fbx',       // спина вперёд (143 см/0.6 с ≈ 2.4 м/с)
+  crouchIdle: 'Rifle_Idle_To_Crouch.fbx', // хвост перехода = присед (обрезается)
+  crouchWalk: 'Rifle_Crouch_Walk.fbx',   // шаг в приседе вперёд (115 см/такт)
+  prone: 'Rifle_Prone.fbx',         // стрельба лёжа
 }
 
 /** in-place-подготовка клипа: только кости, чистые имена,
@@ -169,6 +205,32 @@ function preprocessClip(
     }
   }
   return { stride }
+}
+
+/** v84: обрезать клип по времени (оставить [from..duration]) —
+ *  для crouchIdle: у перехода Rifle_Idle_To_Crouch хвост — уже
+ *  готовая поза приседа с микродыханием, зацикливаем только её */
+function trimClipFrom(clip: THREE.AnimationClip, from: number) {
+  if (from <= 0 || from >= clip.duration - 0.1) return
+  for (const t of clip.tracks) {
+    const times = t.times as unknown as number[]
+    let first = times.length
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] >= from) { first = i; break }
+    }
+    if (first >= times.length) continue
+    const nKeep = times.length - first
+    const stride = t.values.length / times.length
+    const keepTimes = new Float32Array(nKeep)
+    const keepValues = new (t.values.constructor as new (n: number) => typeof t.values)(nKeep * stride)
+    for (let i = 0; i < nKeep; i++) {
+      keepTimes[i] = times[first + i] - from
+      for (let j = 0; j < stride; j++) keepValues[i * stride + j] = t.values[(first + i) * stride + j]
+    }
+    t.times = keepTimes as unknown as typeof t.times
+    t.values = keepValues
+  }
+  clip.duration -= from
 }
 
 /** сдвиг Y трека бёдер (см в локальном пространстве арматуры) */
@@ -247,6 +309,9 @@ export function loadSoldierKit(): Promise<SoldierKit | null> {
             )
             strides.set(nm, stride)
           }
+          // v84: присед-стойка — только хвост перехода (готовая поза
+          // с дыханием ~4 см); замер шага у обрезанного = 0 — ок
+          trimClipFrom(raw.get('crouchIdle')!, raw.get('crouchIdle')!.duration * 0.6)
 
           // ---------- автокалибровка ----------
           // 1) стопы бинда на y=0 обёртки; 2) первый кадр стойки
@@ -277,15 +342,17 @@ export function loadSoldierKit(): Promise<SoldierKit | null> {
           const clips = {} as Record<SoldierClipName, THREE.AnimationClip>
           for (const nm of names) clips[nm] = raw.get(nm)!
           // шаг замерен в СМ (локальное пространство арматуры рига)
-          const walkStride = strides.get('walk') ?? 0
-          const runStride = strides.get('run') ?? 0
+          const refOf = (nm: SoldierClipName, dflt: number) => {
+            const s = strides.get(nm) ?? 0
+            return s > 20 ? s / 100 / clips[nm].duration : dflt
+          }
           const refs = {
-            walk: walkStride > 20
-              ? walkStride / 100 / clips.walk.duration
-              : WALK_REF_DEFAULT,
-            run: runStride > 20
-              ? runStride / 100 / clips.run.duration
-              : RUN_REF_DEFAULT,
+            walk: refOf('walk', WALK_REF_DEFAULT),
+            run: refOf('run', RUN_REF_DEFAULT),
+            back: refOf('back', 2.4),
+            crouchWalk: refOf('crouchWalk', 0.6),
+            strafeL: refOf('strafeL', 0.41),
+            strafeR: refOf('strafeR', 0.25),
           }
           done({ template, clips, refs, modelY: -bindY })
         })
@@ -309,11 +376,19 @@ const _v5 = new THREE.Vector3()
 const _v6 = new THREE.Vector3()
 /** в каких позах кисти ДЕРЖАТ винтовку (иначе — убрать) */
 const HOLD_CLIPS: SoldierClipName[] =
-  ['aim', 'walk', 'run', 'fire', 'sit', 'death']
+  ['aim', 'walk', 'run', 'fire', 'sit', 'death',
+    'jump', 'strafeL', 'strafeR', 'back', 'crouchIdle', 'crouchWalk', 'prone']
 
 function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
   const gun = anim.gun
   if (!gun) return
+  // v84: тело игрока в ПЕРВОМ лице — винтовку в руках не показываем:
+  // ствол уже рисует вьюмодель камеры (слой 1, поверх мира), дубль
+  // в руках тела смотрелся бы двойным стволом
+  if (anim.fpBody) {
+    gun.visible = false
+    return
+  }
   const rh = anim.hands.rHand
   const lh = anim.hands.lHand
   if (!rh || !lh || !HOLD_CLIPS.includes(target)) {
@@ -351,6 +426,23 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
   // пистолет — кулак на рукояти у заднего среза (центр +0.45·L)
   const gripFwd = anim.gunPistol ? 0.45 * anim.gunLen : 0.20 * anim.gunLen
   _v4.copy(_v1).addScaledVector(_v6, gripFwd)
+  // v84 «ПРИКЛАД В ПЛЕЧЕ»: у длинных стволов приклад при «центре у
+  // рукояти» уходил за спину СКВОЗЬ плечо (М-416 1.45 м: внедрение
+  // 0.34 м — A/B-тест: серо-зелёный бокс у подмышки = приклад).
+  // Сдвигаем ствол вперёд по оси ровно на внедрение за плечевую
+  // кость − 2 см контакта: приклад ЛОЖИТСЯ на плечо, кисти
+  // остаются на рукояти/цевье. Пистолеты и «короткие» — как было
+  if (!anim.gunPistol && anim.shoulder) {
+    anim.shoulder.getWorldPosition(_v5)
+    // приклад = центр − L/2·ос (ос = дуло): плечо дальше приклада
+    // вдоль оси на pen → сдвигаем на pen − 0.02 (касание)
+    const pen = (_v5.x - _v4.x) * _v6.x
+      + (_v5.y - _v4.y) * _v6.y
+      + (_v5.z - _v4.z) * _v6.z
+      + 0.5 * anim.gunLen
+    const shift = THREE.MathUtils.clamp(pen - 0.02, 0, 0.3 * anim.gunLen)
+    if (shift > 0) _v4.addScaledVector(_v6, shift)
+  }
   anim.root.worldToLocal(_v4)
   gun.position.copy(_v4)
   // дуло (−Z оружия) вдоль найденного направления: lookAt наводит +Z
@@ -386,8 +478,11 @@ export function createSoldierVisual(
   const actions = {} as Record<SoldierClipName, THREE.AnimationAction>
   for (const nm of Object.keys(kit.clips) as SoldierClipName[]) {
     const a = mixer.clipAction(kit.clips[nm])
-    a.loop = nm === 'death' ? THREE.LoopOnce : THREE.LoopRepeat
-    if (nm === 'death') a.clampWhenFinished = true
+    // v84: и смерть, и прыжок — once: труп не встаёт, прыжок
+    // не зацикливается в воздухе (замирание на посадке до земли)
+    const once = nm === 'death' || nm === 'jump'
+    a.loop = once ? THREE.LoopOnce : THREE.LoopRepeat
+    if (once) a.clampWhenFinished = true
     actions[nm] = a
   }
 
@@ -404,6 +499,10 @@ export function createSoldierVisual(
       rHand: model.getObjectByName('mixamorigRightHand') ?? null,
       lHand: model.getObjectByName('mixamorigLeftHand') ?? null,
     },
+    // v84: плечевая кость — точка упора приклада (хват «приклад
+    // в плече», см. updateGunInHands)
+    shoulder: model.getObjectByName('mixamorigRightShoulder') ?? null,
+    fpBody: false,
     gun: null,
     refs: kit.refs,
   }
@@ -440,6 +539,16 @@ export function updateSoldierAnim(
     fireT: number
     /** первые 14 — лавки салона (сидят), остальные стоят в проходе */
     id: number
+    /** v84 (игрок): в воздухе обычным прыжком (Space) */
+    airborne?: boolean
+    /** v84 (игрок): локальная ПРОДОЛЬНАЯ скорость (вперёд+, назад−) */
+    fwd?: number
+    /** v84 (игрок): локальная БОКОВАЯ скорость (вправо+) */
+    side?: number
+    /** v84 (игрок): присел (C) */
+    crouched?: boolean
+    /** v84 (игрок): лёжа (Z) */
+    prone?: boolean
   },
   anim: SoldierAnim,
   dt: number,
@@ -473,19 +582,47 @@ export function updateSoldierAnim(
 
   let target: SoldierClipName
   if (bot.state === 'freefall' || bot.state === 'parachute') {
-    // прыжок: поза падения — руки вверх-в стороны, ноги согнуты;
-    // под куполом она же = висит на стропах (руки подняты)
+    // прыжок с высоты: поза падения — руки вверх-в стороны, ноги
+    // согнуты; под куполом она же = висит на стропах (руки подняты)
     target = 'fall'
   } else if (bot.state === 'inplane') {
     // салон: на лавке — сидит; в проходе — СТОИТ с винтовкой (aim),
     // лицом к рампе — как десант перед выходом
     target = bot.id < 14 ? 'sit' : 'aim'
+  } else if (bot.airborne) {
+    // v84: обычный ПРЫЖОК (Space) — клип Rifle_Jump: присед-толчок,
+    // винтовка в руках, посадка; LoopOnce — не крутится в воздухе
+    target = 'jump'
+  } else if (bot.prone) {
+    // v84: лёжа (Z) — стрельба лёжа, опора на локтях
+    target = 'prone'
   } else if (bot.fireT > 0) {
     // стреляет: отдача в руках (винтовка дёргается — линия кистей)
     target = 'fire'
+  } else if (bot.crouched) {
+    // v84: присед (C) — шаг в приседе / дыхание на месте
+    target = bot.speedNow > 0.6 ? 'crouchWalk' : 'crouchIdle'
   } else {
+    // v84 «ВПРАВО/ВЛЕВО/НАЗАД»: доминирующая компонента локальной
+    // скорости выбирает позу — вбок приставной шаг, назад спина
+    // вперёд, вперёд — как было. Боты (fwd/side не заданы) —
+    // прежняя логика по одной скорости
+    const fwd = bot.fwd
+    const side = bot.side
     const v = bot.speedNow
-    target = v < STAND_V ? 'aim' : v < RUN_V ? 'walk' : 'run'
+    if (fwd !== undefined && side !== undefined) {
+      const ax = Math.abs(side)
+      const az = Math.abs(fwd)
+      if (ax > DIR_V && ax >= az) {
+        target = side > 0 ? 'strafeR' : 'strafeL'
+      } else if (fwd < -DIR_V && az > ax) {
+        target = 'back'
+      } else {
+        target = v < STAND_V ? 'aim' : v < RUN_V ? 'walk' : 'run'
+      }
+    } else {
+      target = v < STAND_V ? 'aim' : v < RUN_V ? 'walk' : 'run'
+    }
   }
 
   if (target !== anim.current) {
@@ -504,6 +641,25 @@ export function updateSoldierAnim(
     anim.actions[target].timeScale = THREE.MathUtils.clamp(
       Math.max(bot.speedNow, 0.8) / ref, 0.55, 2.3,
     )
+  } else if (target === 'back' || target === 'crouchWalk'
+    || target === 'strafeL' || target === 'strafeR') {
+    // v84: темп по той же формуле, но меряем по СООТВЕТСТВУЮЩЕЙ
+    // компоненте (боковой шаг — по |side|, назад — по |fwd|)
+    const v = target === 'back'
+      ? Math.abs(bot.fwd ?? bot.speedNow)
+      : target === 'strafeL' || target === 'strafeR'
+        ? Math.abs(bot.side ?? bot.speedNow)
+        : bot.speedNow
+    const ref = target === 'back' ? anim.refs.back
+      : target === 'crouchWalk' ? anim.refs.crouchWalk
+        : target === 'strafeL' ? anim.refs.strafeL : anim.refs.strafeR
+    anim.actions[target].timeScale = THREE.MathUtils.clamp(
+      Math.max(v, 0.8) / ref, 0.55, 2.3,
+    )
+  } else if (target === 'jump') {
+    // v84: прыжок — клип 1.93 с подогнан под ~0.9 с полёта (vy 5.8,
+    // g 16): толчок в момент отрыва, посадка к касанию земли
+    anim.actions.jump.timeScale = 2.1
   }
 
   anim.mixer.update(dt)

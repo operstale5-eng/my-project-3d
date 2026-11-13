@@ -146,9 +146,11 @@ async function main() {
     /Rifle_Death\.fbx/.test(fs.readFileSync('src/lib/game/soldier.ts', 'utf8')))
   // C11: скорость — по перемещению ног (наземное движение двигает pos
   // напрямую, player.vel на земле 0 — персонаж «стоял» в беге)
-  check('C11 скорость шага — по перемещению ног (_tpPrev), не по vel',
+  check('C11 скорость шага — по перемещению ног (_tpPrev), не по vel '
+    + '(v84: компоненты vx/vz сначала, гипотенуза после — смысл тот же)',
     /_tpPrev\.copy\(this\.player\.pos\)/.test(srcGame)
-      && /Math\.hypot\(\s*\n?\s*\(this\.player\.pos\.x - this\._tpPrev\.x\)/.test(srcGame))
+      && /Math\.hypot\(vx, vz\)/.test(srcGame)
+      && /\(this\.player\.pos\.x - this\._tpPrev\.x\) \/ dts/.test(srcGame))
 
   // ============================================================
   // D. Проводка: клавиша [X] + HUD
