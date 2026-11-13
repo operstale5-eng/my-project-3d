@@ -56,8 +56,9 @@ const game = fs.readFileSync('src/lib/game/game.ts', 'utf8')
 // C. bots.ts — свап-механика v78
 // ============================================================
 {
+  // v80: свап ждёт и настоящий арсенал (Promise.all), затем свапает
   check('C1 BotManager запускает загрузку и свапает ботов',
-    /loadSoldierKit\(\)\.then\(kit =>/.test(bots)
+    /Promise\.all\(\[loadSoldierKit\(\), loadRealGuns\(\)\]\)/.test(bots)
       && /swapAllToSoldiers\(\)/.test(bots))
   check('C2 свап переносит позицию/поворот/видимость',
     /next\.position\.copy\(old\.position\)/.test(bots)
