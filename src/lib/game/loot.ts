@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS, RARITY_COLORS, ATTACHMENTS } from './constants'
 import type { AmmoType, LootTier, LootEntry, AttachId } from './constants'
 import type { LootSpot } from './world'
-import { buildWeaponModel, onRealGunsLoaded } from './weapons3d'
+import { buildWeaponModel } from './weapons3d'
 import { resolveCollisions } from './physics'
 
 export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone'
@@ -108,31 +108,6 @@ export class LootManager {
   constructor(scene: THREE.Scene, rand: () => number) {
     this.scene = scene
     this.rand = rand
-    // v80 «СТВОЛЫ КАК В РЕАЛЕ»: лут раскладывается на старте матча
-    // (процедурными моделями, если GLB ещё грузятся) — по готовности
-    // настоящего арсенала лежащие на земле стволы пересобрать
-    onRealGunsLoaded(() => this.refreshWeaponLoot())
-  }
-
-  /** v80: заменить модели оружия в лежащем луте настоящими
-   *  (позиции/кольца/повороты точек остаются как были) */
-  private refreshWeaponLoot() {
-    for (const e of this.entities) {
-      if (e.item.kind !== 'weapon') continue
-      const old = e.mesh.children.find(
-        c => (c.name || '').startsWith('weapon_'),
-      ) as THREE.Group | undefined
-      if (!old) continue
-      e.mesh.remove(old)
-      const wm = buildWeaponModel(e.item.id)
-      wm.rotation.z = Math.PI / 2
-      wm.position.y = 0.14
-      const fl = wm.getObjectByName('flash') as THREE.Mesh | null
-      if (fl) fl.visible = false
-      const scale = e.item.id === 'p92' || e.item.id === 'uzi' ? 1.15 : 1.0
-      wm.scale.setScalar(scale)
-      e.mesh.add(wm)
-    }
   }
 
   private mat(color: number): THREE.MeshLambertMaterial {
