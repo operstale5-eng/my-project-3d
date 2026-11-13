@@ -669,14 +669,14 @@ export class Game {
   private effects!: EffectsSystem
   private composer: EffectComposer | null = null
   private bloomPass: UnrealBloomPass | null = null
-  // ---- v83 «ПЕРСОНАЖ»: тело игрока — тот же SWAT, что у ботов
-  // (виден в виде от третьего лица [X]: стойка/шаг/бег/огонь/смерть,
-  // настоящий ствол в руках). В FP скрыт — не клипается в камеру ----
+  // ---- v83 «ПЕРСОНАЖ» + v84 «ТЕЛО И В ПЕРВОМ ЛИЦЕ» ----
   private playerChar: THREE.Group | null = null
   private playerCharAnim: SoldierAnim | null = null
   private playerCharW = ''
   private playerCharFireT = 0
   private playerCharSpeed = 0
+  /** v84: меши головы тела (в FP скрыты — камера внутри черепа) */
+  private playerCharHeads: THREE.Mesh[] = []
   camMode: 'fp' | 'tp' = 'fp'
   private _tpFwd = new THREE.Vector3()
   private _tpRight = new THREE.Vector3()
@@ -686,6 +686,12 @@ export class Game {
   // v83: прошлая позиция ног — фактическая скорость шага (наземное
   // движение двигает pos напрямую, player.vel на земле всегда 0)
   private _tpPrev = new THREE.Vector3(1e9, 0, 1e9)
+  // v84: сглаженные ЛОКАЛЬНЫЕ компоненты скорости (вперёд+/вправо+)
+  // — по ним выбираются позы «вбок/назад» (жалоба «вправо/влево/назад»)
+  private _tpFwdSm = 0
+  private _tpSideSm = 0
+  /** v84: тик чередования обновления теней (30 Гц) */
+  private _shadowTick = 0
   private particles: Particle[] = []
   private grenades: GrenadeEntity[] = []
   // v23 «ГОРН»: летящие ракеты РПГ-7
@@ -860,7 +866,11 @@ export class Game {
     const hiQ = settings.quality !== 'low'
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ })
     this.renderer.setSize(window.innerWidth, window.innerHeight)
-    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, ultra ? 2 : hiQ ? 2 : 1)
+    // v84 «РЕНДЕР ПАДАЕТ»: retina (dpr 2) = ×4 пикселей к замыву —
+    // адаптивный масштаб на high проваливался к полу 0.55. Потолок
+    // 1.5 на high (ultra оставлен 2 — выбор «качество>плавность»);
+    // на обычных экранах (dpr 1) ничего не меняется
+    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, ultra ? 2 : hiQ ? 1.5 : 1)
     this.renderer.setPixelRatio(this.basePixelRatio)
     // раньше shadowMap вообще не включался — тени не рисовались вовсе
     this.renderer.shadowMap.enabled = hiQ
@@ -908,6 +918,12 @@ export class Game {
       this.sunLight.shadow.camera.far = 700
       this.sunLight.shadow.bias = -0.00035
       this.sunLight.shadow.normalBias = 0.11
+      // v84 «ФПС ПАДАЕТ»: карта теней солнца — самая дорогая часть
+      // кадра (живой замер: ~90% времени рендера). Обновляем её ЧЕРЕЗ
+      // КАДР (30 Гц): тень — медленно движущийся атрибут, глазу
+      // незаметно, а цена теневого прохода падает вдвое. Контроль —
+      // per-light autoUpdate/needsUpdate (WebGLShadowMap уважает оба)
+      this.sunLight.shadow.autoUpdate = false
     }
     this.scene.add(this.sunLight)
     this.scene.add(this.sunLight.target)
@@ -1301,6 +1317,14 @@ export class Game {
       this.scene.add(ch)
       this.playerChar = ch
       this.playerCharAnim = (ch.userData.soldier ?? null) as SoldierAnim | null
+      // v84: меши головы — в FP камера сидит внутри черепа: скрыть,
+      // иначе меш головы изнутри (или его обрезка) загораживает вид
+      const heads: THREE.Mesh[] = []
+      ch.traverse(o => {
+        const m = o as THREE.Mesh
+        if (m.isMesh && /head/i.test(m.name)) heads.push(m)
+      })
+      this.playerCharHeads = heads
       this.setPlayerCharWeapon(this.player.activeWeapon().id)
     })
     // v80→v83: настоящие стволы подгрузились — у тела игрока в руках
@@ -3519,33 +3543,59 @@ export class Game {
     this.playerCharW = wid
   }
 
-  /** v83: синхронизация тела игрока с контроллером — позы, ствол,
-   *  окно «стреляет»; в FP не тикает (mixer не гоняется — CPU цел) */
+  /** v83+v84: синхронизация тела игрока с контроллером — позы, ствол,
+   *  окно «стреляет», ЛОКАЛЬНОЕ направление движения (вбок/назад).
+   *  Тело видно в ОБОИХ видах: в TP — целиком; в FP — своё тело от
+   *  глаз (жалоба «вид от первого лица не видно»): голова скрыта
+   *  (камера внутри черепа), винтовка в руках спрятана — ствол
+   *  рисует вьюмодель камеры (слой 1, поверх мира), микшер тикает —
+   *  вниз видны свои ноги в шаге/беге/приседе */
   private updatePlayerCharacter(dt: number) {
     const ch = this.playerChar
     const anim = this.playerCharAnim
     if (!ch || !anim) return
-    const inTp = this.camMode === 'tp' && !this.spectating && !this.drone.active
+    const bodyOk = !this.spectating && !this.drone.active
       && (this.player.state === 'ground' || this.player.state === 'dead')
       && !this.player.driving && !this.player.riding && !this.player.manning
-    ch.visible = inTp
-    if (!inTp) return
+    const inTp = this.camMode === 'tp' && bodyOk
+    // v84: в FP тело видно только живым на земле (труп в FP смотрит
+    // камера наблюдателя; в воде/за рулём тело прячем — как было)
+    const inFp = this.camMode === 'fp' && bodyOk
+      && this.player.state === 'ground' && this.player.hp > 0
+    ch.visible = inTp || inFp
+    // v84: FP — голова и винтовка тела скрыты (ствол = вьюмодель)
+    anim.fpBody = inFp
+    if (this.playerCharHeads.length) {
+      const hv = inTp
+      for (const h of this.playerCharHeads) h.visible = hv
+    }
+    if (!inTp && !inFp) return
     // ноги на pos игрока; обёртка «лицом в +Z» → по курсу игрока
     ch.position.copy(this.player.pos)
     ch.rotation.y = this.player.yaw + Math.PI
     // ствол в руках — по активному слоту
-    this.setPlayerCharWeapon(this.player.activeWeapon().id)
+    if (inTp) this.setPlayerCharWeapon(this.player.activeWeapon().id)
     // скорость — по ФАКТИЧЕСКОМУ перемещению ног (pos двигает
     // наземное движение напрямую; player.vel на земле — 0, и
-    // персонаж «стоял» в беге)
-    let v = 0
+    // персонаж «стоял» в беге); v84: заодно ЛОКАЛЬНЫЕ компоненты
+    // (вперёд+/вправо+) — по ним машина позн выбирает «вбок/назад»
+    let v = 0, fwdRaw = 0, sideRaw = 0
     if (this._tpPrev.x < 1e8) {
-      v = Math.min(12, Math.hypot(
-        (this.player.pos.x - this._tpPrev.x) / Math.max(dt, 1e-4),
-        (this.player.pos.z - this._tpPrev.z) / Math.max(dt, 1e-4)))
+      const dts = Math.max(dt, 1e-4)
+      const vx = (this.player.pos.x - this._tpPrev.x) / dts
+      const vz = (this.player.pos.z - this._tpPrev.z) / dts
+      v = Math.min(12, Math.hypot(vx, vz))
+      // оси игрока: вперёд f=(−sin,−cos); ВПРАВО r=f×up=(cos,−sin)
+      // (проверено проекцией: при yaw=0, лицо в −Z, объект +X
+      // рендерится в ПРАВОЙ половине экрана — +X и есть «право»)
+      const yaw = this.player.yaw
+      fwdRaw = vx * -Math.sin(yaw) + vz * -Math.cos(yaw)
+      sideRaw = vx * Math.cos(yaw) - vz * Math.sin(yaw)
     }
     this._tpPrev.copy(this.player.pos)
     this.playerCharSpeed += (v - this.playerCharSpeed) * Math.min(1, dt * 6)
+    this._tpFwdSm += (fwdRaw - this._tpFwdSm) * Math.min(1, dt * 6)
+    this._tpSideSm += (sideRaw - this._tpSideSm) * Math.min(1, dt * 6)
     if (this.playerCharFireT > 0) this.playerCharFireT -= dt
     const alive = this.player.hp > 0 && this.player.state !== 'dead'
     updateSoldierAnim({
@@ -3554,6 +3604,12 @@ export class Game {
       alive,
       fireT: this.playerCharFireT,
       id: 14,   // ≥14 — «стоит в проходе» (не лавка салона)
+      // v84: прыжок/присед/лёжа/направление — из контроллера
+      airborne: alive && !this.player.grounded,
+      fwd: this._tpFwdSm,
+      side: this._tpSideSm,
+      crouched: this.player.crouched,
+      prone: this.player.prone,
     }, anim, dt)
   }
 
@@ -5445,6 +5501,10 @@ export class Game {
     }
 
     if (!this.debugSkipRender && !this.contextLost) {
+      // v84: тени солнца — ЧЕРЕЗ КАДР (дешевле вдвое, глазу незаметно):
+      // карта остаётся в текстуре, перерисовывается каждые 2-й кадр
+      this._shadowTick ^= 1
+      this.sunLight.shadow.needsUpdate = this._shadowTick === 0
       // v61 «ПУСК»: без контекста НЕ рендерим (молчаливые ошибки
       // three-джи и «вечная пауза»); RAF живёт — при восстановлении
       // картинка вернётся сама
@@ -5465,10 +5525,34 @@ export class Game {
         vm.visible = true
         vm.traverse(o => { o.layers.set(1) })
         const ac = this.renderer.autoClear
+        const acc = this.renderer.autoClearColor
+        const acd = this.renderer.autoClearDepth
         const nearWas = this.camera.near
+        // v84 КРИТ. БАГФИКС «ВИД ОТ ПЕРВОГО ЛИЦА НЕ ВИДНО»: scene.background
+        // (ЦВЕТ) в three.js ставит WebGLBackground.forceClear=true — и каждый
+        // renderer.render() ЗАКАЗЫВАЕТ очистку буфера ДАЖЕ при autoClear=false
+        // (проверено по исходнику: `if (autoClear || forceClear) clear(autoClearColor,
+        // …)`). Второй проход вьюмодели, выходит, СТИРАЛ весь мировой проход —
+        // в FP оставались только ствол с руками на плоском фоне неба (жалоба
+        // игрока дословно: «вид от первого лица не видно»; пиксельный A/B и VLM
+        // доказали: центр кадра = чистый scene.background, мир отрисовывался
+        // и стирался). Лечение: на проход слоя выключаем autoClearColor —
+        // forceClear тогда чистит только глубину/стенсил, ЦВЕТ МИРА ОСТАЁТСЯ,
+        // вьюмодель рисуется ПОВЕРХ (как и задумано в v83)
         this.renderer.autoClear = false
+        this.renderer.autoClearColor = false
+        this.renderer.autoClearDepth = false
         this.renderer.setRenderTarget(null)
         this.renderer.clearDepth()
+        // v84 «ФПС ПАДАЕТ»: тени НЕ пересобираются во втором проходе —
+        // вьюмодель не принимает тени (receiveShadow=false у всех её
+        // мешей), а карта теней ПОЛНОСТЬЮ пересчитывалась заново в
+        // каждом renderer.render() — живой замер: 780 из 862 мс кадра
+        // уходило именно на теневые проходы (2× по одному на вызов).
+        // Выключаем autoUpdate на время прохода — экономия ≈ половины
+        // всей цены рендера; мировой проход тени собирает как раньше
+        const shadowAutoWas = this.renderer.shadowMap.autoUpdate
+        this.renderer.shadowMap.autoUpdate = false
         // v83: near-плоскость вплотную (приклад РПК в ADS доходит до
         // 6 см от глаз — не режется проекцией); после прохода вернуть
         this.camera.near = 0.01
@@ -5479,6 +5563,9 @@ export class Game {
         this.camera.near = nearWas
         this.camera.updateProjectionMatrix()
         this.renderer.autoClear = ac
+        this.renderer.autoClearColor = acc
+        this.renderer.autoClearDepth = acd
+        this.renderer.shadowMap.autoUpdate = shadowAutoWas
       }
     }
     return true
