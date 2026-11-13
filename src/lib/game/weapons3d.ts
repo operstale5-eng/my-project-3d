@@ -6,6 +6,7 @@
 
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { makeGunWoodTexture } from './textures'
 
 // ------------------------------------------------------------
@@ -1186,7 +1187,12 @@ export function applyAttachments(model: THREE.Group, atts: string[]) {
   if (old) model.remove(old)
   if (!atts.length) return
   const wid = model.name.replace('weapon_', '')
-  const a = ATT_ANCHORS[wid] ?? ATT_ANCHORS.m416
+  // v80: у настоящего оружия якоря считаются от геометрии ствола
+  // (планка — над ресивером, глушитель — на дуло), у процедурного —
+  // прежние табличные
+  const a = model.userData.realGun
+    ? getRealGunAnchor(wid)
+    : ATT_ANCHORS[wid] ?? ATT_ANCHORS.m416
   const grp = new THREE.Group()
   grp.name = 'atts'
   for (const id of atts) {
@@ -1237,4 +1243,307 @@ export function applyAttachments(model: THREE.Group, atts: string[]) {
     }
   }
   model.add(grp)
+}
+
+// ============================================================
+// v80 «СТВОЛЫ КАК В РЕАЛЕ»: настоящее оружие вместо «пиксельного»
+// (процедурных боксов)
+//
+// Источник: Quaternius «Ultimate Gun Pack» (CC0/public domain —
+// свободно для любых проектов, роялти нет). Прямые раздачи GLB
+// (poly.pizza, itch.io) — SPA/логин без прямых ссылок; исходники
+// .blend открыты на Drive автора — конвертация локальная:
+// Blender 5 (модуль bpy, headless) → GLB → public/models/weapons.
+// 19 стволов: М-416, АК-М, «Ксюха», ВАЛ, ВСС, РПК-16, СКС, СВД,
+// КАР-98, АВМ, УМП, «Бизон», УЗИ, П-92, «Ворон», «Нагад»,
+// С-686, С-1897, Сайга-12. Мачете/арбалет/РПГ/бинокль/ракетница —
+// остаются процедурными (аналога в паке нет).
+//
+// ЗАКОН ЛЁГКОСТИ (уроки v72/v73/v78/v79):
+//  • материалы GLB (PBR Standard) не тащим: цвет материала
+//    ЗАПЕКАЕТСЯ в вершины — весь реальный арсенал = ОДИН
+//    MeshLambertMaterial(vertexColors), цензус Standard не растёт;
+//  • примитивы GLB склеиваются в ОДИН меш → 1 draw call на ствол
+//    (у процедурных было ~6 на модель);
+//  • масштаб нормируется под weaponLength(id) — габариты в руках
+//    ботов/вьюмодели/лута как у прежних (контракт не меняется),
+//    дуло в -Z (контракт viewmodel, смотрите шапку файла);
+//  • геометрия клонов делится по ссылке с прототипом кэша;
+//  • фолбэк: GLB не взялся (нет файла/оффлайн) → процедурная
+//    модель, игра не ломается («если не понравится — удалить» =
+//    удалить файлы: всё вернётся к v79 без правок кода).
+// ============================================================
+
+/** id → GLB в public/models/weapons (все — CC0 Quaternius) */
+const REAL_GUN_FILES: Record<string, string> = {
+  m416: 'm416.glb', akm: 'akm.glb', aks74u: 'aks74u.glb', val: 'val.glb',
+  vss: 'vss.glb', rpk: 'rpk.glb', sks: 'sks.glb', svd: 'svd.glb',
+  kar98: 'kar98.glb', awm: 'awm.glb', ump: 'ump.glb', bizon: 'bizon.glb',
+  uzi: 'uzi.glb', p92: 'p92.glb', voron: 'voron.glb', nagant: 'nagant.glb',
+  s686: 's686.glb', s1897: 's1897.glb', saiga12: 'saiga12.glb',
+}
+
+let realGunMat: THREE.MeshLambertMaterial | null = null
+let realGunsLoaded = false
+let realGunsPromise: Promise<boolean> | null = null
+const realGunsCbs: (() => void)[] = []
+const realGunAnchorsCache = new Map<string, AttAnchor>()
+const _white = new THREE.Color(1, 1, 1)
+const _bakeC = new THREE.Color()
+
+/** id, для которых есть настоящий GLB (зонды/тесты) */
+export function realGunIds(): string[] {
+  return Object.keys(REAL_GUN_FILES)
+}
+
+/** настоящее оружие готово (подгружено и испечено) */
+export function realGunsReady(): boolean {
+  return realGunsLoaded
+}
+
+/** подписка на «настоящее оружие готово» (уже готово — сразу) */
+export function onRealGunsLoaded(cb: () => void) {
+  if (realGunsLoaded) { cb(); return }
+  realGunsCbs.push(cb)
+}
+
+/** вырезать вершины [a,b) из non-indexed геометрии и покрасить */
+function slicePainted(
+  src: THREE.BufferGeometry,
+  a: number,
+  b: number,
+  color: THREE.Color,
+): THREE.BufferGeometry {
+  const n = b - a
+  const pos = src.attributes.position as THREE.BufferAttribute
+  const nor = src.attributes.normal as THREE.BufferAttribute | undefined
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(
+    (pos.array as Float32Array).slice(a * 3, b * 3), 3))
+  if (nor) g.setAttribute('normal', new THREE.BufferAttribute(
+    (nor.array as Float32Array).slice(a * 3, b * 3), 3))
+  const cArr = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) {
+    cArr[i * 3] = color.r
+    cArr[i * 3 + 1] = color.g
+    cArr[i * 3 + 2] = color.b
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cArr, 3))
+  return g
+}
+
+/** v82 «просвечивались»: развернуть обход треугольников
+ *  non-indexed геометрии (A,B,C → A,C,B); нормали следуют из того
+ *  же обхода — правильный порядок вершин и есть фикс */
+function flipWinding(g: THREE.BufferGeometry): void {
+  const p = g.attributes.position as THREE.BufferAttribute
+  const arr = p.array as Float32Array
+  const n = g.attributes.normal as THREE.BufferAttribute | null
+  const nar = n ? (n.array as Float32Array) : null
+  for (let i = 0; i + 8 < arr.length; i += 9) {
+    for (let k = 0; k < 3; k++) {
+      const t = arr[i + 3 + k]; arr[i + 3 + k] = arr[i + 6 + k]; arr[i + 6 + k] = t
+      if (nar) { const u = nar[i + 3 + k]; nar[i + 3 + k] = nar[i + 6 + k]; nar[i + 6 + k] = u }
+    }
+  }
+  p.needsUpdate = true
+  if (n) n.needsUpdate = true
+}
+
+/** v82: большая часть треугольников части смотрит ВНУТРЬ её
+ *  собственного габарита? (признак вывернутого источника) */
+function majorityInward(g: THREE.BufferGeometry): boolean {
+  const arr = (g.attributes.position as THREE.BufferAttribute).array as Float32Array
+  if (arr.length < 9) return false
+  if (!g.boundingBox) g.computeBoundingBox()
+  const bb = g.boundingBox!
+  const cx = (bb.max.x + bb.min.x) / 2, cy = (bb.max.y + bb.min.y) / 2, cz = (bb.max.z + bb.min.z) / 2
+  let out = 0, tot = 0
+  for (let i = 0; i + 8 < arr.length; i += 9) {
+    const ux = arr[i + 3] - arr[i], uy = arr[i + 4] - arr[i + 1], uz = arr[i + 5] - arr[i + 2]
+    const vx = arr[i + 6] - arr[i], vy = arr[i + 7] - arr[i + 1], vz = arr[i + 8] - arr[i + 2]
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+    const mx = (arr[i] + arr[i + 3] + arr[i + 6]) / 3 - cx
+    const my = (arr[i + 1] + arr[i + 4] + arr[i + 7]) / 3 - cy
+    const mz = (arr[i + 2] + arr[i + 5] + arr[i + 8]) / 3 - cz
+    tot++
+    if (nx * mx + ny * my + nz * mz > 0) out++
+  }
+  return out * 2 < tot
+}
+
+/** v82 «большие»: потолки сечений H/W (в ДОЛЯХ длины) по классу —
+ *  боевые пропорции; длина — контракт weaponLength, не трогается */
+function gunSectionCaps(id: string): { h: number; w: number } {
+  switch (id) {
+    case 'p92': case 'voron': case 'nagant': return { h: 0.58, w: 0.14 }
+    case 'ump': case 'uzi': case 'bizon': return { h: 0.36, w: 0.11 }
+    case 'm416': case 'akm': case 'aks74u': case 'val': return { h: 0.34, w: 0.09 }
+    case 'vss': case 'sks': case 'rpk': return { h: 0.30, w: 0.09 }
+    case 'svd': case 'kar98': case 'awm': return { h: 0.26, w: 0.15 }
+    case 's686': case 's1897': case 'saiga12': return { h: 0.20, w: 0.12 }
+    default: return { h: 0.40, w: 0.16 }
+  }
+}
+
+/** собрать прототип настоящего ствола из сцены GLB:
+ *  испечь цвета в вершины → один меш → поворот/масштаб/центр */
+function bakeRealGun(id: string, scene: THREE.Object3D): THREE.Group | null {
+  scene.updateMatrixWorld(true)
+  const parts: THREE.BufferGeometry[] = []
+  scene.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!(m as unknown as { isMesh?: boolean }).isMesh || m.name === 'flash') return
+    const geo = m.geometry as THREE.BufferGeometry | null
+    if (!geo || !geo.attributes.position || !geo.attributes.position.count) return
+    // non-indexed + мировая матрица (узлы GLB несут свои трансформы)
+    const flat = geo.index ? geo.toNonIndexed() : geo.clone()
+    flat.applyMatrix4(m.matrixWorld)
+    // v82 «просвечивались» (репорт игрока): конверсия Quaternius
+    // содержит зеркальные узлы (det<0 выворачивает обход) и части с
+    // вывернутым источником — FrontSide отсекал их внешние грани,
+    // ствол был виден насквозь. Чиним ПРИНЦИПИАЛЬНО (правильный
+    // обход → computeVertexNormals даёт верные нормали), не DoubleSide:
+    if (m.matrixWorld.determinant() < 0) flipWinding(flat)
+    if (majorityInward(flat)) flipWinding(flat)
+    const nV = flat.attributes.position.count
+    const mats = (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]
+    const groups = geo.groups && geo.groups.length > 0 ? geo.groups : null
+    if (groups && mats.length > 1) {
+      // Blender экспорт: один меш, N примитивов по материалам —
+      // группа в non-indexed = ровно gr.count вершин от gr.start
+      for (const gr of groups) {
+        const mat = mats[(gr.materialIndex ?? 0) % mats.length]
+        _bakeC.copy(mat?.color ?? _white)
+        const end = Math.min(gr.start + gr.count, nV)
+        if (gr.start >= end) continue
+        parts.push(slicePainted(flat, gr.start, end, _bakeC))
+      }
+    } else {
+      _bakeC.copy(mats[0]?.color ?? _white)
+      parts.push(slicePainted(flat, 0, nV, _bakeC))
+    }
+    flat.dispose()
+  })
+  if (!parts.length) return null
+  const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false)
+  if (!merged) return null
+  if (!merged.attributes.normal) merged.computeVertexNormals()
+  // контракт модели: дуло в -Z. GLB Quaternius лежит стволом вдоль +X
+  // (замер контакт-листа силуэтов всех 34 пушек) → поворот +90° по Y
+  // переводит +X в -Z
+  merged.rotateY(Math.PI / 2)
+  merged.computeBoundingBox()
+  const bb = merged.boundingBox!
+  const span = bb.max.z - bb.min.z
+  if (!(span > 0.01)) return null
+  const L = weaponLength(id)
+  // масштаб под игровой габарит + центрирование (дуло на -L/2)
+  const s = L / span
+  merged.scale(s, s, s)
+  merged.computeBoundingBox()
+  const c = merged.boundingBox!.getCenter(new THREE.Vector3())
+  merged.translate(-c.x, -c.y, -c.z)
+  // v82 «большие» (репорт игрока + VLM: «ствол и цевьё по толщине
+  // сопоставимы с предплечьем», «винтовка непропорционально крупная»):
+  // сечения Quaternius грузнее боевых (замер: H до 0.47·L у автоматов,
+  // 0.82·L у «Ворона») — зажимаем H/W под КЛАССОВЫЕ ДОЛИ ДЛИНЫ,
+  // длина — контракт weaponLength, не трогается
+  merged.computeBoundingBox()
+  const bb2 = merged.boundingBox!
+  const h2 = bb2.max.y - bb2.min.y
+  const w2 = bb2.max.x - bb2.min.x
+  const cap = gunSectionCaps(id)
+  const sy = Math.min(1, (cap.h * L) / Math.max(h2, 1e-4))
+  const sx = Math.min(1, (cap.w * L) / Math.max(w2, 1e-4))
+  if (sy < 0.999 || sx < 0.999) merged.scale(sx, sy, 1)
+  // единый материал арсенала + вспышка на дуле (контракт v74)
+  realGunMat ??= new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide })
+  const proto = new THREE.Group()
+  proto.name = `weapon_${id}`
+  proto.userData.realGun = true
+  const mesh = new THREE.Mesh(merged, realGunMat)
+  mesh.name = 'merged'
+  proto.add(mesh)
+  if (hasFlash(id)) addFlash(proto, -L / 2 + 0.03)
+  return proto
+}
+
+function parseGLBData(buf: ArrayBuffer): Promise<THREE.Object3D> {
+  return new Promise((resolve, reject) => {
+    new GLTFLoader().parse(buf, '', g => resolve(g.scene), e => reject(e))
+  })
+}
+
+/** собрать реальный прототип ствола из байтов GLB —
+ *  одинаково работает в браузере и в Node-тестах */
+export async function buildRealGunFromData(id: string, buf: ArrayBuffer): Promise<THREE.Group | null> {
+  try {
+    return bakeRealGun(id, await parseGLBData(buf))
+  } catch {
+    return null
+  }
+}
+
+/** грузить настоящий арсенал (браузер; singleton — повторный вызов
+ *  возвращает тот же промис). Node → сразу false: процедурный путь */
+export function loadRealGuns(): Promise<boolean> {
+  if (realGunsPromise) return realGunsPromise
+  const ids = Object.keys(REAL_GUN_FILES)
+  if (typeof window === 'undefined' || ids.length === 0) {
+    realGunsPromise = Promise.resolve(false)
+    return realGunsPromise
+  }
+  realGunsPromise = (async () => {
+    let ok = 0
+    await Promise.all(ids.map(async id => {
+      try {
+        const r = await fetch(`/models/weapons/${REAL_GUN_FILES[id]}`)
+        if (!r.ok) return
+        const proto = await buildRealGunFromData(id, await r.arrayBuffer())
+        if (!proto) return
+        // подмена прототипа: все будущие buildWeaponModel — настоящие
+        weaponProtoCache.set(id, proto)
+        realGunAnchorsCache.delete(id)
+        ok++
+      } catch { /* фолбэк: процедурный, как v79 */ }
+    }))
+    realGunsLoaded = ok > 0
+    const cbs = realGunsCbs.splice(0)
+    for (const cb of cbs) { try { cb() } catch { /* не ронять загрузку */ } }
+    return realGunsLoaded
+  })()
+  return realGunsPromise
+}
+
+/** тест-хук: поставить испечённый прототип в кэш, как это делает
+ *  loadRealGuns() в браузере (Node-тесты проверяют контракт клона) */
+export function installRealGun(id: string, proto: THREE.Group) {
+  weaponProtoCache.set(id, proto)
+  realGunAnchorsCache.delete(id)
+}
+
+/** якоря модулей настоящего ствола — от его геометрии:
+ *  планка над ресивером, глушитель на дуло, магазин подо дном */
+function getRealGunAnchor(id: string): AttAnchor {
+  let a = realGunAnchorsCache.get(id)
+  if (!a) {
+    a = {
+      muzzleZ: -weaponLength(id) / 2 + 0.04,
+      barrelY: 0, railY: 0.03, railZ: 0,
+      magY: -0.03, magZ: 0.1,
+    }
+    const proto = weaponProtoCache.get(id)
+    const mesh = proto?.getObjectByName('merged') as THREE.Mesh | null
+    if (mesh?.geometry) {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+      const bb = mesh.geometry.boundingBox!
+      a.railY = bb.max.y + 0.012
+      a.barrelY = Math.min(0.03, (bb.max.y + bb.min.y) / 2)
+      a.magY = bb.min.y - 0.02
+      a.muzzleZ = bb.min.z + 0.04
+    }
+    realGunAnchorsCache.set(id, a)
+  }
+  return a
 }

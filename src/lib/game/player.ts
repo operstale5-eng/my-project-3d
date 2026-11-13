@@ -9,7 +9,7 @@ import { DRONE } from './drone'
 import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
-import { buildWeaponModel, applyAttachments } from './weapons3d'
+import { buildWeaponModel, applyAttachments, onRealGunsLoaded } from './weapons3d'
 
 export interface WeaponSlot {
   weaponId: string | null
@@ -76,6 +76,21 @@ export interface LandingInfo {
 // (раньше здесь аллоцировалось 2 Vector3 каждый кадр — мусор для GC)
 const VM_POS_ADS = new THREE.Vector3(0.001, -0.148, -0.30)
 const VM_POS_HIP = new THREE.Vector3(0.16, -0.20, -0.38)
+
+/** v82: масштаб вьюмодели по классу (общая таблица — её же видит
+ *  расстановка рукояти на фикс. глубине, см. rebuildWeaponModel) */
+function vmScaleFor(cls: string): number {
+  return cls === 'binocular' ? 1.7 : cls === 'pistol' ? 0.85 : cls === 'smg' ? 0.9
+    : cls === 'sniper' || cls === 'dmr' || cls === 'lmg' ? 0.78
+    : cls === 'launcher' ? 0.72 : cls === 'crossbow' ? 0.95
+    : cls === 'flare' ? 1.0 : 0.88
+}
+/** v82: глубина РУКОЯТИ от камеры (м) — как в шутерах: руки в кадре
+ *  на постоянном удалении, приклад уходит за нижний угол */
+const VM_GRIP_DEPTH = 0.42
+// v80: материалы кистей/рукавов вьюмодели настоящих стволов (общие)
+let vmHandMat: THREE.MeshLambertMaterial | null = null
+let vmSleeveMat: THREE.MeshLambertMaterial | null = null
 
 export class PlayerController {
   pos = new THREE.Vector3(0, 400, 0)      // ноги
@@ -190,6 +205,10 @@ export class PlayerController {
   // viewmodel: детализированное оружие + руки
   viewModel = new THREE.Group()
   private vmGun = new THREE.Group()
+  // v82: мягкая подсветка вьюмодели у камеры (fill) — оружие и руки
+  // читаются в тени/сумерках, а не силуэтно-чёрные (приём настоящих
+  // шутеров; замер пикселей: правая кисть в тени RGB(50,50,48))
+  private vmFill = new THREE.PointLight(0xfff2dd, 1.1, 2.0, 1.2)
   private weaponModels = new Map<string, THREE.Group>()
   private vmArms = new THREE.Group()
   private vmFlash: THREE.Mesh | null = null
@@ -245,7 +264,26 @@ export class PlayerController {
     this.vmArms.add(armR, handR, cuffR)
     this.vmGun.add(this.vmArms)
     this.viewModel.add(this.vmGun)
+    // v82: fill-подсветка у камеры — оружие/руки читаются в тени
+    this.vmFill.position.set(0.3, -0.02, -0.12)
+    this.viewModel.add(this.vmFill)
     this.rebuildWeaponModel('fists')
+    // v80 «СТВОЛЫ КАК В РЕАЛЕ»: когда настоящий арсенал подгружен —
+    // выкинуть кэш моделей: updateViewModel каждый кадр зовёт
+    // rebuildWeaponModel, и следующий кадр соберёт уже настоящие
+    // стволы (в том числе если игрок уже держит оружие)
+    onRealGunsLoaded(() => this.refreshWeaponModels())
+  }
+
+  /** v80: сброс кэша процедурных моделей вьюмодели — следующий кадр
+   *  rebuildWeaponModel возьмёт из кэша настоящие прототипы */
+  private refreshWeaponModels() {
+    if (this.weaponModels.size === 0) return
+    for (const m of this.weaponModels.values()) this.vmGun.remove(m)
+    this.weaponModels.clear()
+    this.vmCurrentId = ''
+    this.vmAttsKey = ''
+    this.vmFlash = null
   }
 
   /** Построить модель активного оружия и показать её */
@@ -256,14 +294,118 @@ export class PlayerController {
     let model = this.weaponModels.get(id)
     if (!model) {
       model = buildWeaponModel(id)
+      // v80: у настоящего ствола — СВОИ руки на его точках хвата +
+      // лёгкий кант (как в настоящих шутерах): кисть выходит в кадр,
+      // не прячется под стволом
+      if (model.userData.realGun) {
+        this.attachRealGunHands(model)
+        // v82: кант мягче (VLM: «наклонено» при крупном стволе)
+        model.rotation.z = -0.12
+        // v82 «оружие в носу камеры»: центр модели сидел в VM_POS — у
+        // длинных стволов рукоять оказывалась в ~10 см от камеры и
+        // клипалась near-plane'ом (замер проекции: NDC z=−1.45!).
+        // Ставим РУКОЯТЬ на фикс. глубину VM_GRIP_DEPTH: центр уводится
+        // назад — приклад уходит за нижний угол кадра (как в шутерах),
+        // дуло и руки — в кадре
+        const wd = WEAPONS[id]
+        if (wd && wd.cls !== 'binocular') {
+          const sc = vmScaleFor(wd.cls)
+          const mesh = model.getObjectByName('merged') as THREE.Mesh | null
+          const geo = mesh?.geometry as THREE.BufferGeometry | null
+          if (geo) {
+            if (!geo.boundingBox) geo.computeBoundingBox()
+            const bbg = geo.boundingBox!
+            const span = bbg.max.z - bbg.min.z
+            const gripLocal = bbg.max.z - span * 0.28
+            // рукоять на VM_GRIP_DEPTH от камеры (HIP):
+            // VM_POS.z + modelZ + gripLocal·sc = −VM_GRIP_DEPTH
+            model.position.z = -VM_GRIP_DEPTH - VM_POS_HIP.z - gripLocal * sc
+          }
+        }
+      }
       this.weaponModels.set(id, model)
       this.vmGun.add(model)
     }
     model.visible = true
-    this.vmArms.visible = id !== 'fists'
+    // v80: у настоящих стволов руки свои (старые бокс-руки тонули
+    // в сплошном корпусе — ствол «висел в воздухе»)
+    this.vmArms.visible = id !== 'fists' && !model.userData.realGun
     const fl = model.getObjectByName('flash')
     this.vmFlash = fl instanceof THREE.Mesh ? fl : null
     this.vmCurrentId = id
+  }
+
+  /** v80: кисти-перчатки + рукава на РЕАЛЬНЫЕ точки хвата ЭТОЙ модели:
+   *  правая — рукоять (~30% от приклада), левая — цевьё (~30% от дула),
+   *  рукава уходят вниз-назад за кадр — как в настоящих шутерах.
+   *  v82 «оружие парит, рук не видно» (VLM после ужатия сечений):
+   *  кисти вынесены ЗА силуэт ствола (правая — правее ресивера,
+   *  левая — левее цевья), рукава длиннее и уходят к нижнему углу;
+   *  пистолет — хват одной рукой с поддержкой второй */
+  private attachRealGunHands(model: THREE.Group) {
+    const mesh = model.getObjectByName('merged') as THREE.Mesh | null
+    const geo = mesh?.geometry as THREE.BufferGeometry | null
+    if (!geo) return
+    if (!geo.boundingBox) geo.computeBoundingBox()
+    const bb = geo.boundingBox!
+    const span = Math.max(0.01, bb.max.z - bb.min.z)
+    const halfW = Math.max(0.024, (bb.max.x - bb.min.x) / 2)
+    const pistol = span < 0.5
+    vmHandMat ??= new THREE.MeshLambertMaterial({ color: 0x7d8066 })
+    vmSleeveMat ??= new THREE.MeshLambertMaterial({ color: 0x8d9c72 })
+    const hands = new THREE.Group()
+    hands.name = 'vmHands'
+    const gripZ = bb.max.z - span * 0.28
+    // v82 «рук не видно»: у ДЛИННЫХ стволов точка рукояти упирается
+    // в near-plane и КЛИПАЕТСЯ камерой (замер проекции: z=−1.45 — за
+    // камерой!) — смещаем правый хват вперёд по стволу (перед
+    // спуском); предплечье — следом, но не за камерой
+    const hRZ = gripZ - (pistol ? 0.04 : 0.085)
+    // v82 «руки-боксы читались как ящик» (VLM): Составные руки —
+    // кулак с большим пальцем + предплечье из нижнего угла, ладонь
+    // под цевьём + ПАЛЬЦИ поверх цевья — силуэт читается как руки
+    // ПРАВАЯ: кулак на рукояти
+    const fist = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.092, 0.115), vmHandMat)
+    fist.position.set(halfW + 0.02, bb.min.y + 0.1, hRZ)
+    fist.rotation.set(0.2, 0, -0.12)
+    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.036, 0.062), vmHandMat)
+    thumb.position.set(halfW - 0.014, bb.min.y + 0.152, hRZ - 0.02)
+    thumb.rotation.set(0.1, 0.2, 0.25)
+    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.26), vmSleeveMat)
+    forearm.position.set(halfW + 0.06, bb.min.y + 0.125, hRZ + 0.1)
+    forearm.rotation.set(-0.45, 0, -0.35)
+    // ЛЕВАЯ: ладонь под цевьём, пальцы поверх — СЕГМЕНТНЫЕ
+    // (3 бруса разной длины читаются как фаланги, не «доска»)
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.06, 0.115), vmHandMat)
+    const fingers = new THREE.Group()
+    fingers.name = 'fingers'
+    const lSleeve = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.3), vmSleeveMat)
+    let fz = 0
+    if (pistol) {
+      // пистолет: левая поддерживает правую у рукояти (двуручный хват)
+      palm.position.set(-halfW - 0.016, bb.min.y + 0.075, hRZ - 0.035)
+      palm.rotation.set(0.2, 0, 0.18)
+      fz = hRZ - 0.04
+      lSleeve.position.set(-halfW - 0.05, bb.min.y - 0.005, hRZ + 0.1)
+    } else {
+      // длинный ствол: левая — на цевье
+      const lz = bb.min.z + span * 0.30 + 0.02
+      palm.position.set(-halfW - 0.02, bb.min.y + 0.045, lz)
+      palm.rotation.set(0.28, 0, 0.14)
+      fz = lz - 0.01
+      lSleeve.position.set(-halfW - 0.045, bb.min.y - 0.01, lz + 0.16)
+    }
+    for (let i = 0; i < 3; i++) {
+      const f = new THREE.Mesh(
+        new THREE.BoxGeometry(0.017, 0.032, 0.104 - i * 0.012), vmHandMat)
+      f.position.set(-halfW + 0.004 + (i - 1) * 0.019,
+        bb.min.y + 0.094 + i * 0.005, fz - i * 0.012)
+      f.rotation.set(pistol ? 0.2 : 0.28, 0, 0.14 + i * 0.02)
+      fingers.add(f)
+    }
+    lSleeve.rotation.set(-0.5, 0, 0.3)
+    hands.add(fist, thumb, forearm, palm, fingers, lSleeve)
+    model.add(hands)
   }
 
   setState(s: PlayerState) {
@@ -1291,7 +1433,9 @@ export class PlayerController {
     }
     // масштаб по классу (длинные — компактнее в руках);
     // бинокль наоборот крупнее — он маленький, а в руках должен читаться
-    const scale = w.cls === 'binocular' ? 1.7 : w.cls === 'pistol' ? 1.0 : w.cls === 'smg' ? 0.9 : w.cls === 'sniper' || w.cls === 'dmr' || w.cls === 'lmg' ? 0.78 : w.cls === 'launcher' ? 0.72 : w.cls === 'crossbow' ? 0.95 : w.cls === 'flare' ? 1.0 : 0.88
+    // v82 «большие» (VLM: «пистолет придвину к камере и крупноват»):
+    // пистолет 1.0→0.85, остальное — как v79/v80
+    const scale = vmScaleFor(w.cls)
     this.vmGun.scale.setScalar(scale)
     // положение: у лица / от бедра (без аллокаций в кадре)
     this.viewModel.position.lerp(ads ? VM_POS_ADS : VM_POS_HIP, Math.min(1, dt * 10))

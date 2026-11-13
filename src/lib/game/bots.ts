@@ -15,7 +15,7 @@ import type { Vehicle, VehicleManager } from './vehicles'
 import type { ExplosiveBarrel } from './barrels'
 import type { GameAudio } from './audio'
 import type { EffectsSystem } from './effects'
-import { buildWeaponModel } from './weapons3d'
+import { buildWeaponModel, loadRealGuns } from './weapons3d'
 import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, SOLDIER_FIRE_T, type SoldierKit, type SoldierAnim } from './soldier'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
@@ -513,7 +513,10 @@ export class BotManager {
     // загружен — все боты пересобираются в скелетных бойцов.
     // Ящик-модель остаётся фолбэком, если файл не взялся (оффлайн/
     // сбой сети): игра тогда полностью идентична v77.
-    loadSoldierKit().then(kit => {
+    // v80 «СТВОЛЫ КАК В РЕАЛЕ»: свап ждёт и настоящий арсенал —
+    // к моменту пересборки buildWeaponModel уже отдаёт винтовки
+    // Quaternius (1 меш/1 материал на ствол), а не процедурные боксы
+    Promise.all([loadSoldierKit(), loadRealGuns()]).then(([kit]) => {
       if (!kit || this.disposed || this.bots.length === 0) return
       this.soldierKit = kit
       this.swapAllToSoldiers()
