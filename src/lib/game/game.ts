@@ -22,7 +22,8 @@ import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
 import { BotManager } from './bots'
 import type { Bot } from './bots'
-import { loadRealGuns } from './weapons3d'
+import { loadRealGuns, buildWeaponModel, weaponLength, onRealGunsLoaded } from './weapons3d'
+import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, SOLDIER_FIRE_T, type SoldierAnim } from './soldier'
 import { PlayerController } from './player'
 import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
@@ -668,6 +669,23 @@ export class Game {
   private effects!: EffectsSystem
   private composer: EffectComposer | null = null
   private bloomPass: UnrealBloomPass | null = null
+  // ---- v83 «ПЕРСОНАЖ»: тело игрока — тот же SWAT, что у ботов
+  // (виден в виде от третьего лица [X]: стойка/шаг/бег/огонь/смерть,
+  // настоящий ствол в руках). В FP скрыт — не клипается в камеру ----
+  private playerChar: THREE.Group | null = null
+  private playerCharAnim: SoldierAnim | null = null
+  private playerCharW = ''
+  private playerCharFireT = 0
+  private playerCharSpeed = 0
+  camMode: 'fp' | 'tp' = 'fp'
+  private _tpFwd = new THREE.Vector3()
+  private _tpRight = new THREE.Vector3()
+  private _tpHead = new THREE.Vector3()
+  private _tpDir = new THREE.Vector3()
+  private _upV = new THREE.Vector3(0, 1, 0)
+  // v83: прошлая позиция ног — фактическая скорость шага (наземное
+  // движение двигает pos напрямую, player.vel на земле всегда 0)
+  private _tpPrev = new THREE.Vector3(1e9, 0, 1e9)
   private particles: Particle[] = []
   private grenades: GrenadeEntity[] = []
   // v23 «ГОРН»: летящие ракеты РПГ-7
@@ -849,6 +867,11 @@ export class Game {
     // БАГФИКС v9: PCFSoftShadowMap удалён в three r186 (было молчаливое
     // предупреждение и откат к PCF) — ставим поддерживаемый тип явно
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // v83: статистика (calls/tris) копится ЗА КАДР (сброс — руками в
+    // update перед мировым проходом): двухпроходный рендер вьюмодели
+    // не должен стирать числа мирового прохода — так live-замеры
+    // честно показывают МИР+ВЬЮМОДЕЛЬ, как раньше показывали МИР
+    this.renderer.info.autoReset = false
     if (hiQ) {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping
       this.renderer.toneMappingExposure = ultra ? 1.3 : 1.22
@@ -1267,6 +1290,26 @@ export class Game {
     this.bots.playerNick = this.playerNick
     this.player.attachViewModel(this.camera)
     this.scene.add(this.camera)
+    // v83 «ПЕРСОНАЖ КАК У БОТОВ»: тело игрока — SWAT из того же кита
+    // (loadSoldierKit — синглтон, боты делят его же); виден в виде от
+    // третьего лица [X], в FP скрыт. Ствол в руках — настоящий,
+    // сменяется по активному слоту (как у ботов — по линии кистей)
+    loadSoldierKit().then(kit => {
+      if (!kit || this.disposed) return
+      const ch = createSoldierVisual(kit, 'fists', () => 0.5)
+      ch.visible = false
+      this.scene.add(ch)
+      this.playerChar = ch
+      this.playerCharAnim = (ch.userData.soldier ?? null) as SoldierAnim | null
+      this.setPlayerCharWeapon(this.player.activeWeapon().id)
+    })
+    // v80→v83: настоящие стволы подгрузились — у тела игрока в руках
+    // тоже настоящий (прототип в кэше подменён)
+    onRealGunsLoaded(() => { if (this.playerCharAnim) this.setPlayerCharWeapon(this.playerCharW) })
+    // v83: вьюмодель — на СЛОЕ 1 (рендерится отдельным проходом поверх
+    // мира с чистой глубиной — см. update()); полусфера освещает оба
+    // слоя, чтобы ствол не был силуэтом во втором проходе
+    this.ambientLight.layers.enable(1)
 
     // v58 «ДЕСАНТ»: парашют игрока — СЕМИСЕКЦИОННОЕ крыло-«лапша»
     // (как реальный ram-air): ячейки с чередованием ткани, стропы
@@ -1403,6 +1446,8 @@ export class Game {
 
     // игрок стреляет: с учётом модулей (глушитель уменьшает радиус слуха ботов)
     this.player.onShot = (w, dir, origin, eff) => {
+      // v83: тело игрока (в TP) — окно «стреляет» для клипа Firing
+      this.playerCharFireT = SOLDIER_FIRE_T
       // v42 «ФАУНА»: выстрел распугивает окрестных оленей/кабанов
       this.fauna.alert(origin.x, origin.z)
       // v47 «СТАЯ»: птицы снимаются с воды/земли и уходят в круг
@@ -3441,6 +3486,78 @@ export class Game {
   }
 
   // ------------------------------------------------------------
+  // v83 «ПЕРСОНАЖ»: вид от первого/третьего лица ([X]). Тело — SWAT
+  // из ботовского кита (стойка/шаг/бег/огонь/смерть), ствол в руках
+  // — по активному слоту, как у ботов. В FP тело скрыто (не клипается
+  // в камеру), вьюмодель — наоборот, только в FP.
+  // ------------------------------------------------------------
+  toggleCamera(): string {
+    if (this.phase !== 'playing' && this.phase !== 'over') return ''
+    if (this.player.state !== 'ground' || this.player.driving || this.player.riding
+      || this.player.manning || this.spectating || this.drone.active || this.fishing.active) {
+      return 'ВИД — ТОЛЬКО ПЕШКОМ НА ЗЕМЛЕ'
+    }
+    if (!this.playerChar) return 'ПЕРСОНАЖ ЕЩЁ ГРУЗИТСЯ...'
+    this.camMode = this.camMode === 'fp' ? 'tp' : 'fp'
+    return this.camMode === 'tp' ? 'ВИД ОТ ТРЕТЬЕГО ЛИЦА · [X] — ВЕРНУТЬ' : 'ВИД ОТ ПЕРВОГО ЛИЦА'
+  }
+
+  /** v83: сменить ствол в руках тела игрока (по активному слоту) */
+  private setPlayerCharWeapon(wid: string) {
+    const anim = this.playerCharAnim
+    const ch = this.playerChar
+    if (!anim || !ch || !wid || wid === this.playerCharW) return
+    const old = ch.getObjectByName('gun')
+    if (old) ch.remove(old)
+    const gun = buildWeaponModel(wid)
+    gun.name = 'gun'
+    gun.visible = false
+    ch.add(gun)
+    anim.gun = gun
+    anim.gunLen = weaponLength(wid)
+    anim.gunPistol = WEAPONS[wid]?.cls === 'pistol'
+    this.playerCharW = wid
+  }
+
+  /** v83: синхронизация тела игрока с контроллером — позы, ствол,
+   *  окно «стреляет»; в FP не тикает (mixer не гоняется — CPU цел) */
+  private updatePlayerCharacter(dt: number) {
+    const ch = this.playerChar
+    const anim = this.playerCharAnim
+    if (!ch || !anim) return
+    const inTp = this.camMode === 'tp' && !this.spectating && !this.drone.active
+      && (this.player.state === 'ground' || this.player.state === 'dead')
+      && !this.player.driving && !this.player.riding && !this.player.manning
+    ch.visible = inTp
+    if (!inTp) return
+    // ноги на pos игрока; обёртка «лицом в +Z» → по курсу игрока
+    ch.position.copy(this.player.pos)
+    ch.rotation.y = this.player.yaw + Math.PI
+    // ствол в руках — по активному слоту
+    this.setPlayerCharWeapon(this.player.activeWeapon().id)
+    // скорость — по ФАКТИЧЕСКОМУ перемещению ног (pos двигает
+    // наземное движение напрямую; player.vel на земле — 0, и
+    // персонаж «стоял» в беге)
+    let v = 0
+    if (this._tpPrev.x < 1e8) {
+      v = Math.min(12, Math.hypot(
+        (this.player.pos.x - this._tpPrev.x) / Math.max(dt, 1e-4),
+        (this.player.pos.z - this._tpPrev.z) / Math.max(dt, 1e-4)))
+    }
+    this._tpPrev.copy(this.player.pos)
+    this.playerCharSpeed += (v - this.playerCharSpeed) * Math.min(1, dt * 6)
+    if (this.playerCharFireT > 0) this.playerCharFireT -= dt
+    const alive = this.player.hp > 0 && this.player.state !== 'dead'
+    updateSoldierAnim({
+      state: 'ground',
+      speedNow: alive ? this.playerCharSpeed : 0,
+      alive,
+      fireT: this.playerCharFireT,
+      id: 14,   // ≥14 — «стоит в проходе» (не лавка салона)
+    }, anim, dt)
+  }
+
+  // ------------------------------------------------------------
   // v37 «ЗАПАДНЯ»: ОСКОЛОЧНАЯ МИНА «ЛЕПЕСТОК»
   // ПЕРВОЕ стационарное средство игрока: не бросок, а постановка
   // (B) у ног. Диск с усиками-датчиками + красный LED (мигает
@@ -4644,6 +4761,32 @@ export class Game {
       }
     } else if (this.player.state === 'plane' && this.plane && !this.planeJumped) {
       // уже установлена выше (интерьер самолёта)
+    } else if (this.camMode === 'tp' && this.player.state === 'ground' && !this.player.driving && !this.player.riding) {
+      // v83 [X] «ПЕРСОНАЖ»: от третьего лица — за правым плечом
+      // (курс/наклон те же, что в FP — прицел по сетке честен),
+      // камера не втыкается в стены (луч от головы) и в грунт
+      const eye = this.player.eyePos()
+      this.camera.position.copy(eye)
+      this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), -this.player.lean * 0.072, 'YXZ')
+      this.camera.getWorldDirection(this._tpFwd)
+      this._tpRight.crossVectors(this._tpFwd, this._upV)
+      if (this._tpRight.lengthSq() < 1e-6) this._tpRight.set(1, 0, 0)
+      this._tpRight.normalize()
+      this.camera.position.addScaledVector(this._tpFwd, -1.9).addScaledVector(this._tpRight, 0.42)
+      this.camera.position.y += 0.14
+      // не втыкаемся в стены: сокращаем дистанцию до первого препятствия
+      this._tpDir.subVectors(this.camera.position, eye)
+      const camLen = this._tpDir.length()
+      if (camLen > 0.01) {
+        this._tpDir.divideScalar(camLen)
+        const wall = raycastColliders(this._tpHead.copy(eye), this._tpDir, camLen)
+        if (wall) {
+          const d = Math.max(0.55, wall.dist - 0.35)
+          this.camera.position.copy(eye).addScaledVector(this._tpDir, d)
+        }
+      }
+      const gy = groundHeight(this.camera.position.x, this.camera.position.z, this.camera.position.y)
+      if (this.camera.position.y < gy + 0.3) this.camera.position.y = gy + 0.3
     } else {
       const eye = this.player.eyePos()
       this.camera.position.copy(eye)
@@ -4672,8 +4815,12 @@ export class Game {
     // (tryFire: state!=='ground'), а модель в руках вводила в
     // заблуждение «мёртвый спуск» (ЛКМ без выстрела и отклика)
     // v63 «ФИЛИН»: за пультом оператора оружия в руках нет — FPV борта
+    // v83 «ПЕРСОНАЖ»: в виде от третьего лица вьюмодели нет — ствол
+    // в руках ТЕЛА игрока (как у ботов); тело обновляется ниже
     this.player.viewModel.visible = this.player.state === 'ground'
       && !this.player.manning && !this.fishing.active && !this.drone.active
+      && this.camMode === 'fp'
+    this.updatePlayerCharacter(dt)
 
     // FOV (ADS с учётом оптики + лёгкий разгон на спринте);
     // v36: за «УТЁСом» ПКМ — лёгкое «прицеливание» по механическому
@@ -5301,8 +5448,38 @@ export class Game {
       // v61 «ПУСК»: без контекста НЕ рендерим (молчаливые ошибки
       // three-джи и «вечная пауза»); RAF живёт — при восстановлении
       // картинка вернётся сама
+      // v83 «ПРОСВЕЧИВАЮТСЯ СКВОЗЬ СТЕНЫ»: вьюмодель — ОТДЕЛЬНЫМ
+      // проходом поверх мира (глубина очищена) — приём настоящих
+      // шутеров (CS/PUBG): ствол/руки никогда не клипаются в стены,
+      // к которым игрок подошёл вплотную, и не режутся near-plane.
+      // Мир рисуется без вьюмодели; затем вьюмодель на СЛОЕ 1.
+      // Солнце в этом проходе не собирается (слой 0) — значит, без
+      // двойного рендера теней; свет вьюмодели — полусфера + vmFill
+      const vm = this.player.viewModel
+      const vmWas = vm.visible
+      if (vmWas) vm.visible = false
+      this.renderer.info.reset()   // один сброс на кадр — дальше копится
       if (this.composer) this.composer.render(dt)
       else this.renderer.render(this.scene, this.camera)
+      if (vmWas) {
+        vm.visible = true
+        vm.traverse(o => { o.layers.set(1) })
+        const ac = this.renderer.autoClear
+        const nearWas = this.camera.near
+        this.renderer.autoClear = false
+        this.renderer.setRenderTarget(null)
+        this.renderer.clearDepth()
+        // v83: near-плоскость вплотную (приклад РПК в ADS доходит до
+        // 6 см от глаз — не режется проекцией); после прохода вернуть
+        this.camera.near = 0.01
+        this.camera.updateProjectionMatrix()
+        this.camera.layers.set(1)
+        this.renderer.render(this.scene, this.camera)
+        this.camera.layers.set(0)
+        this.camera.near = nearWas
+        this.camera.updateProjectionMatrix()
+        this.renderer.autoClear = ac
+      }
     }
     return true
   }
