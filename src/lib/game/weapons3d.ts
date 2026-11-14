@@ -1666,19 +1666,36 @@ export function buildAnimGunFromFBX(id: string, buf: ArrayBuffer): THREE.Group |
     // вершина-фантом в 44× габарита — setFromObject взорвался бы)
     const cW = new THREE.Vector3(o.center[0], o.center[1], o.center[2])
     root.position.copy(cW.clone().multiplyScalar(s).applyQuaternion(q).negate())
-    root.name = `weapon_${id}`
-    root.userData.realGun = true
-    root.userData.animatedGun = true
-    const proto = root
+    root.name = `weapon_${id}_fbx`
+    // v86 БАГФИКС «ОРУЖИЕ НА ВСЮ КАРТУ» (репорт игрока): нормализация
+    // (кватернион + масштаб ~0.01 + центр) жила на КОРНЕ прототипа, а
+    // ВСЕ внешние потребители пишут трансформы на КОРЕНЬ клона — лут
+    // (wm.scale.setScalar(1.0), rotation.z=π/2), ящик-боты (setScalar(0.95),
+    // rotation.y=π), руки солдата (gun.lookAt каждый кадр), FP-кант
+    // (model.rotation.z) — каждый ЗАТИРАЛ нормализацию: масштаб 1.0
+    // поверх s≈0.012 раздувал FBX-сантиметры до ~100 м («стволы на
+    // всю карту»), lookAt разворачивал ствол криво у ботов в самолёте.
+    // Лечение: прототип = identity-ОБЁРТКА, нормализация — ВНУТРИ на
+    // FBX-root. Обёртка identity НЕ меняет мировые матрицы root/костей
+    // (bind ниже честен), а внешний код крутит только обёртку.
+    // Проверялось в прошлый раз ровно наоборот — там подменяли родителя
+    // ПОСЛЕ бинда; здесь обёртка добавлена ДО перебинда, миры те же
+    const wrap = new THREE.Group()
+    wrap.name = `weapon_${id}`
+    wrap.userData.realGun = true
+    wrap.userData.animatedGun = true
+    wrap.add(root)
+    const proto = wrap
     proto.updateMatrixWorld(true)
     // v85 КРИТИЧНО: ПЕРЕБИНД после трансформа. FBXLoader забиндил
     // скелет по матрицам мира на момент парса (bindMatrix = СТАРЫЙ мир
     // меша, boneInverses = inverse(TransformLink)) — любой последующий
     // поворот корня «протекает» через скиннинг (сопряжение M0⁻¹·T·M0,
     // M0 с поворотом −90° и масштабом 100) — детали гнуло «взрывом».
-    // После перебинда: bindMatrix = ТЕКУЩИЙ мир меша, инверсы = inverse
-    // ТЕКУЩИХ миров костей → в bind-позе рендер == geometry×matrixWorld
-    // ТОЧНО (проверено), а анимации играют в локальных осях костей
+    // После перебинда: bindMatrix = ТЕКУЩИЙ мир меша (с обёрткой-родителем
+    // identity — тот же, что без неё), инверсы = inverse ТЕКУЩИХ миров
+    // костей → в bind-позе рендер == geometry×matrixWorld ТОЧНО (проверено),
+    // а анимации играют в локальных осях костей
     const smesh = mesh as THREE.SkinnedMesh
     smesh.bind(smesh.skeleton, smesh.matrixWorld)
     smesh.skeleton.calculateInverses()
