@@ -35,19 +35,25 @@ async function main() {
   // A. Ассеты: 19 стволов Quaternius (CC0)
   // ============================================================
   const ids = realGunIds()
-  check('A1 раскладка ровно на 19 стволов', ids.length === 19, `${ids.length}`)
+  // v85 +6 FBX-анимаций → 25; v88 «АРСЕНАЛ ИГРОКА» — МК-23 через
+  // FPS-кэш (не в realGunIds): ids остаётся 25
+  check('A1 раскладка на 25 стволов (19 GLB + 6 FBX v85)', ids.length === 25, `${ids.length}`)
   check('A2 каждый id — существующее оружие игры',
     ids.every(i => WEAPONS[i] != null))
   let totalKB = 0, allOk = true
   for (const id of ids) {
-    const p = `public/models/weapons/${id}.glb`
-    if (!fs.existsSync(p)) { allOk = false; continue }
-    const buf = fs.readFileSync(p)
+    // v85: 6 стволов перешли на FBX (anim/) — их контракт ниже
+    const pGlb = `public/models/weapons/${id}.glb`
+    const pFbx = `public/models/weapons/anim/${id}.fbx`
+    if (fs.existsSync(pFbx)) continue
+    if (!fs.existsSync(pGlb)) { allOk = false; continue }
+    const buf = fs.readFileSync(pGlb)
     totalKB += buf.length / 1024
     if (buf.slice(0, 4).toString('ascii') !== 'glTF') allOk = false
     if (buf.length < 20_000 || buf.length > 400_000) allOk = false
   }
-  check('A3 все 19 GLB на месте, валидные, по 20-400 КБ', allOk)
+  check('A3 все GLB на месте, валидные, по 20-400 КБ', allOk)
+  // v88: FPS-комплекты (8 файлов до 7 МБ) — отдельный контракт test_v88
   check('A4 весь арсенал ~1.6 МБ (локальная отдача, быстрее Swat.fbx)',
     totalKB > 800 && totalKB < 3000, `${totalKB.toFixed(0)} КБ`)
 

@@ -52,3 +52,14 @@ prompt
 server.log
 # Skills directory
 /skills/tool-results/
+
+# v88 «СБОРКА ПАДАЛА»: tailwind-oxide сканировал КОРЕНЬ (2.3 ГБ —
+# node_modules/upload/download/public/.git) — PostCSS-воркер умирал
+# OOM (exit 137), Turbopack паниковал «failed to receive message»,
+# страница отдавала 500. Oxide читает .gitignore — исключаем
+# тяжёлые НЕ-код директории из скана кандидатов утилит
+upload
+download
+public
+skills
+scripts
