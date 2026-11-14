@@ -9,7 +9,7 @@ import { DRONE } from './drone'
 import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
-import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions } from './weapons3d'
+import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions, fpsGunProto } from './weapons3d'
 
 export interface WeaponSlot {
   weaponId: string | null
@@ -342,7 +342,10 @@ export class PlayerController {
     for (const m of this.weaponModels.values()) m.visible = false
     let model = this.weaponModels.get(id)
     if (!model) {
-      model = buildWeaponModel(id)
+      // v88 «АРСЕНАЛ ИГРОКА»: вьюмодель берёт FPS-комплект со
+      // Sketchfab (если загружен; статика — обычный clone), мир
+      // остаётся при своём облике
+      model = fpsGunProto(id) ? fpsGunProto(id)!.clone() : buildWeaponModel(id)
       // v80: у настоящего ствола — СВОИ руки на его точках хвата +
       // лёгкий кант (как в настоящих шутерах): кисть выходит в кадр,
       // не прячется под стволом
