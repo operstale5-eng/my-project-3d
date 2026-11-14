@@ -1127,6 +1127,7 @@ export function weaponLength(id: string): number {
     case 'ump': return 0.75
     case 'uzi': return 0.55
     case 'p92': return 0.35
+    case 'mk23': return 0.39 // v88 «АРСЕНАЛ ИГРОКА»
     case 's1897': return 0.95
     case 'voron': return 0.4
     case 'bizon': return 0.9   // v16
@@ -1331,8 +1332,47 @@ const ANIM_GUN_FILES: Record<string, string> = {
   p92: 'anim/p92.fbx', nagant: 'anim/nagant.fbx', p90: 'anim/p90.fbx',
 }
 
+// ------------------------------------------------------------
+// v88 «АРСЕНАЛ ИГРОКА СО SKETCHFAB»: 8 FPS-комплектов от игрока
+// (дошли партиями по 50 МБ). Пережаты v87_repack.py + v88_static.py
+// до 15 МБ СУММАРНО: текстуры → средний цвет в baseColorFactor
+// (печать цветов в вершины), АНИМАЦИИ/СКИНЫ/JOINTS ВЫБРОШЕНЫ —
+// вьюмодель СТАТИЧНАЯ (1 слитый меш на ствол, draw call один;
+// v87 рендерил 12 скелетных мешей АК-М с скиннингом 62к вершин
+// каждый кадр — отсюда просевший FPS). Руки-меши автора скрыты
+// (bind-поза раскинута) — хват рисуют бокс-руки v82.
+// akm_fps/hk416fps/mark23/uzi_fps/awp_cs2/colt1873/pistol_blend/
+// fps_pistol → АК-М/М-416/МК-23/УЗИ/АВМ/«КОЛЬТ»/П-92/«ТАКТ-43»
+// ------------------------------------------------------------
+const FPS_GUN_FILES: Record<string, string> = {
+  akm: 'anim/akm_fps.glb',
+  m416: 'anim/hk416fps.glb',
+  mk23: 'anim/mark23.glb',
+  uzi: 'anim/uzi_fps.glb',
+  awm: 'anim/awp_cs2.glb',
+  colt: 'anim/colt1873.glb',
+  p92: 'anim/pistol_blend.glb',
+  tact43: 'anim/fps_pistol.glb',
+}
+
 /** клипы анимированного ствола (по id) */
 const animGunClips = new Map<string, THREE.AnimationClip[]>()
+
+// v88: прототипы FPS-комплектов — ОТДЕЛЬНЫЙ кэш ВЬЮМОДЕЛИ (руки
+// автора в кадре не должны попадать в мир: лут/боты/TP берут
+// обычные прототипы)
+const fpsProtoCache = new Map<string, THREE.Group>()
+
+/** v88: FPS-комплект (вьюмодель игрока) для id — если загружен */
+export function fpsGunProto(id: string): THREE.Group | null {
+  return fpsProtoCache.get(id) ?? null
+}
+
+/** тест-хук: положить FPS-прототип в кэш вьюмодели (как
+ *  loadRealGuns в браузере) — для Node-тестов */
+export function installFpsGun(id: string, proto: THREE.Group) {
+  fpsProtoCache.set(id, proto)
+}
 
 export interface AnimGunActions {
   fire: THREE.AnimationClip | null
@@ -1806,13 +1846,261 @@ export async function buildRealGunFromData(id: string, buf: ArrayBuffer): Promis
   }
 }
 
+// ------------------------------------------------------------
+// v88 «АРСЕНАЛ ИГРОКА»: СТАТИЧЕСКАЯ запечка FPS-комплекта.
+// Все файлы пережаты без анимаций/скинов (v88_static.py): меши
+// обычные. Пайплайн (уроки v87):
+//  1) печать цветов по материалам (baseColorFactor = средний цвет
+//     текстуры, вшит repack'ом) → один Lambert(vertexColors);
+//  2) вершины СЭМПЛИРУЮТСЯ С matrixWorld (урок v87: у HK416
+//     внутренний узел несёт масштаб 2.408 — без mw модель
+//     раздувалась в 1.8× и разворачивалась неверно);
+//  3) ориентация/длина/центр — по ОРУЖИЮ (руки-меши по материалам
+//     Hand/Glove/Cloths/Watch/Background/TEXTURA/arm/organic/sleeve
+//     исключены: bind-поза раскинута на метры; «upper_handgaurd»
+//     АК-М — ЦЕВЬЁ, не рука: матчит «hand» только отдельным словом);
+//  4) итог — СЛИТЫЙ статический меш 'merged' (контракт v80:
+//     bbox геометрии, дуло -Z, длина weaponLength): draw call
+//     ОДИН, никакого скиннинга в кадре (фикс FPS v88);
+//  5) клоны — proto.clone() (кости не нужны).
+// ------------------------------------------------------------
+export async function buildFpsGunFromData(id: string, buf: ArrayBuffer): Promise<THREE.Group | null> {
+  try {
+    const root = (await parseGLBData(buf)) as THREE.Group
+    return bakeFpsGun(id, root)
+  } catch {
+    return null
+  }
+}
+
+/** является ли материал «руками» (по имени) — ориентацию/габарит
+ *  считаем только по оружию; список имён собран по всем 8 пакетам */
+function fpsHandsMat(nm: string): boolean {
+  return /(^|[^a-z])hand([^a-z]|$)|glove|cloths|watch|^textura$|^organic$|sleeve|^background$/i.test(nm)
+}
+
+/** v88: запечь скиннинг в вершины (bind-поза) — позиции деталей
+ *  (ствол/затвор/магазин) живут НА КОСТЯХ: локальная геометрия
+ *  ~ноль (AWP: 0.01x0.03x0.00 по вершинам!). После печки вершины
+ *  содержат СБОРКУ, mw узла становится identity для рендера —
+ *  статика честная. Проба на AWP: bbox до/после печки совпал —
+ *  сборка корректна. */
+function bakeSkinIntoVertices(mesh: THREE.SkinnedMesh) {
+  const geo = mesh.geometry
+  const posA = geo.attributes.position
+  const si = geo.attributes.skinIndex
+  const sw = geo.attributes.skinWeight
+  if (!si || !sw) return
+  mesh.updateMatrixWorld(true)
+  const bones = mesh.skeleton.bones
+  const invs = mesh.skeleton.boneInverses
+  const bm = mesh.bindMatrix.elements
+  const bmi = mesh.bindMatrixInverse.elements
+  const arr = posA.array as Float32Array
+  const cnt = posA.count
+  const im = mesh.matrixWorld.clone().invert().elements
+  for (let i = 0; i < cnt; i++) {
+    const vx = arr[i * 3], vy = arr[i * 3 + 1], vz = arr[i * 3 + 2]
+    const bx = bm[0] * vx + bm[4] * vy + bm[8] * vz + bm[12]
+    const by = bm[1] * vx + bm[5] * vy + bm[9] * vz + bm[13]
+    const bz = bm[2] * vx + bm[6] * vy + bm[10] * vz + bm[14]
+    let wx = 0, wy = 0, wz = 0, ws = 0
+    for (let k = 0; k < 4; k++) {
+      const w = sw.array[i * 4 + k]
+      if (w <= 0) continue
+      const bi = si.array[i * 4 + k]
+      const b = bones[bi]
+      if (!b) continue
+      const iv = invs[bi].elements
+      const ix = iv[0] * bx + iv[4] * by + iv[8] * bz + iv[12]
+      const iy = iv[1] * bx + iv[5] * by + iv[9] * bz + iv[13]
+      const iz = iv[2] * bx + iv[6] * by + iv[10] * bz + iv[14]
+      const el = b.matrixWorld.elements
+      wx += w * (el[0] * ix + el[4] * iy + el[8] * iz + el[12])
+      wy += w * (el[1] * ix + el[5] * iy + el[9] * iz + el[13])
+      wz += w * (el[2] * ix + el[6] * iy + el[10] * iz + el[14])
+      ws += w
+    }
+    if (ws <= 0) continue
+    // мир меша → ЛОКАЛЬ меша (mw узла станет identity-эквивалентом)
+    arr[i * 3] = im[0] * wx + im[4] * wy + im[8] * wz + im[12]
+    arr[i * 3 + 1] = im[1] * wx + im[5] * wy + im[9] * wz + im[13]
+    arr[i * 3 + 2] = im[2] * wx + im[6] * wy + im[10] * wz + im[14]
+  }
+  posA.needsUpdate = true
+}
+
+function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
+  try {
+    root.updateMatrixWorld(true)
+    // 0) v88: СНАЧАЛА запечь скиннинг в вершины (bind-поза) —
+    // детали оружия сидят на костях (у AWP/colt локали ~ноль)
+    root.traverse(o => {
+      const sm = o as THREE.SkinnedMesh
+      if (sm.isSkinnedMesh && sm.skeleton && sm.geometry.attributes.skinIndex) {
+        bakeSkinIntoVertices(sm)
+      }
+    })
+    root.updateMatrixWorld(true)
+    realGunMat ??= new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide })
+    const perId = GUN_MAT_PALETTE_PER_ID[id] ?? {}
+    const _pc = new THREE.Color()
+    const allMeshes: THREE.Mesh[] = []
+    // 1) печать цветов по материалам + пометка рук
+    root.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      allMeshes.push(m)
+      const mats = (Array.isArray(m.material) ? m.material : [m.material]) as
+        (THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial)[]
+      const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry
+      const pos = geo.attributes.position
+      const nV = pos.count
+      const col = new Float32Array(nV * 3)
+      const groups = (geo.groups && geo.groups.length)
+        ? geo.groups
+        : [{ start: 0, count: nV, materialIndex: 0 }]
+      for (const gr of groups) {
+        const mat = mats[(gr.materialIndex ?? 0) % mats.length]
+        const nm = (mat?.name ?? '').replace(/[^A-Za-z0-9]/g, '')
+        _pc.setHex(perId[nm] ?? GUN_MAT_PALETTE[nm] ?? 0x4a4d52)
+        const f = mat?.color
+        if (f && (f.r + f.g + f.b) > 0.08) {
+          // вшитый repack'ом средний цвет текстуры приоритетнее
+          _pc.setRGB(f.r, f.g, f.b)
+          _pc.multiplyScalar(0.85)
+        }
+        const end = Math.min(gr.start + gr.count, nV)
+        for (let i = gr.start; i < end; i++) {
+          col[i * 3] = _pc.r; col[i * 3 + 1] = _pc.g; col[i * 3 + 2] = _pc.b
+        }
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+      m.geometry = geo
+      m.userData.wasHandMat = mats.some(mat => fpsHandsMat(mat?.name ?? ''))
+      m.material = realGunMat!
+      m.castShadow = false
+      m.receiveShadow = false
+    })
+    if (allMeshes.length === 0) return null
+
+    // 2) ориентация по мировым вершинам ОРУЖИЯ (mw обязателен!)
+    let nAll = 0
+    for (const m of allMeshes) {
+      if (m.userData.wasHandMat !== true) nAll += m.geometry.attributes.position.count
+    }
+    if (nAll === 0) nAll = allMeshes.reduce((s, m) => s + m.geometry.attributes.position.count, 0)
+    const stride = Math.max(1, Math.floor(nAll / 24000))
+    const wp = new Float32Array(Math.ceil(nAll / stride) * 3)
+    let wi = 0
+    for (const m of allMeshes) {
+      if (m.userData.wasHandMat === true) continue
+      const arr = m.geometry.attributes.position.array as Float32Array
+      const cnt = m.geometry.attributes.position.count
+      const e = m.matrixWorld.elements
+      for (let k = 0; k < cnt; k += stride) {
+        const x = arr[k * 3], y = arr[k * 3 + 1], z = arr[k * 3 + 2]
+        wp[wi * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]
+        wp[wi * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]
+        wp[wi * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]
+        wi++
+      }
+    }
+    wp.fill(0, wi * 3)
+    const o = animGunOrientation(wp.subarray(0, wi * 3))
+    // «низ» — кость Magazine отсутствует (статика) — эвристика
+    // массы уже в animGunOrientation; надёжный кант для пистолетов
+    // задан ниже позицией вьюмодели
+
+    // 3) нормализация: дуло -Z, длина L, центр 0 — на GLB-root
+    const L = weaponLength(id)
+    const muzzleDir = new THREE.Vector3()
+    muzzleDir.setComponent(o.axis, o.muzzleSign)
+    const downDir = new THREE.Vector3()
+    downDir.setComponent(o.downAxis, o.downSign)
+    const fwd = muzzleDir.clone().negate()
+    const up = downDir.clone().negate()
+    const right = new THREE.Vector3().crossVectors(up, fwd).normalize()
+    const up2 = new THREE.Vector3().crossVectors(fwd, right).normalize()
+    const basis = new THREE.Matrix4().makeBasis(right, up2, fwd)
+    const q = new THREE.Quaternion().setFromRotationMatrix(basis)
+    const s = L / o.span
+    root.quaternion.copy(q)
+    root.scale.setScalar(s)
+    const cW = new THREE.Vector3(o.center[0], o.center[1], o.center[2])
+    root.position.copy(cW.clone().multiplyScalar(s).applyQuaternion(q).negate())
+
+    // 4) СЛИТЬ оружные меши в ОДИН статический (руки НЕ входят —
+    //    bind-поза рук раскинута на метры): вершины уже ЗАПЕЧЕНЫ
+    //    (шаг 0) — осталось перевести из локали меша в локаль root:
+    //    g = root.matrixWorld⁻¹ · mesh.matrixWorld · v
+    const gunMeshes = allMeshes.filter(m => m.userData.wasHandMat !== true)
+    if (gunMeshes.length === 0) return null
+    const geos: THREE.BufferGeometry[] = []
+    const rl = new THREE.Matrix4().copy(root.matrixWorld).invert()
+    for (const m of gunMeshes) {
+      const g = m.geometry.clone()
+      const mw = new THREE.Matrix4().multiplyMatrices(rl, m.matrixWorld)
+      g.applyMatrix4(mw)
+      g.deleteAttribute('skinIndex')
+      g.deleteAttribute('skinWeight')
+      g.deleteAttribute('tangent')
+      // v88: merge требует ОДИНАКОВЫЙ набор атрибутов — разные
+      // TEXCOORD_/NORMAL у мешей пакетов (Akm: у 5-го меша нет
+      // uv; Uzi: uv1 местами) — оставляем только position+normal+uv
+      for (const key of Object.keys(g.attributes)) {
+        if (!['position', 'normal', 'uv', 'color'].includes(key)) g.deleteAttribute(key)
+      }
+      if (!g.attributes.normal) g.computeVertexNormals()
+      if (!g.attributes.uv) {
+        const n = g.attributes.position.count
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2))
+      }
+      geos.push(g)
+    }
+    const mergedGeo = geos.length > 1 ? mergeGeometries(geos, false) : geos[0]
+    if (!mergedGeo) return null
+    // Итог: вершины в ЛОКАЛИ ROOT — узел inner несёт нормализацию
+    // (поворот q + масштаб s + центр), как делал root
+    const proto = new THREE.Group()
+    proto.name = `weapon_${id}`
+    proto.userData.realGun = true
+    proto.userData.animatedGun = false
+    proto.userData.fpsGun = true
+    const inner = new THREE.Group()
+    inner.name = 'fpsInner'
+    inner.quaternion.copy(root.quaternion)
+    inner.scale.copy(root.scale)
+    inner.position.copy(root.position)
+    const mm = new THREE.Mesh(mergedGeo, realGunMat!)
+    mm.name = 'merged'
+    inner.add(mm)
+    proto.add(inner)
+    // центр bbox по Z → 0 (дуло -L/2, приклад +L/2) — контракт v80
+    proto.updateMatrixWorld(true)
+    const bb = new THREE.Box3().setFromObject(mm)
+    const cz = (bb.min.z + bb.max.z) / 2
+    mm.position.z -= cz
+    // вспышка на дуле (контракт)
+    const fm = new THREE.MeshBasicMaterial({ color: 0xffcc55, transparent: true, opacity: 0, depthWrite: false })
+    const flash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), fm)
+    flash.position.set(0, 0, -L / 2 + 0.04)
+    flash.name = 'flash'
+    inner.add(flash)
+    return proto
+  } catch {
+    return null
+  }
+}
+
 /** грузить настоящий арсенал (браузер; singleton — повторный вызов
  *  возвращает тот же промис). Node → сразу false: процедурный путь */
 export function loadRealGuns(): Promise<boolean> {
   if (realGunsPromise) return realGunsPromise
   const ids = Object.keys(REAL_GUN_FILES)
   const animIds = Object.keys(ANIM_GUN_FILES)
-  if (typeof window === 'undefined' || (ids.length === 0 && animIds.length === 0)) {
+  const fpsIds = Object.keys(FPS_GUN_FILES)
+  if (typeof window === 'undefined' || (ids.length === 0 && animIds.length === 0 && fpsIds.length === 0)) {
     realGunsPromise = Promise.resolve(false)
     return realGunsPromise
   }
@@ -1842,6 +2130,19 @@ export function loadRealGuns(): Promise<boolean> {
         realGunAnchorsCache.delete(id)
         ok++
       } catch { /* фолбэк: статический GLB/процедурный, как было */ }
+    }))
+    // v88 «АРСЕНАЛ ИГРОКА»: FPS-комплекты — ТОЛЬКО ВЬЮМОДЕЛЬ
+    // (отдельный кэш; мир при своих обликах — у комплектов руки
+    // раскинуты в bind-позе). Грузим ПАРАЛЛЕЛЬНО остальным.
+    await Promise.all(fpsIds.map(async id => {
+      try {
+        const r = await fetch(`/models/weapons/${FPS_GUN_FILES[id]}`)
+        if (!r.ok) return
+        const proto = await buildFpsGunFromData(id, await r.arrayBuffer())
+        if (!proto) return
+        fpsProtoCache.set(id, proto)
+        ok++
+      } catch { /* фолбэк: бокс-облик, как v79 */ }
     }))
     realGunsLoaded = ok > 0
     const cbs = realGunsCbs.splice(0)
