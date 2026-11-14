@@ -124,6 +124,11 @@ export interface SoldierAnim {
   gunFireAction: THREE.AnimationAction | null
   /** прошлое fireT бота — фронт нового выстрела */
   gunLastFireT: number
+  /** v86 «МЕРЦАЮТ»: время последнего пересчёта цели хвата (статичные
+   *  позы пересчитываются ~3 Гц — дыхание кистей не дёргает ствол) */
+  gunRetargetT?: number
+  /** v86: признак «первый расчёт хвата» (без сглаживания — сразу на место) */
+  gunPos0?: boolean
 }
 
 // ------------------------------------------------------------
@@ -380,6 +385,13 @@ const _v3 = new THREE.Vector3()
 const _v4 = new THREE.Vector3()
 const _v5 = new THREE.Vector3()
 const _v6 = new THREE.Vector3()
+// v86: scratch для сглаженного хвата ствола
+const _v7 = new THREE.Vector3()
+const _m1 = new THREE.Matrix4()
+const _q1 = new THREE.Quaternion()
+const _upWorld = new THREE.Vector3(0, 1, 0)
+/** v86: коэффициент сглаживания хвата (в кадре 60 fps: ~63% за 0.1 c) */
+const GUN_DAMP = 0.18
 /** в каких позах кисти ДЕРЖАТ винтовку (иначе — убрать) */
 const HOLD_CLIPS: SoldierClipName[] =
   ['aim', 'walk', 'run', 'fire', 'sit', 'death',
@@ -450,14 +462,57 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
     if (shift > 0) _v4.addScaledVector(_v6, shift)
   }
   anim.root.worldToLocal(_v4)
-  gun.position.copy(_v4)
-  // дуло (−Z оружия) вдоль найденного направления: lookAt наводит +Z
-  // на цель, поэтому цель — ЗЕРКАЛЬНАЯ точка (2×дуло − точка-впереди),
-  // тогда −Z смотрит вперёд (приём v78)
-  gun.getWorldPosition(_v5)
-  _v4.copy(_v5).addScaledVector(_v6, 10)
-  _v5.multiplyScalar(2).sub(_v4)
-  gun.lookAt(_v5)
+  // v86 БАГФИКС «МЕРЦАЮТ/ГЛЮЧАТ» (репорт игрока: в самолёте и вне его):
+  // хват пересчитывался КАЖДЫЙ кадр по МИРОВЫМ позициям кистей, а sit/
+  // aim-клипы «дышат» (микро-движение костей) + сам мир движется (салон
+  // самолёта едет) → ствол у сидящих бойцов мелко дёргался каждый кадр,
+  // а его МИРОВОЙ AABB при этом менялся по осям (длинный объект при
+  // микро-повороте сильно меняет проекцию на ось) — читалось как
+  // «мерцание» оружия/персонажей. Фикс: экспоненциальное сглаживание
+  // позиции и КВАТЕРНИОНА поворота к цели (те же цели, что раньше —
+  // ствол остаётся «в кистях», но без дрожи), а в статичных позах
+  // (sit/aim-stand/crouchIdle) пересчёт целей — не чаще ~3 Гц:
+  // дыхание кистей медленное, глазу скачок незаметен, дрожь уходит
+  const staticPose = target === 'sit' || target === 'aim'
+    || target === 'crouchIdle' || target === 'death'
+  const now = performance.now()
+  if (!staticPose || now - (anim.gunRetargetT ?? 0) > 350) {
+    anim.gunRetargetT = now
+    // v86-2: у СИДЯЩИХ (салон) диагональ кистей скачет по кадрам
+    // (руки «на коленях», span гуляет) — маятниковое качание ствола.
+    // Поза ставится ЖЁСТКО (без lerp: сглаживание при скачущей цели
+    // само становилось колебанием), и, главное, ЦЕЛЬ для сидящего —
+    // КУРС бота (ствол «на коленях» смотрит по оси сидящего — как у
+    // десанта на лавке), без доли диагонали кистей вообще.
+    if (target === 'sit') {
+      // ствол на коленях — ПОПЕРЁК курса (как у десанта на лавке):
+      // курс × up — горизонталь поперёк сидящего
+      anim.root.getWorldDirection(_v6)
+      _v6.y = 0
+      if (_v6.lengthSq() < 1e-6) _v6.set(0, 0, 1)
+      _v6.normalize().cross(_upWorld).normalize()
+      if (_v6.lengthSq() < 1e-6) _v6.set(1, 0, 0)
+    }
+    if (target === 'sit' || !anim.gunPos0) {
+      gun.position.copy(_v4)
+      anim.gunPos0 = true
+      // поворот — сразу в цель (сглаживание не нужно: поза фиксируется)
+      gun.getWorldPosition(_v5)
+      _v4.copy(_v5).addScaledVector(_v6, 10)
+      _v5.multiplyScalar(2).sub(_v4)
+      const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, gun.up)
+      _q1.setFromRotationMatrix(m)
+      gun.quaternion.copy(_q1)
+    } else {
+      gun.position.lerp(_v4, GUN_DAMP)
+      gun.getWorldPosition(_v5)
+      _v4.copy(_v5).addScaledVector(_v6, 10)
+      _v5.multiplyScalar(2).sub(_v4)
+      const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, gun.up)
+      _q1.setFromRotationMatrix(m)
+      gun.quaternion.slerp(_q1, GUN_DAMP)
+    }
+  }
   gun.visible = true
 }
 

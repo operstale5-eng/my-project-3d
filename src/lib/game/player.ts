@@ -364,10 +364,12 @@ export class PlayerController {
         const wd = WEAPONS[id]
         if (wd && wd.cls !== 'binocular') {
           let sc = vmScaleForId(id, wd.cls)
-          // v85: анимированные стволы мельче в кадре (замер: АК-М занимал
-          // 3/4 экранной массы М-416 при том же нюанс-масштабе) — +25%
-          // крупнее, в потолке нормы
-          if (model.userData.animatedGun) sc = Math.min(1.08, sc * 1.35)
+          // v86 «ОРУЖИЕ ОЧЕНЬ БОЛЬШОЕ» (репорт игрока + VLM: «ствол
+          // чрезмерно крупный, торчит далеко в кадр»): надбавка v85
+          // 1.35 (подбиралась вслепую) — снижена до 1.1: анимированный
+          // ствол чуть крупнее статических (читается силуэт ресивера
+          // с магазином), но не заполняет пол-экрана
+          if (model.userData.animatedGun) sc = Math.min(1.08, sc * 1.0)
           model.userData.vmS = sc
           if (model.userData.animatedGun) {
             const bb = new THREE.Box3().setFromObject(model)
