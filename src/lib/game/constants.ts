@@ -101,6 +101,20 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 40, headMul: 2.3, rof: 0.088, magSize: 30, reloadTime: 2.1,
     bulletSpeed: 880, adsZoom: 1.55, spread: 0.011, recoil: 0.011, range: 250, tier: 'mid',
   },
+  // v89 «АРСЕНАЛ 9»: М-16А2 — винтовка игрока (m16_a2 со
+  // Sketchfab): медленнее М-416, но дальний бой
+  m16a2: {
+    id: 'm16a2', name: 'М-16А2', cls: 'ar', ammo: '556',
+    damage: 43, headMul: 2.3, rof: 0.099, magSize: 30, reloadTime: 2.4,
+    bulletSpeed: 900, adsZoom: 1.55, spread: 0.010, recoil: 0.013, range: 260, tier: 'mid',
+  },
+  // v89 «АРСЕНАЛ 9»: ШТАЙР АУГ А1 — быстрый автомат с оптикой
+  // (steyr_aug_a1 со Sketchfab): магазин потянет 42
+  aug: {
+    id: 'aug', name: 'АУГ А1', cls: 'ar', ammo: '556',
+    damage: 38, headMul: 2.3, rof: 0.075, magSize: 42, reloadTime: 2.6,
+    bulletSpeed: 880, adsZoom: 1.7, spread: 0.012, recoil: 0.010, range: 255, tier: 'mid',
+  },
   akm: {
     id: 'akm', name: 'АК-М', cls: 'ar', ammo: '762',
     damage: 47, headMul: 2.3, rof: 0.1, magSize: 30, reloadTime: 2.5,
@@ -420,6 +434,8 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'nagant', weight: 6 },
     { kind: 'weapon', id: 'ump', weight: 5 },
     { kind: 'weapon', id: 'mk23', weight: 5 }, // v88
+    { kind: 'weapon', id: 'm16a2', weight: 5 }, // v89
+    { kind: 'weapon', id: 'aug', weight: 4 }, // v89
     { kind: 'weapon', id: 'p90', weight: 4 }, // v85 «АНИМИРОВАННЫЕ СТВОЛЫ» (редкий гость common)
     { kind: 'weapon', id: 'akm', weight: 3 },
     { kind: 'weapon', id: 'm416', weight: 3 },
@@ -547,6 +563,7 @@ export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
 export const WEAPON_COLORS: Record<string, number> = {
   p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
   mk23: 0x4a4f45, // v88
+  m16a2: 0x3a3f38, aug: 0x4c5244, // v89
   s1897: 0x7a5a3a, voron: 0x5a5f6a, nagant: 0x6a6a72, bizon: 0x4a5560,
   p90: 0x50586a,
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,

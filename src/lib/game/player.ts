@@ -9,7 +9,7 @@ import { DRONE } from './drone'
 import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
-import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions, fpsGunProto } from './weapons3d'
+import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions, fpsGunProto, isFpsGunId } from './weapons3d'
 
 export interface WeaponSlot {
   weaponId: string | null
@@ -111,7 +111,8 @@ function vmMuzzleFwd(cls: string): number {
  *  прежний классовый масштаб, их пропорции уже согласованы.
  *  Дуло от рукояти в модели = 0.72·L (рукоять — 28% от приклада) */
 export function vmScaleForId(id: string, cls: string): number {
-  if (!isRealGunId(id)) return vmScaleFor(cls)
+  // v89: FPS-облики — нормировка по длине, как у настоящих
+  if (!isRealGunId(id) && !isFpsGunId(id)) return vmScaleFor(cls)
   const L = weaponLength(id)
   const s = vmMuzzleFwd(cls) / (0.72 * L)
   return Math.min(1.08, Math.max(0.62, s))
@@ -349,7 +350,9 @@ export class PlayerController {
       // v80: у настоящего ствола — СВОИ руки на его точках хвата +
       // лёгкий кант (как в настоящих шутерах): кисть выходит в кадр,
       // не прячется под стволом
-      if (model.userData.realGun) {
+      // v89 «ИСХОДНОЕ КАЧЕСТВО»: FPS-комплекты несут СВОИ руки
+      // (bind-поза комплекта = поза хвата) — бокс-руки не добавляем
+      if (model.userData.realGun && !model.userData.fpsHands) {
         this.attachRealGunHands(model)
         // v82: кант мягче (VLM: «наклонено» при крупном стволе)
         model.rotation.z = -0.12
@@ -426,6 +429,9 @@ export class PlayerController {
     model.visible = true
     // v80: у настоящих стволов руки свои (старые бокс-руки тонули
     // в сплошном корпусе — ствол «висел в воздухе»)
+    // v89: СТАРЫЕ бокс-руки видны ТОЛЬКО у процедурных стволов;
+    // fists — пусто (жалоба «старые руки без оружия»); FPS-комплекты
+    // несут СВОИ руки в составе модели
     this.vmArms.visible = id !== 'fists' && !model.userData.realGun
     const fl = model.getObjectByName('flash')
     this.vmFlash = fl instanceof THREE.Mesh ? fl : null
