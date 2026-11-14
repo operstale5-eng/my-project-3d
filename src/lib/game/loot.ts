@@ -129,7 +129,7 @@ export class LootManager {
       wm.position.y = 0.14
       const fl = wm.getObjectByName('flash') as THREE.Mesh | null
       if (fl) fl.visible = false
-      const scale = e.item.id === 'p92' || e.item.id === 'uzi' || e.item.id === 'mk23' ? 1.15 : 1.0
+      const scale = ['p92', 'uzi', 'mk23'].includes(e.item.id) ? 1.15 : 1.0
       wm.scale.setScalar(scale)
       e.mesh.add(wm)
     }
@@ -228,7 +228,7 @@ export class LootManager {
       const fl = wm.getObjectByName('flash') as THREE.Mesh | null
       if (fl) fl.visible = false
       g.add(wm)
-      const scale = item.id === 'p92' || item.id === 'uzi' || item.id === 'mk23' ? 1.15 : 1.0
+      const scale = ['p92', 'uzi', 'mk23'].includes(item.id) ? 1.15 : 1.0
       wm.scale.setScalar(scale)
       mesh = g
       g.rotation.y = this.rand() * Math.PI * 2
