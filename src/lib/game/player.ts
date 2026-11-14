@@ -350,12 +350,11 @@ export class PlayerController {
       // v80: у настоящего ствола — СВОИ руки на его точках хвата +
       // лёгкий кант (как в настоящих шутерах): кисть выходит в кадр,
       // не прячется под стволом
-      // v89 «ИСХОДНОЕ КАЧЕСТВО»: FPS-комплекты несут СВОИ руки
-      // (bind-поза комплекта = поза хвата) — бокс-руки не добавляем
-      if (model.userData.realGun && !model.userData.fpsHands) {
-        this.attachRealGunHands(model)
-        // v82: кант мягче (VLM: «наклонено» при крупном стволе)
-        model.rotation.z = -0.12
+      // v90 «БЕЗ РУК»: игрок просил только оружие и его анимации —
+      // бокс-руки НЕ добавляются НИ ГДЕ (жалобы: «старые руки»,
+      // «руки не нужны», руки-обёртки «близко к лицу»); кант ствола
+      // остаётся (как в шутерах, без наклона при крупных стволах)
+      model!.rotation.z = -0.12
         // v82 «оружие в носу камеры»: центр модели сидел в VM_POS — у
         // длинных стволов рукоять оказывалась в ~10 см от камеры и
         // клипалась near-plane'ом (замер проекции: NDC z=−1.45!).
@@ -377,31 +376,34 @@ export class PlayerController {
           // с магазином), но не заполняет пол-экрана
           if (model.userData.animatedGun) sc = Math.min(1.08, sc * 1.0)
           model.userData.vmS = sc
-          if (model.userData.animatedGun) {
-            const bb = new THREE.Box3().setFromObject(model)
+          // v90 «БЛИЗКО К ЛИЦУ» (репорт игрока: взял М-416 — ствол
+          // у самых глаз): у v89-обликов НЕТ меша 'merged' — код
+          // глубины молча пропускал их, модель оставалась в VM_POS
+          // (центр у камеры = пол-ствола в лицо). ЕДИНЫЙ путь: bbox
+          // МОДЕЛИ (у fpsGun inner центрирован по оружию, у
+          // статических — геометрия 'merged'), рукоять на
+          // VM_GRIP_DEPTH, дуло на фикс. удалении
+          let bb: THREE.Box3 | null = null
+          const meshMerged = model!.getObjectByName('merged') as THREE.Mesh | null
+          const geoMerged = meshMerged?.geometry as THREE.BufferGeometry | null
+          if (geoMerged) {
+            if (!geoMerged.boundingBox) geoMerged.computeBoundingBox()
+            bb = geoMerged.boundingBox!.clone()
+          } else {
+            bb = new THREE.Box3().setFromObject(model!)
+          }
+          if (bb && !bb.isEmpty()) {
+            model.updateMatrixWorld(true)
+            // bbox в ЛОКАЛИ модели (setFromObject давал мировой — у
+            // identity-обёртки fpsGun совпадают; merged — локаль уже)
             const span = Math.max(0.01, bb.max.z - bb.min.z)
             const gripLocal = bb.max.z - span * 0.28
-            // v85 «тонкая палка»: у анимированных стволов «мясистые» части
-            // (ресивер/магазин/приклад) сидят в ЗАДНЕЙ половине — при
-            // рукояти на VM_GRIP_DEPTH камера срезала приклад, и в кадре
-            // оставалось только тонкое цевьё. Сдвиг вперёд на 0.15 м —
-            // ресивер с магазином в кадре (как у статических стволов)
-            model.position.z = -VM_GRIP_DEPTH - VM_POS_HIP.z - gripLocal * sc - 0.04
-          } else {
-            const mesh = model.getObjectByName('merged') as THREE.Mesh | null
-            const geo = mesh?.geometry as THREE.BufferGeometry | null
-            if (geo) {
-              if (!geo.boundingBox) geo.computeBoundingBox()
-              const bbg = geo.boundingBox!
-              const span = bbg.max.z - bbg.min.z
-              const gripLocal = bbg.max.z - span * 0.28
-              // рукоять на VM_GRIP_DEPTH от камеры (HIP):
-              // VM_POS.z + modelZ + gripLocal·sc = −VM_GRIP_DEPTH
-              model.position.z = -VM_GRIP_DEPTH - VM_POS_HIP.z - gripLocal * sc
-            }
+            // v85 «тонкая палка»: у анимированных «мясо» в задней
+            // половине — приклад в кадре (+0.04), иначе чистая рукоять
+            const meatShift = model.userData.animatedGun ? 0.04 : 0
+            model.position.z = -VM_GRIP_DEPTH - VM_POS_HIP.z - gripLocal * sc - meatShift
           }
         }
-      }
       this.weaponModels.set(id, model)
       this.vmGun.add(model)
     }
@@ -429,10 +431,9 @@ export class PlayerController {
     model.visible = true
     // v80: у настоящих стволов руки свои (старые бокс-руки тонули
     // в сплошном корпусе — ствол «висел в воздухе»)
-    // v89: СТАРЫЕ бокс-руки видны ТОЛЬКО у процедурных стволов;
-    // fists — пусто (жалоба «старые руки без оружия»); FPS-комплекты
-    // несут СВОИ руки в составе модели
-    this.vmArms.visible = id !== 'fists' && !model.userData.realGun
+    // v90 «БЕЗ РУК»: вьюмодель игрока — ТОЛЬКО оружие (жалоба
+    // «старые руки видео когда нет оружия»; vmArms навсегда скрыты)
+    this.vmArms.visible = false
     const fl = model.getObjectByName('flash')
     this.vmFlash = fl instanceof THREE.Mesh ? fl : null
     this.vmCurrentId = id
