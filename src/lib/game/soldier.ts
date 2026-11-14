@@ -67,7 +67,7 @@
 import * as THREE from 'three'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
-import { buildWeaponModel, weaponLength } from './weapons3d'
+import { buildWeaponModel, weaponLength, animGunActions } from './weapons3d'
 import { WEAPONS } from './constants'
 
 /** кроссфейд между позами (сек) */
@@ -118,6 +118,12 @@ export interface SoldierAnim {
   /** v84: тело в первом лице — винтовку в руках прячет (ствол
    *  показывает вьюмодель камеры на слое 1); голова скрывается снаружи */
   fpBody: boolean
+  /** v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: микшер ствола в руках — клип Fire
+   *  при выстреле бота (затвор/курок дёргаются); null — ствол статический */
+  gunMixer: THREE.AnimationMixer | null
+  gunFireAction: THREE.AnimationAction | null
+  /** прошлое fireT бота — фронт нового выстрела */
+  gunLastFireT: number
 }
 
 // ------------------------------------------------------------
@@ -504,6 +510,9 @@ export function createSoldierVisual(
     shoulder: model.getObjectByName('mixamorigRightShoulder') ?? null,
     fpBody: false,
     gun: null,
+    gunMixer: null,
+    gunFireAction: null,
+    gunLastFireT: 0,
     refs: kit.refs,
   }
   root.userData.soldier = anim
@@ -523,6 +532,15 @@ export function createSoldierVisual(
   // v82: параметры хвата ЭТОГО ствола (центр — по классу, см. ниже)
   anim.gunLen = weaponLength(weaponId)
   anim.gunPistol = WEAPONS[weaponId]?.cls === 'pistol'
+  // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: микшер ствола — при выстреле бота
+  // рывок затвора (клип Fire). Клоны костей у ствола индивидуальны
+  const gActs = animGunActions(weaponId)
+  if (gActs?.fire) {
+    anim.gunMixer = new THREE.AnimationMixer(gun)
+    anim.gunFireAction = anim.gunMixer.clipAction(gActs.fire)
+    anim.gunFireAction.loop = THREE.LoopOnce
+    anim.gunFireAction.clampWhenFinished = false
+  }
 
   return root
 }
@@ -663,6 +681,21 @@ export function updateSoldierAnim(
   }
 
   anim.mixer.update(dt)
+
+  // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: выстрел бота — клип Fire ствола
+  // (затвор дёргается); тик — только пока ствол виден (экономия:
+  // скрытых ботов пропускает вызывающий код)
+  if (anim.gunMixer && anim.gun) {
+    if (bot.fireT > anim.gunLastFireT + 1e-6 && anim.gunFireAction) {
+      const a = anim.gunFireAction
+      a.reset()
+      const d = a.getClip().duration
+      a.timeScale = d > 0.55 ? d / 0.4 : 1
+      a.play()
+    }
+    if (anim.gun.visible) anim.gunMixer.update(dt)
+    anim.gunLastFireT = bot.fireT
+  }
 
   // винтовка в руках — по линии кистей (стойка/шаг/бег/огонь/сидя)
   updateGunInHands(anim, target)

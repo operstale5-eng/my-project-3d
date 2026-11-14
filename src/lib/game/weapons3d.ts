@@ -7,6 +7,8 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { makeGunWoodTexture } from './textures'
 
 // ------------------------------------------------------------
@@ -1097,7 +1099,13 @@ export function buildWeaponModel(id: string): THREE.Group {
     mergeWeaponMeshes(proto)
     weaponProtoCache.set(id, proto)
   }
-  const model = proto.clone()
+  // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: скелетный прототип — глубокий клон
+  // костей (SkeletonUtils.clone): у Object3D.clone() скелетный меш
+  // остаётся привязан к СТАРОМУ скелету прототипа — все клоны делили
+  // бы кости и анимации друг друга. СЛЕД хвата/вспышки — как у статических
+  const model = proto.userData.animatedGun
+    ? (cloneSkinned(proto) as THREE.Group)
+    : proto.clone()
   model.name = `weapon_${id}`
   // вспышке — собственный материал (opacity анимируется у каждого владельца)
   const fl = model.getObjectByName('flash') as THREE.Mesh | null
@@ -1123,6 +1131,7 @@ export function weaponLength(id: string): number {
     case 'voron': return 0.4
     case 'bizon': return 0.9   // v16
     case 'nagant': return 0.42 // v16
+    case 'p90': return 0.55   // v85 «АНИМИРОВАННЫЕ СТВОЛЫ» (ПП, компакт)
     case 'svd': return 1.30    // v22 «ПОЛДЕНЬ»
     case 'rpg7': return 1.15   // v23 «ГОРН» (труба + ракета)
     case 'val': return 0.90     // v24 «ГЛУБИНА» (глушитель до -0.41)
@@ -1293,7 +1302,64 @@ const _bakeC = new THREE.Color()
 
 /** id, для которых есть настоящий GLB (зонды/тесты) */
 export function realGunIds(): string[] {
-  return Object.keys(REAL_GUN_FILES)
+  return [...Object.keys(REAL_GUN_FILES), ...Object.keys(ANIM_GUN_FILES)]
+}
+
+// ------------------------------------------------------------
+// v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: CC0-пак quaternius «Low Poly Animated
+// Guns» (OpenGameArt, FPS Pack.zip — общий автор с действующим
+// арсеналом, стиль совпадает). 6 пушек со СКЕЛЕТНЫМИ ДЕТАЛЯМИ
+// (магазин/затвор/курок/пуля — КОСТИ): клипы Fire (отдача + ход
+// затвора) и Reload (смена магазина!) проигрываются У ИГРОКА В
+// ВЬЮМОДЕЛИ, у ТЕЛА В TP и у БОТОВ В РУКАХ.
+// Пайплайн: FBX грузится НАПРЯМУЮ (как Swat-солдат — путь проверен;
+// GLTF-экспорт скелетных мешей ломал трансформы), в рантайме:
+//  • цвета Фонга печатаются в вершины по группам материалов →
+//    материал ОДИН Lambert(vertexColors) — 1 драв-колл на ствол;
+//  • ориентация определяется ГЕОМЕТРИЕЙ (тонкий конец = дуло,
+//    сторона с большей массой = низ) — дуло в -Z, приклад +Z;
+//  • длина нормируется под weaponLength, модель центрируется;
+//  • клоны — SkeletonUtils.clone (как солдаты).
+// П-90 — НОВЫЙ ствол арсенала (ПП, 9×19, магазин 50), остальные 5 —
+// анимированные облики АК-М/АВМ-М/С-1897/П-92/Р-317
+// ------------------------------------------------------------
+/** v85: локальная ось Z (ось ствола прототипа) */
+const AXIS_Z = new THREE.Vector3(0, 0, 1)
+
+const ANIM_GUN_FILES: Record<string, string> = {
+  akm: 'anim/akm.fbx', awm: 'anim/awm.fbx', s1897: 'anim/s1897.fbx',
+  p92: 'anim/p92.fbx', nagant: 'anim/nagant.fbx', p90: 'anim/p90.fbx',
+}
+
+/** клипы анимированного ствола (по id) */
+const animGunClips = new Map<string, THREE.AnimationClip[]>()
+
+export interface AnimGunActions {
+  fire: THREE.AnimationClip | null
+  reload: THREE.AnimationClip | null
+}
+
+/** выбрать клипы Fire/Reload у анимированного ствола;
+ *  null — ствол статический */
+export function animGunActions(id: string): AnimGunActions | null {
+  const clips = animGunClips.get(id)
+  if (!clips || clips.length === 0) return null
+  // Fire: короткий «без пули» (у AKM их два: FireWOBullet 1.1 с —
+  // чистый рывок затвора; FireWBullet 2 с — с улетающей пулей, он
+  // тяжелеет вьюмодель — берём WOBullet где есть); клипы АРМАТУРЫ
+  // предпочтительнее корневых (у P90 корневой «P90|Fire» дублирует
+  // арматурный и может не привязаться к узлу)
+  let fire: THREE.AnimationClip | null =
+    clips.find(c => c.name.includes('FireWOBullet'))
+      ?? clips.find(c => /Armature\|Fire$/.test(c.name))
+      ?? clips.find(c => /\|Fire$/.test(c.name))
+      ?? clips.find(c => c.name.includes('Fire'))
+      ?? null
+  // Slide (пистолет П-92: 0.3 с ход затвора) — тоже годится как fire
+  if (!fire) fire = clips.find(c => c.name.includes('Slide')) ?? null
+  const reload = clips.find(c => c.name.includes('Reload'))
+    ?? clips.find(c => c.name.includes('Unload')) ?? null
+  return { fire, reload }
 }
 
 /** настоящее оружие готово (подгружено и испечено) */
@@ -1469,6 +1535,244 @@ function bakeRealGun(id: string, scene: THREE.Object3D): THREE.Group | null {
   return proto
 }
 
+// v85: палитра материалов пака. FBX 2017 (Blender) потерял цвета при
+// экспорте (все Kd белые), имена материалов осмысленные — красим по ним;
+// оттенки сняты с превью пака OpenGameArt (дерево/сталь/зелёный корпус
+// снайперки, серебристый ствол дробовика, тан-рукоять пистолета)
+const GUN_MAT_PALETTE: Record<string, number> = {
+  LightWood: 0x9c6b3c, DarkWood: 0x5f3d20, Wood: 0x7a4a26,
+  Black: 0x2e3136, Metal: 0x82868c, DarkMetal: 0x3a3e44,
+  Barrels: 0x4a4e54, Barrel: 0x4a4e54, Steel: 0x6a6d72,
+  BulletYellow: 0xc9a34a, BulletOrange: 0xd95f2e, BulletRed: 0xb03030,
+  BulletTip: 0xb87333, Trigger: 0x3a3d42, Green: 0x44573f,
+  Magazine: 0x3f434a, Muzzle: 0x33363b, Slide: 0x3f4348,
+  DarkerMetal: 0x33363b,
+}
+// доопределения ПО ОРУДИЮ (одноимённые материалы у разных пушек
+// выглядят по-разному — сверено с превью)
+const GUN_MAT_PALETTE_PER_ID: Record<string, Record<string, number>> = {
+  s1897: { Barrels: 0x8a8d92 },            // серебристый ствол дробовика
+  nagant: { Metal: 0x9aa0a6, Wood: 0x8a5c3c }, // серебро револьвера
+  p92: { Material003: 0x9a7a5c, Wood: 0x8a5c3c, Metal: 0x6a6d72 }, // тан-рукоять
+  p90: { Material001: 0x37404c, Material002: 0x24262b, Material003: 0x4e525a, Material004: 0x1f2126 },
+  awm: { Green: 0x3f5240 },                // зелёный корпус снайперки
+}
+
+/** v85: собрать АНИМИРОВАННЫЙ прототип ствола из байтов FBX —
+ *  цвета в вершины, ориентация по геометрии, дуло -Z, длина L.
+ *  Работает и в браузере, и в Node-тестах */
+export function buildAnimGunFromFBX(id: string, buf: ArrayBuffer): THREE.Group | null {
+  try {
+    const root = new FBXLoader().parse(buf, '')
+    root.updateMatrixWorld(true)
+    // скелетный меш (первый; вспышек в FBX нет)
+    let found: THREE.Mesh | null = null
+    let mats: THREE.MeshPhongMaterial[] = []
+    root.traverse(o => {
+      const m = o as THREE.Mesh
+      if (found || !m.isMesh) return
+      found = m
+      mats = (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshPhongMaterial[]
+    })
+    if (!found) return null
+    const mesh: THREE.Mesh = found
+    // 1) печать цветов: non-indexed (группы сохраняются) + цвет группы
+    const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry
+    const pos = geo.attributes.position
+    const nV = pos.count
+    const col = new Float32Array(nV * 3)
+    const groups = (geo.groups && geo.groups.length)
+      ? geo.groups
+      : [{ start: 0, count: nV, materialIndex: 0 }]
+    const perId = GUN_MAT_PALETTE_PER_ID[id] ?? {}
+    const _pc = new THREE.Color()
+    for (const gr of groups) {
+      const mat = mats[(gr.materialIndex ?? 0) % mats.length]
+      // «Material.001» → «Material001» (точки/пробелы вон)
+      const nm = (mat?.name ?? '').replace(/[^A-Za-z0-9]/g, '')
+      _pc.setHex(perId[nm] ?? GUN_MAT_PALETTE[nm] ?? 0x4a4d52)
+      const end = Math.min(gr.start + gr.count, nV)
+      for (let i = gr.start; i < end; i++) {
+        col[i * 3] = _pc.r; col[i * 3 + 1] = _pc.g; col[i * 3 + 2] = _pc.b
+      }
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    mesh.geometry = geo
+    mesh.name = 'merged'
+
+    // 2) ориентация: мировые bind-позиции (гамма против выбросов —
+    // у револьвера вершина-фантом на 42 м в FBX)
+    const mw = mesh.matrixWorld
+    const e = mw.elements
+    const wp = new Float32Array(nV * 3)
+    for (let i = 0; i < nV; i++) {
+      const x = pos.array[i * 3], y = pos.array[i * 3 + 1], z = pos.array[i * 3 + 2]
+      wp[i * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]
+      wp[i * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]
+      wp[i * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]
+    }
+    const o = animGunOrientation(wp)
+    // v85 «ВВЕРХ НОГАМИ» (замер по костям): эвристика «низа» (сторона с
+    // большей массой) ошиблась у АВМ и П-92 — магазин оказался ВВЕРХУ.
+    // ИСТИНА о «низе» — КОСТЬ Magazine (магазин висит вниз у всех
+    // стволов, КРОМЕ ФН Р-90 — у него магазин штатно лежит СВЕРХУ)
+    let magFlip = false
+    if (id !== 'p90') {
+      let magBone: THREE.Object3D | null = null
+      root.traverse(b => {
+        if (magBone || !(b as THREE.Bone).isBone) return
+        if (/magazine/i.test(b.name)) magBone = b
+      })
+      if (magBone) {
+        root.updateMatrixWorld(true)
+        const mp = new THREE.Vector3()
+        ;(magBone as THREE.Object3D).getWorldPosition(mp)
+        const off = mp.getComponent(o.downAxis) - o.center[o.downAxis]
+        if (Math.abs(off) > 0.5 && Math.sign(off) !== o.downSign) magFlip = true
+      }
+    }
+
+    // 3) обёртка: дуло → -Z, верх → +Y, длина → L, центр в 0
+    const L = weaponLength(id)
+    const muzzleDir = new THREE.Vector3()
+    muzzleDir.setComponent(o.axis, o.muzzleSign)
+    const downDir = new THREE.Vector3()
+    downDir.setComponent(o.downAxis, o.downSign)
+    const fwd = muzzleDir.clone().negate()
+    const up = downDir.clone().negate()
+    const right = new THREE.Vector3().crossVectors(up, fwd).normalize()
+    const up2 = new THREE.Vector3().crossVectors(fwd, right).normalize()
+    const basis = new THREE.Matrix4().makeBasis(right, up2, fwd)
+    const q = new THREE.Quaternion().setFromRotationMatrix(basis)
+    // v85 «ВВЕРХ НОГАМИ»: если кость Magazine оказалась на стороне
+    // «верха» — эвристика массы наврала, переворачиваем ДОМАНОЖЕНИЕМ
+    // на π вокруг оси ствола (Z прототипа): дуло/приклад не тронуты,
+    // верх/низ поменялись, хиральность сохранена (смена знака одной
+    // оси давала зеркальный базис и ствол «выворачивало»)
+    if (magFlip) q.premultiply(new THREE.Quaternion().setFromAxisAngle(AXIS_Z, Math.PI))
+
+    const s = L / o.span
+    // v85 КРИТИЧНО: трансформа — НА САМ FBX-root (как у Swat-солдата:
+    // template.scale + model.position — проверенный паттерн). Обёртка-
+    // группа ЛОМАЛА СКИНИНГ: FBXLoader биндит скелет по матрицам мира
+    // на момент парса (bindMatrix = mesh.matrixWorld, boneInverses =
+    // inverse(bone.matrixWorld)), а подмена родителя меняет миры
+    // меша/костей ПОСЛЕ бинда → кости гнули меш «взрывом» деталей.
+    // TRS на корне действует НАД иерархией — бинды остаются честными
+    root.quaternion.copy(q)
+    root.scale.setScalar(s)
+    // центр робастного bbox → в 0 прототипа: -(q·(s·c)); длина = L.
+    // Габариты/центр — РОБАСТНЫЕ по вершинам (в FBX револьвера есть
+    // вершина-фантом в 44× габарита — setFromObject взорвался бы)
+    const cW = new THREE.Vector3(o.center[0], o.center[1], o.center[2])
+    root.position.copy(cW.clone().multiplyScalar(s).applyQuaternion(q).negate())
+    root.name = `weapon_${id}`
+    root.userData.realGun = true
+    root.userData.animatedGun = true
+    const proto = root
+    proto.updateMatrixWorld(true)
+    // v85 КРИТИЧНО: ПЕРЕБИНД после трансформа. FBXLoader забиндил
+    // скелет по матрицам мира на момент парса (bindMatrix = СТАРЫЙ мир
+    // меша, boneInverses = inverse(TransformLink)) — любой последующий
+    // поворот корня «протекает» через скиннинг (сопряжение M0⁻¹·T·M0,
+    // M0 с поворотом −90° и масштабом 100) — детали гнуло «взрывом».
+    // После перебинда: bindMatrix = ТЕКУЩИЙ мир меша, инверсы = inverse
+    // ТЕКУЩИХ миров костей → в bind-позе рендер == geometry×matrixWorld
+    // ТОЧНО (проверено), а анимации играют в локальных осях костей
+    const smesh = mesh as THREE.SkinnedMesh
+    smesh.bind(smesh.skeleton, smesh.matrixWorld)
+    smesh.skeleton.calculateInverses()
+
+    // 4) материал — единый арсенальный Lambert(vertexColors)
+    realGunMat ??= new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.FrontSide })
+    mesh.material = realGunMat
+    mesh.castShadow = false
+    mesh.receiveShadow = false
+
+    // вспышка на дуле (контракт)
+    const fm = new THREE.MeshBasicMaterial({ color: 0xffcc55, transparent: true, opacity: 0, depthWrite: false })
+    const flash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), fm)
+    flash.position.set(0, 0, -L / 2 + 0.04)
+    flash.name = 'flash'
+    proto.add(flash)
+
+    // 5) клипы (имена вида «RifleArmature|FireWOBullet»)
+    const clips = (root.animations || []).filter(cl => cl.name.includes('|') && cl.tracks.length > 0)
+    if (clips.length) animGunClips.set(id, clips)
+    return proto
+  } catch {
+    return null
+  }
+}
+
+/** v85: авто-ориентация по мировым вершинам: ось ствола (самая
+ *  длинная), тонкий конец = дуло, сторона с большей массой = низ.
+ *  Робастно к выбросам (1% дальних вершин игнорируется); возвращает
+ *  и робастные габариты/центр — для нормализации длины/центрирования */
+function animGunOrientation(wp: Float32Array): {
+  axis: 0 | 1 | 2; muzzleSign: 1 | -1; downAxis: 0 | 1 | 2; downSign: 1 | -1
+  span: number; center: [number, number, number]
+} {
+  const n = wp.length / 3
+  // центроид и робастный bbox
+  let cx = 0, cy = 0, cz = 0
+  for (let i = 0; i < n; i++) { cx += wp[i * 3]; cy += wp[i * 3 + 1]; cz += wp[i * 3 + 2] }
+  cx /= n; cy /= n; cz /= n
+  const d = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    d[i] = Math.hypot(wp[i * 3] - cx, wp[i * 3 + 1] - cy, wp[i * 3 + 2] - cz)
+  }
+  const sd = Array.from(d).sort((a, b) => a - b)
+  const cut = sd[Math.floor(n * 0.99)]
+  const min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9]
+  for (let i = 0; i < n; i++) {
+    if (d[i] > cut) continue
+    for (let a = 0; a < 3; a++) {
+      const v = wp[i * 3 + a]
+      if (v < min[a]) min[a] = v
+      if (v > max[a]) max[a] = v
+    }
+  }
+  const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]]
+  const axis = (size[0] >= size[1] && size[0] >= size[2] ? 0 : size[1] >= size[2] ? 1 : 2) as 0 | 1 | 2
+  // тонкий конец = дуло: средняя плотность 3 срезов у концов
+  const N = 12
+  const cnt = new Array(N).fill(0)
+  const lo = min[axis], hi = max[axis]
+  for (let i = 0; i < n; i++) {
+    if (d[i] > cut) continue
+    let sIdx = Math.floor((wp[i * 3 + axis] - lo) / (hi - lo) * N)
+    if (sIdx < 0) sIdx = 0
+    if (sIdx >= N) sIdx = N - 1
+    cnt[sIdx]++
+  }
+  const head = cnt[0] + cnt[1] + cnt[2]
+  const tail = cnt[N - 1] + cnt[N - 2] + cnt[N - 3]
+  const muzzleSign: 1 | -1 = head <= tail ? -1 : 1
+  // низ: поперечная сторона с большей массой (магазин/рукоять висят вниз)
+  const tAxes = ([0, 1, 2] as const).filter(a => a !== axis)
+  const mid = (lo + hi) / 2
+  let downAxis: 0 | 1 | 2 = tAxes[0]
+  let downSign: 1 | -1 = 1
+  let best = -1
+  for (const ta of tAxes) {
+    for (const sgn of [1, -1] as const) {
+      let cnt2 = 0, far = 0
+      for (let i = 0; i < n; i++) {
+        if (d[i] > cut) continue
+        const v = wp[i * 3 + ta]
+        if ((sgn > 0 ? v > 0 : v < 0) && Math.abs(wp[i * 3 + axis] - mid) < (hi - lo) * 0.25) {
+          cnt2++
+          far = Math.max(far, Math.abs(v))
+        }
+      }
+      const score = cnt2 * far
+      if (score > best) { best = score; downAxis = ta; downSign = sgn }
+    }
+  }
+  return { axis, muzzleSign, downAxis, downSign, span: size[axis], center: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2] }
+}
+
 function parseGLBData(buf: ArrayBuffer): Promise<THREE.Object3D> {
   return new Promise((resolve, reject) => {
     new GLTFLoader().parse(buf, '', g => resolve(g.scene), e => reject(e))
@@ -1490,7 +1794,8 @@ export async function buildRealGunFromData(id: string, buf: ArrayBuffer): Promis
 export function loadRealGuns(): Promise<boolean> {
   if (realGunsPromise) return realGunsPromise
   const ids = Object.keys(REAL_GUN_FILES)
-  if (typeof window === 'undefined' || ids.length === 0) {
+  const animIds = Object.keys(ANIM_GUN_FILES)
+  if (typeof window === 'undefined' || (ids.length === 0 && animIds.length === 0)) {
     realGunsPromise = Promise.resolve(false)
     return realGunsPromise
   }
@@ -1507,6 +1812,19 @@ export function loadRealGuns(): Promise<boolean> {
         realGunAnchorsCache.delete(id)
         ok++
       } catch { /* фолбэк: процедурный, как v79 */ }
+    }))
+    // v85: анимированные стволы — FBX напрямую (как Swat-солдат):
+    // печать цветов в вершины, авто-ориентация/нормализация в рантайме
+    await Promise.all(animIds.map(async id => {
+      try {
+        const r = await fetch(`/models/weapons/${ANIM_GUN_FILES[id]}`)
+        if (!r.ok) return
+        const proto = buildAnimGunFromFBX(id, new Uint8Array(await r.arrayBuffer()).buffer)
+        if (!proto) return
+        weaponProtoCache.set(id, proto)
+        realGunAnchorsCache.delete(id)
+        ok++
+      } catch { /* фолбэк: статический GLB/процедурный, как было */ }
     }))
     realGunsLoaded = ok > 0
     const cbs = realGunsCbs.splice(0)
@@ -1534,14 +1852,24 @@ function getRealGunAnchor(id: string): AttAnchor {
       magY: -0.03, magZ: 0.1,
     }
     const proto = weaponProtoCache.get(id)
-    const mesh = proto?.getObjectByName('merged') as THREE.Mesh | null
-    if (mesh?.geometry) {
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
-      const bb = mesh.geometry.boundingBox!
+    if (proto?.userData.animatedGun) {
+      // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: геометрия скелетного меша в ЛОКАЛЬНЫХ
+      // координатах FBX — bbox берём МИРОВОЙ (прототип в нуле)
+      const bb = new THREE.Box3().setFromObject(proto)
       a.railY = bb.max.y + 0.012
       a.barrelY = Math.min(0.03, (bb.max.y + bb.min.y) / 2)
       a.magY = bb.min.y - 0.02
       a.muzzleZ = bb.min.z + 0.04
+    } else {
+      const mesh = proto?.getObjectByName('merged') as THREE.Mesh | null
+      if (mesh?.geometry) {
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+        const bb = mesh.geometry.boundingBox!
+        a.railY = bb.max.y + 0.012
+        a.barrelY = Math.min(0.03, (bb.max.y + bb.min.y) / 2)
+        a.magY = bb.min.y - 0.02
+        a.muzzleZ = bb.min.z + 0.04
+      }
     }
     realGunAnchorsCache.set(id, a)
   }

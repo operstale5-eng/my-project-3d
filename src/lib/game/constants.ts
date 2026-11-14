@@ -81,6 +81,14 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 31, headMul: 2.0, rof: 0.066, magSize: 64, reloadTime: 3.9,
     bulletSpeed: 420, adsZoom: 1.5, spread: 0.015, recoil: 0.006, range: 115, tier: 'mid',
   },
+  // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: ФН Р-90 — быстрый ПП с магазином
+  // на 50 патронов СВЕРХУ (CC0-пак quaternius Low Poly Animated
+  // Guns: клипы Fire/Reload — затвор дёргается, магазин падает)
+  p90: {
+    id: 'p90', name: 'ФН Р-90', cls: 'smg', ammo: '9mm',
+    damage: 26, headMul: 2.0, rof: 0.055, magSize: 50, reloadTime: 3.3,
+    bulletSpeed: 440, adsZoom: 1.5, spread: 0.022, recoil: 0.007, range: 110, tier: 'mid',
+  },
   m416: {
     id: 'm416', name: 'М-416', cls: 'ar', ammo: '556',
     damage: 40, headMul: 2.3, rof: 0.088, magSize: 30, reloadTime: 2.1,
@@ -404,6 +412,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'uzi', weight: 7 },
     { kind: 'weapon', id: 'nagant', weight: 6 },
     { kind: 'weapon', id: 'ump', weight: 5 },
+    { kind: 'weapon', id: 'p90', weight: 4 }, // v85 «АНИМИРОВАННЫЕ СТВОЛЫ» (редкий гость common)
     { kind: 'weapon', id: 'akm', weight: 3 },
     { kind: 'weapon', id: 'm416', weight: 3 },
     { kind: 'weapon', id: 'aks74u', weight: 4 }, // v25 «ЗЕНИТ»
@@ -437,6 +446,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'm416', weight: 11 },
     { kind: 'weapon', id: 'akm', weight: 11 },
     { kind: 'weapon', id: 'bizon', weight: 7 },
+    { kind: 'weapon', id: 'p90', weight: 6 }, // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»
     { kind: 'weapon', id: 's686', weight: 5 },
     { kind: 'weapon', id: 's1897', weight: 5 },
     { kind: 'weapon', id: 'voron', weight: 5 },
@@ -529,6 +539,7 @@ export const AMMO_PACKS: Record<AmmoType, [number, number]> = {
 export const WEAPON_COLORS: Record<string, number> = {
   p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
   s1897: 0x7a5a3a, voron: 0x5a5f6a, nagant: 0x6a6a72, bizon: 0x4a5560,
+  p90: 0x50586a,
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,
   awm: 0x9aa88c, rpk: 0x6a5a5a, vss: 0x4a5a5a,
   svd: 0x6a6448, // v22 «ПОЛДЕНЬ»

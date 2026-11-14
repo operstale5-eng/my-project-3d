@@ -444,12 +444,14 @@ export class BotManager {
       // v16: + ПП-19 «БИЗОН» в среднюю группу
       // v22: + СВД-63 «ТАЙГА» в снайперскую группу (с КАР-98/СКС)
       // v30: + САЙГА-12К «ВИХРЬ» в топ-группу (с РПК/ВСС)
-      const weaponPool = ['p92', 's686', 'uzi', 'voron', 'ump', 'akm', 'm416', 's1897', 'bizon', 'sks', 'kar98', 'svd', 'rpk', 'vss', 'saiga12']
+      // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: + ФН Р-90 в среднюю группу — у ботов
+      // видно живой затвор (клип Fire CC0-пака quaternius)
+      const weaponPool = ['p92', 's686', 'uzi', 'voron', 'ump', 'akm', 'm416', 's1897', 'bizon', 'p90', 'sks', 'kar98', 'svd', 'rpk', 'vss', 'saiga12']
       const wq = rand()
       const weaponId = wq < 0.25 ? weaponPool[Math.floor(rand() * 4)] :
-        wq < 0.72 ? weaponPool[4 + Math.floor(rand() * 5)] :
-          wq < 0.9 ? weaponPool[9 + Math.floor(rand() * 3)] :
-            weaponPool[12 + Math.floor(rand() * 3)]
+        wq < 0.72 ? weaponPool[4 + Math.floor(rand() * 6)] :
+          wq < 0.9 ? weaponPool[10 + Math.floor(rand() * 3)] :
+            weaponPool[13 + Math.floor(rand() * 3)]
       const bot: Bot = {
         id: i,
         name,
