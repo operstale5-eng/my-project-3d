@@ -9,7 +9,7 @@ import { DRONE } from './drone'
 import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
-import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds } from './weapons3d'
+import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions } from './weapons3d'
 
 export interface WeaponSlot {
   weaponId: string | null
@@ -254,6 +254,15 @@ export class PlayerController {
   private stepDist = 0
   private vmCurrentId = ''
   private vmAttsKey = ''   // ключ набора модулей (пере-применение только при смене)
+  // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: микшер вьюмодели — клипы Fire/Reload
+  // скелетного ствола (затвор дёргается, магазин падает)
+  private vmMixer: THREE.AnimationMixer | null = null
+  private vmFireAction: THREE.AnimationAction | null = null
+  private vmReloadAction: THREE.AnimationAction | null = null
+  /** флаг «сыграть выстрел» (ставится в tryFire при подбросе отдачи) */
+  private vmAnimFireT = 0
+  /** прошлое значение reloadTimer — фронт старта перезарядки */
+  private vmReloadWas = 0
 
   onShot?: (w: WeaponDef, dir: THREE.Vector3, origin: THREE.Vector3, eff: EffStats) => void
   onMelee?: () => void
@@ -271,10 +280,12 @@ export class PlayerController {
   constructor(audio: GameAudio) {
     this.audio = audio
 
-    // руки viewmodel (в тактических перчатках, держат оружие)
-    const gloveMat = new THREE.MeshLambertMaterial({ color: 0x3a3d33 })
-    const sleeveMat = new THREE.MeshLambertMaterial({ color: 0x5a6b48 })
-    const cuffMat = new THREE.MeshLambertMaterial({ color: 0x26241e })
+    // руки viewmodel (в тактических перчатках, держат оружие);
+    // v85 «НОВЫЙ ОБЛИК»: палитра рук — под SWAT-персонажа (тёмно-синий
+    // комбез вместо оливкового — руки не спорят с обликом в TP)
+    const gloveMat = new THREE.MeshLambertMaterial({ color: 0x454a52 })
+    const sleeveMat = new THREE.MeshLambertMaterial({ color: 0x3d4f6e })
+    const cuffMat = new THREE.MeshLambertMaterial({ color: 0x1c2531 })
     // левая рука (согнута, поддерживает цевьё)
     const armL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.26), sleeveMat)
     armL.position.set(-0.055, -0.075, -0.16)
@@ -347,25 +358,65 @@ export class PlayerController {
         // дуло и руки — в кадре
         // v83 «некоторые все еще большие и у лица»: масштаб теперь
         // ПО ОРУЖИЮ (vmScaleForId — нормировка дула, а не только класс)
+        // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: у скелетных стволов геометрия меша
+        // лежит в ЛОКАЛЬНЫХ координатах FBX (обёртки-узлы несут поворот/
+        // масштаб) — bbox берём МИРОВОЙ (модель в нуле), не геометрии
         const wd = WEAPONS[id]
         if (wd && wd.cls !== 'binocular') {
-          const sc = vmScaleForId(id, wd.cls)
+          let sc = vmScaleForId(id, wd.cls)
+          // v85: анимированные стволы мельче в кадре (замер: АК-М занимал
+          // 3/4 экранной массы М-416 при том же нюанс-масштабе) — +25%
+          // крупнее, в потолке нормы
+          if (model.userData.animatedGun) sc = Math.min(1.08, sc * 1.35)
           model.userData.vmS = sc
-          const mesh = model.getObjectByName('merged') as THREE.Mesh | null
-          const geo = mesh?.geometry as THREE.BufferGeometry | null
-          if (geo) {
-            if (!geo.boundingBox) geo.computeBoundingBox()
-            const bbg = geo.boundingBox!
-            const span = bbg.max.z - bbg.min.z
-            const gripLocal = bbg.max.z - span * 0.28
-            // рукоять на VM_GRIP_DEPTH от камеры (HIP):
-            // VM_POS.z + modelZ + gripLocal·sc = −VM_GRIP_DEPTH
-            model.position.z = -VM_GRIP_DEPTH - VM_POS_HIP.z - gripLocal * sc
+          if (model.userData.animatedGun) {
+            const bb = new THREE.Box3().setFromObject(model)
+            const span = Math.max(0.01, bb.max.z - bb.min.z)
+            const gripLocal = bb.max.z - span * 0.28
+            // v85 «тонкая палка»: у анимированных стволов «мясистые» части
+            // (ресивер/магазин/приклад) сидят в ЗАДНЕЙ половине — при
+            // рукояти на VM_GRIP_DEPTH камера срезала приклад, и в кадре
+            // оставалось только тонкое цевьё. Сдвиг вперёд на 0.15 м —
+            // ресивер с магазином в кадре (как у статических стволов)
+            model.position.z = -VM_GRIP_DEPTH - VM_POS_HIP.z - gripLocal * sc - 0.04
+          } else {
+            const mesh = model.getObjectByName('merged') as THREE.Mesh | null
+            const geo = mesh?.geometry as THREE.BufferGeometry | null
+            if (geo) {
+              if (!geo.boundingBox) geo.computeBoundingBox()
+              const bbg = geo.boundingBox!
+              const span = bbg.max.z - bbg.min.z
+              const gripLocal = bbg.max.z - span * 0.28
+              // рукоять на VM_GRIP_DEPTH от камеры (HIP):
+              // VM_POS.z + modelZ + gripLocal·sc = −VM_GRIP_DEPTH
+              model.position.z = -VM_GRIP_DEPTH - VM_POS_HIP.z - gripLocal * sc
+            }
           }
         }
       }
       this.weaponModels.set(id, model)
       this.vmGun.add(model)
+    }
+    // v85: у анимированного ствола — МИКШЕР на АКТИВНУЮ модель (клоны
+    // костей индивидуальны): Fire при выстреле, Reload всю перезарядку.
+    // Модели кэшируются, микшер перевязывается при КАЖДОМ выборе id
+    const acts = animGunActions(id)
+    if (acts && (acts.fire || acts.reload) && model.userData.animatedGun) {
+      this.vmMixer = new THREE.AnimationMixer(model)
+      if (acts.fire) {
+        this.vmFireAction = this.vmMixer.clipAction(acts.fire)
+        this.vmFireAction.loop = THREE.LoopOnce
+        this.vmFireAction.clampWhenFinished = false
+      } else this.vmFireAction = null
+      if (acts.reload) {
+        this.vmReloadAction = this.vmMixer.clipAction(acts.reload)
+        this.vmReloadAction.loop = THREE.LoopOnce
+        this.vmReloadAction.clampWhenFinished = true
+      } else this.vmReloadAction = null
+    } else {
+      this.vmMixer = null
+      this.vmFireAction = null
+      this.vmReloadAction = null
     }
     model.visible = true
     // v80: у настоящих стволов руки свои (старые бокс-руки тонули
@@ -374,6 +425,9 @@ export class PlayerController {
     const fl = model.getObjectByName('flash')
     this.vmFlash = fl instanceof THREE.Mesh ? fl : null
     this.vmCurrentId = id
+    // v85: смена ствола — анимации предыдущего не тянуть
+    if (this.vmReloadAction?.isRunning()) this.vmReloadAction.stop()
+    if (this.vmFireAction?.isRunning()) this.vmFireAction.stop()
   }
 
   /** v80: кисти-перчатки + рукава на РЕАЛЬНЫЕ точки хвата ЭТОЙ модели:
@@ -384,16 +438,24 @@ export class PlayerController {
    *  левая — левее цевья), рукава длиннее и уходят к нижнему углу;
    *  пистолет — хват одной рукой с поддержкой второй */
   private attachRealGunHands(model: THREE.Group) {
-    const mesh = model.getObjectByName('merged') as THREE.Mesh | null
-    const geo = mesh?.geometry as THREE.BufferGeometry | null
-    if (!geo) return
-    if (!geo.boundingBox) geo.computeBoundingBox()
-    const bb = geo.boundingBox!
+    // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: у скелетных стволов геометрия в
+    // ЛОКАЛЬНЫХ координатах FBX — берём МИРОВОЙ bbox (модель в нуле)
+    let bb: THREE.Box3
+    if (model.userData.animatedGun) {
+      bb = new THREE.Box3().setFromObject(model)
+    } else {
+      const mesh = model.getObjectByName('merged') as THREE.Mesh | null
+      const geo = mesh?.geometry as THREE.BufferGeometry | null
+      if (!geo) return
+      if (!geo.boundingBox) geo.computeBoundingBox()
+      bb = geo.boundingBox!
+    }
     const span = Math.max(0.01, bb.max.z - bb.min.z)
     const halfW = Math.max(0.024, (bb.max.x - bb.min.x) / 2)
     const pistol = span < 0.5
-    vmHandMat ??= new THREE.MeshLambertMaterial({ color: 0x7d8066 })
-    vmSleeveMat ??= new THREE.MeshLambertMaterial({ color: 0x8d9c72 })
+    // v85 «НОВЫЙ ОБЛИК»: руки — под SWAT-палитру (тёмно-синий комбез)
+    vmHandMat ??= new THREE.MeshLambertMaterial({ color: 0x454a52 })
+    vmSleeveMat ??= new THREE.MeshLambertMaterial({ color: 0x3d4f6e })
     const hands = new THREE.Group()
     hands.name = 'vmHands'
     const gripZ = bb.max.z - span * 0.28
@@ -1172,6 +1234,8 @@ export class PlayerController {
     slot.mag--
     this.fireCooldown = w.rof
     this.vmRecoil = Math.min(2, this.vmRecoil + 1)
+    // v85: анимированному стволу — рывок затвора (клип Fire)
+    this.vmAnimFireT = 0.25
     this.stats.shotsFired++
     const eff = this.effectiveStats()
     // v23 БАГФИКС «выстрел выше прицела»: направление выстрела считалось
@@ -1488,8 +1552,33 @@ export class PlayerController {
     this.vmRecoil = Math.max(0, this.vmRecoil - dt * 6)
     this.vmGun.position.z = this.vmRecoil * 0.06
     this.vmGun.position.y = -this.vmRecoil * 0.015
-    // перезарядка опускает пушку
-    if (this.reloadTimer > 0 || this.healTimer > 0) {
+    // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: клипы активного ствола — затвор
+    // дёргается при выстреле, магазин падает при перезарядке
+    const animReloadPlaying = this.vmReloadAction?.isRunning() ?? false
+    if (this.vmMixer) {
+      // фронт перезарядки: таймер только что взведён (значение =
+      // eff.reload) → растягиваем клип ровно на окно перезарядки
+      if (this.reloadTimer > 0 && this.vmReloadWas <= 0 && this.vmReloadAction) {
+        const a = this.vmReloadAction
+        a.reset()
+        a.timeScale = Math.max(0.2, a.getClip().duration / Math.max(0.35, this.reloadTimer))
+        a.play()
+      }
+      // выстрел: клип Fire (длинные — у AKM 1.1 с — ускоряем в рывок)
+      if (this.vmAnimFireT > 0 && this.vmFireAction) {
+        this.vmAnimFireT = 0
+        const a = this.vmFireAction
+        a.reset()
+        const d = a.getClip().duration
+        a.timeScale = d > 0.55 ? d / 0.45 : 1
+        a.play()
+      }
+      this.vmMixer.update(dt)
+    }
+    this.vmReloadWas = this.reloadTimer
+    // перезарядка опускает пушку (у анимированных стволов вместо
+    // наклона — сам клип Reload, наклон прячет смену магазина)
+    if ((this.reloadTimer > 0 || this.healTimer > 0) && !animReloadPlaying) {
       this.vmGun.rotation.x = Math.min(0.9, this.vmGun.rotation.x + dt * 4)
     } else {
       this.vmGun.rotation.x = Math.max(0, this.vmGun.rotation.x - dt * 4)

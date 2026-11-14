@@ -22,7 +22,7 @@ import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
 import { BotManager } from './bots'
 import type { Bot } from './bots'
-import { loadRealGuns, buildWeaponModel, weaponLength, onRealGunsLoaded } from './weapons3d'
+import { loadRealGuns, buildWeaponModel, weaponLength, onRealGunsLoaded, animGunActions } from './weapons3d'
 import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, SOLDIER_FIRE_T, type SoldierAnim } from './soldier'
 import { PlayerController } from './player'
 import type { EffStats } from './player'
@@ -793,6 +793,16 @@ export class Game {
 
   // ---- ОПТИМИЗАЦИЯ: предсозданные объекты кадра (без new в цикле) ----
   private _sunOff = new THREE.Vector3(80, 140, 60)
+  // v85 «МЕРЦАЮТ»: постельный снап фрустума теней — базис света и
+  // вспомогательные векторы (без аллокаций в кадре)
+  private _snapDir = new THREE.Vector3()
+  private _snapR = new THREE.Vector3()
+  private _snapU = new THREE.Vector3()
+  private _snapT = new THREE.Vector3()
+  private _snapX = new THREE.Vector3(1, 0, 0)
+  private _snapY = new THREE.Vector3(0, 1, 0)
+  /** v85: размер текселя карты теней в мире (2*ext/mapSize) */
+  private _shadowTexel = 0.1
   // v15 «ШТУРМ»: цвет молочной дымки (низ неба в туман)
   private _milkColor = new THREE.Color(0xc5ccd0)
   // v29 «ЗАКАТ»: направление на солнце (едет по небу весь матч)
@@ -918,6 +928,9 @@ export class Game {
       this.sunLight.shadow.camera.far = 700
       this.sunLight.shadow.bias = -0.00035
       this.sunLight.shadow.normalBias = 0.11
+      // v85 «МЕРЦАЮТ»: размер текселя карты теней в мире — для снапа
+      // фрустума (см. sun follow ниже)
+      this._shadowTexel = (2 * ext) / (ultra ? 4096 : 2048)
       // v84 «ФПС ПАДАЕТ»: карта теней солнца — самая дорогая часть
       // кадра (живой замер: ~90% времени рендера). Обновляем её ЧЕРЕЗ
       // КАДР (30 Гц): тень — медленно движущийся атрибут, глазу
@@ -3540,16 +3553,30 @@ export class Game {
     anim.gun = gun
     anim.gunLen = weaponLength(wid)
     anim.gunPistol = WEAPONS[wid]?.cls === 'pistol'
+    // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: микшер нового ствола (в TP тело
+    // стреляет рывком затвора, как боты)
+    anim.gunMixer = null
+    anim.gunFireAction = null
+    anim.gunLastFireT = 0
+    const gActs = animGunActions(wid)
+    if (gActs?.fire) {
+      anim.gunMixer = new THREE.AnimationMixer(gun)
+      anim.gunFireAction = anim.gunMixer.clipAction(gActs.fire)
+      anim.gunFireAction.loop = THREE.LoopOnce
+      anim.gunFireAction.clampWhenFinished = false
+    }
     this.playerCharW = wid
   }
 
-  /** v83+v84: синхронизация тела игрока с контроллером — позы, ствол,
+  /** v83+v84+v85: синхронизация тела игрока с контроллером — позы, ствол,
    *  окно «стреляет», ЛОКАЛЬНОЕ направление движения (вбок/назад).
-   *  Тело видно в ОБОИХ видах: в TP — целиком; в FP — своё тело от
-   *  глаз (жалоба «вид от первого лица не видно»): голова скрыта
-   *  (камера внутри черепа), винтовка в руках спрятана — ствол
-   *  рисует вьюмодель камеры (слой 1, поверх мира), микшер тикает —
-   *  вниз видны свои ноги в шаге/беге/приседе */
+   *  Тело видно ТОЛЬКО В ТРЕТЬЕМ ЛИЦЕ (v85 БАГФИКС «видны прежние руки
+   *  и сам перс»: в FP показывались ОДНОВРЕМЕННО СТАРЫЕ руки вьюмодели
+   *  и своё тело СКЕЛЕТНОЕ — кисти протыкали торс, двойные руки; A/B
+   *  (VLM): «руки проходят сквозь торс»). В FP — как в классическом
+   *  шутере: только ствол с руками вьюмодели (слой 1), тело скрыто —
+   *  и микшер тела не тикает (дешевле кадр). Ствол в руках тела —
+   *  по активному слоту (как у ботов) */
   private updatePlayerCharacter(dt: number) {
     const ch = this.playerChar
     const anim = this.playerCharAnim
@@ -3558,23 +3585,19 @@ export class Game {
       && (this.player.state === 'ground' || this.player.state === 'dead')
       && !this.player.driving && !this.player.riding && !this.player.manning
     const inTp = this.camMode === 'tp' && bodyOk
-    // v84: в FP тело видно только живым на земле (труп в FP смотрит
-    // камера наблюдателя; в воде/за рулём тело прячем — как было)
-    const inFp = this.camMode === 'fp' && bodyOk
-      && this.player.state === 'ground' && this.player.hp > 0
-    ch.visible = inTp || inFp
-    // v84: FP — голова и винтовка тела скрыты (ствол = вьюмодель)
-    anim.fpBody = inFp
+    ch.visible = inTp
+    // v85: в FP тела НЕТ — винтовку в руках прячет (ствол рисует
+    // вьюмодель камеры на слое 1), голова — только в TP
+    anim.fpBody = false
     if (this.playerCharHeads.length) {
-      const hv = inTp
-      for (const h of this.playerCharHeads) h.visible = hv
+      for (const h of this.playerCharHeads) h.visible = inTp
     }
-    if (!inTp && !inFp) return
+    if (!inTp) return
     // ноги на pos игрока; обёртка «лицом в +Z» → по курсу игрока
     ch.position.copy(this.player.pos)
     ch.rotation.y = this.player.yaw + Math.PI
     // ствол в руках — по активному слоту
-    if (inTp) this.setPlayerCharWeapon(this.player.activeWeapon().id)
+    this.setPlayerCharWeapon(this.player.activeWeapon().id)
     // скорость — по ФАКТИЧЕСКОМУ перемещению ног (pos двигает
     // наземное движение напрямую; player.vel на земле — 0, и
     // персонаж «стоял» в беге); v84: заодно ЛОКАЛЬНЫЕ компоненты
@@ -4900,9 +4923,30 @@ export class Game {
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12)
     this.camera.updateProjectionMatrix()
 
-    // sun follow (для теней) — без аллокаций в кадре
-    this.sunLight.position.copy(this.camera.position).add(this._sunOff)
-    this.sunLight.target.position.copy(this.camera.position)
+    // v85 «МЕРЦАЮТ» БАГФИКС: раньше свет и target следовали за КАМЕРОЙ
+    // каждый кадр, а карта теней обновлялась ЧЕРЕЗ КАДР (v84) — при
+    // движении мыши/беге фрустум теней дрейфовал на суб-тексель, и
+    // на «свежих» кадрах тени рисовались из СТАРОГО положения →
+    // края теней (и тени ботов!) прыгали каждые 2 кадра = «мерцание».
+    // Теперь центр фрустума ПРИЖИМАЕТСЯ к сетке текселей КАРТЫ ТЕНЕЙ
+    // в базисе света: между скачками на целый тексель фрустум стоит
+    // как влитой — скачки на 1 тексель глазу невидимы. Приём из
+    // «Каскадных теней» (Cascaded Shadow Maps — стабильный фрустум).
+    {
+      const d = this._snapDir.copy(this._sunOff)
+      if (d.lengthSq() < 1e-6) d.set(0, 1, 0)
+      d.normalize()
+      const up0 = Math.abs(d.y) > 0.98 ? this._snapX : this._snapY
+      const right = this._snapR.crossVectors(up0, d).normalize()
+      const upL = this._snapU.crossVectors(d, right).normalize()
+      const tx = Math.round(this.camera.position.dot(right) / this._shadowTexel) * this._shadowTexel
+      const ty = Math.round(this.camera.position.dot(upL) / this._shadowTexel) * this._shadowTexel
+      const tz = this.camera.position.dot(d)
+      const target = this._snapT.set(0, 0, 0)
+        .addScaledVector(right, tx).addScaledVector(upL, ty).addScaledVector(d, tz)
+      this.sunLight.target.position.copy(target)
+      this.sunLight.position.copy(target).add(this._sunOff)
+    }
 
     // ---- зона ----
     // v75 «СВОБОДНЫЙ МИР»: зона не тикает вовсе — сжатия/красной
