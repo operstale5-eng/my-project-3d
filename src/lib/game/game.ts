@@ -725,6 +725,8 @@ export class Game {
   mineBoomCount = 0 // для тестов: сколько мин сработало
   private sunLight!: THREE.DirectionalLight
   private ambientLight!: THREE.HemisphereLight
+  /** v89: направленный свет вьюмодели (слой 1) — текстуры читаются */
+  private vmSun!: THREE.DirectionalLight
   private zoneTickTimer = 0
   private airdropDone = false
   // v18 «БАРРАЖ»: транспортник над аирдропом + отложенный сброс
@@ -1347,6 +1349,15 @@ export class Game {
     // мира с чистой глубиной — см. update()); полусфера освещает оба
     // слоя, чтобы ствол не был силуэтом во втором проходе
     this.ambientLight.layers.enable(1)
+    // v89 «ИСХОДНОЕ КАЧЕСТВО»: текстурным (Phong) вьюмодлям нужен
+    // НАПРАВЛЕННЫЙ свет — полусфера одна давала плоскую серую
+    // картинку (VLM: «однотонная заготовка» при живых текстурах
+    // 12/12 map). vmSun — слой 1 только, теней не бросает
+    this.vmSun = new THREE.DirectionalLight(0xfff4e2, 1.15)
+    this.vmSun.position.set(0.6, 1.2, 0.8)
+    this.vmSun.layers.set(1)
+    this.vmSun.castShadow = false
+    this.scene.add(this.vmSun)
 
     // v58 «ДЕСАНТ»: парашют игрока — СЕМИСЕКЦИОННОЕ крыло-«лапша»
     // (как реальный ram-air): ячейки с чередованием ткани, стропы

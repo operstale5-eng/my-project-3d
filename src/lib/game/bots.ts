@@ -446,12 +446,13 @@ export class BotManager {
       // v30: + САЙГА-12К «ВИХРЬ» в топ-группу (с РПК/ВСС)
       // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: + ФН Р-90 в среднюю группу — у ботов
       // видно живой затвор (клип Fire CC0-пака quaternius)
-      const weaponPool = ['p92', 'mk23', 's686', 'uzi', 'voron', 'ump', 'akm', 'm416', 's1897', 'bizon', 'p90', 'sks', 'kar98', 'svd', 'rpk', 'vss', 'saiga12'] // v88: МК-23
+      const weaponPool = ['p92', 'mk23', 'uzi', 'akm', 'm416', 'm16a2', 'aug', 'awm', 's1897'] // v89 «АРСЕНАЛ 9»: стволы игрока
       const wq = rand()
-      const weaponId = wq < 0.25 ? weaponPool[Math.floor(rand() * 4)] :
-        wq < 0.72 ? weaponPool[4 + Math.floor(rand() * 6)] :
-          wq < 0.9 ? weaponPool[10 + Math.floor(rand() * 3)] :
-            weaponPool[13 + Math.floor(rand() * 3)]
+      // v89: 9 стволов — лёгкие (0-3): П-92/МК-23/УЗИ/АК-М;
+      // средние (4-7): М-416/М-16А2/АУГ/АВМ; топ (8): С-1897
+      const weaponId = wq < 0.4 ? weaponPool[Math.floor(rand() * 4)] :
+        wq < 0.85 ? weaponPool[4 + Math.floor(rand() * 4)] :
+          weaponPool[8]
       const bot: Bot = {
         id: i,
         name,
