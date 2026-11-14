@@ -1885,12 +1885,19 @@ export async function buildFpsGunFromData(id: string, buf: ArrayBuffer): Promise
 /** является ли материал «руками» (по имени) — ориентацию/габарит
  *  считаем только по оружию; список имён собран по всем 8 пакетам */
 function fpsHandsMat(nm: string): boolean {
-  // v89: +arms (m16a2), текстуры рук стёрты репаком — у рук-мешей
-  // m16a2/aug/remington узел называется «Object_67» (экспорт
-  // одного автора, 7436 вершин, материал arms/material_0/material)
-  return /(^|[^a-z])hand([^a-z]|$)|glove|cloths|watch|^textura$|^organic$|sleeve|^background$|^arms$|^material$|^material_0$|^material_1$|^material_2$/i.test(nm)
+  // v90-2 «РУКИ» (живой прогон по 9 китам): руки — материалы
+  // hand/glove/cloths/watch/arms/sleeve/background/organic/
+  // arm-diff/sleeve-diff/TEXTURA (akm/hk416: 'TEXTURA' — обёртка
+  // 5802 верш в bind-позе, X~1.2-1.5 м). 'material'/'material_N'
+  // НЕ руки (hk416 Object_68 'material' 22291в — ТЕЛО М-416;
+  // uzi 'material_7' — ресивер; p92 'material_4' — затвор):
+  // v89-матчер ^material$ выкидывал ствол → в вьюмодели
+  // оставались обломки Sights/Low, span дрейфовал до 6.9 м —
+  // репорт «ствол вплотную к лицу»
+  return /(^|[^a-z])hand([^a-z]|$)|glove|cloths|watch|^arms$|sleeve|^background$|^organic$|^textura$|arm-diff|sleeve-diff|^body$/i.test(nm)
 }
-/** v89: узел рук-скелета FPS-комплекта (имя экспорта автора) */
+/** v89/v90: узел рук FPS-комплекта (имя экспорта автора
+ *  m16a2/aug/remington — 7436 вершин bind-позы рук) */
 const FPS_HANDS_NODE = /^Object_67$/
 
 /** v88: запечь скиннинг в вершины (bind-поза) — позиции деталей
@@ -1967,7 +1974,9 @@ function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
     const allMeshes: THREE.Mesh[] = []
     root.traverse(o => {
       const m = o as THREE.Mesh
-      if (!m.isMesh) return
+      // v90-2: маркеры прицеливания (Aim_*/AimBottom — 8 вершин
+      // плоскости) и прочий HUD-мусор кита — не оружие и не руки
+      if (!m.isMesh || m.geometry.attributes.position.count < 50) return
       allMeshes.push(m)
       const mats = (Array.isArray(m.material) ? m.material : [m.material]) as
         (THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | THREE.Material | null)[]
@@ -2040,31 +2049,37 @@ function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
     const basis = new THREE.Matrix4().makeBasis(right, up2, fwd)
     const q = new THREE.Quaternion().setFromRotationMatrix(basis)
     const s = L / o.span
-    root.quaternion.copy(q)
-    root.scale.setScalar(s)
-    const cW = new THREE.Vector3(o.center[0], o.center[1], o.center[2])
-    root.position.copy(cW.clone().multiplyScalar(s).applyQuaternion(q).negate())
+    // v90 «ВПЛОТНУЮ К ЛИЦУ / СТВОЛ 6.9м»: нормализация (поворот q,
+    // масштаб s, центрирование cW) ЗАПЕКАЕТСЯ ПРЯМО В ВЕРШИНЫ —
+    // раньше неслась на inner.quaternion/scale/position ПОСЛЕ
+    // обратной rl-матрицы, и у сантиметровых китов (mark23: центр
+    // оружия на высоте 144 см в bind-позе) двойной учёт центра
+    // выносил дуло на 2 м от начала координат (flash у виска).
+    // Печать в вершины: система прототипа = «дуло −L/2, центр 0»
+    const M = new THREE.Matrix4().makeRotationFromQuaternion(q)
+    M.multiply(new THREE.Matrix4().makeScale(s, s, s))
+    M.multiply(new THREE.Matrix4().makeTranslation(-o.center[0], -o.center[1], -o.center[2]))
 
     // 4) v89: НЕ СЛИВАЕМ в один меш — меши остаются С ВОИМИ
     // текстурными материалами (группы mergeGeometries с useGroups
     // тянут только 1 материал; разные текстуры = разные меши).
     // Draw calls: у комплектов 4-10 мешей — приемлемо (v84 жил
-    // на 1017). Руки автора ВХОДЯТ (bind-поза = хват).
-    const rl = new THREE.Matrix4().copy(root.matrixWorld).invert()
+    // на 1017).
     const proto = new THREE.Group()
     proto.name = `weapon_${id}`
     proto.userData.realGun = true
     proto.userData.animatedGun = false
     proto.userData.fpsGun = true
-    proto.userData.fpsHands = true
     const inner = new THREE.Group()
     inner.name = 'fpsInner'
-    inner.quaternion.copy(root.quaternion)
-    inner.scale.copy(root.scale)
-    inner.position.copy(root.position)
+    // v90 «БЕЗ РУК»: игрок просил ТОЛЬКО оружие и его анимации —
+    // руки/рукавные меши комплектов ВЫБРАСЫВАЮТСЯ (они же тянулись
+    // к камере в bind-позе, заполняя кадр «вплотную к лицу»).
+    // Ориентация/длина/центр считались ПО ОРУЖИЮ — ничего не меняется
     for (const m of allMeshes) {
+      if (m.userData.wasHandMat === true) continue
       const g = m.geometry.clone()
-      const mw = new THREE.Matrix4().multiplyMatrices(rl, m.matrixWorld)
+      const mw = new THREE.Matrix4().multiplyMatrices(M, m.matrixWorld)
       g.applyMatrix4(mw)
       for (const key of Object.keys(g.attributes)) {
         if (!['position', 'normal', 'uv'].includes(key)) g.deleteAttribute(key)
@@ -2077,25 +2092,12 @@ function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
       const mats = Array.isArray(m.material) ? m.material : [m.material]
       const mm2 = new THREE.Mesh(g, mats.length === 1 ? mats[0] : mats)
       mm2.name = m.name || 'fpsMesh'
-      // v89: признак руки переносится в клон прототипа (тест/отладка)
-      mm2.userData.wasHandMat = m.userData.wasHandMat === true
       inner.add(mm2)
     }
-    // центр bbox по Z → 0 (дуло -L/2) — контракт v80.
-    // v89: центрируем ПО ОРУЖИЮ (руки в bind-позе могут тянуться
-    // за кадр — их не считаем; иначе УЗИ/пистолеты уезжали)
+    // v90: нормализация ЗАПЕЧЕНА в вершинах (центр cW уже вычтен
+    // матрицей M) — прототип в системе «дуло −L/2, приклад +L/2»
     proto.add(inner)
     proto.updateMatrixWorld(true)
-    const bbGun = new THREE.Box3()
-    for (const m of allMeshes) {
-      if (m.userData.wasHandMat === true) continue
-      const mm2 = inner.children.find(c => c.name === (m.name || 'fpsMesh')) as THREE.Mesh | undefined
-      if (!mm2) continue
-      mm2.updateMatrixWorld(true)
-      bbGun.expandByObject(mm2)
-    }
-    const cz = bbGun.isEmpty() ? 0 : (bbGun.min.z + bbGun.max.z) / 2
-    inner.position.z -= cz
     // вспышка на дуле (контракт)
     const fm = new THREE.MeshBasicMaterial({ color: 0xffcc55, transparent: true, opacity: 0, depthWrite: false })
     const flash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), fm)
