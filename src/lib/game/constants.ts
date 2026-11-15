@@ -74,6 +74,38 @@ export const WEAPONS: Record<string, WeaponDef> = {
     damage: 49, headMul: 2.2, rof: 0.30, magSize: 12, reloadTime: 2.6,
     bulletSpeed: 370, adsZoom: 1.45, spread: 0.011, recoil: 0.022, range: 68, tier: 'common',
   },
+  // v93 «АРСЕНАЛ 15»: +6 стволов из FPS-китов игрока
+  // (пережаты 1024 q82: 111→23 МБ)
+  g17: {
+    id: 'g17', name: 'Г-17 «ГАДЮКА»', cls: 'pistol', ammo: '9mm',
+    damage: 31, headMul: 2.1, rof: 0.22, magSize: 17, reloadTime: 2.2,
+    bulletSpeed: 380, adsZoom: 1.45, spread: 0.010, recoil: 0.016, range: 62, tier: 'common',
+  },
+  p250: {
+    id: 'p250', name: 'П-250 «КОМПАКТ»', cls: 'pistol', ammo: '45acp',
+    damage: 41, headMul: 2.2, rof: 0.26, magSize: 13, reloadTime: 2.3,
+    bulletSpeed: 360, adsZoom: 1.45, spread: 0.011, recoil: 0.020, range: 60, tier: 'common',
+  },
+  colt: {
+    id: 'colt', name: '«ФРОНТИР» 1873', cls: 'pistol', ammo: '45acp',
+    damage: 55, headMul: 2.5, rof: 0.42, magSize: 6, reloadTime: 3.6,
+    bulletSpeed: 330, adsZoom: 1.5, spread: 0.012, recoil: 0.034, range: 66, tier: 'common',
+  },
+  l1a1: {
+    id: 'l1a1', name: 'Л-1А1 «ЛЕНКОСТРЕЛ»', cls: 'dmr', ammo: '762',
+    damage: 58, headMul: 2.4, rof: 0.42, magSize: 20, reloadTime: 3.2,
+    bulletSpeed: 840, adsZoom: 2.2, spread: 0.007, recoil: 0.026, range: 190, tier: 'military',
+  },
+  scarh: {
+    id: 'scarh', name: 'С-17 «ТЯЖЁЛЫЙ КАРАБИН»', cls: 'ar', ammo: '762',
+    damage: 44, headMul: 2.2, rof: 0.096, magSize: 20, reloadTime: 2.9,
+    bulletSpeed: 700, adsZoom: 1.6, spread: 0.009, recoil: 0.030, range: 110, tier: 'military',
+  },
+  romero: {
+    id: 'romero', name: '«РОМЕО» 12К', cls: 'shotgun', ammo: '12g',
+    damage: 13, headMul: 1.9, rof: 0.75, magSize: 5, reloadTime: 3.8,
+    bulletSpeed: 330, pellets: 8, adsZoom: 1.3, spread: 0.045, recoil: 0.05, range: 28, tier: 'mid',
+  },
   // v16 «ЗАПРАВКА»: револьвер «НАГАД» — тяжёлый пистолет .45,
   // боль в каждом выстреле, но очередь не выдать
   nagant: {
@@ -434,6 +466,9 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'nagant', weight: 6 },
     { kind: 'weapon', id: 'ump', weight: 5 },
     { kind: 'weapon', id: 'mk23', weight: 5 }, // v88
+    { kind: 'weapon', id: 'g17', weight: 5 }, // v93
+    { kind: 'weapon', id: 'p250', weight: 5 }, // v93
+    { kind: 'weapon', id: 'colt', weight: 3 }, // v93
     { kind: 'weapon', id: 'm16a2', weight: 5 }, // v89
     { kind: 'weapon', id: 'aug', weight: 4 }, // v89
     { kind: 'weapon', id: 'p90', weight: 4 }, // v85 «АНИМИРОВАННЫЕ СТВОЛЫ» (редкий гость common)
@@ -474,6 +509,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 's686', weight: 5 },
     { kind: 'weapon', id: 's1897', weight: 5 },
     { kind: 'weapon', id: 'voron', weight: 5 },
+    { kind: 'weapon', id: 'romero', weight: 5 }, // v93
     { kind: 'weapon', id: 'nagant', weight: 4 },
     { kind: 'weapon', id: 'sks', weight: 4 },
     { kind: 'weapon', id: 'kar98', weight: 2 },
@@ -521,6 +557,8 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'weapon', id: 'vss', weight: 6 },
     { kind: 'weapon', id: 'val', weight: 7 }, // v24 «ГЛУБИНА»
     { kind: 'weapon', id: 'ump', weight: 6 },
+    { kind: 'weapon', id: 'l1a1', weight: 6 }, // v93
+    { kind: 'weapon', id: 'scarh', weight: 7 }, // v93
     { kind: 'weapon', id: 'saiga12', weight: 5 }, // v30 «ВЕТЕР»: полуавто-дробовик
     { kind: 'weapon', id: 'crossbow', weight: 3 }, // v31 «ЗАСОВ»: арбалет — редкость военного тира
     { kind: 'ammo', id: '556', weight: 22 },
@@ -564,6 +602,8 @@ export const WEAPON_COLORS: Record<string, number> = {
   p92: 0x8a8a8a, uzi: 0x9a8a6a, ump: 0x7a8a9a, s686: 0x6a5a4a,
   mk23: 0x4a4f45, // v88
   m16a2: 0x3a3f38, aug: 0x4c5244, // v89
+  g17: 0x39404a, p250: 0x2e2e30, colt: 0x744f2e, // v93 «АРСЕНАЛ 15»
+  l1a1: 0x5a4f36, scarh: 0x5c5f42, romero: 0x6b4a33, // v93
   s1897: 0x7a5a3a, voron: 0x5a5f6a, nagant: 0x6a6a72, bizon: 0x4a5560,
   p90: 0x50586a,
   m416: 0x5a6a5a, akm: 0x7a4a3a, sks: 0x6a5a3a, kar98: 0x4a4a5a,

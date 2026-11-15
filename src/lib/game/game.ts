@@ -3557,6 +3557,18 @@ export class Game {
     if (!anim || !ch || !wid || wid === this.playerCharW) return
     const old = ch.getObjectByName('gun')
     if (old) ch.remove(old)
+    // v93 «КУЛАКИ ИЗ 3-ГО ЛИЦА» (репорт: «убери эти чертовы
+    // кулаки»): без оружия — тело БЕЗ ствола/кулаков в руках
+    // (прежние мини-боксы читались как мусор). Рук у рига и так
+    // нет — «пустые руки» честнее кулаков-боксов
+    if (wid === 'fists') {
+      anim.gun = null
+      anim.gunLen = 0
+      anim.gunMixer = null
+      anim.gunFireAction = null
+      this.playerCharW = wid
+      return
+    }
     const gun = buildWeaponModel(wid)
     gun.name = 'gun'
     gun.visible = false
