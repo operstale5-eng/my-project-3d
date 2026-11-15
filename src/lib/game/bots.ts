@@ -446,13 +446,15 @@ export class BotManager {
       // v30: + САЙГА-12К «ВИХРЬ» в топ-группу (с РПК/ВСС)
       // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: + ФН Р-90 в среднюю группу — у ботов
       // видно живой затвор (клип Fire CC0-пака quaternius)
-      const weaponPool = ['p92', 'mk23', 'uzi', 'akm', 'm416', 'm16a2', 'aug', 'awm', 's1897'] // v89 «АРСЕНАЛ 9»: стволы игрока
+      const weaponPool = ['p92', 'mk23', 'uzi', 'akm', 'm416', 'm16a2', 'aug', 'awm', 's1897',
+        'g17', 'p250', 'colt', 'l1a1', 'scarh', 'romero'] // v93 «АРСЕНАЛ 15»: стволы игрока
       const wq = rand()
-      // v89: 9 стволов — лёгкие (0-3): П-92/МК-23/УЗИ/АК-М;
-      // средние (4-7): М-416/М-16А2/АУГ/АВМ; топ (8): С-1897
+      // v93: 15 стволов — лёгкие (0-3): П-92/МК-23/УЗИ/АК-М;
+      // средние (4-8): М-416/М-16А2/АУГ/АВМ/С-1897; новинки (9-14):
+      // Г-17/П-250/«ФРОНТИР»/Л-1А1/С-17/«РОМЕО»
       const weaponId = wq < 0.4 ? weaponPool[Math.floor(rand() * 4)] :
-        wq < 0.85 ? weaponPool[4 + Math.floor(rand() * 4)] :
-          weaponPool[8]
+        wq < 0.8 ? weaponPool[4 + Math.floor(rand() * 5)] :
+          weaponPool[9 + Math.floor(rand() * 6)]
       const bot: Bot = {
         id: i,
         name,
