@@ -424,18 +424,20 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
     return
   }
   _v3.divideScalar(span)
-  // дуло — ВПЕРЁД ПО КУРСУ (бот стреляет вдоль yaw), а не строго по
-  // диагонали кистей: смесь — руки дают естественный наклон винтовки,
-  // курс держит ствол на цели (прицел в игре — вдоль +Z обёртки).
-  // v82: пистолет держат ОДНОЙ рукой по курсу (руки в диагонали
-  // «крест-накрест» гнали его вбок — VLM: «плавает под странным
-  // углом, вросся в бедро»); винтовка — как было (0.55/0.45)
+  // v92 «СТВОЛ ТРЕТЬЕГО ЛИЦА» (видео игрока: оружие торчит вверх
+  // над головой под 45-60°, «уложено на спину/затылок», крутится):
+  // смесь КУРС/диагональ-кистей 55/45 при боковой диагонали aim-позы
+  // уводила ось ствола под 45-60° вбок-вверх. Как в настоящих
+  // шутерах: ОСЬ ствола = КУРС (вперёд, чуть по вертикали кистей),
+  // кисти задают только ЦЕНТР позиции. Вертикаль от диагонали
+  // (лёгкий наклон вниз/вверх — живой хват), горизонт — ТОЛЬКО курс:
+  // вбок диагональ НЕ тянет (это и был «поворот вверх-вбок»)
   anim.root.getWorldDirection(_v6)
   _v6.y = 0
   if (_v6.lengthSq() < 1e-6) _v6.set(0, 0, 1)
-  const courseW = anim.gunPistol ? 0.85 : 0.55
-  _v6.normalize().multiplyScalar(courseW).addScaledVector(_v3, 1 - courseW)
-  if (_v6.lengthSq() < 1e-6) _v6.set(0, 0, 1)
+  _v6.normalize()
+  const gripPitch = THREE.MathUtils.clamp(_v3.y * 0.5, -0.35, 0.35)
+  _v6.y = gripPitch
   _v6.normalize()
   // v82 «вросся в бедро / плавает»: модель ЦЕНТРИРОВАНА (дуло −L/2,
   // приклад +L/2), а центр ставился у кисти — приклад уходил в тело
@@ -500,7 +502,7 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
       gun.getWorldPosition(_v5)
       _v4.copy(_v5).addScaledVector(_v6, 10)
       _v5.multiplyScalar(2).sub(_v4)
-      const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, gun.up)
+      const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, _upWorld)
       _q1.setFromRotationMatrix(m)
       gun.quaternion.copy(_q1)
     } else {
@@ -508,7 +510,7 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
       gun.getWorldPosition(_v5)
       _v4.copy(_v5).addScaledVector(_v6, 10)
       _v5.multiplyScalar(2).sub(_v4)
-      const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, gun.up)
+      const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, _upWorld)
       _q1.setFromRotationMatrix(m)
       gun.quaternion.slerp(_q1, GUN_DAMP)
     }

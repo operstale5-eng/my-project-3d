@@ -1144,6 +1144,12 @@ export function weaponLength(id: string): number {
     case 'flare': return 0.26   // v61 «ЗАРНИЦА» (раструб дула на -0.245)
     case 'saiga12': return 1.02 // v30 «ВЕТЕР» (чок до -0.58, приклад +0.43)
     case 'crossbow': return 0.99 // v31 «ЗАСОВ» (стремя до -0.67, затыльник +0.33)
+    case 'g17': return 0.31   // v93 «АРСЕНАЛ 15»
+    case 'p250': return 0.33  // v93
+    case 'colt': return 0.42  // v93 (ружьё-рукоять 1873)
+    case 'l1a1': return 1.12  // v93 (СЛР)
+    case 'scarh': return 1.02 // v93
+    case 'romero': return 0.98 // v93
     default: return 0.8
   }
 }
@@ -1362,6 +1368,13 @@ const FPS_GUN_FILES: Record<string, string> = {
   mk23: 'anim/mark23.glb',
   p92: 'anim/pistol_blend.glb',
   s1897: 'anim/remington.glb',
+  // v93 «АРСЕНАЛ 15»: +6 китов игрока (пережаты 111→23 МБ)
+  g17: 'anim/g17.glb',
+  p250: 'anim/p250.glb',
+  colt: 'anim/colt.glb',
+  l1a1: 'anim/l1a1.glb',
+  scarh: 'anim/scarh.glb',
+  romero: 'anim/romero.glb',
 }
 
 /** клипы анимированного ствола (по id) */

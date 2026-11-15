@@ -115,7 +115,12 @@ export function vmScaleForId(id: string, cls: string): number {
   if (!isRealGunId(id) && !isFpsGunId(id)) return vmScaleFor(cls)
   const L = weaponLength(id)
   const s = vmMuzzleFwd(cls) / (0.72 * L)
-  return Math.min(1.08, Math.max(0.62, s))
+  // v93 «М-416 ГИГАНТ В КАДРЕ» (репорт: «лежит боком/обрезана»):
+  // клэмп-минимум 0.62 (v91) НАСИЛЬНО раздувал длинные стволы
+  // (hk416 естественно 0.44 → 0.62: вертикаль bbox 0.79·0.62 =
+  // 0.49 м у лица — пол-экрана, рукоять за краем). Минимум 0.48:
+  // длинные стволы компактнее, дуло остаётся в кадре
+  return Math.min(1.08, Math.max(0.48, s))
 }
 
 let realGunIdSet: Set<string> | null = null
@@ -341,6 +346,18 @@ export class PlayerController {
     if (this.vmCurrentId === id) return
     // скрыть прошлые
     for (const m of this.weaponModels.values()) m.visible = false
+    // v92+v93 «КУЛАКИ УБРАТЬ» (репорт игрока: «убери эти чертовы
+    // кулаки»): БЕЗ ОРУЖИЯ — чистый экран, вьюмодели кулаков НЕТ
+    if (id === 'fists') {
+      this.vmGun.visible = false
+      this.vmMixer = null
+      this.vmFireAction = null
+      this.vmReloadAction = null
+      this.vmFlash = null
+      this.vmCurrentId = id
+      return
+    }
+    this.vmGun.visible = true
     let model = this.weaponModels.get(id)
     if (!model) {
       // v88 «АРСЕНАЛ ИГРОКА»: вьюмодель берёт FPS-комплект со
@@ -402,6 +419,58 @@ export class PlayerController {
             // половине — приклад в кадре (+0.04), иначе чистая рукоять
             const meatShift = model.userData.animatedGun ? 0.04 : 0
             model.position.z = -VM_GRIP_DEPTH - VM_POS_HIP.z - gripLocal * sc - meatShift
+            // v93 «М-416 ОБРЕЗАНА НИЗОМ» (репорт игрока: «лежит
+            // боком/уходит вниз»; центроид кадра y=−1.06 — половина
+            // модели за нижним краем): у FPS-китов в bind-позе
+            // РУКОЯТЬ/МАГАЗИН висят НИЖЕ центра на 0.2-0.4 м
+            // (hk416: bbox Y 0.79 при длине 1.47). Прошлый код ставил
+            // ЦЕНТР модели у VM_POS_HIP.y — низ уходил за экран
+            // (масштаб vmS применён к vmGun, позиция — до него).
+            // Ставим по bbox: НИЗ модели — на фикс. отступ от нижней
+            // линии взгляда, рукоять в нижнем углу, дуло в кадре
+            if (model.userData.fpsGun) {
+              // v93 «HK416 СТВОЛ В НЕБО» (репорт: «лежит боком»):
+              // FPS-киты в bind-позе ЦЕЛЯТСЯ — ствол идёт
+              // вверх-вперёд от рукояти. Печь центрирует bbox, но
+              // ДУЛО выше центра: в кадре винтовка «торчит вверх»
+              // (замер: дуло на +0.22 при взгляда). Компенсация:
+              // вычислить ось оружия ПО ВЕРШИНАМ (средний Y у 10%
+              // вершин дула/приклада) → наклонить rotation.x так,
+              // чтобы ось шла ГОРИЗОНТАЛЬНО; позицию — чтобы
+              // рукоять была в нижнем углу кадра
+              let mSum = 0, mN = 0, sSum = 0, sN = 0
+              const zSpan = bb.max.z - bb.min.z
+              model!.traverse(o => {
+                const mm = o as THREE.Mesh
+                if (!mm.isMesh || mm.name === 'flash') return
+                const arr = (mm.geometry.attributes.position?.array) as ArrayLike<number> | undefined
+                if (!arr) return
+                // геометрия fps-кита уже печена в СИСТЕМЕ модели
+                // (identity-обёртка) — локальные = модельные
+                for (let k = 0; k < arr.length; k += 3) {
+                  const z = arr[k + 2]
+                  if (z < bb.min.z + zSpan * 0.1) { mSum += arr[k + 1]; mN++ }
+                  else if (z > bb.max.z - zSpan * 0.1) { sSum += arr[k + 1]; sN++ }
+                }
+              })
+              const muzzleY = mN ? mSum / mN : 0
+              const stockY = sN ? sSum / sN : 0
+              // ось приклад→дуло: подъём на (stockY−muzzleY) по Y
+              // при ходе −zSpan по Z: хотим ГОРИЗОНТАЛЬ → pitch
+              const axisRise = (muzzleY - stockY) / Math.max(0.1, zSpan)
+              // Rx(θ): у точки с z<0 (дуло) y' = y·cosθ + |z|·sinθ:
+              // θ>0 ПОДНИМАЕТ дуло — для горизонтали нужен МИНУС
+              const pitch = -Math.atan(axisRise)
+              model!.rotation.x = THREE.MathUtils.clamp(pitch, -0.6, 0.6)
+              // вертикаль: рукоять (~28% от приклада по Z) — на
+              // уровень чуть ниже VM_POS_HIP.y; Y рукоати по оси
+              const gripZ = bb.max.z - zSpan * 0.28
+              const gripY0 = stockY + (muzzleY - stockY) * (1 - 0.28)
+              // v93: цель — верх (дуло) на NDC ~−0.55: рукоять
+              // ниже линии взгляда на ~0.16 м, дуло читается
+              model!.position.y = (VM_POS_HIP.y + 0.10) / sc - gripY0
+              model!.position.x = 0.02 / sc
+            }
           }
         }
       this.weaponModels.set(id, model)
@@ -1564,6 +1633,16 @@ export class PlayerController {
     this.vmRecoil = Math.max(0, this.vmRecoil - dt * 6)
     this.vmGun.position.z = this.vmRecoil * 0.06
     this.vmGun.position.y = -this.vmRecoil * 0.015
+    // v93 «ГДЕ АНИМАЦИЯ ВЫСТРЕЛА»: у FPS-китов кости ВЫБРОШЕНЫ
+    // (v88-статика: 62к вершин скиннинга на кадр — просевший FPS),
+    // клипы Fire неприменимы. Взамен — Заметный рывок ствола:
+    // подъём дула + откат, у fpsGun — втрое сильнее (прочитывается
+    // как работа затвора; у animatedGun свой клип Fire)
+    const curM = this.weaponModels.get(w.id)
+    const fpsK = curM?.userData.fpsGun === true
+    const rk = this.vmRecoil * (fpsK ? 3 : 1)
+    this.vmGun.rotation.x = rk * 0.045
+    this.vmGun.position.z = this.vmRecoil * (fpsK ? 0.14 : 0.06)
     // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: клипы активного ствола — затвор
     // дёргается при выстреле, магазин падает при перезарядке
     const animReloadPlaying = this.vmReloadAction?.isRunning() ?? false
