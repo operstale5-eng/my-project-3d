@@ -92,17 +92,21 @@ function vmScaleFor(cls: string): number {
  *  настоящих шутерах (жалоба: "некоторые оружие все еще большие и
  *  приближены к лицу" — M-416/РПК/АВМ вылезали вперёд до метра) */
 function vmMuzzleFwd(cls: string): number {
-  return cls === 'pistol' ? 0.20
-    : cls === 'smg' ? 0.36
-    : cls === 'ar' ? 0.46
-    : cls === 'dmr' || cls === 'sniper' ? 0.50
-    : cls === 'lmg' ? 0.54
-    : cls === 'shotgun' ? 0.44
-    : cls === 'crossbow' ? 0.42
-    : cls === 'launcher' ? 0.50
-    : cls === 'flare' ? 0.20
+  // v96 «КАК У КОЛЬТА» (репорт: «должны быть как в скриншоте
+  // v93_colt_fp.png»): референс — крупный силуэт, дуло у центра
+  // кадра. Дистанции дула от рукояти увеличены — оружие читается
+  // крупнее у всех классов
+  return cls === 'pistol' ? 0.26
+    : cls === 'smg' ? 0.44
+    : cls === 'ar' ? 0.55
+    : cls === 'dmr' || cls === 'sniper' ? 0.58
+    : cls === 'lmg' ? 0.62
+    : cls === 'shotgun' ? 0.52
+    : cls === 'crossbow' ? 0.50
+    : cls === 'launcher' ? 0.58
+    : cls === 'flare' ? 0.26
     : cls === 'binocular' ? 0.14
-    : 0.34 // melee и прочее
+    : 0.40 // melee и прочее
 }
 
 /** v83: масштаб КОНКРЕТНОГО ствола в вьюмодели. Настоящие GLB
@@ -371,7 +375,15 @@ export class PlayerController {
       // бокс-руки НЕ добавляются НИ ГДЕ (жалобы: «старые руки»,
       // «руки не нужны», руки-обёртки «близко к лицу»); кант ствола
       // остаётся (как в шутерах, без наклона при крупных стволах)
-      model!.rotation.z = -0.12
+      // v96-5 «РОМЕО СТВОЛ К ЗЕМЛЕ» (VLM-арбитраж: «ствол влево-вниз,
+      // дуло у земли»): кант −0.12 ставился ВСЕМ — у длинных стволов
+      // (Ромео/АВМ/L1A1, L≈1 м) z-наклон в ~7° опускал ДУЛО ниже
+      // приклада (ромео: дуло −0.15/−0.17, приклад +0.98/+0.21 —
+      // ружьё лежало НАКЛОННО). Кант масштабируется по длине:
+      // короткие (пистолеты, ~0.3 м) — полный −0.12; длинные —
+      // пропорционально меньше, дуло остаётся у линии взгляда
+      const L = weaponLength(id)
+      model!.rotation.z = -0.12 * Math.min(1, 0.45 / Math.max(0.25, L))
         // v82 «оружие в носу камеры»: центр модели сидел в VM_POS — у
         // длинных стволов рукоять оказывалась в ~10 см от камеры и
         // клипалась near-plane'ом (замер проекции: NDC z=−1.45!).
@@ -460,16 +472,42 @@ export class PlayerController {
               const axisRise = (muzzleY - stockY) / Math.max(0.1, zSpan)
               // Rx(θ): у точки с z<0 (дуло) y' = y·cosθ + |z|·sinθ:
               // θ>0 ПОДНИМАЕТ дуло — для горизонтали нужен МИНУС
-              const pitch = -Math.atan(axisRise)
-              model!.rotation.x = THREE.MathUtils.clamp(pitch, -0.6, 0.6)
-              // вертикаль: рукоять (~28% от приклада по Z) — на
-              // уровень чуть ниже VM_POS_HIP.y; Y рукоати по оси
-              const gripZ = bb.max.z - zSpan * 0.28
-              const gripY0 = stockY + (muzzleY - stockY) * (1 - 0.28)
-              // v93: цель — верх (дуло) на NDC ~−0.55: рукоять
-              // ниже линии взгляда на ~0.16 м, дуло читается
-              model!.position.y = (VM_POS_HIP.y + 0.10) / sc - gripY0
-              model!.position.x = 0.02 / sc
+              // v96 «КАК У КОЛЬТА»: не горизонталь, а ЛЁГКИЙ ПОДЪЁМ
+              // дула (~10°) — у референса дуло выше рукояти, читается
+              // «целься в центр»
+              const pitch = THREE.MathUtils.clamp(-Math.atan(axisRise) + 0.17, -0.6, 0.6)
+              model!.rotation.x = pitch
+              // v96 «ГЛУБОКИЕ СТВОЛЫ» (NDC-зонд: center y −0.45…−1.5
+              // у 15/15 — вьюмодель проваливалась за нижний край):
+              // position.y считался по bbox ДО поворота rotation.x —
+              // у китов с наклонной осью поворот уводил центр ещё на
+              // 0.1-0.2 м вниз. ФИКС: применяем поворот → мировой bbox
+              // ПОВЁРНУТОЙ модели → ЦЕНТР bbox в фикс. точку КАМЕРНОЙ
+              // системы (как у кольта-референса: дуло у линии взгляда,
+              // приклад у нижнего угла). Матрицы: центр bbR =
+              // vmViewPos + sc·(R·localCenter) при position=0 →
+              // position += (цель − vmViewPos − cR)/sc
+              // v96-4 «ПРИКЛАД ЗА СПИНОЙ»: центрирование по ЦЕНТРУ bbox
+              // у длинных стволов (АВМ/L1А1/«Ромео») заводило ПРИКЛАД
+              // (max.z) ЗА камеру (w<0 в NDC, точка улетала за верх
+              // кадра — «ствол вплотную»). Якорь теперь ПРИКЛАД:
+              // задняя точка bbox на фикс. глубине перед камерой,
+              // как у настоящих шутеров (приклад у плеча, дуло вперёд)
+              model!.updateMatrixWorld(true)
+              const bbR = new THREE.Box3().setFromObject(model!)
+              const cR = bbR.getCenter(new THREE.Vector3())
+              const targY = VM_POS_HIP.y + 0.045
+              const targX = 0.06
+              // приклад (maxZ) на −0.18 м от камеры: центр тогда
+              // на −0.18 − (zSpan·sc)/2 (приклад БЛИЖЕ, дуло ДАЛЬШЕ);
+              // для коротких стволов (пистолеты, zSpan·sc ≈ 0.2)
+              // центр ≈ −0.28 — то же место
+              const stockDepth = -0.18
+              const zHalf = (bbR.max.z - bbR.min.z) / 2
+              const targZ = stockDepth - zHalf
+              model!.position.y += (targY - VM_POS_HIP.y - cR.y) / sc
+              model!.position.z += (targZ - VM_POS_HIP.z - cR.z) / sc
+              model!.position.x += (targX - VM_POS_HIP.x - cR.x) / sc
             }
           }
         }
@@ -503,6 +541,22 @@ export class PlayerController {
     // v90 «БЕЗ РУК»: вьюмодель игрока — ТОЛЬКО оружие (жалоба
     // «старые руки видео когда нет оружия»; vmArms навсегда скрыты)
     this.vmArms.visible = false
+    // v97 «РУКИ ВЕРНУЛИ» (прямой запрос игрока: «сделай руки, чтобы он
+    // мог взять оружие; думаю, вращение из-за этого»): бокс-руки v82
+    // снова в кадре — составной кулак+палец+предплечье на рукояти,
+    // ладонь+сегментные фаланги на цевье, рукава из нижнего угла.
+    // Руки добавляются ПОСЛЕ постановки позы v96 (дети модели —
+    // следуют её rotation/position), ДО вычисления vmS — bbox позы
+    // в rebuild считается ДО рук (attachRealGunHands сам берёт bbox
+    // модели и кладёт кисти на ЕЁ точки хвата, позу не сдвигает:
+    // боксы рук за пределами оружия). vmArms (старые руки в
+    // нулевой системе) остаются скрыты — референс v82 «руки-обёртки
+    // близко к лицу»; новый шанс даём ТОЛЬКО рукам на точках хвата.
+    // FPS-киты несут свои bind-руки автора, выкинутые запечкой v90 —
+    // рисуем НАШИ поверх (тем же матчером кулака/ладони по bbox)
+    if (this.weaponModels.has(id) === false || !model.getObjectByName('vmHands')) {
+      this.attachRealGunHands(model)
+    }
     const fl = model.getObjectByName('flash')
     this.vmFlash = fl instanceof THREE.Mesh ? fl : null
     this.vmCurrentId = id
@@ -521,15 +575,35 @@ export class PlayerController {
   private attachRealGunHands(model: THREE.Group) {
     // v85 «АНИМИРОВАННЫЕ СТВОЛЫ»: у скелетных стволов геометрия в
     // ЛОКАЛЬНЫХ координатах FBX — берём МИРОВОЙ bbox (модель в нуле)
+    // v97 «РУКИ ВЕРНУЛИ»: FPS-киты (v88+) не несут меша 'merged' —
+    // запечка v90 оставляет fpsInner с текстурными мешами, старый
+    // путь выходил молча и руки не рисовались вовсе (живой зонд:
+    // hands:false 5/5 китов). ЕДИНЫЙ путь: bbox МОДЕЛИ, а у 'merged'
+    // — bbox геометрии (как раньше); у fpsGun система прототипа =
+    // «дуло −L/2, приклад +L/2, центр 0» — точки хвата те же доли
     let bb: THREE.Box3
     if (model.userData.animatedGun) {
       bb = new THREE.Box3().setFromObject(model)
     } else {
       const mesh = model.getObjectByName('merged') as THREE.Mesh | null
       const geo = mesh?.geometry as THREE.BufferGeometry | null
-      if (!geo) return
-      if (!geo.boundingBox) geo.computeBoundingBox()
-      bb = geo.boundingBox!
+      if (geo) {
+        if (!geo.boundingBox) geo.computeBoundingBox()
+        bb = geo.boundingBox!
+      } else {
+        // v97: нет 'merged' (fpsGun) — bbox по мировой геометрии,
+        // исключая сам vmHands (его ещё нет) и flash-маркер
+        model.updateMatrixWorld(true)
+        const bbF = new THREE.Box3()
+        model.traverse(o => {
+          const m = o as THREE.Mesh
+          if (!m.isMesh || m.name === 'flash' || m.name === 'vmHands') return
+          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox()
+          if (m.geometry.boundingBox) bbF.union(m.geometry.boundingBox)
+        })
+        if (bbF.isEmpty()) return
+        bb = bbF
+      }
     }
     const span = Math.max(0.01, bb.max.z - bb.min.z)
     const halfW = Math.max(0.024, (bb.max.x - bb.min.x) / 2)
