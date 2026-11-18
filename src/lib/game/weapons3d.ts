@@ -2111,10 +2111,18 @@ function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
     // матрицей M) — прототип в системе «дуло −L/2, приклад +L/2»
     proto.add(inner)
     proto.updateMatrixWorld(true)
-    // вспышка на дуле (контракт)
+    // v96 «ФЛЕШ НЕ НА ДУЛЕ» (арбитраж VLM по «Ромео»: кружок flash
+    // сидел на теле, ствол продолжался дальше): геометрия китов
+    // длиннее табличного L (гистограмма ромео: дуло до −0.70 при
+    // flash −0.45) — flash по РЕАЛЬНОМУ min.z геометрии, а не −L/2
+    let realMinZ = -L / 2
+    {
+      const bbF = new THREE.Box3().setFromObject(inner)
+      if (!bbF.isEmpty()) realMinZ = bbF.min.z
+    }
     const fm = new THREE.MeshBasicMaterial({ color: 0xffcc55, transparent: true, opacity: 0, depthWrite: false })
     const flash = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), fm)
-    flash.position.set(0, 0, -L / 2 + 0.04)
+    flash.position.set(0, 0, Math.max(-1.5, realMinZ + 0.04))
     flash.name = 'flash'
     inner.add(flash)
     return proto
