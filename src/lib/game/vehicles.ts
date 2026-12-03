@@ -7,11 +7,12 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS, waterSurfaceAt, ROWBOAT_SPOT } from './world'
+import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS, waterSurfaceAt, ROWBOAT_SPOT, BUMP_SPOTS } from './world'
 import type { Collider, Town } from './world'
 import type { PlayerController } from './player'
 import type { Bot } from './bots'
 import type { GameAudio } from './audio'
+import { buildVehicleModel, vehicleWheelR, onVehiclesLoaded, upgradeVehiclesToGLB } from './vehicles3d'
 
 export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck' | 'pickup' | 'rowboat' | 'bike'
 
@@ -40,6 +41,9 @@ export interface Vehicle {
   maxSpeed: number
   accel: number
   steerRate: number
+  /** v149 «ПОДВЕСКА» (восстановлено в v157): обороты мотора, об/мин —
+   *  псевдо-КПП: холостые 900 + доля от максималки, звук от них */
+  rpm: number
   smokeT: number
   dustT: number
   wheelR: number       // v16: радиус колеса (крутятся честно — у мото он другой)
@@ -53,6 +57,12 @@ export interface Vehicle {
   unstuckT: number     // сколько ещё сдавать назад
   unstuckDir: number   // v19.1: руль при задном ходе (+1/-1), чередуем стороны
   runHitCd: number     // v20: кулдаун наезда на игрока (один удар за проезд)
+  // v162 «ПОДВЕСКА»: реальный руль с инерцией + занос кормы
+  steerReal?: number   // фактический угол руля (0..1, с инерцией баранки)
+  driftYaw?: number    // угол заноса (курс ≠ направление движения)
+  // v162 «ПОДВЕСКА»: пружинная подвеска каждого колеса
+  susp?: { y: number; vy: number }[]  // сжатие/скорость пружины по колёсам
+  accSmooth?: number   // сглаженное ускорение (клевок корпуса)
 }
 
 export interface VehicleHooks {
@@ -1181,11 +1191,20 @@ export class VehicleManager {
   // v60 «ПЛАВНОСТЬ»: радиус отсечения техники по дистанции
   // (как у ботов — привязка к туману из game.ts)
   cullDistSq = 700 * 700
+  /** v162 «ПОГОДА-ФИЗИКА»: сцепление с дорогой 0..1 (1 = сухо).
+   *  game.ts обновляет каждый кадр из weather.gripK: дождь
+   *  удлиняет тормозной путь и срывает занос */
+  roadGrip = 1
 
   constructor(scene: THREE.Scene, rand: () => number, towns: Town[], audio: GameAudio, quality: 'low' | 'high' | 'ultra') {
     this.scene = scene
     this.audio = audio
     this.hi = quality !== 'low'
+
+    // v152R: GLB могли уже догрузиться (или догрузятся позже конструктора).
+    // По готовности — пересобрать вид ВСЕХ живых машин (процедурный фолбэк
+    // → текстурные модели автора); физика/коллайдеры/курс не трогаем
+    onVehiclesLoaded(() => this.upgradeAllToGLB())
 
     // точки спавна вдоль дорог между локациями
     const spots: THREE.Vector3[] = []
@@ -1255,7 +1274,11 @@ export class VehicleManager {
   private spawn(kind: VehicleKind, pos: THREE.Vector3, rand: () => number, yawOverride?: number): Vehicle {
     const paint = PAINTS[Math.floor(rand() * PAINTS.length)]
     const isPickup = kind === 'pickup'
-    const built = isPickup
+    // v152R «ВОССТАНОВЛЕНИЕ»: GLB-модели с текстурами (модуль v147/v150).
+    // Контракт билдеров тот же (group/wheels/frontSteer/wheelR) — подмена
+    // бесшовная; фолбэк на процедурные, если GLB ещё не загружен.
+    const glb = buildVehicleModel(kind)
+    const built = glb ?? (isPickup
       ? buildPickup(this.hi)
       : kind === 'jeep' ? buildJeep(paint, this.hi)
         : kind === 'buggy' ? buildBuggy(paint, this.hi)
@@ -1263,7 +1286,7 @@ export class VehicleManager {
             : kind === 'truck' ? buildTruck(paint, this.hi)
               : kind === 'rowboat' ? buildRowboat(this.hi)
                 : kind === 'bike' ? buildBicycle(paint, this.hi)
-                  : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi)
+                  : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi))
     const yaw = yawOverride ?? rand() * Math.PI * 2
     built.group.position.copy(pos)
     built.group.rotation.y = yaw
@@ -1307,10 +1330,11 @@ export class VehicleManager {
       collider,
       maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isRow ? 4.2 : isMoto ? 33 : isTruck ? 16.5 : isPickup ? 25 : isBike ? 12.5 : 29,
       accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isRow ? 1.7 : isMoto ? 10.5 : isTruck ? 4.6 : isPickup ? 6.0 : isBike ? 3.0 : 8.6,
-      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isRow ? 1.1 : isMoto ? 2.5 : isTruck ? 1.05 : isPickup ? 1.55 : isBike ? 2.4 : 2.15,
+      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isRow ? 1.1 : isMoto ? 2.5 : isTruck ? 1.4 : isPickup ? 1.9 : isBike ? 2.4 : 2.15,
+      rpm: 900,
       smokeT: 0,
       dustT: 0,
-      wheelR: isMoto ? 0.33 : isTruck ? 0.62 : isPickup ? 0.5 : isBike ? 0.34 : 0.46,
+      wheelR: glb ? (vehicleWheelR(kind) ?? (isMoto ? 0.33 : isTruck ? 0.62 : isPickup ? 0.5 : isBike ? 0.34 : 0.46)) : (isMoto ? 0.33 : isTruck ? 0.62 : isPickup ? 0.5 : isBike ? 0.34 : 0.46),
       botDriver: null,
       botTarget: new THREE.Vector3(),
       stuckT: 0,
@@ -1325,6 +1349,27 @@ export class VehicleManager {
   current(): Vehicle | null {
     for (const v of this.vehicles) if (v.occupied) return v
     return null
+  }
+
+  /** v152R: пересобрать вид всех живых машин до GLB (грузы пришли
+   *  после спавна). Меняет mesh-содержимое на месте, обновляет
+   *  wheels/frontSteer/wheelR; коллайдер/HP/скорость не трогаем */
+  private upgradeAllToGLB(): void {
+    const entries = this.vehicles
+      .filter(v => !v.destroyed)
+      .map(v => ({ kind: v.kind, mesh: v.mesh, pos: v.pos, yaw: v.yaw, scene: this.scene }))
+    const results = upgradeVehiclesToGLB(entries)
+    let n = 0
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i]
+      if (!r.upgraded) continue
+      const v = this.vehicles[i]
+      v.wheels = r.wheels
+      v.frontSteer = r.frontSteer
+      if (r.wheelR > 0) v.wheelR = r.wheelR
+      n++
+    }
+    if (n) console.log('[vehicles3d] GLB-апгрейд:', n, 'машин')
   }
 
   nearest(pos: THREE.Vector3, maxD: number): Vehicle | null {
@@ -1476,7 +1521,10 @@ export class VehicleManager {
   // позиция водительского места в мире (v19: public — боты тоже садятся)
   seatWorld(v: Vehicle): THREE.Vector3 {
     const lx = v.kind === 'jeep' ? -0.42 : 0
-    const lz = v.kind === 'jeep' ? 0.2 : isWatercraft(v.kind) ? -1.25 : v.kind === 'moto' ? -0.3 : v.kind === 'truck' ? 2.05 : v.kind === 'bike' ? -0.18 : 0.15
+    // v164: у GLB-катера нос до +3.75, корма −1.15 — старое lz=−1.25
+    // клало глаза игрока ВНУТРИ кормовой надстройки (клип камеры);
+    // сдвигаем в кабину (z≈0..1 у GLB)
+    const lz = v.kind === 'jeep' ? 0.2 : isWatercraft(v.kind) ? (v.kind === 'boat' ? 0.2 : -0.6) : v.kind === 'moto' ? -0.3 : v.kind === 'truck' ? 2.05 : v.kind === 'bike' ? -0.18 : 0.15
     const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'rowboat' ? 0.75 : v.kind === 'moto' ? 1.06 : v.kind === 'truck' ? 2.05 : v.kind === 'bike' ? 1.02 : 0.88
     const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
     return new THREE.Vector3(
@@ -1519,11 +1567,15 @@ export class VehicleManager {
         this.updateBoat(v, dt, throttle, steerIn, braking)
       } else if (!v.destroyed) {
         // ---- продольная динамика ----
+        // v162 «ПОГОДА-ФИЗИКА»: мокрый асфальт — слабее тормоз
+        // (grip 0.62 в ливень: тормозной путь ×1.6) и медленнее
+        // разгон (колёса буксуют)
+        const grip = this.roadGrip
         if (braking) {
           const s = Math.sign(v.speed)
-          v.speed -= s * Math.min(Math.abs(v.speed), 16 * dt)
+          v.speed -= s * Math.min(Math.abs(v.speed), 16 * grip * dt)
         } else if (throttle > 0) {
-          v.speed += v.accel * dt * Math.max(0.25, 1 - v.speed / v.maxSpeed)
+          v.speed += v.accel * (0.55 + 0.45 * grip) * dt * Math.max(0.25, 1 - v.speed / v.maxSpeed)
         } else if (throttle < 0) {
           if (v.speed > 0.4) v.speed -= 18 * dt
           else v.speed -= v.accel * 0.5 * dt
@@ -1553,9 +1605,37 @@ export class VehicleManager {
         }
 
         // ---- руление ----
-        const sf = Math.max(-1, Math.min(1, v.speed / 9))
-        v.yaw += steerIn * v.steerRate * sf * dt
-        v.steerVis += (steerIn * 0.42 - v.steerVis) * Math.min(1, dt * 8)
+        // v162 «РЕАЛИЗМ»: руль с инерцией (баранку нельзя повернуть
+        // мгновенно; на скорости угол руля меньше) + занос кормы:
+        // при резком повороте на скорости машина скользит боком
+        // v164 «ОСТРЫЙ РУЛЬ»: жалоба «плохо поворачивается» — три корня:
+        // 1) срез угла руля на скорости до 45% (радиус 52 м на максималке
+        //    джипа — разворот 180° через 162 м дуги!); 2) рамп полной
+        //    резкости только к 9 м/с; 3) инерция баранки τ=0.24с.
+        // Теперь: срез максимум −30% (радиус ~35 м), рамп к 6 м/с,
+        // баранка τ≈0.11с; колёса рисуют ЧЕСТНЫЙ угол (Ackermann из
+        // фактической кривизны — раньше показывали радиус в 2.4-3.7 раза
+        // теснее фактического: «колёса повернуты, машина едет прямо»)
+        const sf = Math.max(-1, Math.min(1, v.speed / 6))
+        const steerMax = 0.55 * (1 - Math.min(0.30, Math.abs(v.speed) / v.maxSpeed * 0.4))
+        const steerTarget = steerIn * steerMax
+        v.steerReal = (v.steerReal ?? 0) + (steerTarget - (v.steerReal ?? 0)) * Math.min(1, dt * 9)
+        v.yaw += v.steerReal * v.steerRate * sf * dt
+        const yawRateNow = v.steerReal * v.steerRate * sf
+        const steerVisT = Math.atan(2.6 * yawRateNow / Math.max(1, Math.abs(v.speed)))
+        v.steerVis += (steerVisT - v.steerVis) * Math.min(1, dt * 10)
+        // ЗАНОС: боковое сцепление падает со скоростью И в дождь
+        // (roadGrip<1: срыв в скольжение заметно легче); резкая смена
+        // курса на 8+ м/с срывает корму в скольжение
+        const latGrip = (0.9 - Math.min(0.45, Math.abs(v.speed) / 30)) * grip
+        const yawRate = v.steerReal * v.steerRate * sf
+        if (Math.abs(yawRate) > 0.35 && Math.abs(v.speed) > 8) {
+          v.driftYaw = (v.driftYaw ?? 0) + yawRate * dt * (1 - latGrip) * 2.2
+          v.driftYaw *= Math.exp(-2.6 * dt)
+        } else {
+          v.driftYaw = (v.driftYaw ?? 0) * Math.exp(-4 * dt)
+        }
+        v.speed *= Math.exp(-Math.abs(v.driftYaw ?? 0) * 0.5 * dt)
         fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
 
         // ---- движение подтактами + столкновения ----
@@ -1636,6 +1716,68 @@ export class VehicleManager {
 
         // ---- вертикаль (пандусы мостов — плавные ступени палубы) ----
         v.pos.y += (th - v.pos.y) * Math.min(1, dt * 9)
+
+        // ---- v162 «ПОДВЕСКА»: пружина на каждое колесо ----
+        // рельеф ПОД каждым колесом сжимает пружину: на кочке колесо
+        // уходит ВВЕРХ, в выбоине распускается ВНИЗ — как в реале.
+        // v163 БАГФИКС: знак был ПЕРЕВЁРНУТ ((ось−r)−земля вместо
+        // земля−(ось−r)): на кочке колесо проваливалось СКВОЗЬ неё,
+        // а в выбоине подскакивало; держатель — надёжный маркер
+        // userData.suspHold (steer-группа или само колесо), а не
+        // эвристика lengthSq (позиция (0,0.46,0) давала false)
+        if (v.wheels.length && !v.susp) v.susp = v.wheels.map(() => ({ y: 0, vy: 0 }))
+        if (v.susp && v.wheels.length === v.susp.length) {
+          const cy2 = Math.cos(v.yaw), sy2 = Math.sin(v.yaw)
+          for (let wi = 0; wi < v.wheels.length; wi++) {
+            const wm = v.wheels[wi]
+            const sp = v.susp[wi]
+            const ud = wm.userData as { suspHold?: THREE.Object3D }
+            if (!ud.suspHold) {
+              // держатель: steer-группа, если колесо в ней (позиция
+              // колеса нулевая), иначе само колесо
+              ud.suspHold = wm.position.lengthSq() < 1e-9 && wm.parent && wm.parent !== v.mesh
+                ? wm.parent : wm
+              ;(ud.suspHold.userData as { baseY?: number }).baseY = ud.suspHold.position.y
+            }
+            const holder = ud.suspHold
+            // мировая позиция оси колеса
+            const wx = v.pos.x + (holder.position.x * cy2 + holder.position.z * sy2)
+            const wz = v.pos.z + (-holder.position.x * sy2 + holder.position.z * cy2)
+            const wy = v.pos.y + holder.position.y
+            let ground = groundHeight(wx, wz, wy + 1.2)
+            // v163 «ПОЛИЦЕЙСКИЙ»: профиль гребня — колёса КАТЯТСЯ по
+            // нему (трапеция: подъём 0.55м до вершины 0.26, спуск),
+            // корпус не «видит» его в groundHeight (не террейн)
+            for (const bp of BUMP_SPOTS) {
+              const rx = wx - bp.x, rz = wz - bp.z
+              const along = rx * bp.ux + rz * bp.uz          // вдоль дороги
+              const cross = rx * -bp.uz + rz * bp.ux         // поперёк
+              if (Math.abs(along) < 0.85 && Math.abs(cross) < 3.5) {
+                const prof = Math.min(1, (0.85 - Math.abs(along)) / 0.55)
+                const gy = bp.y + bp.h * prof
+                if (gy > ground) ground = gy
+              }
+            }
+            // сжатие пружины: ЗЕМЛЯ выше «оси минус радиус» → колесо
+            // вверх (+), ниже → колесо вниз (−); клампим ходом ±0.14
+            const want = Math.max(-0.14, Math.min(0.14, ground - (wy - v.wheelR)))
+            // пружина-демпфер: k=34, c=7 (критическое ~15 — чуть
+            // недодемпфировано, машина «дышит» после кочки)
+            const k = 34, c = 7
+            sp.vy += ((want - sp.y) * k - sp.vy * c) * dt
+            sp.y += sp.vy * dt
+            sp.y = Math.max(-0.14, Math.min(0.14, sp.y))
+            holder.position.y = (holder.userData as { baseY: number }).baseY + sp.y
+          }
+        }
+
+        // ---- v162 «РЕАЛИЗМ»: клевки корпуса (разгон — назад, тормоз — вперёд)
+        const prevSp = (v as { prevSpeed?: number }).prevSpeed
+        const acc = prevSp === undefined ? 0 : (v.speed - prevSp) / Math.max(dt, 1e-4)
+        ;(v as { prevSpeed?: number }).prevSpeed = v.speed
+        v.accSmooth = (v.accSmooth ?? 0) + (acc - (v.accSmooth ?? 0)) * Math.min(1, dt * 4)
+        const squat = Math.max(-0.05, Math.min(0.05, -(v.accSmooth ?? 0) * 0.006))
+        ;(v as { squatVal?: number }).squatVal = squat
       }
 
       // ---- сбиваем ботов ----
@@ -1785,8 +1927,15 @@ export class VehicleManager {
         const hL = groundHeight(v.pos.x + cosY * 0.9, v.pos.z - sinY * 0.9, v.pos.y + 1.2)
         const hR = groundHeight(v.pos.x - cosY * 0.9, v.pos.z + sinY * 0.9, v.pos.y + 1.2)
         const k = Math.min(1, dt * 6)
-        v.mesh.rotation.x += (Math.atan2(hB - hF, 2.8) - v.mesh.rotation.x) * k
-        v.mesh.rotation.z += (Math.atan2(hL - hR, 1.8) - v.mesh.rotation.z) * k
+        // v162 «РЕАЛИЗМ»: + клевок от разгона/торможения (squat) и
+        // крен корпуса В ПОВОРОТЕ (центробежная сила: наружу поворота)
+        const squat = (v as { squatVal?: number }).squatVal ?? 0
+        const speedK = Math.min(1, Math.abs(v.speed) / v.maxSpeed)
+        const leanT = -(v.steerVis / 0.42) * speedK * 0.075  // до ~4° в вираже
+        const pitchT = Math.atan2(hB - hF, 2.8) + squat
+        const rollT = Math.atan2(hL - hR, 1.8) + leanT
+        v.mesh.rotation.x += (pitchT - v.mesh.rotation.x) * k
+        v.mesh.rotation.z += (rollT - v.mesh.rotation.z) * k
         v.mesh.position.copy(v.pos)
         v.mesh.rotation.y = v.yaw
       }
@@ -1798,14 +1947,19 @@ export class VehicleManager {
 
       // ---- пыль из-под колёс (у лодок — след в updateBoat) ----
       // v60: пыль/дым дальней техники не спавним — мёртвые спрайты
+      // v162 «ПОГОДА-ФИЗИКА»: в дождь из-под колёс БРЫЗГИ (белёсые,
+      // летят выше), на сухом — пыль, как раньше
       if (vehVis && !isWatercraft(v.kind) && Math.abs(v.speed) > 7) {
         v.dustT -= dt
         if (v.dustT <= 0) {
           v.dustT = 0.13
+          const wet = this.roadGrip < 0.9
           for (const sx of [-0.9, 0.9]) {
             const wx = v.pos.x - fwd.x * 1.3 + cosY * sx
             const wz = v.pos.z - fwd.z * 1.3 - sinY * sx
-            this.hooks?.onParticles(new THREE.Vector3(wx, v.pos.y + 0.25, wz), 0x9a8a70, 2, 1.4)
+            this.hooks?.onParticles(
+              new THREE.Vector3(wx, v.pos.y + 0.25, wz),
+              wet ? 0xcfdbe2 : 0x9a8a70, 2, wet ? 2.1 : 1.4)
           }
         }
       }
@@ -1882,9 +2036,14 @@ export class VehicleManager {
       if (v.occupied && !v.destroyed) {
         const seat = this.seatWorld(v)
         player.pos.copy(seat)
+        // v149 «ПОДВЕСКА» (восстановлено в v157): обороты — псевдо-КПП
+        // (холостые 900 → ~5800 на максималке), сглаженные к цели по
+        // газу/скорости; звук строит частоту от них (audio.engineUpdate)
+        const rpmTarget = 900 + Math.abs(v.speed) / v.maxSpeed * 4900 + Math.abs(throttle) * 700
+        v.rpm += (rpmTarget - v.rpm) * Math.min(1, dt * 3)
         // v56: вёсельная лодка — без мотора (гребём тихо);
         // v59: велосипед — тоже (шины шуршат, не гудят)
-        if (v.kind !== 'rowboat' && v.kind !== 'bike') this.audio.engineUpdate(v.speed, Math.abs(throttle))
+        if (v.kind !== 'rowboat' && v.kind !== 'bike') this.audio.engineUpdate(v.speed, Math.abs(throttle), v.rpm)
       }
       // v19 «ПЕРЕКАТ»: бот-водитель — позиция за рулём (в его update
       // бот сам решает, когда выйти; здесь только синхронизация)
