@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
+import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -787,8 +787,10 @@ export class Game {
    *  CanvasTexture с каплями/потёками; перерисовка ~20 Гц.
    *  v169: + щётки-дворники (wiperL/wiperR — пивоты у низа кадра,
    *  смахивают капли в зоне прохода) и ЗАПОТЕВАНИЕ (fog α по
-   *  wetness, проявляется медленнее дождя) */
-  private dropsOverlay: { mesh: THREE.Mesh; tex: THREE.CanvasTexture; cv: HTMLCanvasElement; drops: { x: number; y: number; r: number; vy: number; life: number }[]; t: number; k: number; wipers: { grp: THREE.Group; rest: number; amp: number; phase: number; px: number; py: number }[] | null } | null = null
+   *  wetness, проявляется медленнее дождя).
+   *  v170: + muds — коричневые кляксы грязи с грунтовки (не
+   *  сползают, смахиваются дворниками насухо за 2 прохода) */
+  private dropsOverlay: { mesh: THREE.Mesh; tex: THREE.CanvasTexture; cv: HTMLCanvasElement; drops: { x: number; y: number; r: number; vy: number; life: number }[]; t: number; k: number; wipers: { grp: THREE.Group; rest: number; amp: number; phase: number; px: number; py: number }[] | null; muds: { x: number; y: number; r: number; life: number; wip: number }[] } | null = null
   /** v76 «ЦИКЛОН»: прогресс суток 0..1 — БР: min(1,t/630);
    *  свободный мир: непрерывный круг DAY_LOOP (день→ночь→РАССВЕТ) */
   private _dayP = 0
@@ -1443,7 +1445,7 @@ export class Game {
       mesh.visible = false
       mesh.layers.set(0)
       this.camera.add(mesh)
-      this.dropsOverlay = { mesh, tex, cv, drops: [], t: 0, k: 0, wipers: null }
+      this.dropsOverlay = { mesh, tex, cv, drops: [], t: 0, k: 0, wipers: null, muds: [] }
       // v169 «ДВОРНИКИ»: щётки стеклоочистителей — 2 пивота у низа
       // кадра (z=-0.31, ПЕРЕД планом капель — лезвие поверх капель);
       // качаются при дожде в кабинах (truck/pickup/jeep/boat),
@@ -5427,6 +5429,13 @@ export class Game {
 
     // ---- погода: фронталы живой погоды (облачность/дождь/гроза/
     // туман), дождь следует за камерой, молнии бьют вспышкой ----
+    // v170 «КОСЫЙ ДОЖДЬ»: мировая скорость игрока (в машине — по
+    // курсу/скорости) наклоняет штрихи дождя навстречу движению
+    {
+      const cv = this.vehicles.current()
+      this.weather.camVel.x = cv ? Math.sin(cv.yaw) * cv.speed : 0
+      this.weather.camVel.z = cv ? Math.cos(cv.yaw) * cv.speed : 0
+    }
     const wres = this.weather.update(dt, this.camera.position, this.matchTime)
     // v162 «ПОГОДА-ФИЗИКА»: сцепление транспорта с дорогой — от дождя
     // (ливень: тормозной путь ×1.6, занос срывается легче)
@@ -5457,6 +5466,43 @@ export class Game {
         }
       }
     }
+    // v170 «ГРЯЗНЫЙ КУЗОВ»: накопленная грязь (vehicles.ts растит
+    // dirtK на грунтовке в мокрость) буреет краску кузовов —
+    // части 'bodyTex' (не колёса/стёкла); свой кэш сухого цвета
+    // (colorDry) и гистерезис 0.03, мойка у АЗС сбрасывает в 0
+    {
+      let anyDirt = false
+      for (const v of this.vehicles.vehicles) {
+        const dk = v.dirtK ?? 0
+        const ap = (v as unknown as { _dirtApplied?: number })._dirtApplied ?? 0
+        if (Math.abs(dk - ap) > 0.03) anyDirt = true
+      }
+      if (anyDirt) {
+        for (const v of this.vehicles.vehicles) {
+          if (v.destroyed) continue
+          const dk = v.dirtK ?? 0
+          const ap = (v as unknown as { _dirtApplied?: number })._dirtApplied ?? 0
+          if (Math.abs(dk - ap) <= 0.03) continue
+          ;(v as unknown as { _dirtApplied?: number })._dirtApplied = dk
+          v.mesh.traverse(o => {
+            const m = o as THREE.Mesh
+            // только кузов: у GLB-сборки части кузова все 'bodyTex'
+            if (!m.material || m.name !== 'bodyTex') return
+            const mats = Array.isArray(m.material) ? m.material : [m.material]
+            for (const mm of mats) {
+              // кузовная краска живёт в MeshStandardMaterial (GLB)
+              // или MeshLambertMaterial (процедурный фолбэк)
+              if (!(mm instanceof THREE.MeshStandardMaterial) && !(mm instanceof THREE.MeshLambertMaterial)) continue
+              const ud = mm.userData as { colorDry?: THREE.Color }
+              if (!ud.colorDry) ud.colorDry = mm.color.clone()
+              // грязь: краска → бурая (грязевой микс ×0.55·dirtK)
+              mm.color.copy(ud.colorDry!)
+              mm.color.lerp(new THREE.Color(0x4a3b28), dk * 0.55)
+            }
+          })
+        }
+      }
+    }
     // v166: АКВАПЛАНИРОВАНИЕ — лужи в полный рост бьют по управляемости
     // (руль/тормоз ×(1 − 0.5·depth), брызги-«фонтан» из-под колёс)
     this.vehicles.puddleDepth = (x, z) => this.weather.puddleDepthAt(x, z)
@@ -5478,6 +5524,31 @@ export class Game {
       }
       return near(DIRT_ROAD_PTS, 7) || near(OILFIELD_PATH, 7)
         || near(GES_PATH, 7) || near(ARTESIAN_PATH, 5)
+    }
+    // v170 «МОЙКА»: зона самообслуживания у АЗС «Галоген» —
+    // стоящая в зоне машина СМЫВАЕТ накопленную грязь (~6 с до
+    // чистого кузова), брызги-пена вокруг; после смыва тост один раз
+    {
+      const cv = this.vehicles.current()
+      if (cv && !cv.destroyed && Math.abs(cv.speed) < 0.5) {
+        const dx = cv.pos.x - WASH_ZONE.x, dz = cv.pos.z - WASH_ZONE.z
+        if (dx * dx + dz * dz < WASH_ZONE.r * WASH_ZONE.r) {
+          const hadDirt = (cv.dirtK ?? 0) > 0.08
+          // пена-брызги вокруг машины (реже, чем колёсные, — экономно)
+          if (this.rand() < 0.35) {
+            this.spawnParticles(new THREE.Vector3(
+              cv.pos.x + (this.rand() - 0.5) * 3, cv.pos.y + 0.3, cv.pos.z + (this.rand() - 0.5) * 2.5),
+              0xbfe0f0, 3, 2.2)
+          }
+          if (hadDirt) {
+            cv.dirtK = Math.max(0, (cv.dirtK ?? 0) - dt / 6)
+            if (cv.dirtK <= 0.08) {
+              cv.dirtK = 0
+              this.callbacks.onEventToast?.('МОЙКА', 'кузов чист — вода в радугу')
+            }
+          }
+        }
+      }
     }
     // v167 «МОКРЫЙ АСФАЛЬТ» + «БЛЕСК КУЗОВА»: асфальт темнеет в
     // дождь (×(1−0.38·wet) — мокрая дорога заметно темнее сухой и
@@ -5572,7 +5643,7 @@ export class Game {
           }
         }
       }
-      if (want || ov.drops.length || fogOn) {
+      if (want || ov.drops.length || fogOn || ov.muds.length) {
         ov.t += dt
         if (ov.t >= 0.05) {
           const step = ov.t
@@ -5585,6 +5656,20 @@ export class Game {
               r: 1.2 + Math.random() * 2.4, vy: 6 + Math.random() * 22,
               life: 2 + Math.random() * 4,
             })
+          }
+          // v170 «ГРЯЗЬ НА СТЕКЛЕ»: на грунтовке в мокрость брызги
+          // из-под колёс летят на лобовое — крупные коричневые
+          // кляксы в нижней трети (от колёс), живут дольше капель
+          if (drv && Math.abs(drv.speed) > 5 && this.weather.wetness > 0.3
+            && this.vehicles.dirtAt(drv.pos.x, drv.pos.z)
+            && ov.muds.length < 26) {
+            const mSpawn = Math.min(4, Math.floor(Math.abs(drv.speed) / 9))
+            for (let k = 0; k < mSpawn; k++) {
+              if (Math.random() < 0.55) ov.muds.push({
+                x: 24 + Math.random() * 208, y: 84 + Math.random() * 52,
+                r: 2.5 + Math.random() * 4.5, life: 10 + Math.random() * 10, wip: 0,
+              })
+            }
           }
           // дворники смахивают: полоса ±5px вдоль отрезка
           // пивот→кончик рычага (в координатах канваса)
@@ -5618,12 +5703,45 @@ export class Game {
             }
             if (d.life <= 0 || d.y > 150) ov.drops.splice(i, 1)
           }
+          // грязь со стекла: дворник тащит медленнее (2 прохода):
+          // каждое касание ослабляет кляксу (wip +1), на 3 — смахнута
+          for (let i = ov.muds.length - 1; i >= 0; i--) {
+            const m = ov.muds[i]
+            m.life -= step
+            if (wipSegs.length) {
+              let hit = false
+              for (const [ax, ay, bx, by] of wipSegs) {
+                const abx = bx - ax, aby = by - ay
+                const L2 = abx * abx + aby * aby || 1
+                const t = Math.max(0, Math.min(1, ((m.x - ax) * abx + (m.y - ay) * aby) / L2))
+                const dx = m.x - (ax + abx * t), dy = m.y - (ay + aby * t)
+                if (dx * dx + dy * dy < (6 + m.r) ** 2) { hit = true; break }
+              }
+              if (hit) {
+                m.wip++
+                m.x += (Math.random() - 0.5) * 3   // размазывается
+                if (m.wip >= 3) { ov.muds.splice(i, 1); continue }
+              }
+            }
+            if (m.life <= 0) ov.muds.splice(i, 1)
+          }
           const ctx = ov.cv.getContext('2d')!
           ctx.clearRect(0, 0, 256, 144)
           // запотевание — матовый налёт ПОВЕРХ всего стекла
           if (fogOn) {
             ctx.fillStyle = `rgba(226,232,238,${ov.k * 0.38})`
             ctx.fillRect(0, 0, 256, 144)
+          }
+          // грязевые кляксы (под запотеванием — они на стекле)
+          for (const m of ov.muds) {
+            const a = Math.min(1, m.life / 4) * (0.5 - m.wip * 0.1)
+            // тело кляксы — рваный край: 3 наложенных круга
+            ctx.fillStyle = `rgba(74,59,40,${a})`
+            ctx.beginPath()
+            ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2)
+            ctx.arc(m.x + m.r * 0.5, m.y - m.r * 0.3, m.r * 0.6, 0, Math.PI * 2)
+            ctx.arc(m.x - m.r * 0.4, m.y + m.r * 0.4, m.r * 0.5, 0, Math.PI * 2)
+            ctx.fill()
           }
           for (const d of ov.drops) {
             const a = Math.min(1, d.life) * (0.22 + d.r * 0.09)

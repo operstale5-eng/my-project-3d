@@ -650,6 +650,11 @@ export const OILFIELD = {
  *  площадки; у колонок на мокром бетоне радужные плёнки топлива */
 export const GAS_STATION = { x: 465, z: 172 }
 
+/** v170 «МОЙКА»: зона самообслуживания на площадке АЗС — мировые
+ *  координаты центра и радиус (наполняется в buildWorld, рядом с
+ *  знаком и лотком; триггер смыва грязи в game.ts) */
+export const WASH_ZONE = { x: 465, z: 172, r: 2.6 }
+
 // v54: грунтовка Разъезд «ПОЛДЕНЬ» → промысел (по сухому гребню
 // между южной бухтой и распадком; высоты 6.5→9.5, без воды)
 export const OILFIELD_PATH: [number, number][] = [
@@ -6131,6 +6136,90 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // АЗС «Галоген» на Р-10 (Порт → Железногорск): 22 м от оси дороги,
   // осево-выровненная площадка на плоском краю «плашки» Порта
   addGasStation(465, 172)
+
+  // ============================================================
+  // v170 «МОЙКА»: зона самообслуживания на юго-западном углу
+  // площадки АЗС — врезанный в бетон лоток с решёткой, шланг на
+  // катушке, знак «МОЙКА» и painted-рамка зоны. Стоящая в зоне
+  // машина отмывается от грязи за ~6 с (game.ts)
+  // ============================================================
+  {
+    const cx = 465, cz = 172
+    const y = meshHeight(cx, cz)
+    if (y > 2.5) {
+      const g = new THREE.Group()
+      g.position.set(cx, y, cz)
+      // зона в ЛОКАЛЬНЫХ координатах станции (pad 15×11, верх +0.12):
+      // юго-западный сектор, не задевая колонки (z=+1.6) и киоск
+      const wx = -4.2, wz = 3.6           // центр зоны
+      // врезанный лоток-мойка: тёмная плита чуть ниже уровня бетона
+      const bayMat = lam(0x3a3d42)
+      const bay = new THREE.Mesh(boxGeo, bayMat)
+      bay.scale.set(5.0, 0.1, 2.4)
+      bay.position.set(wx, 0.1, wz)
+      bay.receiveShadow = hi
+      g.add(bay)
+      // решётка-«грязеуловитель» вдоль лотка (тёмные полосы)
+      for (let i = -2; i <= 2; i++) {
+        const bar = new THREE.Mesh(boxGeo, lam(0x23252a))
+        bar.scale.set(0.34, 0.11, 2.2)
+        bar.position.set(wx + i * 1.05, 0.115, wz)
+        g.add(bar)
+      }
+      // пенный столбик-мойдодыр с щёткой (западный торец зоны)
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 1.25, 10), lam(0x4a7f6f))
+      post.position.set(wx - 2.9, 0.7, wz)
+      post.castShadow = hi
+      g.add(post)
+      const brushHead = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.5, 10), lam(0x2e6d54))
+      brushHead.position.set(wx - 2.9, 1.45, wz)
+      brushHead.castShadow = hi
+      g.add(brushHead)
+      // шланг на катушке у столбика
+      const reel = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.07, 8, 14), lam(0x8a9096))
+      reel.position.set(wx - 2.9, 0.85, wz + 0.45)
+      reel.rotation.y = Math.PI / 2
+      g.add(reel)
+      // знак «МОЙКА» на столбике (лицом на зону, на север)
+      const sign = textPanel(1.7, 0.75, (gc, w, h) => {
+        gc.fillStyle = '#1d6e50'
+        gc.fillRect(0, 0, w, h)
+        gc.strokeStyle = '#d8f5e8'
+        gc.lineWidth = 4
+        gc.strokeRect(4, 4, w - 8, h - 8)
+        gc.fillStyle = '#eafff4'
+        gc.font = 'bold 46px Arial'
+        gc.textAlign = 'center'
+        gc.textBaseline = 'middle'
+        gc.fillText('МОЙКА', w / 2, h / 2)
+      })
+      sign.position.set(wx - 2.9, 1.95, wz)
+      g.add(sign)
+      const signBack = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.75), lam(0x14503b))
+      signBack.position.set(wx - 2.7, 1.95, wz)
+      signBack.rotation.y = Math.PI
+      g.add(signBack)
+      // painted-рамка зоны на бетоне (белые уголки)
+      const frame = new THREE.Group()
+      for (const [dx, dz, sx, sz] of [
+        [-2.4, -1.15, 2.2, 0.14], [2.4, -1.15, 2.2, 0.14],
+        [-2.4, 1.15, 2.2, 0.14], [2.4, 1.15, 2.2, 0.14],
+        [-2.4, -1.15, 0.14, 2.2], [-2.4, 1.15, 0.14, 2.2],
+        [2.4, -1.15, 0.014, 2.2], [2.4, 1.15, 0.14, 2.2],
+      ] as [number, number, number, number][]) {
+        const seg = new THREE.Mesh(boxGeo, lam(0xe8e4d8))
+        seg.scale.set(sx, 0.02, sz)
+        seg.position.set(wx + dx, 0.125, wz + dz)
+        frame.add(seg)
+      }
+      g.add(frame)
+      staticRoot.add(g)
+      // экспорт зоны для game.ts (триггер мойки): мировые координаты
+      WASH_ZONE.x = cx + wx
+      WASH_ZONE.z = cz + wz
+      WASH_ZONE.r = 2.6
+    }
+  }
 
   // ============================================================
   // v17 «БЕРЁЗА»: ВОЕННЫЙ АЭРОДРОМ — ВПП 170×26 м с разметкой и
