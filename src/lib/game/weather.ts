@@ -116,6 +116,12 @@ export class WeatherSystem {
    *  бьют по земле/лужам вокруг камеры (масштаб растёт, гаснет) */
   private splash: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number }[] = []
   private splashCursor = 0
+  /** v169 «РАДУГА НА БЕНЗИНЕ»: пятна топлива на мокром бетоне у
+   *  колонок АЗС/промзон — тонкая плёнка с спектральными разводами;
+   *  видна на мокром (wetness>0.2), тает при высыхании */
+  films: THREE.Mesh | null = null
+  private filmMat: THREE.MeshBasicMaterial | null = null
+  private filmTex: THREE.CanvasTexture | null = null
 
   constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
     rand: () => number, mode: 'br' | 'free' = 'br') {
@@ -307,6 +313,94 @@ export class WeatherSystem {
     }
   }
 
+  /** v169 «РАДУГА НА БЕНЗИНЕ»: пятна топлива на мокром асфальте/
+   *  бетоне — у колонок АЗС «Галоген» и резервуаров промысла
+   *  «ВЫМПЕЛ». Канвас-«радуга» рисуется один раз (кольца
+   *  спектральных оттенков на тёмной плёнке), пятна статичны;
+   *  переливание — медленный дрейф tex.offset. НАД лужами
+   *  (y +0.07 от полотна, renderOrder 3 > 2 у луж-зеркал). */
+  initFilms(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
+    spots: { x: number; z: number; r?: number }[]) {
+    if (this.films || !spots.length) return
+    // канвас-«радуга» 128×128: тёмная плёнка + спектральные кольца
+    const cv = document.createElement('canvas')
+    cv.width = 128; cv.height = 128
+    const ctx = cv.getContext('2d')!
+    // тёмная основа — бензин на мокром бетоне почти чёрный
+    const base = ctx.createRadialGradient(64, 64, 8, 64, 64, 62)
+    base.addColorStop(0, 'rgba(18,16,20,0.55)')
+    base.addColorStop(0.75, 'rgba(14,13,17,0.4)')
+    base.addColorStop(1, 'rgba(14,13,17,0)')
+    ctx.fillStyle = base
+    ctx.fillRect(0, 0, 128, 128)
+    // спектральные кольца (тонкая плёнка: интерференция) —
+    // 4 несоосных кольца цветов нефтевой радуги
+    const hues = [190, 45, 320, 140]   // циан/янтарь/маджента/зелёный
+    for (let i = 0; i < hues.length; i++) {
+      const cx = 64 + Math.cos(i * 2.4) * 14, cy = 64 + Math.sin(i * 1.7) * 12
+      const rr = 34 - i * 5
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath()
+        ctx.arc(cx, cy, rr - k * 9, 0, Math.PI * 2)
+        ctx.strokeStyle = `hsla(${hues[i] + k * 18}, 70%, 55%, ${0.16 - k * 0.03})`
+        ctx.lineWidth = 6 - k
+        ctx.stroke()
+      }
+    }
+    const tex = new THREE.CanvasTexture(cv)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, opacity: 0, depthWrite: false,
+    })
+    // пятна: low 3 / high 5 / ultra 8 — по 2 у колонок АЗС и
+    // рассыпанные у резервуаров промысла (ближе к краю — крупнее)
+    const NF = quality === 'low' ? 3 : quality === 'high' ? 5 : 8
+    const geo = new THREE.BufferGeometry()
+    const pos = new Float32Array(NF * 4 * 3)
+    const uv = new Float32Array(NF * 4 * 2)
+    const idx: number[] = []
+    for (let i = 0; i < NF; i++) {
+      const s = spots[i % spots.length]
+      const ang = i * 2.399   // золотое сечение — без скученности
+      const r = s.r ?? 2.2
+      const x = s.x + Math.cos(ang) * r * 0.35
+      const z = s.z + Math.sin(ang) * r * 0.35
+      const y = this._roadTopAt(x, z) + 0.07
+      const u0 = (i * 37) % 100 / 100, v0 = (i * 61) % 100 / 100
+      pos.set([x - r, y, z - r * 0.7, x + r, y, z - r * 0.7, x + r, y, z + r * 0.7, x - r, y, z + r * 0.7], i * 12)
+      uv.set([u0, v0, u0 + 0.8, v0, u0 + 0.8, v0 + 0.8, u0, v0 + 0.8], i * 8)
+      idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 3, i * 4 + 2)
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+    geo.setIndex(idx)
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.frustumCulled = false
+    mesh.renderOrder = 3
+    mesh.visible = false
+    scene.add(mesh)
+    this.films = mesh
+    this.filmMat = mat
+    this.filmTex = tex
+  }
+
+  /** v169: перерисовки нет — только дрейф текстуры (переливание
+   *  плёнки) и fade по мокрости; вызывается из update() */
+  private updateFilms(dt: number) {
+    if (!this.films || !this.filmMat || !this.filmTex) return
+    // плёнка тонкая — появляется позже луж (0.08) и тает раньше
+    const op = this.wetness <= 0.2 ? 0
+      : Math.min(1, (this.wetness - 0.2) / 0.3) * 0.55
+    this.filmMat.opacity = op
+    this.films.visible = op > 0.01
+    if (this.films.visible) {
+      // медленный дрейф UV — плёнка «дышит», без перерисовки
+      this.filmTex.offset.x += dt * 0.012
+      this.filmTex.offset.y += dt * 0.007
+    }
+  }
+
   /** v76: цель фронта №i (i = −1 — стартовое состояние матча).
    * Коррелировано по-настоящему: гроза без ливня не бывает,
    * туман — под низкая облачность без дождя, как на острове */
@@ -428,6 +522,8 @@ export class WeatherSystem {
         this.puddleVisible = this.wetness > 0.08
       }
     }
+    // v169: плёнки топлива у АЗС/промысла — fade по мокрости
+    this.updateFilms(dt)
 
     // v166: ПОТЁКИ с крыш — капли срываются с краёв крыш
     // ближайших зданий в дождь; падают ~0.8 с (высота карниза),
