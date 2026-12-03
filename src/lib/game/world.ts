@@ -30,6 +30,10 @@ import type { Collider, RayHit } from './physics'
 export { dynamicColliders, resolveCollisions, floorHeight, raycastColliders, collidersNear, __rcDbg } from './physics'
 export type { Collider, RayHit } from './physics'
 
+// v152R «ВОССТАНОВЛЕНИЕ»: локации из убитых коммитов
+import { buildUndercity, UNDERCITY_HOLES, VENT_COORDS } from './undercity'
+import { buildFearIsland } from './fearisland'
+
 export { bridgeAt, groundHeight, roadSurfaceY, BRIDGES, BOAT_SPOTS, type BridgeInfo } from './bridges'
 
 // ------------------------------------------------------------
@@ -368,6 +372,19 @@ export function terrainHeight(x: number, z: number): number {
     if (d < isl.r * 1.8) {
       const w = d <= isl.r ? 1 : 1 - ss01((d - isl.r) / (isl.r * 0.8))
       h = h * (1 - w) + isl.h * w
+    }
+  }
+  // v160 «ОСТРОВ В ВОЗДУХЕ» (репорт: «пещера страха висит в воздухе,
+  // нет острова»): бамп рельефа ОСТРОВА СТРАХА — плато 12.5 в ядре
+  // r 60 (контур пещеры fearisland: стены/купол на 12.5..26), кольцо
+  // до r 130 — подводный склон к дну (−3.6). Высоты fearisland.ts
+  // рассчитаны на пол 12.5 (настил-плиты, пасть на y≈12.5..24)
+  {
+    const FI = { x: 560, z: 620, core: 60, r: 130, top: 12.5 }
+    const d = Math.hypot(x - FI.x, z - FI.z)
+    if (d < FI.r) {
+      const w = d <= FI.core ? 1 : 1 - ss01((d - FI.core) / (FI.r - FI.core))
+      h = h * (1 - w) + FI.top * w
     }
   }
   // v55 «ПРИЛИВ»: ВОДОХРАНИЛИЩЕ «ТИХОЕ» — чашка в долине над
@@ -1475,6 +1492,15 @@ export interface FishingSpot {
   pier?: boolean                     // новый пирс Каменки
 }
 export const FISHING_SPOTS: FishingSpot[] = []
+
+/** v163 «ПОЛИЦЕЙСКИЙ»: якоря лежачих полицейских для физики
+ *  транспорта (профиль гребня в подвеске) и живых тестов */
+export interface BumpSpot {
+  x: number; z: number; y: number   // центр гребня (земля)
+  ux: number; uz: number            // ось дороги (вдоль)
+  h: number                         // высота гребня (0.26)
+}
+export const BUMP_SPOTS: BumpSpot[] = []
 
 /** v46: отладочные якоря построенных фиксов (для юнит-тестов) */
 export const V46_DEBUG: { boothY: number; towerWx: number; towerWz: number; pierDeckY: number } = {
@@ -3144,6 +3170,18 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
   function meshHeight(x: number, z: number): number {
+    // v113 «ПОДЗЕМНЫЙ ГОРОД»: стволы входов/вентшахт — НАСТОЯЩИЕ дыры
+    // в видимой земле: сэмплер возвращает −∞ внутри радиуса дыры
+    // (физика дыры у groundHeight уже есть — см. undercity.ts),
+    // а грубый билиней врал «земля есть» и закрывал стволы
+    for (const h of UNDERCITY_HOLES) {
+      const dx = x - h.x, dz = z - h.z
+      if (dx * dx + dz * dz < h.r * h.r) return -Infinity
+    }
+    for (const [vx, vz] of VENT_COORDS) {
+      const dx = x - vx, dz = z - vz
+      if (dx * dx + dz * dz < 0.9 * 0.9) return -Infinity
+    }
     // v24 «ГЛУБИНА»: в зоне карьера видимый рельеф — «крышка»
     // (точный диск +0.13 м), грубая сетка утоплена — берём функцию
     const dq = Math.hypot(x - QUARRY.x, z - QUARRY.z)
@@ -4802,7 +4840,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const foundation = new THREE.Mesh(boxGeo,
       type === 'twostory' || type === 'townhouse' ? foundationBrickMat : foundationMat)
     foundation.scale.set(w + 0.35, 0.95, d + 0.35)
-    foundation.position.set(cx, y0 + 0.08, cz)
+    // v160 «СЕРЫЙ ПОЛ» (репорт: «нет деревянного пола»): цоколь был
+    // сплошным боксом до y0+0.555 и ЗАКРЫВАЛ досчатый пол интерьера
+    // (верх y0+0.07) — внутри домов виднелась бетонная плита, а
+    // мебель v159 стояла в ней по пояс. Опускаем цоколь ПОД пол:
+    // верх y0+0.055 < y0+0.07 — доски снова видны, мебель на них
+    foundation.position.set(cx, y0 - 0.42, cz)
     foundation.castShadow = hi
     foundation.receiveShadow = hi
     staticRoot.add(foundation)
@@ -5028,6 +5071,100 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
             sb.position.set(wx2 + sgn * 0.9, baseY + 2.52, cz + dz)
             staticRoot.add(sb)
           }
+        }
+      }
+    }
+
+    // v159 «МЕБЕЛЬ»: дома больше не пустые — кровать (каркас+матрас+
+    // подушка+одеяло), шкаф с дверцами, стол и табурет (паттерны:
+    // нары ИТК-9, столовая, весовая элеватора). Всё боксами с
+    // толщиной — копланарных плоскостей нет, мерцание исключено
+    if (type === 'house' || type === 'twostory' || type === 'townhouse') {
+      const fy = baseY + 0.07 // верх деревянного пола
+      const bedX = cx - w / 2 + 1.15, bedZ = cz - d / 2 + 1.1
+      const bedFrame = new THREE.Mesh(boxGeo, lam(0x7a5a38))
+      bedFrame.scale.set(1.15, 0.3, 2.05)
+      bedFrame.position.set(bedX, fy + 0.15, bedZ)
+      bedFrame.castShadow = hi
+      staticRoot.add(bedFrame)
+      const mattress = new THREE.Mesh(boxGeo, lam(0xb8b0a2))
+      mattress.scale.set(1.02, 0.13, 1.9)
+      mattress.position.set(bedX, fy + 0.37, bedZ)
+      staticRoot.add(mattress)
+      const pillow = new THREE.Mesh(boxGeo, lam(0xe9e5d9))
+      pillow.scale.set(0.66, 0.1, 0.4)
+      pillow.position.set(bedX, fy + 0.48, bedZ - 0.68)
+      staticRoot.add(pillow)
+      const blanket = new THREE.Mesh(boxGeo, lam(0x5f7d8c))
+      blanket.scale.set(1.04, 0.06, 0.95)
+      blanket.position.set(bedX, fy + 0.47, bedZ + 0.42)
+      staticRoot.add(blanket)
+      colliders.push({ kind: 'box', cx: bedX, cz: bedZ, y0: fy, y1: fy + 0.44, hx: 0.6, hz: 1.05 })
+      if (((cx * 7 + cz * 13) % 10) < 4) {
+        lootSpots.push({ x: bedX, z: bedZ + 0.3, y: fy + 0.55, tier: 'common', inside: true })
+      }
+      const wrX = cx + w / 2 - 0.5, wrZ = cz - d / 2 + 0.85
+      const wardrobe = new THREE.Mesh(boxGeo, lam(0x6b4d2f))
+      wardrobe.scale.set(0.62, 1.92, 1.15)
+      wardrobe.position.set(wrX, fy + 0.96, wrZ)
+      wardrobe.castShadow = hi
+      staticRoot.add(wardrobe)
+      for (const dz2 of [-0.29, 0.29]) {
+        const wrDoor = new THREE.Mesh(boxGeo, lam(0x84643f))
+        wrDoor.scale.set(0.05, 1.72, 0.5)
+        wrDoor.position.set(wrX - 0.33, fy + 0.96, wrZ + dz2)
+        staticRoot.add(wrDoor)
+      }
+      colliders.push({ kind: 'box', cx: wrX, cz: wrZ, y0: fy, y1: fy + 1.92, hx: 0.33, hz: 0.6 })
+      const tabX = cx + w / 2 - 1.6, tabZ = cz + d / 2 - 1.3
+      const table = new THREE.Mesh(boxGeo, lam(0x8a6a44))
+      table.scale.set(1.25, 0.08, 0.7)
+      table.position.set(tabX, fy + 0.74, tabZ)
+      table.castShadow = hi
+      staticRoot.add(table)
+      for (const lx of [-0.5, 0.5]) {
+        const leg = new THREE.Mesh(boxGeo, lam(0x6b4d2f))
+        leg.scale.set(0.07, 0.72, 0.07)
+        leg.position.set(tabX + lx, fy + 0.36, tabZ)
+        staticRoot.add(leg)
+      }
+      colliders.push({ kind: 'box', cx: tabX, cz: tabZ, y0: fy, y1: fy + 0.78, hx: 0.65, hz: 0.35 })
+      const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.44, 8), lam(0x8a6a44))
+      stool.position.set(tabX - 0.9, fy + 0.22, tabZ + 0.2)
+      stool.castShadow = hi
+      staticRoot.add(stool)
+      colliders.push({ kind: 'cylinder', cx: tabX - 0.9, cz: tabZ + 0.2, y0: fy, y1: fy + 0.44, r: 0.22 })
+      // v160 «ЧЕРДАК»: у одноэтажных домов — полумансарда под коньком:
+      // перекрытие над дальней половиной + лестница, лут-тайник наверху.
+      // v160-2 (репорт: «ступени к потолку, парящие»): лестница шла
+      // В СПЛОШНУЮ плиту (верхние ступени внутри неё) и кубы висели
+      // без опоры. Теперь: ЛАЗ в плите над лестницей (плита восточнее
+      // лаза), 8 ступеней с КОСОУРАМИ-досками под ними
+      if (type === 'house' && w > 5.5 && d > 5.5 && h >= 2.75) {
+        const loftY = baseY + 2.62
+        const stairX = cx - w / 2 + 1.05
+        const z0 = cz + d / 2 - 0.55
+        const holeW = 1.5
+        const lx0 = stairX + holeW / 2
+        const lx1 = cx + w / 2 - 0.35
+        if (lx1 - lx0 > 0.8) {
+          const loft = new THREE.Mesh(boxGeo, woodFloorMat)
+          loft.scale.set(lx1 - lx0, 0.1, d / 2 - 0.5)
+          loft.position.set((lx0 + lx1) / 2, loftY, cz - d / 4)
+          loft.castShadow = hi; loft.receiveShadow = hi
+          staticRoot.add(loft)
+          colliders.push({ kind: 'box', cx: (lx0 + lx1) / 2, cz: cz - d / 4, y0: loftY - 0.1, y1: loftY, hx: (lx1 - lx0) / 2, hz: (d / 2 - 0.5) / 2 })
+          lootSpots.push({ x: (lx0 + lx1) / 2, z: cz - d / 4, y: loftY + 0.3, tier: 'mid', inside: true })
+        }
+        addStairs(stairX, z0, baseY, 8, 'n')
+        const runLen = 3.5, rise = 2.56
+        const pitch = Math.atan2(rise, runLen)
+        for (const sx of [stairX - 0.52, stairX + 0.52]) {
+          const board = new THREE.Mesh(boxGeo, wallMats.house2)
+          board.scale.set(0.07, 0.2, Math.hypot(runLen, rise) + 0.3)
+          board.position.set(sx, baseY + rise / 2 - 0.1, z0 - runLen / 2 - 0.25)
+          board.rotation.x = pitch
+          staticRoot.add(board)
         }
       }
     }
@@ -6640,6 +6777,94 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: y, y1: y + 2.7, r: 0.12 })
   }
   const roadSignPoleGeo = new THREE.CylinderGeometry(0.05, 0.06, 2.7, 6)
+
+  // ---------- v160 «ДОРОГА»: зебры + лежачий полицейский перед
+  // каждым городом на трассе; знак города — стойка НА ОСЕВОЙ ЛИНИИ
+  // полотна (v159-гантри убран: столбы 5 м на склоне висели в
+  // воздухе — «палки»). Зебра: полосы длинной стороной ПОПЕРЁК
+  // полотна, смещение ВДОЛЬ оси трассы (v159 сдвигал поперёк —
+  // полосы ложились вдоль дороги кучей сбоку)
+  const zebraMat = lam(0xe8e6df)
+  const humpMat = lam(0x3d4046)
+  const humpPaint = lam(0xd8b73c)
+  for (let j = 0; j < TOWNS_LAYOUT.length; j++) {
+    const town = TOWNS_LAYOUT[j]
+    const link = ROAD_LINKS.find(([ai, bi]) => ai === j || bi === j)
+    if (!link) continue
+    const other = link[0] === j ? TOWNS_LAYOUT[link[1]] : TOWNS_LAYOUT[link[0]]
+    const dx = other.x - town.x, dz = other.z - town.z
+    const len = Math.hypot(dx, dz)
+    const ux = dx / len, uz = dz / len
+    const rotY = Math.atan2(ux, uz)
+    const tZ = (town.radius + 10) / len
+    const zx = town.x + dx * tZ, zz = town.z + dz * tZ
+    const zy = meshHeight(zx, zz)
+    if (zy <= 1.6) continue
+    // «зебра»: 6 белых полос; смещение — ВДОЛЬ дороги (ux,uz),
+    // полоса (7.0 по X при rotY) ложится поперёк полотна
+    for (let s = 0; s < 6; s++) {
+      const off = (s - 2.5) * 0.62
+      const stripe = new THREE.Mesh(boxGeo, zebraMat)
+      stripe.scale.set(7.0, 0.04, 0.34)
+      stripe.position.set(zx + ux * off, zy + 0.1, zz + uz * off)
+      stripe.rotation.y = rotY
+      stripe.receiveShadow = hi
+      staticRoot.add(stripe)
+    }
+    // лежачий полицейский — на оси, чуть дальше зебры ВДОЛЬ дороги
+    const hx2 = zx + ux * 3.1, hz2 = zz + uz * 3.1
+    const hump = new THREE.Mesh(boxGeo, humpMat)
+    hump.scale.set(7.0, 0.22, 1.15)
+    hump.position.set(hx2, zy + 0.15, hz2)
+    hump.rotation.y = rotY
+    hump.castShadow = hi; hump.receiveShadow = hi
+    staticRoot.add(hump)
+    const face = new THREE.Mesh(boxGeo, humpPaint)
+    face.scale.set(7.0, 0.1, 0.16)
+    face.position.set(hx2 - ux * 0.62, zy + 0.2, hz2 - uz * 0.62)
+    face.rotation.y = rotY
+    staticRoot.add(face)
+    // v162 «ПОЛИЦЕЙСКИЙ»: коллайдер — ЧЕСТНАЯ полоса 7×1.2 м (был
+    // квадрат 7.2×7.2: машина билась в невидимую «стену» и не могла
+    // проехать) + флаг bump: переезжаемая неровность (подвеска
+    // глотает), а не препятствие — см. physics.ts bump-ветку
+    colliders.push({ kind: 'box', cx: hx2, cz: hz2, y0: zy, y1: zy + 0.26, hx: 3.5, hz: 0.6, stair: true, bump: true })
+    // v163: якорь гребня для подвески (профиль колёсам) и тестов
+    BUMP_SPOTS.push({ x: hx2, z: hz2, y: zy, ux, uz, h: 0.26 })
+    // знак города — НА ОСЕВОЙ ЛИНИИ дороги (посреди полотна):
+    // обычная дорожная стойка 2.6 м + щит с названием, виден
+    // встречному потоку; полотно в центре ровное — не висит
+    const tP = (town.radius + 24) / len
+    const gx = town.x + dx * tP, gz = town.z + dz * tP
+    const gy = meshHeight(gx, gz)
+    if (gy <= 1.6) continue
+    const sg = new THREE.Group()
+    sg.position.set(gx, gy + 0.1, gz)
+    sg.rotation.y = rotY
+    const pole = new THREE.Mesh(roadSignPoleGeo, lam(0x7a7f85))
+    pole.position.set(0, 1.3, 0)
+    pole.castShadow = hi
+    sg.add(pole)
+    const panel = textPanel(1.9, 1.0, (gc, w, h) => {
+      gc.fillStyle = '#15508a'
+      gc.fillRect(0, 0, w, h)
+      gc.strokeStyle = '#ffffff'
+      gc.lineWidth = 5
+      gc.strokeRect(5, 5, w - 10, h - 10)
+      gc.fillStyle = '#ffffff'
+      gc.textAlign = 'center'
+      gc.textBaseline = 'middle'
+      gc.font = 'bold 30px Arial'
+      gc.fillText(SHORT_NAMES[j], w / 2, 34)
+      gc.font = 'bold 22px Arial'
+      gc.fillStyle = '#ffd24a'
+      gc.fillText('60', w / 2, 72)
+    })
+    panel.position.set(0, 2.25, 0.04)
+    sg.add(panel)
+    staticRoot.add(sg)
+    colliders.push({ kind: 'cylinder', cx: gx, cz: gz, y0: gy, y1: gy + 2.6, r: 0.1 })
+  }
 
   // остановки у трасс Каменка—Центр и Дубки—Центр (на суше, с табличками)
   {
@@ -18659,6 +18884,46 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return true
   })
 
+  // ---------- v152R «ВОССТАНОВЛЕНИЕ»: локации из убитых коммитов ----------
+  // Подземный город v113/v121b (дыры в terrain по UNDERCITY_HOLES вырезаются
+  // НИЖЕ, после построения меша земли), Пещера страха v114, Остров страха v115.
+  // Коллайдеры/лут каждой локации вливаются в общие пулы мира.
+  const uc = buildUndercity(scene, (x, z) => groundHeight(x, z, 999))
+  colliders.push(...uc.colliders)
+  lootSpots.push(...uc.lootSpots)
+  // v159: ПЕЩЕРА СТРАХА (v114) УБРАНА — стояла у самого аэродрома
+  // «БЕРЁЗА» (450,−150 vs 560,−80); остров страха (560,620) остаётся
+  const fi = buildFearIsland(scene, (x, z) => groundHeight(x, z, 999))
+  colliders.push(...fi.colliders)
+  lootSpots.push(...fi.lootSpots)
+  // v113: вырезать дыры стволов в terrain-меше — выкидываем треугольники,
+  // чей центр попадает в радиус дыры (физика дыр уже в groundHeight,
+  // сэмплер meshHeight возвращает −∞; здесь — только ВИЗУАЛ дыры)
+  const allHoles: { x: number; z: number; r: number }[] = [
+    ...UNDERCITY_HOLES.map(h => ({ x: h.x, z: h.z, r: h.r * 0.98 })),
+    ...VENT_COORDS.map(([vx, vz]) => ({ x: vx, z: vz, r: 0.9 })),
+  ]
+  if (allHoles.length && terrainMesh) {
+    const tg = terrainMesh.geometry
+    const idx = tg.getIndex()
+    const pos = tg.getAttribute('position') as THREE.BufferAttribute
+    if (idx) {
+      const keep: number[] = []
+      for (let t = 0; t < idx.count; t += 3) {
+        const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2)
+        const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3
+        const cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3
+        let inside = false
+        for (const h of allHoles) {
+          const dx = cx - h.x, dz = cz - h.z
+          if (dx * dx + dz * dz < h.r * h.r) { inside = true; break }
+        }
+        if (!inside) keep.push(a, b, c)
+      }
+      tg.setIndex(keep)
+    }
+  }
+
   return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, aurora, auroraMats, auroraTexs, meteorPool, fireflies, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
 }
 
@@ -18981,6 +19246,30 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillStyle = 'rgba(255,238,180,0.95)'
     g.textAlign = 'center'
     g.fillText('ТЮРЬМА', lx2, lz2 + 4)
+  }
+
+  // v160 «ОСТРОВ НА КАРТЕ» (репорт: «пещера страха не отображается
+  // на карте»): маркер ОСТРОВА СТРАХА — фиолетовый кратер-диск с
+  // обводкой + подпись; сектор в море юго-восточнее БЕРЁЗЫ
+  {
+    const fx = toPx(560), fz = toPx(620)
+    const fr = Math.max(5, 34 / MAP_SIZE * size)
+    g.beginPath()
+    g.arc(fx, fz, fr, 0, Math.PI * 2)
+    g.fillStyle = 'rgba(106,61,158,0.75)'
+    g.fill()
+    g.lineWidth = Math.max(1.5, size / 200)
+    g.strokeStyle = 'rgba(230,210,255,0.95)'
+    g.stroke()
+    // «пасть» — тёмный зев на западе острова (вход x548)
+    g.beginPath()
+    g.arc(fx - fr * 0.55, fz, fr * 0.32, 0, Math.PI * 2)
+    g.fillStyle = 'rgba(38,20,60,0.95)'
+    g.fill()
+    g.font = `bold ${Math.max(8, size / 64)}px Arial`
+    g.textAlign = 'center'
+    g.fillStyle = 'rgba(255,220,255,0.98)'
+    g.fillText('ОСТРОВ СТРАХА', fx, fz + fr + 12)
   }
 
   // v36 «КАРАУЛ»: «УТЁСЫ» — ромбы огневых точек (4 вышки тюрьмы +

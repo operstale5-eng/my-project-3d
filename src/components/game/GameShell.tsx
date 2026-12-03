@@ -10,6 +10,7 @@ import type { GameSettings } from '@/lib/game/game'
 import { audio } from '@/lib/game/audio'
 import { useGameStore } from '@/store/gameStore'
 import HUD from './HUD'
+import RadioPanel from './RadioPanel'
 import InventoryUI from './InventoryUI'
 import EndScreen from './EndScreen'
 import MainMenu from './MainMenu'
@@ -560,6 +561,17 @@ export default function GameShell() {
 
           <HUD gameRef={gameRef} />
           <InventoryUI gameRef={gameRef} />
+          {/* v123 «ГОЛОСА ШТАБА»: радиопанель 5 ИИ-агентов (Num1-5).
+              getSituation собирает сводку из живого состояния игры */}
+          <RadioPanel
+            active={screen === 'game'}
+            getSituation={() => {
+              const g = gameRef.current
+              if (!g) return 'игрок на острове'
+              const p = g.player
+              return `фаза ${g.phase}; позиция ${Math.round(p.pos.x)},${Math.round(p.pos.z)}; HP ${Math.round(p.hp)}; в машине: ${!!g.vehicles?.current?.()}; живых ботов: ${g.bots?.bots?.filter((b: { hp: number }) => b.hp > 0).length ?? '?'}`
+            }}
+          />
 
           {/* Пауза */}
           {paused && (

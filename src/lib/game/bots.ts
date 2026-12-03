@@ -9,6 +9,7 @@ import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
 import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid, waterSurfaceAt } from './world'
 import { bridgeDeckY } from './bridges'
+import { undercityFloorAt } from './undercity' // v158 «СТОРОЖА»: roam-точки сторожей — только по полам подземки
 import type { Collider } from './world'
 import { raycastVehicle, pointInVehicle } from './vehicles'
 import type { Vehicle, VehicleManager } from './vehicles'
@@ -78,6 +79,11 @@ export interface Bot {
   // заплыв считается завершённым/ненужным)
   swimTo: THREE.Vector3 | null
   dryT: number
+  /** v113 «СТОРОЖА» (восстановлено в v158 из опубликованного деплоя):
+   *  бот-сторож подземки — спавнится у точек лута под полом, не
+   *  участвует в высадке из самолёта и зоне; сражается в тёмных
+   *  коридорах, лут падает на месте */
+  underground: boolean
 }
 
 export interface BotHitEvent {
@@ -505,6 +511,7 @@ export class BotManager {
         ffVy: 0,
         swimTo: null,
         dryT: 0,
+        underground: false,
       }
       const gunObj = bot.mesh.getObjectByName('gun')
       const fl = gunObj?.getObjectByName('flash')
@@ -526,6 +533,84 @@ export class BotManager {
       this.soldierKit = kit
       this.swapAllToSoldiers()
     })
+  }
+
+  /** v113 «СТОРОЖА» (восстановлено в v158 из опубликованного деплоя
+   *  space-z.ai, эпоха v113-v115): боты-сторожа подземного города.
+   *  Спавнятся у точек лута подземки (UNDERCITY_SPAWNS), броня/шлем
+   *  чаще 2-го уровня, оружие из полного пула, имя «СТОРОЖ_N»,
+   *  id 9000+. underground-боты не десантируются из самолёта и не
+   *  гонятся за зоной — их война внизу, в тёмных коридорах. */
+  spawnUnderground(spots: { x: number; z: number }[], floorY: number, count: number): void {
+    for (let i = 0; i < Math.min(count, spots.length); i++) {
+      const spot = spots[Math.floor(this.rand() * spots.length)]
+      const vestLevel = this.rand() < 0.3 ? 2 : 1
+      const helmetLevel = this.rand() < 0.4 ? 2 : 1
+      // пул из опубликованной версии (тамошний spawnUnderground):
+      // 14 стволов, включая v93-арсенал
+      const pool = ['p92', 'mk23', 'uzi', 'akm', 'm416', 'm16a2', 'aug', 'awm', 'g17', 'p250', 'colt', 'l1a1', 'scarh', 'romero']
+      const weaponId = pool[Math.floor(this.rand() * pool.length)]
+      const bot: Bot = {
+        id: 9000 + i,
+        name: `СТОРОЖ_${i + 1}`,
+        alive: true,
+        hp: 100,
+        vestLevel,
+        helmetLevel,
+        weaponId,
+        ammoLeft: 90,
+        pos: new THREE.Vector3(spot.x + (this.rand() - 0.5) * 4, floorY + 0.05, spot.z + (this.rand() - 0.5) * 4),
+        yaw: this.rand() * Math.PI * 2,
+        state: 'roam',
+        stateTimer: 0,
+        target: null,
+        lastSeenPlayer: 0,
+        aimTimer: 0,
+        burstLeft: 0,
+        waypoint: null,
+        reactTimer: 0,
+        searchT: Math.random() * 0.5,
+        mesh: buildBotMesh(vestLevel, helmetLevel, weaponId),
+        legsPhase: this.rand() * Math.PI * 2,
+        speedNow: 0,
+        landingSpot: new THREE.Vector3(spot.x, floorY, spot.z),
+        lootTimer: 0,
+        kills: 0,
+        deathTime: 0,
+        flashT: 0,
+        fireT: 0,
+        flashMesh: null,
+        jumpDist: 0,
+        doorCheckT: Math.random() * 0.5,
+        lastSeenPos: new THREE.Vector3(),
+        noLosT: 0,
+        healT: 0,
+        stepDist: 0,
+        swimT: 0,
+        shoreT: 0,
+        shoreSpot: null,
+        blindT: 0,
+        grenades: 0,
+        grenadeCd: 30,
+        failSearch: 0,
+        deathFallV: 0,
+        drivingVehicle: null,
+        tozoneRefD: -1,
+        driveStuckT: 0,
+        ffVy: 0,
+        swimTo: null,
+        dryT: 0,
+        underground: true,
+      }
+      const gunObj = bot.mesh.getObjectByName('gun')
+      const fl = gunObj?.getObjectByName('flash')
+      bot.flashMesh = fl instanceof THREE.Mesh ? fl : null
+      bot.mesh.visible = true
+      bot.mesh.position.copy(bot.pos)
+      bot.mesh.rotation.y = bot.yaw
+      this.scene.add(bot.mesh)
+      this.bots.push(bot)
+    }
   }
 
   /** v78: комплект солдата (заполняется после загрузки GLB) */
@@ -569,7 +654,9 @@ export class BotManager {
 
   aliveCount(): number {
     let n = 0
-    for (const b of this.bots) if (b.alive) n++
+    // v113 «СТОРОЖА» (v158): сторожа подземки — не участники матча,
+    // победителя они не задерживают (живут своей войной внизу)
+    for (const b of this.bots) if (b.alive && !b.underground) n++
     return n
   }
 
@@ -955,7 +1042,9 @@ export class BotManager {
     // --- v15 БАГФИКС: урон от зоны — ДО ветки ослепления (раньше
     // «зажмуренный» бот до 5 с был НЕУЯЗВИМ для синей зоны, хотя
     // стоял за кругом; лечение и так идёт после — порядок честный) ---
-    if (this.zone.outside(bot.pos.x, bot.pos.z)) {
+    // v113 «СТОРОЖА» (v158): подземка — вне войны зон, сторожа
+    // не травятся синевой (в опубликованной версии так же)
+    if (!bot.underground && this.zone.outside(bot.pos.x, bot.pos.z)) {
       bot.hp -= this.zone.dps * dt
       if (bot.hp <= 0) { this.killBot(bot, 'СИНЯЯ ЗОНА', 'зона'); return }
     }
@@ -1242,6 +1331,23 @@ export class BotManager {
   }
 
   private pickWaypoint(bot: Bot): THREE.Vector3 {
+    // v113 «СТОРОЖА» (v158): сторож подземки не ходит по городам —
+    // его путь вьётся вокруг текущей позиции (4-25 м), по этажу −9;
+    // точка обязана попадать в прямоугольники полов UNDERCITY_FLOORS,
+    // иначе floorHeight снаружи вернёт рельеф и бот «выпрыгнет» наверх
+    if (bot.underground) {
+      for (let tries = 0; tries < 10; tries++) {
+        const ang = Math.random() * Math.PI * 2
+        const r = 4 + 21 * Math.random()
+        const wx = bot.pos.x + Math.cos(ang) * r
+        const wz = bot.pos.z + Math.sin(ang) * r
+        if (undercityFloorAt(wx, wz, bot.pos.y) !== null) {
+          return new THREE.Vector3(wx, bot.pos.y, wz)
+        }
+      }
+      // все попытки мимо (узкий карман) — стоим: точка под ногами
+      return new THREE.Vector3(bot.pos.x, bot.pos.y, bot.pos.z)
+    }
     // точка в зоне
     const ang = Math.random() * Math.PI * 2
     const r = Math.sqrt(Math.random()) * this.zone.radius * 0.8
@@ -1294,6 +1400,10 @@ export class BotManager {
         tx = px
         tz = pz
       }
+      // v113 «СТОРОЖА» (v158): подземный сторож не покидает этаж —
+      // шаг за пределы полов подземки отменяется (иначе floorHeight
+      // снаружи возвращает рельеф и бот «выпрыгивает» на поверхность)
+      if (bot.underground && undercityFloorAt(tx, tz, bot.pos.y) === null) continue
       bot.pos.x = tx
       bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
