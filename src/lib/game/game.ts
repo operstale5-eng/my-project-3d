@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
+import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -827,6 +827,7 @@ export class Game {
   // и базовая интенсивность (после погодных множителей)
   private _sunDir = new THREE.Vector3()
   private _sunBase = 1
+  private _vehWetApplied = -1   // v166: последняя применённая мокрость кузовов
   private _dayAmbI = 1
   /** v29: состояние дня — считается ОДИН раз в начале кадра
    * (предвыделено — без аллокаций), дальше им пользуются и
@@ -1038,6 +1039,29 @@ export class Game {
     // на старте и статика на весь матч) ----------
     this.weather = new WeatherSystem(this.scene, settings.quality, this.rand,
       this.freeMode ? 'free' : 'br')
+    // v166 «ПОГОДНЫЙ РЕАЛИЗМ»: лужи вдоль дорожной сети + споты
+    // потёков на краях крыш зданий (по 2 на здание — у карниза);
+    // семплер высоты — terrainHeight (лужа лежит на дороге)
+    {
+      const dripPts: { x: number; y: number; z: number }[] = []
+      for (const t of this.world.towns) {
+        for (const b of t.buildings) {
+          if (dripPts.length >= 420) break
+          const by = groundHeight(b.cx, b.cz, 999) + b.h
+          dripPts.push({ x: b.cx + b.w / 2, y: by, z: b.cz })
+          dripPts.push({ x: b.cx - b.w / 2, y: by, z: b.cz })
+        }
+      }
+      this.weather.initPuddles(this.scene, settings.quality, ROAD_AXES,
+        (x, z) => terrainHeight(x, z), dripPts)
+      this.weather._gAt = (x, z) => terrainHeight(x, z)
+      // v167: семплер ВЕРХА полотна — лужи/всплески лежат НА
+      // асфальте (roadSurfaceY мостов → полотно дорог), не под ним
+      this.weather._roadTopAt = (x, z) =>
+        roadSurfaceY(x, z) ?? Math.max(
+          terrainHeight(x, z),
+          groundHeight(x, z, 999)) + 0.065
+    }
     this.weather.onThunder = dist => {
       // гром приходит с задержкой — как в жизни
       // v13 БАГФИКС: если матч уже закрыт (вышли в меню) — звук не играем
@@ -4992,6 +5016,11 @@ export class Game {
       else if (this._chaseYaw < -Math.PI) this._chaseYaw += Math.PI * 2
       const fx = Math.sin(this._chaseYaw), fz = Math.cos(this._chaseYaw)
       const eye = this.player.eyePos()
+      // v165 «КАЧКА»: меш лодки качается на волнах (mesh.y = pos.y +
+      // wave·0.75), а якорь камеры брался по «сухой» v.pos → камера
+      // втыкалась в палубу на гребнях. Синхронизируем якорь с мешем
+      // (дельта = фактическое волновое смещение меша)
+      if (v.kind === 'boat' || v.kind === 'rowboat') eye.y += v.mesh.position.y - v.pos.y
       // за машиной камера держится за кормой/кормовым бампером:
       // отступ по курсу машины, взгляд — ТОЖЕ по курсу (GTA-стиль:
       // курс пружинит, наклон камеры остаётся игроку)
@@ -5007,6 +5036,19 @@ export class Game {
         eye.y + up,
         eye.z - fz * back
       )
+      // v165 «СТЕНЫ»: в пешей ветке луч от стен уже был, в ветке езды
+      // камера входила в здания/мосты. Тот же приём: сокращаем
+      // дистанцию до первого препятствия по лучу глаза→камера
+      this._tpDir.subVectors(this.camera.position, eye)
+      const camLenV = this._tpDir.length()
+      if (camLenV > 0.01) {
+        this._tpDir.divideScalar(camLenV)
+        const wallV = raycastColliders(this._tpHead.copy(eye), this._tpDir, camLenV)
+        if (wallV) {
+          const dV = Math.max(1.2, wallV.dist - 0.5)
+          this.camera.position.copy(eye).addScaledVector(this._tpDir, dV)
+        }
+      }
       // взгляд вдоль курса и чуть вниз НА МАШИНУ: точка прицеливания
       // на 4 м вперёд от сиденья, на 0.5 м ниже глаз — транспорт в
       // нижней трети кадра (NDC y ≈ −0.6), горизонт над ним
@@ -5329,6 +5371,50 @@ export class Game {
     // v162 «ПОГОДА-ФИЗИКА»: сцепление транспорта с дорогой — от дождя
     // (ливень: тормозной путь ×1.6, занос срывается легче)
     this.vehicles.roadGrip = this.weather.gripK
+    // v166 «МОКРАЯ МАШИНА»: в дождь кузов намокает — краска темнеет
+    // и блестит (roughness ↓, metalness ↑ у PBR-материалов GLB);
+    // высыхает медленно (weather.wetness — та же инерция, что лужи)
+    {
+      const wet = this.weather.wetness
+      if (Math.abs(wet - this._vehWetApplied) > 0.02) {
+        this._vehWetApplied = wet
+        for (const v of this.vehicles.vehicles) {
+          if (v.destroyed) continue
+          v.mesh.traverse(o => {
+            const m = o as THREE.Mesh
+            if (!m.material) return
+            const mats = Array.isArray(m.material) ? m.material : [m.material]
+            for (const mm of mats) {
+              if (!(mm instanceof THREE.MeshStandardMaterial)) continue
+              // сухие значения храним один раз, дальше только множитель
+              const ud = mm.userData as { roughDry?: number; metalDry?: number }
+              if (ud.roughDry === undefined) { ud.roughDry = mm.roughness; ud.metalDry = mm.metalness }
+              // блеск мокрой краски: roughness ↓, metalness ↑
+              mm.roughness = ud.roughDry! * (1 - 0.57 * wet)
+              mm.metalness = Math.min(0.92, ud.metalDry! * (1 + 0.6 * wet) + 0.06 * wet)
+            }
+          })
+        }
+      }
+    }
+    // v166: АКВАПЛАНИРОВАНИЕ — лужи в полный рост бьют по управляемости
+    // (руль/тормоз ×(1 − 0.5·depth), брызги-«фонтан» из-под колёс)
+    this.vehicles.puddleDepth = (x, z) => this.weather.puddleDepthAt(x, z)
+    // v167 «МОКРЫЙ АСФАЛЬТ» + «БЛЕСК КУЗОВА»: асфальт темнеет в
+    // дождь (×(1−0.38·wet) — мокрая дорога заметно темнее сухой и
+    // остаётся тёмной, пока сохнет); env-отражения усиливаются с
+    // мокростью (0.5 → 1.0: мокрой краске ЕСТЬ что отражать —
+    // серая комната RoomEnvironment при 0.5 блеска почти не давала)
+    {
+      const wet = this.weather.wetness
+      const roadK = 1 - 0.38 * wet
+      for (const rm of this.world.roadMats) rm.color.setHex(rm === this.world.roadMats[0] ? 0x55503f : 0x5d584a).multiplyScalar(roadK)
+      if (this.scene.environmentIntensity !== undefined) {
+        this.scene.environmentIntensity = 0.5 + 0.5 * wet
+      }
+      // v167: тон неба в френель-отражении луж — как у моря
+      if (this.weather.pudSkyTint) this.weather.pudSkyTint.value.copy(this._dayState.waterTint)
+    }
     // v76: погодные множители света — плавно с фронтами (раньше
     // спекались один раз на старте матча). Дождь 1.0: солнце ×~0.45,
     // ambient ×~0.63 — численно совпадает со старым раскладом;

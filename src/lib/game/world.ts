@@ -2272,6 +2272,10 @@ export interface WorldData {
   sunGroup: THREE.Group
   skyUniforms: { topColor: { value: THREE.Color }; bottomColor: { value: THREE.Color } }
   roads: THREE.Group
+  /** v167 «МОКРЫЙ АСФАЛЬТ»: материалы дорожных плит — game.ts
+   *  затемняет в дождь (мокрый асфальт темнее и блестит) и
+   *  возвращает сухой тон при высыхании */
+  roadMats: THREE.MeshLambertMaterial[]
   clouds: THREE.Group
   /** v76 «ЦИКЛОН»: материал облаков — game.ts каждый кадр
    * затемняет/сгущает вату фронтами (дождь/гроза) и возвращает
@@ -18924,7 +18928,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, aurora, auroraMats, auroraTexs, meteorPool, fireflies, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
+  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, roadMats: [roadMat, roadMat2], clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, aurora, auroraMats, auroraTexs, meteorPool, fireflies, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
 }
 
 // ------------------------------------------------------------

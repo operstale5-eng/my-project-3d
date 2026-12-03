@@ -64,11 +64,34 @@ function sliceGeometry(src: THREE.BufferGeometry, idx: number[]): THREE.BufferGe
         ni.push(m)
       }
       if (!ok) {
-        // часть треугольников потерялась (кластер резал по вершинам,
-        // а не по треугольникам) — неиндексированный вариант
-        const pos = out.attributes.position as THREE.BufferAttribute
-        void pos
-        return out
+        // v165 БАГФИКС: срез по вершинам РВАЛ треугольники — geometry
+        // без индекса рендерит мусор (последовательные тройки вершин
+        // не образуют треугольники). Берём только треугольники,
+        // ЦЕЛИКОМ попавшие в срез, и строим из них честный меш
+        const inSet = new Set(idx)
+        const oldIdx = src.index.array
+        const keep: number[] = []
+        for (let i = 0; i + 2 < oldIdx.length; i += 3) {
+          if (inSet.has(oldIdx[i]) && inSet.has(oldIdx[i + 1]) && inSet.has(oldIdx[i + 2])) {
+            keep.push(oldIdx[i], oldIdx[i + 1], oldIdx[i + 2])
+          }
+        }
+        if (keep.length === 0) return null
+        const used = [...new Set(keep)]
+        const remap2 = new Map<number, number>()
+        used.forEach((old, i) => remap2.set(old, i))
+        const out2 = new THREE.BufferGeometry()
+        for (const key of Object.keys(src.attributes)) {
+          const attr = src.attributes[key] as THREE.BufferAttribute
+          const ArrCtor = (attr.array as unknown as Float32Array).constructor as new (n: number) => ArrayLike<number> & ArrayLike<number>
+          const arr = new ArrCtor(used.length * attr.itemSize) as unknown as number[]
+          for (let i = 0; i < used.length; i++) {
+            for (let k = 0; k < attr.itemSize; k++) arr[i * attr.itemSize + k] = attr.array[used[i] * attr.itemSize + k]
+          }
+          out2.setAttribute(key, new (attr.constructor as new (a: unknown, s: number) => THREE.BufferAttribute)(arr, attr.itemSize))
+        }
+        out2.setIndex(keep.map(old => remap2.get(old)!))
+        return out2
       }
       out.setIndex(ni)
     }
@@ -98,7 +121,7 @@ interface VehFix {
   drop?: RegExp             // мусорные ноды (пол у мото)
   wheelsByName?: boolean    // колёса ищем по именам нод
   wheelsGeo?: { c: number[]; r: number }[]  // геометрические колёса
-  wheelsIn?: 'raw' | 'final' // в какой системе заданы центры/радиусы колёс
+  wheelsIn?: 'raw' | 'final' | 'oriented' // система координат центров/радиусов колёс
 }
 
 const VEH_FIX: Record<string, VehFix> = {
@@ -127,13 +150,17 @@ const VEH_FIX: Record<string, VehFix> = {
       { c: [-0.733, 0.34, -1.575], r: 0.354 },
     ],
   },
-  // Kenworth T800 (David_Holiday): E, 6 колёс в СЫРОЙ системе.
+  // Kenworth T800 (David_Holiday): E, 6 колёс. v165 БАГФИКС «двойной
+  // orient»: манифест УЖЕ в системе после ориентации (замер плотности
+  // вершин: ~1500 у каждого центра при МАSШТАБЕ+СДВИГЕ, почти ноль при
+  // повторном orient) → wheelsIn 'oriented' — только масштаб+сдвиг.
   // v162: длина по ФИЗИЧЕСКОМУ колесу: r_raw=5.02 при реальном
   // 0.53 м → масштаб 0.1056 → честная длина 77.43·0.1056 = 8.2 м
   // (v161 брал 6.3 → «самосвал маленький»)
   truck: {
     orient: [0.860569, 0, 0.509333, 0, -0.002274, 0.99999, 0.003842, 0, -0.509328, -0.004465, 0.860561, 0, 0, 0, 0, 1],
     targetL: 8.2,
+    wheelsIn: 'oriented',
     wheelsGeo: [
       { c: [10.0, 4.96, 28.19], r: 5.02 },
       { c: [-10.0, 4.96, 28.19], r: 5.02 },
@@ -312,27 +339,126 @@ function parseProto(kind: string, scene: THREE.Object3D): VehProto | null {
     }
     for (const p of bodyOnly) bodyParts.push({ geo: p.geo, mat: p.mat })
   } else if (fix.wheelsGeo) {
-    // геометрические колёса из манифеста. Система координат центров
-    // зависит от вида: pickup — ФИНАЛЬНАЯ (метры, найдены после
-    // запечки в v147), truck/moto/bike — СЫРАЯ (переводим: v162
-    // центры теперь в СЫРОЙ СИСТЕМЕ ПОСЛЕ ОРИЕНТАЦИИ, но БЕЗ
-    // масштаба/сдвига — применяем только масштаб+сдвиг).
-    // Колесо автора остаётся в кузове (выглядит как есть), а для
-    // вращения кладём НЕВИДИМЫЙ диск-посредник на то же место.
-    for (const w of fix.wheelsGeo) {
+    // v165 «ЖИВЫЕ КОЛЁСА»: раньше здесь крутились НЕВИДИМЫЕ диски-
+    // посредники (MeshBasicMaterial visible:false), а видимые колёса
+    // автора оставались в кузове СТАТИЧНЫМИ — жалоба «колёса не
+    // крутятся» у pickup/truck/moto/bike. Теперь ВЫРЕЗАЕМ реальную
+    // геометрию колёс из кузова (по манифестным центрам) и отдаём её
+    // wheel-группам: и крутится, и рисуется авторской геометрией,
+    // и подвеска семплит честные точки (плюс нет дублирования
+    // «статичное колесо + невидимый прокси»).
+    // Система координат центров: pickup — ФИНАЛЬНАЯ (метры), truck —
+    // 'oriented' (после ориентации, БЕЗ повторного orient — v165 фикс
+    // двойного поворота), moto/bike — СЫРАЯ (orient + масштаб + сдвиг).
+    const WC = fix.wheelsGeo.map((w) => {
       let cw: THREE.Vector3
       let r: number
       if (fix.wheelsIn === 'final') {
-        cw = new THREE.Vector3(w.c[0], w.c[1], w.c[2])
         r = w.r
-      } else {
-        // сырой центр: сначала ориентация, потом масштаб+сдвиг M2
-        cw = new THREE.Vector3(w.c[0], w.c[1], w.c[2]).applyMatrix4(orient).applyMatrix4(M)
+        cw = new THREE.Vector3(w.c[0], w.c[1], w.c[2])
+      } else if (fix.wheelsIn === 'oriented') {
         r = w.r * s
+        cw = new THREE.Vector3(w.c[0], w.c[1], w.c[2]).applyMatrix4(M)
+      } else {
+        r = w.r * s
+        cw = new THREE.Vector3(w.c[0], w.c[1], w.c[2]).applyMatrix4(orient).applyMatrix4(M)
       }
-      const geo = new THREE.CylinderGeometry(r, r, 0.001, 12).rotateZ(Math.PI / 2)
-      const mat = new THREE.MeshBasicMaterial({ visible: false })
-      wheels.push({ name: `wheel_${wheels.length}`, parts: [{ geo, mat }], r, ctr: cw })
+      return { cw, r }
+    })
+    // сборка под-геометрии из списка вершинных индексов (тройки =
+    // треугольники; единый путь для индексных и «сырых» мешей)
+    const buildSub = (src: THREE.BufferGeometry, vi: number[]): THREE.BufferGeometry | null => {
+      if (!vi.length) return null
+      const used: number[] = []
+      const remap = new Map<number, number>()
+      const idxOut: number[] = new Array(vi.length)
+      for (let i = 0; i < vi.length; i++) {
+        const old = vi[i]
+        let m = remap.get(old)
+        if (m === undefined) { m = used.length; used.push(old); remap.set(old, m) }
+        idxOut[i] = m
+      }
+      const out = new THREE.BufferGeometry()
+      for (const key of Object.keys(src.attributes)) {
+        const attr = src.attributes[key] as THREE.BufferAttribute
+        const ArrCtor = (attr.array as unknown as Float32Array).constructor as new (n: number) => ArrayLike<number> & ArrayLike<number>
+        const arr = new ArrCtor(used.length * attr.itemSize) as unknown as number[]
+        for (let i = 0; i < used.length; i++)
+          for (let k = 0; k < attr.itemSize; k++)
+            arr[i * attr.itemSize + k] = attr.array[used[i] * attr.itemSize + k]
+        out.setAttribute(key, new (attr.constructor as new (a: unknown, is: number) => THREE.BufferAttribute)(arr, attr.itemSize))
+      }
+      out.setIndex(idxOut)
+      return out
+    }
+    // треугольник → колесо, если его ЦЕНТРОИД в цилиндре 1.15r
+    // вокруг центра (нарезка по треугольникам: вершинный срез рвал
+    // бы меш — тройки вершин перестают быть треугольниками)
+    const wheelAcc: { geo: THREE.BufferGeometry; mat: THREE.Material }[][] = WC.map(() => [])
+    for (const p of parts) {
+      const pa = p.geo.attributes.position as THREE.BufferAttribute
+      const ia = p.geo.index ? (p.geo.index.array as ArrayLike<number>) : null
+      const triN = ia ? Math.floor(ia.length / 3) : Math.floor(pa.count / 3)
+      if (triN === 0) continue
+      const buckets: number[][] = WC.map(() => [])
+      const restT: number[] = []
+      const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3()
+      let captured = 0
+      for (let t = 0; t < triN; t++) {
+        const a = ia ? ia[t * 3] : t * 3
+        const b = ia ? ia[t * 3 + 1] : t * 3 + 1
+        const c = ia ? ia[t * 3 + 2] : t * 3 + 2
+        A.fromBufferAttribute(pa, a); B.fromBufferAttribute(pa, b); C.fromBufferAttribute(pa, c)
+        const cx = (A.x + B.x + C.x) / 3, cy = (A.y + B.y + C.y) / 3, cz = (A.z + B.z + C.z) / 3
+        let hit = -1
+        // v167 БАГФИКС «КУЗОВ КРУТИТСЯ С КОЛЕСОМ»: раньше хватался
+        // по ЦЕНТРОИДУ в цилиндре r·1.15 — длинные треугольники
+        // крыльев/бамперов/цепи (центроид у шины, вершина у кузова)
+        // уезжали в колесо ЦЕЛИКОМ: truck 99% меша шасси в 6 колёс,
+        // bike крылья/цепь/багажник, pickup панели с вылетом 1.28 м
+        // при колесе 2r=0.71. Теперь в колесо идёт только
+        // треугольник, у которого ВСЕ ТРИ вершины близко к оси:
+        // |dXZ| < r·1.3 и |dY| < r·1.15 — «мостики» к кузову
+        // отсекаются (дальняя вершина далеко от ступицы)
+        for (let wi = 0; wi < WC.length; wi++) {
+          const wd = WC[wi]
+          if (Math.hypot(cx - wd.cw.x, cz - wd.cw.z) < wd.r * 1.05 && Math.abs(cy - wd.cw.y) < wd.r * 0.8
+            && Math.hypot(A.x - wd.cw.x, A.z - wd.cw.z) < wd.r * 1.3 && Math.abs(A.y - wd.cw.y) < wd.r * 1.15
+            && Math.hypot(B.x - wd.cw.x, B.z - wd.cw.z) < wd.r * 1.3 && Math.abs(B.y - wd.cw.y) < wd.r * 1.15
+            && Math.hypot(C.x - wd.cw.x, C.z - wd.cw.z) < wd.r * 1.3 && Math.abs(C.y - wd.cw.y) < wd.r * 1.15) { hit = wi; break }
+        }
+        if (hit >= 0) { buckets[hit].push(a, b, c); captured++ }
+        else restT.push(a, b, c)
+      }
+      if (!captured) continue   // нода не задета колёсами — как была
+      // v167: bbox-гард — собранный кусок колеса не должен
+      // разрастаться: вылет XZ > 1.15·r или Y-размах > 2.6·r
+      // означает, что в колесо прорвался кузов; треугольники
+      // возвращаются в кузов (restT), колесо остаётся чистым
+      for (let wi = 0; wi < WC.length; wi++) {
+        if (buckets[wi].length < 9) continue
+        const wd = WC[wi]
+        let maxXZ = 0, yMin = Infinity, yMax = -Infinity
+        for (let k = 0; k < buckets[wi].length; k++) {
+          const vx = pa.getX(buckets[wi][k]), vy = pa.getY(buckets[wi][k]), vz = pa.getZ(buckets[wi][k])
+          maxXZ = Math.max(maxXZ, Math.hypot(vx - wd.cw.x, vz - wd.cw.z))
+          if (vy < yMin) yMin = vy
+          if (vy > yMax) yMax = vy
+        }
+        if (maxXZ > wd.r * 1.25 || yMax - yMin > wd.r * 2.6) {
+          for (let k = 0; k < buckets[wi].length; k += 3) restT.push(buckets[wi][k], buckets[wi][k + 1], buckets[wi][k + 2])
+          buckets[wi].length = 0
+        }
+      }
+      for (let wi = 0; wi < WC.length; wi++) {
+        const g = buckets[wi].length >= 9 ? buildSub(p.geo, buckets[wi]) : null
+        if (g) wheelAcc[wi].push({ geo: g, mat: p.mat })
+      }
+      p.geo = buildSub(p.geo, restT) ?? new THREE.BufferGeometry()
+    }
+    for (let wi = 0; wi < WC.length; wi++) {
+      if (!wheelAcc[wi].length) continue
+      wheels.push({ name: `wheel_${wi}`, parts: wheelAcc[wi], r: WC[wi].r, ctr: WC[wi].cw.clone() })
     }
     for (const p of parts) bodyParts.push({ geo: p.geo, mat: p.mat })
   } else {
@@ -417,7 +543,10 @@ export function buildVehicleModel(kind: string): {
 
   for (const w of proto.wheels) {
     const ctr = w.ctr.clone()
-    const isFront = ctr.z > front - 1.2 // близко к переднему краю
+    // v165: «переднее» = ближе к переднему краю, И в передней
+    // ПОЛОВИНЕ базы (иначе заднее колесо мото/велосипеда попадало
+    // в frontSteer и вертелось с рулём)
+    const isFront = ctr.z > front - 1.2 && ctr.z > -0.1
     // v162: колесо = контейнер-группа на месте кластера + внутри
     // 1+ мешей-частей (покрышка/диск), геометрия каждой части
     // центрирована в общий центр — вращение вокруг оси колеса
