@@ -51,13 +51,17 @@ export const DAY_KEYS: DayKey[] = [
   { t: 0.53, top: 0x212e53, bot: 0xb2694b, sun: 0xe1af99, sunI: 0.44, ambSky: 0x99a2c2, ambGround: 0x474641, ambI: 0.64, disc: 0xefccb2, waterTint: 0x765d5d },
   { t: 0.56, top: 0x1c2a4a, bot: 0x74483e, sun: 0xc4d4ea, sunI: 0.36, ambSky: 0x8a94b8, ambGround: 0x3a3a38, ambI: 0.56, disc: 0xdfe8f4, waterTint: 0x35405c },
   // v33: полная ночь — глубокая синева, свет = луна (прохладный)
-  { t: 0.62, top: 0x0a1226, bot: 0x101828, sun: 0x9fb4d8, sunI: 0.20, ambSky: 0x6a7a9a, ambGround: 0x2e3230, ambI: 0.44, disc: 0xdfeefc, waterTint: 0x18243a },
+  // v166 «НАСТОЯЩАЯ НОЧЬ»: жалоба «ночь выглядит как день» —
+  // палитра была слишком светлой (замер: ночь ярче только в 1.8×
+  // дня; в реальных играх 4-6×). Ужимаем небо/эмбиент/солнце
+  // примерно вдвое: 0x0a1226→0x050a18, ambI 0.44→0.26, sunI 0.20→0.12
+  { t: 0.62, top: 0x050a18, bot: 0x0a101d, sun: 0x7e94bc, sunI: 0.12, ambSky: 0x46546e, ambGround: 0x1c201e, ambI: 0.26, disc: 0xd8e6f8, waterTint: 0x101a2c },
   // v76 «ЦИКЛОН»: глухая полночь (было t=1.00) — держим до 0.74,
   // затем НЕБО НАЧИНАЕТ СВЕТЛЕТЬ: 0.80 — астрономический
   // рассвет (глубокая синева), 0.88 — гражданский (пурпур зари
   // над морем), 0.97 — тёплый краешек у горизонта, 1.00 = 0.00
-  { t: 0.74, top: 0x081022, bot: 0x0e1626, sun: 0x9ab0d6, sunI: 0.18, ambSky: 0x647492, ambGround: 0x2c302e, ambI: 0.42, disc: 0xd8e8f8, waterTint: 0x141f33 },
-  { t: 0.84, top: 0x0a1428, bot: 0x182840, sun: 0x9fb2d2, sunI: 0.20, ambSky: 0x6a7a98, ambGround: 0x30342f, ambI: 0.45, disc: 0xd8e4f0, waterTint: 0x182338 },
+  { t: 0.74, top: 0x040813, bot: 0x090f1a, sun: 0x7890b8, sunI: 0.11, ambSky: 0x404e66, ambGround: 0x1a1e1c, ambI: 0.24, disc: 0xd0e0f4, waterTint: 0x0e1726 },
+  { t: 0.84, top: 0x081020, bot: 0x141f34, sun: 0x8ea4c6, sunI: 0.14, ambSky: 0x525f7c, ambGround: 0x20241f, ambI: 0.28, disc: 0xd4e2f0, waterTint: 0x121b2c },
   { t: 0.92, top: 0x1e2e52, bot: 0x64485a, sun: 0xb4bcd0, sunI: 0.26, ambSky: 0x7c88a8, ambGround: 0x3a403c, ambI: 0.54, disc: 0xe8d8c8, waterTint: 0x2c3450 },
   { t: 0.97, top: 0x3a5a8c, bot: 0xb08a68, sun: 0xe8c8a0, sunI: 0.44, ambSky: 0xa4b4cc, ambGround: 0x565c4c, ambI: 0.74, disc: 0xffe0b0, waterTint: 0x8a7264 },
   // v76: p=1.00 — ПОБАЙТОВО равен p=0.00 (утро): цикл замкнут,

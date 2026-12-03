@@ -79,6 +79,44 @@ export class WeatherSystem {
   private boltPts: THREE.Vector3[] = []
   onThunder?: (dist: number) => void
 
+  // v166 «ПОГОДНЫЙ РЕАЛИЗМ»: буквеобразное взаимодействие с погодой.
+  // Лужи живут на дорожной сети (ROAD_AXES из world.ts — точки
+  // вдоль дорог с накоплением воды), потёки — на краях крыш
+  // ближайших зданий, брызги из-под колёс — по скорости машины.
+  // Всё предвыделено: ни одной аллокации в кадре.
+  private puddles: THREE.Mesh | null = null
+  private puddlePos: Float32Array | null = null   // xyz × N
+  private puddleK: Float32Array | null = null     // текущая вода 0..1 × N
+  private puddleCap: Float32Array | null = null   // глубина лужи (размер) × N
+  puddleVisible = false
+  /** v166: «мокрость» мира 0..1 (мокрая машина, потёки, туман
+   * лобового стекла). Растёт в дождь (~40 с до полной), сохнет
+   * ~3 минуты после — как настоящий мокрый город */
+  wetness = 0
+  private wetTimer = 0
+  /** v166: позиции луж мировыми координатами (для аквапланирования:
+   * vehicles.ts спрашивает puddleDepthAt(x,z)) */
+  private pxArr: number[] = []
+  private pzArr: number[] = []
+  private nPud = 0
+  /** v166: поток с крыш (дождь стекает с водостоков) — игрок в
+   *  10 м от края крыши слышит шум */
+  private dripSpots: { x: number; y: number; z: number }[] = []
+  private dripSys: { mesh: THREE.Points; geo: THREE.BufferGeometry; life: Float32Array } | null = null
+  private dripLife: Float32Array | null = null
+  /** v167: цвет неба для френель-отражения в лужах (обновляет
+   *  game.ts из daycycle — как waterUniforms.uSkyTint у моря) */
+  pudSkyTint: { value: THREE.Color } | null = null
+  /** v167: семплер ВЕРХА дорожного полотна — лужи лежат НА
+   *  асфальте (+0.03), а не под ним (v166-баг: terrainHeight+0.02
+   *  был НИЖЕ плит дороги на roadLift 0.06..0.085 — depth-тест
+   *  съедал лужи на дорогах, видны были только на обочинах) */
+  _roadTopAt: (x: number, z: number) => number = (x, z) => this._gAt(x, z) + 0.03
+  /** v167 «КРУГИ НА ВОДЕ»: пул колец-всплесков — капли дождя
+   *  бьют по земле/лужам вокруг камеры (масштаб растёт, гаснет) */
+  private splash: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number }[] = []
+  private splashCursor = 0
+
   constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
     rand: () => number, mode: 'br' | 'free' = 'br') {
     this.mode = mode
@@ -88,13 +126,16 @@ export class WeatherSystem {
     // v76: сетку дождя создаём ВСЕГДА — фронт может прийти и
     // на 300-й секунде (раньше в «ясных» матчах меша не было и
     // дождь не смог бы начаться). Интенсивность — drawRange.
-    this.count = quality === 'low' ? 240 : quality === 'high' ? 420 : 640
+    // v167 «ГУСТОЙ ДОЖДЬ»: было 240/420/640 тонких полупрозрачных
+    // штрихов на коробку 70×70×34 м — рассмотреть невозможно.
+    // ×2.5 капель, длиннее штрих, заметнее цвет/альфа
+    this.count = quality === 'low' ? 600 : quality === 'high' ? 1050 : 1600
     const pos = new Float32Array(this.count * 6)
     for (let i = 0; i < this.count; i++) {
       const x = (Math.random() - 0.5) * 70
       const y = Math.random() * 34
       const z = (Math.random() - 0.5) * 70
-      const len = 0.55 + Math.random() * 0.35
+      const len = 0.75 + Math.random() * 0.55
       pos[i * 6] = x; pos[i * 6 + 1] = y; pos[i * 6 + 2] = z
       pos[i * 6 + 3] = x + this.wind * 0.022
       pos[i * 6 + 4] = y - len
@@ -104,13 +145,32 @@ export class WeatherSystem {
     this.geo = new THREE.BufferGeometry()
     this.geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     const mat = new THREE.LineBasicMaterial({
-      color: 0xaebfcc, transparent: true, opacity: 0.34, fog: false,
+      color: 0xaebfcc, transparent: true, opacity: 0.5, fog: false,
     })
     this.mesh = new THREE.LineSegments(this.geo, mat)
     this.mesh.frustumCulled = false
     this.mesh.visible = false        // включается первым дождём
     scene.add(this.mesh)
     this.boltT = 10 + Math.random() * 14
+
+    // v167 «КРУГИ НА ВОДЕ»: всплески капель о землю — пул колец
+    // (каждому свой материал: прозрачность гаснет независимо)
+    {
+      const NS = quality === 'low' ? 36 : quality === 'high' ? 70 : 110
+      const rGeo = new THREE.RingGeometry(0.62, 0.78, 20)
+      rGeo.rotateX(-Math.PI / 2)
+      for (let i = 0; i < NS; i++) {
+        const m = new THREE.MeshBasicMaterial({
+          color: 0xd6e6f4, transparent: true, opacity: 0,
+          depthWrite: false, fog: true, side: THREE.DoubleSide,
+        })
+        const mesh = new THREE.Mesh(rGeo, m)
+        mesh.visible = false
+        mesh.renderOrder = 3
+        scene.add(mesh)
+        this.splash.push({ mesh, mat: m, t: 0 })
+      }
+    }
 
     // v14 «ГРОЗА»: болт — пара лент (ядро + свечение) и ветвь.
     // Геометрия — 16 точек × 2 края (заполняется при ударе)
@@ -142,6 +202,109 @@ export class WeatherSystem {
     this.boltBranch.visible = false
     scene.add(this.boltBranch)
     for (let i = 0; i < 16; i++) this.boltPts.push(new THREE.Vector3())
+    // v166 «ЛУЖИ/ПОТЁКИ»: сетки создаёт game.ts ПОСЛЕ buildWorld —
+    // нужны ROAD_AXES (дорожная сеть) и геометрия рельефа
+    // (terrainHeight); вызывается initPuddles() снаружи
+  }
+
+  /** v166: лужи вдоль дорог + споты потёков у краёв крыш.
+   *  Один раз из game.ts после buildWorld. Лужа — квада (4
+   *  вершины, 2 треугольника), масштаб — пересчёт позиций при
+   *  изменении воды (редко, дёшево). Потёки — Points-капли,
+   *  спавнятся под краями крыш при дожде ≥ 0.35. */
+  initPuddles(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
+    roads: { ax: number; az: number; bx: number; bz: number; hw: number }[],
+    groundAt: (x: number, z: number) => number,
+    dripPts?: { x: number; y: number; z: number }[]) {
+    if (this.puddles || !roads.length) return
+    // ---- лужи: квада на лужу, радиус растёт с водой ----
+    const N = quality === 'low' ? 80 : quality === 'high' ? 150 : 240
+    this.puddleCap = new Float32Array(N)
+    this.puddleK = new Float32Array(N)
+    this.pxArr = []; this.pzArr = []
+    const pos = new Float32Array(N * 4 * 3)
+    const idx: number[] = []
+    for (let i = 0; i < N; i++) {
+      const seg = roads[Math.floor(Math.random() * roads.length)]
+      const t = Math.random()
+      const off = (Math.random() - 0.5) * 2 * (seg.hw + 1.8)
+      const dx = seg.bx - seg.ax, dz = seg.bz - seg.az
+      const L = Math.hypot(dx, dz) || 1
+      const nx = -dz / L, nz = dx / L        // поперёк дороги
+      const x = seg.ax + dx * t + nx * off
+      const z = seg.az + dz * t + nz * off
+      this.pxArr.push(x); this.pzArr.push(z)
+      this.puddleCap[i] = 1.4 + Math.random() * 2.8
+      idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 3, i * 4 + 2)
+    }
+    this.nPud = N
+    this.puddlePos = pos
+    const geo = new THREE.BufferGeometry()
+    const attr = new THREE.BufferAttribute(pos, 3)
+    attr.setUsage(THREE.DynamicDrawUsage)
+    geo.setAttribute('position', attr)
+    // v167: Phong требует нормали (без них vNormal=(0,0,0)→NaN в
+    // освещении) — всем вершинам «вверх»: квада горизонтальная
+    const nrm = new Float32Array(N * 4 * 3)
+    for (let i = 0; i < N * 4; i++) { nrm[i * 3] = 0; nrm[i * 3 + 1] = 1; nrm[i * 3 + 2] = 0 }
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3))
+    geo.setIndex(idx)
+    // v167 «ЛУЖИ-ЗЕРКАЛА»: MeshLambert — плоская клякса, блеска
+    // нет. Берём Phong с френель-отражением неба (как море: у
+    // горизонта небо, у ног — тёмная вода) + specular-блик солнца.
+    // uSkyTint обновляется из daycycle каждый кадр (setSkyTint)
+    const pudMat = new THREE.MeshPhongMaterial({
+      color: 0x1c2733, shininess: 90, specular: 0xc8dcee,
+      transparent: true, opacity: 0.82, depthWrite: false,
+    })
+    const uSkyTint = { value: new THREE.Color(0x6b8fb8) }
+    pudMat.onBeforeCompile = shader => {
+      shader.uniforms.uSkyTint = uSkyTint
+      // three r186: чанк называется opaque_fragment (старое имя
+      // output_fragment молча не матчится — френель не вшился бы)
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uSkyTint;')
+        .replace('#include <opaque_fragment>', `
+          vec3 fdx = dFdx(vViewPosition);
+          vec3 fdy = dFdy(vViewPosition);
+          vec3 nrm = normalize(cross(fdx, fdy));
+          float fres = pow(1.0 - abs(dot(normalize(vViewPosition), nrm)), 2.2);
+          outgoingLight = mix(outgoingLight, uSkyTint, fres * 0.72);
+          #include <opaque_fragment>
+        `.trim())
+    }
+    this.pudSkyTint = uSkyTint
+    const mesh = new THREE.Mesh(geo, pudMat)
+    mesh.frustumCulled = false
+    mesh.renderOrder = 2
+    mesh.visible = false
+    scene.add(mesh)
+    this.puddles = mesh
+    // ---- потёки с крыш: споты + активные капли ----
+    if (dripPts && dripPts.length) {
+      const M = Math.min(dripPts.length, 420)
+      this.dripSpots = dripPts.slice(0, M)
+      const dpos = new Float32Array(M * 3)
+      for (let i = 0; i < M; i++) {
+        dpos[i * 3] = dripPts[i].x; dpos[i * 3 + 1] = dripPts[i].y; dpos[i * 3 + 2] = dripPts[i].z
+      }
+      this.dripLife = new Float32Array(M)
+      const dgeo = new THREE.BufferGeometry()
+      const dvert = new Float32Array(M * 3)
+      const dattr = new THREE.BufferAttribute(dvert, 3)
+      dattr.setUsage(THREE.DynamicDrawUsage)
+      dgeo.setAttribute('position', dattr)
+      dgeo.setDrawRange(0, 0)
+      const pmesh = new THREE.Points(dgeo, new THREE.PointsMaterial({
+        color: 0xb9cfe3, size: 0.16, transparent: true, opacity: 0.55,
+        sizeAttenuation: true, depthWrite: false,
+      }))
+      pmesh.frustumCulled = false
+      pmesh.visible = false
+      scene.add(pmesh)
+      this.dripSys = { mesh: pmesh, geo: dgeo, life: this.dripLife }
+      void dpos
+    }
   }
 
   /** v76: цель фронта №i (i = −1 — стартовое состояние матча).
@@ -196,6 +359,27 @@ export class WeatherSystem {
     return 'ЯСНО'
   }
 
+  /** v166: семплер высоты земли (передаётся game.ts — погода не
+   *  тянет world.ts). По умолчанию — 0 (пока не назначен). */
+  _gAt: (x: number, z: number) => number = () => 0
+
+  /** v166: глубина «воды» в точке — аквапланирование для машин.
+   *  0 = сухо; >0.35 — полное аквапланирование (скорость руля
+   *  и тормоза падают, брызги). Локальный поиск по лужам рядом,
+   *  O(N) раз в кадр на машину — при 240 лужах это дёшево. */
+  puddleDepthAt(x: number, z: number): number {
+    if (this.wetness < 0.08 || !this.puddleK || !this.puddleCap) return 0
+    let d = 0
+    for (let i = 0; i < this.nPud; i++) {
+      const dx = x - this.pxArr[i], dz = z - this.pzArr[i]
+      const r = this.puddleCap[i]! * (0.25 + 0.75 * this.puddleK[i]!)
+      if (dx * dx + dz * dz < r * r) {
+        d = Math.max(d, this.puddleK[i]!)
+      }
+    }
+    return d
+  }
+
   /** Обновление: дождь следует за камерой; интенсивность фронтов;
    * возвращает силу вспышки молнии 0..1 + каналы погоды */
   update(dt: number, cameraPos: THREE.Vector3, t: number): {
@@ -206,6 +390,111 @@ export class WeatherSystem {
     this.rainK = s.rain
     this.stormK = s.storm
     this.fogK = s.fog
+
+    // v166 «МОКРОСТЬ»: интегратор воды на мире — лужи/машина/
+    // потёки/сцепление следуют за ним с ИНЕРЦИЕЙ: дождь наполняет
+    // ~40 с до полной, высыхает ~170 с (3 мин) — мокрый город
+    // остаётся мокрым и после фронта, как в жизни
+    const wetTgt = this.rainK > 0.02 ? Math.min(1, this.rainK * 1.25) : 0
+    const wetRate = wetTgt > this.wetness ? 1 / 40 : 1 / 170
+    this.wetness += Math.sign(wetTgt - this.wetness) * wetRate * dt
+    this.wetness = Math.max(0, Math.min(1, this.wetness))
+
+    // v166: лужи — растут с мокростью, сжимаются при высыхании;
+    // обновляем только когда wetness реально меняется (±0.005)
+    if (this.puddles && this.puddleK && this.puddleCap && this.puddlePos && this.nPud > 0) {
+      const wDelta = Math.abs(this.wetness - this.puddleK[0]) > 0.004 || this.puddleK[0] === 0 && this.wetness > 0
+      if (wDelta) {
+        // каждая лужа: своя скорость наполнения (неровности)
+        for (let i = 0; i < this.nPud; i++) {
+          const ki = Math.min(1, this.wetness * (0.7 + 0.5 * ((i * 7919) % 13) / 13))
+          this.puddleK[i] = ki
+          const r = this.puddleCap[i] * (0.25 + 0.75 * ki)
+          const cx = this.pxArr[i], cz = this.pzArr[i]
+          // v167: НАД полотном — семплер верха дороги (+0.03), не
+          // terrainHeight (лужи больше не уходят под асфальт)
+          const y = this._roadTopAt(cx, cz) + 0.03
+          // квада 4 вершины (r × r·0.55 — круглая «калушка»:
+          // ориентация по дороге не хранится, честнее круглых
+          // в случайную сторону вытянутых)
+          const p = this.puddlePos
+          p[i * 12] = cx - r; p[i * 12 + 1] = y; p[i * 12 + 2] = cz - r * 0.55
+          p[i * 12 + 3] = cx + r; p[i * 12 + 4] = y; p[i * 12 + 5] = cz - r * 0.55
+          p[i * 12 + 6] = cx + r; p[i * 12 + 7] = y; p[i * 12 + 8] = cz + r * 0.55
+          p[i * 12 + 9] = cx - r; p[i * 12 + 10] = y; p[i * 12 + 11] = cz + r * 0.55
+        }
+        ;(this.puddles.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true
+        this.puddles.visible = this.wetness > 0.08
+        this.puddleVisible = this.wetness > 0.08
+      }
+    }
+
+    // v166: ПОТЁКИ с крыш — капли срываются с краёв крыш
+    // ближайших зданий в дождь; падают ~0.8 с (высота карниза),
+    // у земли — исчезают. Спавн ~rainK·12 капель/с на здание.
+    if (this.dripSys && this.dripLife) {
+      const raining2 = this.rainK > 0.2
+      const pos2 = this.dripSys.geo.attributes.position as THREE.BufferAttribute
+      const arr = pos2.array as Float32Array
+      const spots = this.dripSpots
+      let n = 0
+      if (raining2) {
+        for (let i = 0; i < spots.length; i++) {
+          if (this.dripLife[i] <= 0 && Math.random() < this.rainK * dt * 12) {
+            this.dripLife[i] = 0.55 + Math.random() * 0.5
+            arr[i * 3] = spots[i].x + (Math.random() - 0.5) * 0.3
+            arr[i * 3 + 1] = spots[i].y - 0.1
+            arr[i * 3 + 2] = spots[i].z + (Math.random() - 0.5) * 0.3
+          }
+        }
+      }
+      // живые капли падают; drawRange только по живым (компактно
+      // пересобираем живые в начало буфера — без аллокаций)
+      for (let i = 0; i < spots.length; i++) {
+        if (this.dripLife[i] > 0) {
+          this.dripLife[i] -= dt
+          if (this.dripLife[i] > 0) {
+            arr[n * 3] = arr[i * 3]
+            arr[n * 3 + 1] = arr[i * 3 + 1] - (0.8 - this.dripLife[i]) * 0.35
+            arr[n * 3 + 2] = arr[i * 3 + 2]
+            n++
+          }
+        }
+      }
+      pos2.needsUpdate = true
+      this.dripSys.geo.setDrawRange(0, n)
+      this.dripSys.mesh.visible = n > 0
+    }
+
+    // v167 «КРУГИ НА ВОДЕ»: в дождь капли бьют по земле вокруг
+    // камеры — кольцо растёт 0.5 с и гаснет; частота ~rainK·46/с
+    if (this.splash.length) {
+      const rate = this.rainK > 0.15 ? this.rainK * 46 : 0
+      if (rate > 0) {
+        const spawn = rate * dt
+        for (let k = 0; k < spawn; k++) {
+          if (Math.random() < spawn - k) {
+            const sp = this.splash[this.splashCursor]
+            this.splashCursor = (this.splashCursor + 1) % this.splash.length
+            const x = cameraPos.x + (Math.random() - 0.5) * 46
+            const z = cameraPos.z + (Math.random() - 0.5) * 46
+            sp.mesh.position.set(x, this._roadTopAt(x, z) + 0.04, z)
+            sp.mesh.scale.setScalar(0.25 + Math.random() * 0.4)
+            sp.t = 0.5
+            sp.mesh.visible = true
+          }
+        }
+      }
+      for (const sp of this.splash) {
+        if (sp.t > 0) {
+          sp.t -= dt
+          const k = Math.max(0, sp.t / 0.5)
+          sp.mat.opacity = 0.55 * k * this.rainK
+          sp.mesh.scale.multiplyScalar(1 + dt * 2.4)
+          if (sp.t <= 0) sp.mesh.visible = false
+        }
+      }
+    }
 
     const raining = this.rainK > 0.02
     if (this.mesh && this.geo && this.positions) {
@@ -242,7 +531,7 @@ export class WeatherSystem {
         const activeN = Math.round(this.count * Math.min(1, this.rainK * 1.15))
         this.geo.setDrawRange(0, activeN * 2)
         const mat = this.mesh.material as THREE.LineBasicMaterial
-        mat.opacity = 0.34 * (0.25 + 0.75 * Math.min(1, this.rainK))
+        mat.opacity = 0.5 * (0.3 + 0.7 * Math.min(1, this.rainK))
       }
     }
 

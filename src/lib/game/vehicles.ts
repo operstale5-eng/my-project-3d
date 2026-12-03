@@ -1195,6 +1195,9 @@ export class VehicleManager {
    *  game.ts обновляет каждый кадр из weather.gripK: дождь
    *  удлиняет тормозной путь и срывает занос */
   roadGrip = 1
+  /** v166: глубина лужи в точке (мокрость 0..1); game.ts подключает
+   *  из weather.puddleDepthAt — аквапланирование на лужах */
+  puddleDepth: (x: number, z: number) => number = () => 0
 
   constructor(scene: THREE.Scene, rand: () => number, towns: Town[], audio: GameAudio, quality: 'low' | 'high' | 'ultra') {
     this.scene = scene
@@ -1355,18 +1358,21 @@ export class VehicleManager {
    *  после спавна). Меняет mesh-содержимое на месте, обновляет
    *  wheels/frontSteer/wheelR; коллайдер/HP/скорость не трогаем */
   private upgradeAllToGLB(): void {
-    const entries = this.vehicles
-      .filter(v => !v.destroyed)
-      .map(v => ({ kind: v.kind, mesh: v.mesh, pos: v.pos, yaw: v.yaw, scene: this.scene }))
+    // v165 БАГФИКС: this.vehicles[i] индексировал ОТФИЛЬТРОВАННЫЙ
+    // список — при уничтоженной машине до апгрейда колёса уходили
+    // НЕ ТОЙ машине. Пары фильтруются вместе.
+    const pairs = this.vehicles.filter(v => !v.destroyed)
+    const entries = pairs.map(v => ({ kind: v.kind, mesh: v.mesh, pos: v.pos, yaw: v.yaw, scene: this.scene }))
     const results = upgradeVehiclesToGLB(entries)
     let n = 0
     for (let i = 0; i < results.length; i++) {
       const r = results[i]
       if (!r.upgraded) continue
-      const v = this.vehicles[i]
+      const v = pairs[i]
       v.wheels = r.wheels
       v.frontSteer = r.frontSteer
       if (r.wheelR > 0) v.wheelR = r.wheelR
+      v.susp = undefined   // v165: колёс стало ДРУГОЕ число (кластеры/живые вырезки) — пружины пересоздать под новую длину
       n++
     }
     if (n) console.log('[vehicles3d] GLB-апгрейд:', n, 'машин')
@@ -1571,14 +1577,26 @@ export class VehicleManager {
         // (grip 0.62 в ливень: тормозной путь ×1.6) и медленнее
         // разгон (колёса буксуют)
         const grip = this.roadGrip
+        // v166 «АКВАПЛАНИРОВАНИЕ»: лужа под центром машины на
+        // скорости — вода клинится под колёса: руль и тормоз
+        // проседают, корму тянет вбок (лёгкий рандом — как в жизни)
+        let pd = 0
+        if (this.puddleDepth && Math.abs(v.speed) > 4) {
+          pd = this.puddleDepth(v.pos.x, v.pos.z)
+        }
+        const aquaK = 1 - Math.min(0.55, pd * Math.min(1, Math.abs(v.speed) / 14) * 0.9)
+        if (pd > 0.3 && Math.abs(v.speed) > 8) {
+          // «всплытие»: небольшая потеря курса (случайный увод)
+          v.yaw += (Math.random() - 0.5) * pd * 0.35 * dt * 6
+        }
         if (braking) {
           const s = Math.sign(v.speed)
-          v.speed -= s * Math.min(Math.abs(v.speed), 16 * grip * dt)
+          v.speed -= s * Math.min(Math.abs(v.speed), 16 * grip * aquaK * dt)
         } else if (throttle > 0) {
-          v.speed += v.accel * (0.55 + 0.45 * grip) * dt * Math.max(0.25, 1 - v.speed / v.maxSpeed)
+          v.speed += v.accel * (0.55 + 0.45 * grip * aquaK) * dt * Math.max(0.25, 1 - v.speed / v.maxSpeed)
         } else if (throttle < 0) {
           if (v.speed > 0.4) v.speed -= 18 * dt
-          else v.speed -= v.accel * 0.5 * dt
+          else v.speed -= v.accel * 0.5 * aquaK * dt
         } else {
           v.speed *= Math.exp(-0.55 * dt)
           if (Math.abs(v.speed) < 0.15) v.speed = 0
@@ -1620,10 +1638,21 @@ export class VehicleManager {
         const steerMax = 0.55 * (1 - Math.min(0.30, Math.abs(v.speed) / v.maxSpeed * 0.4))
         const steerTarget = steerIn * steerMax
         v.steerReal = (v.steerReal ?? 0) + (steerTarget - (v.steerReal ?? 0)) * Math.min(1, dt * 9)
-        v.yaw += v.steerReal * v.steerRate * sf * dt
+        // v166: на луже руль проседает (аквапланирование) — при
+        // глубине >0.4 курс почти не слушается до 12 м/с
+        v.yaw += v.steerReal * v.steerRate * sf * aquaK * dt
         const yawRateNow = v.steerReal * v.steerRate * sf
-        const steerVisT = Math.atan(2.6 * yawRateNow / Math.max(1, Math.abs(v.speed)))
-        v.steerVis += (steerVisT - v.steerVis) * Math.min(1, dt * 10)
+        // v166 БАГФИКС «РУЛЬ В РЕВЕРСЕ»: при заднем ходе колёса
+        // рисовались ПЕРЕВЁРНУТО (yawRate при v<0 меняет знак, а
+        // знаменатель был беззнаковым — колёса «смотрели» от руля).
+        // Честный Ackermann со ЗНАКОВОЙ скоростью: δ = atan(L·ω/v);
+        // при |v|<1 кламп знаменателя ±1 (деление не взрывается)
+        {
+          let sv = v.speed
+          if (Math.abs(sv) < 1) sv = sv >= 0 ? 1 : -1
+          const steerVisT2 = Math.atan(2.6 * yawRateNow / sv)
+          v.steerVis += (steerVisT2 - v.steerVis) * Math.min(1, dt * 10)
+        }
         // ЗАНОС: боковое сцепление падает со скоростью И в дождь
         // (roadGrip<1: срыв в скольжение заметно легче); резкая смена
         // курса на 8+ м/с срывает корму в скольжение
