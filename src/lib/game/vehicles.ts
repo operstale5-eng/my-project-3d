@@ -1198,6 +1198,13 @@ export class VehicleManager {
   /** v166: глубина лужи в точке (мокрость 0..1); game.ts подключает
    *  из weather.puddleDepthAt — аквапланирование на лужах */
   puddleDepth: (x: number, z: number) => number = () => 0
+  /** v168 «ГРЯЗЕВЫЕ БРЫЗГИ»: мокрость мира 0..1 (инерция луж) —
+   *  на грунтовках грязь летит из-под колёс, пока земля мокрая,
+   *  и держится ещё ~3 мин после дождя (wetness сохнет медленно) */
+  wetness = 0
+  /** v168: точка на грунтовой дороге? (карьер/нефтепровод/ГЭС/
+   *  тропа); game.ts подключает по полилиниям мира */
+  dirtAt: (x: number, z: number) => boolean = () => false
 
   constructor(scene: THREE.Scene, rand: () => number, towns: Town[], audio: GameAudio, quality: 'low' | 'high' | 'ultra') {
     this.scene = scene
@@ -1978,7 +1985,10 @@ export class VehicleManager {
       // v60: пыль/дым дальней техники не спавним — мёртвые спрайты
       // v162 «ПОГОДА-ФИЗИКА»: в дождь из-под колёс БРЫЗГИ (белёсые,
       // летят выше), на сухом — пыль, как раньше
-      if (vehVis && !isWatercraft(v.kind) && Math.abs(v.speed) > 7) {
+      // v168 «ГРЯЗЕВЫЕ БРЫЗГИ»: на ГРУНТОВКЕ в дождь — тёмные комья
+      // грязи, гуще и выше с ростом скорости; после фронта земля
+      // мокрая ещё ~3 мин (wetness) — грязь остаётся
+      if (vehVis && !isWatercraft(v.kind) && Math.abs(v.speed) > 5) {
         v.dustT -= dt
         if (v.dustT <= 0) {
           v.dustT = 0.13
@@ -1986,9 +1996,18 @@ export class VehicleManager {
           for (const sx of [-0.9, 0.9]) {
             const wx = v.pos.x - fwd.x * 1.3 + cosY * sx
             const wz = v.pos.z - fwd.z * 1.3 - sinY * sx
-            this.hooks?.onParticles(
-              new THREE.Vector3(wx, v.pos.y + 0.25, wz),
-              wet ? 0xcfdbe2 : 0x9a8a70, 2, wet ? 2.1 : 1.4)
+            if (this.wetness > 0.3 && this.dirtAt(wx, wz)) {
+              // грязь: комья темнее и тяжелее дорожных брызг,
+              // фонтан из-под задних колёс растёт со скоростью
+              const spd = Math.abs(v.speed)
+              this.hooks?.onParticles(
+                new THREE.Vector3(wx, v.pos.y + 0.2, wz),
+                0x4a3b28, 2 + Math.min(3, Math.floor(spd / 8)), 2.6 + Math.min(1.2, spd * 0.05))
+            } else {
+              this.hooks?.onParticles(
+                new THREE.Vector3(wx, v.pos.y + 0.25, wz),
+                wet ? 0xcfdbe2 : 0x9a8a70, 2, wet ? 2.1 : 1.4)
+            }
           }
         }
       }

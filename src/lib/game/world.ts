@@ -1750,8 +1750,8 @@ export const MUSHROOM_GLADE: { x: number; z: number; found: boolean } = { x: 0, 
 // клиренса над рельефом/дорогами (заполняется powerLineAlong)
 export const POWER_WIRE_PTS: number[] = []
 
-/** расстояние точка→отрезок в плане */
-function distToSeg2D(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+/** расстояние точка→отрезок в плане (v168: экспорт — грязь на грунтовках) */
+export function distToSeg2D(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
   const abx = bx - ax, abz = bz - az
   const L2 = abx * abx + abz * abz || 1e-9
   const t = Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / L2))
