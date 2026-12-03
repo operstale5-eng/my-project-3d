@@ -63,6 +63,11 @@ export interface Vehicle {
   // v162 «ПОДВЕСКА»: пружинная подвеска каждого колеса
   susp?: { y: number; vy: number }[]  // сжатие/скорость пружины по колёсам
   accSmooth?: number   // сглаженное ускорение (клевок корпуса)
+  /** v170 «ГРЯЗНЫЙ КУЗОВ»: накопленная грязь 0..1 — растёт на
+   *  грунтовке в мокрость (краска буреет), смывается мойкой у АЗС;
+   *  хранится ЗДЕСЬ, чтобы пережить GLB-апгрейд (материалы тогда
+   *  пересоздаются — тинт пере aplicar в game.ts по гистерезису) */
+  dirtK?: number
 }
 
 export interface VehicleHooks {
@@ -1988,12 +1993,20 @@ export class VehicleManager {
       // v168 «ГРЯЗЕВЫЕ БРЫЗГИ»: на ГРУНТОВКЕ в дождь — тёмные комья
       // грязи, гуще и выше с ростом скорости; после фронта земля
       // мокрая ещё ~3 мин (wetness) — грязь остаётся
-      if (vehVis && !isWatercraft(v.kind) && Math.abs(v.speed) > 5) {
-        v.dustT -= dt
-        if (v.dustT <= 0) {
-          v.dustT = 0.13
-          const wet = this.roadGrip < 0.9
-          for (const sx of [-0.9, 0.9]) {
+        if (vehVis && !isWatercraft(v.kind) && Math.abs(v.speed) > 5) {
+          v.dustT -= dt
+          if (v.dustT <= 0) {
+            v.dustT = 0.13
+            const wet = this.roadGrip < 0.9
+            // v170 «ГРЯЗНЫЙ КУЗОВ»: грязь копится на кузове —
+            // брызги из-под колёс оседают; скорость роста ~
+            // мокрости и скорости (полный «уазик по распутице»
+            // за ~45 с езды), НЕ растёт на асфальте (dirtAt=false)
+            if (this.wetness > 0.3) {
+              const dirtGain = this.wetness * Math.min(1, Math.abs(v.speed) / 15) * 0.0035
+              v.dirtK = Math.min(1, (v.dirtK ?? 0) + dirtGain)
+            }
+            for (const sx of [-0.9, 0.9]) {
             const wx = v.pos.x - fwd.x * 1.3 + cosY * sx
             const wz = v.pos.z - fwd.z * 1.3 - sinY * sx
             if (this.wetness > 0.3 && this.dirtAt(wx, wz)) {

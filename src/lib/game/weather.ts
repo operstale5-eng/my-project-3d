@@ -116,6 +116,14 @@ export class WeatherSystem {
    *  бьют по земле/лужам вокруг камеры (масштаб растёт, гаснет) */
   private splash: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number }[] = []
   private splashCursor = 0
+  /** v170 «КОСЫЙ ДОЖДЬ»: горизонтальная мировая скорость игрока
+   *  (м/с) — на скорости штрихи дождя наклоняются навстречу
+   *  движению (кажущийся ветер); game.ts заполняет каждый кадр */
+  camVel = { x: 0, z: 0 }
+  private _tilt = new THREE.Vector3()
+
+  /** v170: ось «вверх» для наклона дождя (косой дождь) */
+  private static readonly _UP = new THREE.Vector3(0, 1, 0)
   /** v169 «РАДУГА НА БЕНЗИНЕ»: пятна топлива на мокром бетоне у
    *  колонок АЗС/промзон — тонкая плёнка с спектральными разводами;
    *  видна на мокром (wetness>0.2), тает при высыхании */
@@ -622,6 +630,19 @@ export class WeatherSystem {
         }
         this.geo.attributes.position.needsUpdate = true
         this.mesh.position.copy(cameraPos)
+        // v170 «КОСОЙ ДОЖДЬ»: на движении штрихи наклоняются
+        // навстречу ходу — локальная ось Y меша смотрит по вектору
+        // (v_камеры, v_падения): при 20 м/с наклон ≈37°, как
+        // настоящий ливень из лейки. Кэп 50° — сильнее уже маска
+        {
+          const h = Math.hypot(this.camVel.x, this.camVel.z)
+          const fallV = this.vel * (0.85 + 0.3 * this.rainK)
+          const maxH = fallV * 1.19   // tan(50°)
+          let hx = this.camVel.x, hz = this.camVel.z
+          if (h > maxH) { const s = maxH / h; hx *= s; hz *= s }
+          this._tilt.set(hx, fallV, hz).normalize()
+          this.mesh.quaternion.setFromUnitVectors(WeatherSystem._UP, this._tilt)
+        }
         // v76: интенсивность = сколько штрихов рисуем (drawRange
         // — ноль аллокаций) + плотнее цвет в ливень
         const activeN = Math.round(this.count * Math.min(1, this.rainK * 1.15))
