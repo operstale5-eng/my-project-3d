@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
+import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -784,8 +784,11 @@ export class Game {
   private weather!: WeatherSystem
   private rainStarted = false
   /** v168 «КАПЛИ НА СТЕКЛЕ»: план-ребёнок камеры (1-е лицо) —
-   *  CanvasTexture с каплями/потёками; перерисовка ~20 Гц */
-  private dropsOverlay: { mesh: THREE.Mesh; tex: THREE.CanvasTexture; cv: HTMLCanvasElement; drops: { x: number; y: number; r: number; vy: number; life: number }[]; t: number; k: number } | null = null
+   *  CanvasTexture с каплями/потёками; перерисовка ~20 Гц.
+   *  v169: + щётки-дворники (wiperL/wiperR — пивоты у низа кадра,
+   *  смахивают капли в зоне прохода) и ЗАПОТЕВАНИЕ (fog α по
+   *  wetness, проявляется медленнее дождя) */
+  private dropsOverlay: { mesh: THREE.Mesh; tex: THREE.CanvasTexture; cv: HTMLCanvasElement; drops: { x: number; y: number; r: number; vy: number; life: number }[]; t: number; k: number; wipers: { grp: THREE.Group; rest: number; amp: number; phase: number; px: number; py: number }[] | null } | null = null
   /** v76 «ЦИКЛОН»: прогресс суток 0..1 — БР: min(1,t/630);
    *  свободный мир: непрерывный круг DAY_LOOP (день→ночь→РАССВЕТ) */
   private _dayP = 0
@@ -1064,6 +1067,16 @@ export class Game {
         roadSurfaceY(x, z) ?? Math.max(
           terrainHeight(x, z),
           groundHeight(x, z, 999)) + 0.065
+      // v169 «РАДУГА НА БЕНЗИНЕ»: пятна топлива у колонок АЗС
+      // «Галоген» и резервуаров промысла «ВЫМПЕЛ» — на мокром
+      // бетоне переливаются радужные плёнки (после initPuddles:
+      // _roadTopAt уже переопределён на асфальт+0.065)
+      this.weather.initFilms(this.scene, settings.quality, [
+        { x: GAS_STATION.x - 2.6, z: GAS_STATION.z + 1.6, r: 2.0 },   // колонка запад
+        { x: GAS_STATION.x + 2.6, z: GAS_STATION.z + 1.6, r: 2.3 },   // колонка восток
+        { x: 30, z: 345, r: 3.0 },   // резервуар промысла 1
+        { x: 42, z: 334, r: 2.6 },   // резервуар промысла 2
+      ])
     }
     this.weather.onThunder = dist => {
       // гром приходит с задержкой — как в жизни
@@ -1430,7 +1443,30 @@ export class Game {
       mesh.visible = false
       mesh.layers.set(0)
       this.camera.add(mesh)
-      this.dropsOverlay = { mesh, tex, cv, drops: [], t: 0, k: 0 }
+      this.dropsOverlay = { mesh, tex, cv, drops: [], t: 0, k: 0, wipers: null }
+      // v169 «ДВОРНИКИ»: щётки стеклоочистителей — 2 пивота у низа
+      // кадра (z=-0.31, ПЕРЕД планом капель — лезвие поверх капель);
+      // качаются при дожде в кабинах (truck/pickup/jeep/boat),
+      // смахивают капли в зоне прохода (в координатах канваса)
+      {
+        const rubber = new THREE.MeshLambertMaterial({ color: 0x1a1b1d, depthTest: false, depthWrite: false, fog: false })
+        const mkWiper = (side: number) => {
+          const grp = new THREE.Group()
+          grp.position.set(0.28 * side, -0.20, -0.31)
+          // рычаг вверх от пивота + тонкое лезвие чуть позади
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.5, 0.02), rubber)
+          arm.position.y = 0.25
+          grp.add(arm)
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.44, 0.012), rubber)
+          blade.position.set(0, 0.25, 0.006)
+          grp.add(blade)
+          grp.traverse(o => { const m = o as THREE.Mesh; if (m.material) { m.renderOrder = 9 } })
+          grp.visible = false
+          this.camera.add(grp)
+          return { grp, rest: 0.45 * side, amp: 0.55, phase: side > 0 ? 0 : Math.PI, px: 0.28 * side, py: -0.20 }
+        }
+        this.dropsOverlay.wipers = [mkWiper(-1), mkWiper(1)]
+      }
     }
     // v83 «ПЕРСОНАЖ КАК У БОТОВ»: тело игрока — SWAT из того же кита
     // (loadSoldierKit — синглтон, боты делят его же); виден в виде от
@@ -5499,15 +5535,44 @@ export class Game {
     // v168 «КАПЛИ НА СТЕКЛЕ»: в 1-м лице под дождём на «стекле»
     // оседают капли и потёки; интенсивность оседания ~rainK,
     // стекло остаётся мокрым, пока не высохнет мир (wetness);
-    // перерисовка канваса ~20 Гц (только когда есть капли)
+    // перерисовка канваса ~20 Гц (только когда есть капли).
+    // v169: + дворники (кабины, качаются в дождь, смахивают капли
+    // полосой прохода) и ЗАПОТЕВАНИЕ (матируется медленнее дождя —
+    // налёт тумана поверх капель, чистится только щётками)
     if (this.dropsOverlay) {
       const ov = this.dropsOverlay
       const fp = !this.spectating && !this.drone.active
         && this.player.state === 'ground' && this.camMode === 'fp'
+      const drv = fp ? this.vehicles.current() : null
+      // кабина с лобовым стеклом (GLB-парк: truck/pickup/jeep/boat);
+      // moto/bike/buggy/rowboat — открытые, дворников нет
+      const cab = drv !== null && (drv.kind === 'truck' || drv.kind === 'pickup'
+        || drv.kind === 'jeep' || drv.kind === 'boat')
       const rainNow = Math.max(wres.rain, this.weather.wetness > 0.08 ? 0.1 : 0)
       const want = fp && rainNow > 0.02 && wres.rain > 0.02
       ov.mesh.visible = want
-      if (want || ov.drops.length) {
+      // запотевание: только в КАБИНЕ, нарастает от мокрости (без
+      // дождя — медленный налёт по wetness; в дождь — быстрее);
+      // хранится в ov.k (0..1)
+      const fogTgt = cab && this.weather.wetness > 0.3
+        ? Math.min(1, (this.weather.wetness - 0.3) / 0.5) * (0.35 + wres.rain * 0.4) : 0
+      ov.k += Math.sign(fogTgt - ov.k) * (fogTgt > ov.k ? 1 / 26 : 1 / 9) * dt
+      ov.k = Math.max(0, Math.min(1, ov.k))
+      const fogOn = cab && ov.k > 0.02
+      // дворники: качаются при живом дожде в кабине; фаза — каждый
+      // кадр по dt (не в гейте 20 Гц — иначе рывки)
+      if (ov.wipers) {
+        const wiping = cab && wres.rain > 0.02
+        for (let i = 0; i < ov.wipers.length; i++) {
+          const w = ov.wipers[i]
+          w.grp.visible = wiping
+          if (wiping) {
+            w.phase += dt * (0.9 + 1.4 * wres.rain)
+            w.grp.rotation.z = w.rest + w.amp * Math.sin(w.phase)
+          }
+        }
+      }
+      if (want || ov.drops.length || fogOn) {
         ov.t += dt
         if (ov.t >= 0.05) {
           const step = ov.t
@@ -5521,14 +5586,45 @@ export class Game {
               life: 2 + Math.random() * 4,
             })
           }
+          // дворники смахивают: полоса ±5px вдоль отрезка
+          // пивот→кончик рычага (в координатах канваса)
+          const wipSegs: [number, number, number, number][] = []
+          if (ov.wipers && cab && wres.rain > 0.02) {
+            for (const w of ov.wipers) {
+              const a = w.phase
+              const tipX = w.px + Math.sin(w.rest + w.amp * Math.sin(a)) * -0.5
+              const tipY = w.py + Math.cos(w.rest + w.amp * Math.sin(a)) * 0.5
+              // мир → канвас (план ±1.3 при scale 2.6, z=-0.32)
+              const ax = (w.px / 2.6 + 0.5) * 256, ay = (0.5 - w.py / 2.6) * 144
+              const bx = (tipX / 2.6 + 0.5) * 256, by = (0.5 - tipY / 2.6) * 144
+              wipSegs.push([ax, ay, bx, by])
+            }
+          }
           for (let i = ov.drops.length - 1; i >= 0; i--) {
             const d = ov.drops[i]
             d.life -= step
             d.y += d.vy * step
+            // смахивание дворником: расстояние точки до отрезка
+            if (wipSegs.length) {
+              let hit = false
+              for (const [ax, ay, bx, by] of wipSegs) {
+                const abx = bx - ax, aby = by - ay
+                const L2 = abx * abx + aby * aby || 1
+                const t = Math.max(0, Math.min(1, ((d.x - ax) * abx + (d.y - ay) * aby) / L2))
+                const dx = d.x - (ax + abx * t), dy = d.y - (ay + aby * t)
+                if (dx * dx + dy * dy < (5 + d.r) ** 2) { hit = true; break }
+              }
+              if (hit) { ov.drops.splice(i, 1); continue }
+            }
             if (d.life <= 0 || d.y > 150) ov.drops.splice(i, 1)
           }
           const ctx = ov.cv.getContext('2d')!
           ctx.clearRect(0, 0, 256, 144)
+          // запотевание — матовый налёт ПОВЕРХ всего стекла
+          if (fogOn) {
+            ctx.fillStyle = `rgba(226,232,238,${ov.k * 0.38})`
+            ctx.fillRect(0, 0, 256, 144)
+          }
           for (const d of ov.drops) {
             const a = Math.min(1, d.life) * (0.22 + d.r * 0.09)
             // тело капли — радиальный градиент, блик сверху-слева
@@ -5546,6 +5642,19 @@ export class Game {
               ctx.beginPath()
               ctx.moveTo(d.x, d.y - d.vy * 0.35)
               ctx.lineTo(d.x, d.y - d.r)
+              ctx.stroke()
+            }
+          }
+          // прорезь щётки: на мокром стекле за лезвием тянется
+          // полупрозрачная чистая полоса (капли уже сняты выше —
+          // рисуем лёгкое высветление вдоль прохода)
+          if (wipSegs.length && fogOn) {
+            for (const [ax, ay, bx, by] of wipSegs) {
+              ctx.strokeStyle = `rgba(226,232,238,${ov.k * 0.14})`
+              ctx.lineWidth = 8
+              ctx.beginPath()
+              ctx.moveTo(ax, ay)
+              ctx.lineTo(bx, by)
               ctx.stroke()
             }
           }
