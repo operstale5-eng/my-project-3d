@@ -953,10 +953,12 @@ export class GameAudio {
     this.engineNodes = { osc, osc2, gain: g, lp }
   }
 
-  engineUpdate(speed: number, throttle: number) {
+  // v149 «ПОДВЕСКА»: третий аргумент rpm — обороты из v.rpm
+  // (частота строится от них: 40 + rpm/60 Гц; старая формула — фолбэк)
+  engineUpdate(speed: number, throttle: number, rpm?: number) {
     if (!this.engineNodes || !this.ctx) return
     const t = this.ctx.currentTime
-    const f = 42 + Math.abs(speed) * 3.1 + throttle * 16
+    const f = rpm !== undefined && rpm > 0 ? 40 + rpm / 60 : 42 + Math.abs(speed) * 3.1 + throttle * 16
     this.engineNodes.osc.frequency.setTargetAtTime(f, t, 0.09)
     this.engineNodes.osc2.frequency.setTargetAtTime(f * 0.5, t, 0.09)
     const vol = 0.05 + Math.min(0.1, Math.abs(speed) * 0.003 + throttle * 0.05)

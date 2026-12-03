@@ -389,6 +389,7 @@ const _v6 = new THREE.Vector3()
 const _v7 = new THREE.Vector3()
 const _m1 = new THREE.Matrix4()
 const _q1 = new THREE.Quaternion()
+const _q2 = new THREE.Quaternion() // v160: world→local для оружия в руках
 const _upWorld = new THREE.Vector3(0, 1, 0)
 /** v86: коэффициент сглаживания хвата (в кадре 60 fps: ~63% за 0.1 c) */
 const GUN_DAMP = 0.18
@@ -504,6 +505,16 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
       _v5.multiplyScalar(2).sub(_v4)
       const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, _upWorld)
       _q1.setFromRotationMatrix(m)
+      // v160 «ВСТРЕЧНОЕ ВРАЩЕНИЕ» (репорт: «поворачиваю — ствол крутится
+      // в другую сторону синхронно»): lookAt даёт МИРОВОЙ кватернион, а
+      // gun.quaternion — ЛОКАЛЬНЫЙ. Тело игрока/бота повёрнуто на yaw →
+      // локальные оси ≠ мировые → при повороте тела ствол компенсировал
+      // в обратную сторону. ФИКС: мировой → локальный через обратный
+      // мировой кватернион родителя
+      if (gun.parent) {
+        gun.parent.getWorldQuaternion(_q2).invert()
+        _q1.premultiply(_q2)
+      }
       gun.quaternion.copy(_q1)
     } else {
       gun.position.lerp(_v4, GUN_DAMP)
@@ -512,6 +523,10 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
       _v5.multiplyScalar(2).sub(_v4)
       const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, _upWorld)
       _q1.setFromRotationMatrix(m)
+      if (gun.parent) {
+        gun.parent.getWorldQuaternion(_q2).invert()
+        _q1.premultiply(_q2)
+      }
       gun.quaternion.slerp(_q1, GUN_DAMP)
     }
   }

@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, ZIPLINES } from './world'
+import { buildWorld, terrainHeight, groundHeight, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -22,15 +22,20 @@ import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
 import { BotManager } from './bots'
 import type { Bot } from './bots'
-import { loadRealGuns, buildWeaponModel, weaponLength, onRealGunsLoaded, animGunActions } from './weapons3d'
+import { loadRealGuns, buildWeaponModel, weaponLength, onRealGunsLoaded, animGunActions, fpsGunProto } from './weapons3d'
 import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, SOLDIER_FIRE_T, type SoldierAnim } from './soldier'
 import { PlayerController } from './player'
 import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
+import { loadVehicles } from './vehicles3d'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
+import { ConeManager, SlalomSystem, setConeGroundSampler, setConeFloorSampler, setConeTerrainSampler } from './cones'
+import { updateUndercityLifts, undercityLiftCall, UNDERCITY_ENTRANCES, UNDERCITY_LIFTS, UNDERCITY_SPAWNS, type UndercityLift } from './undercity'
+import { SLALOM } from './cones'
+import { FEAR_ISLAND } from './fearisland'
 import { RideSystem } from './rides'
 import { TirSystem } from './tir'
 import { DroneSystem, DRONE } from './drone'
@@ -630,6 +635,9 @@ export class Game {
   butterflies: ButterflySystem
   // v16 «ЗАПРАВКА»: взрывные бочки
   barrels: BarrelManager
+  // v152R «ВОССТАНОВЛЕНИЕ»: сбиваемые конусы + слалом v141
+  cones: ConeManager
+  slalom: SlalomSystem
   plane: Plane | null = null
   airdrop: Airdrop | null = null
   settings: GameSettings
@@ -645,6 +653,9 @@ export class Game {
   /** v75 «СВОБОДНЫЙ МИР»: без зоны/ботов/самолёта; смерть —
    *  возрождение в стартовой точке. Публично для HUD/миникарты */
   freeMode = false
+  /** v156 «ТИМЛАПС»: пропустить GPU-проходы в update() (автотесты
+   *  на слабых машинах; логика продолжает жить) */
+  renderOff = false
   /** v75: точка старта/возрождения свободного мира (улица ЛУГОВОЕ) */
   private freeSpawn = { x: 0, y: 0, z: 0, yaw: 0 }
   // v55 «ПРИЛИВ»: такт впрыска спрея водослива (частицы)
@@ -652,6 +663,8 @@ export class Game {
   result: MatchResult = null
   playerKiller = ''
   hudTimer = 0
+  /** v113 «СТОРОЖА» (v158): подсказка про подземный город показана */
+  private ucHintShown = false
   hitMarkerT = 0
   hitDmgVal = 0
   hitKillFlag = false
@@ -683,6 +696,9 @@ export class Game {
   private _tpHead = new THREE.Vector3()
   private _tpDir = new THREE.Vector3()
   private _upV = new THREE.Vector3(0, 1, 0)
+  /** v149 «ЗА РУЛЁМ [X]» (восстановлено в v157): сглаженный курс
+   *  машины для камеры-погони */
+  private _chaseYaw = 0
   // v83: прошлая позиция ног — фактическая скорость шага (наземное
   // движение двигает pos напрямую, player.vel на земле всегда 0)
   private _tpPrev = new THREE.Vector3(1e9, 0, 1e9)
@@ -972,6 +988,26 @@ export class Game {
       ;(window as unknown as { __rcVeh?: typeof raycastVehicle }).__rcVeh = raycastVehicle
       // v56 «КЛЁВ»: споты рыбалки — живой тест пресноводного улова
       ;(window as unknown as { __fishing?: { name: string; x: number; z: number; y: number; yaw: number }[] }).__fishing = FISHING_SPOTS
+      // v163 «ПОЛИЦЕЙСКИЙ»: якоря гребней — живой тест проезда
+      ;(window as unknown as { __bumps?: { x: number; z: number; y: number; ux: number; uz: number, h: number }[] }).__bumps = BUMP_SPOTS
+      // v155 «МАРАФОН»: координаты систем для тест-агентов Playwright
+      // (подземка/слалом/зипы/турели/города/день/погода — телепорты
+      // и проверки, см. scripts/v155_marathon.js)
+      ;(window as unknown as { __probe155?: unknown }).__probe155 = {
+        get undercityEntrances() { return UNDERCITY_ENTRANCES.slice() },
+        slalom: { x: SLALOM.x, z: SLALOM.z, dir: SLALOM.dir, len: SLALOM.len },
+        ziplines: ZIPLINES.map((z: { ax: number; ay: number; az: number; bx: number; by: number; bz: number }) => ({ ax: z.ax, ay: z.ay, az: z.az, bx: z.bx, by: z.by, bz: z.bz })),
+        turrets: TURRET_SPOTS.map((t: { x: number; y: number; z: number }) => ({ x: t.x, y: t.y, z: t.z })),
+        towns: TOWNS_LAYOUT.map((t: { name: string; x: number; z: number; kind: string; radius: number }) => ({ name: t.name, x: t.x, z: t.z, kind: t.kind })),
+        lifts: UNDERCITY_LIFTS.map((l: UndercityLift) => ({ x: l.x, z: l.z, yBot: l.yBot, yTop: l.yTop })),
+        fishSpots: FISHING_SPOTS.map((s: { x: number; z: number; y: number }) => ({ x: s.x, z: s.z, y: s.y })),
+        railway: { sx: RAILWAY.sx, sz: RAILWAY.sz, ux: RAIL_UX, uz: RAIL_UZ },
+        cable: { ax: CABLECAR.ax, az: CABLECAR.az, bx: CABLECAR.bx, bz: CABLECAR.bz },
+        drezinaSeat: { x: RAILWAY.sx + RAIL_UX * DREZ.startS, z: RAILWAY.sz + RAIL_UZ * DREZ.startS },
+        park: { x: 120, z: 490 },
+        terrainH: (x: number, z: number) => terrainHeight(x, z),
+        fearIsland: { x: FEAR_ISLAND.x, z: FEAR_ISLAND.z, r: FEAR_ISLAND.r },
+      }
       // v64 «ФАСАД»/v68 «КОЛОС»: сейфы/нории — для живых тестов
       // взлома и пуска грохота
       ;(window as unknown as { __safes?: { x: number; y: number; z: number; dial: number; opened: boolean }[] }).__safes = SAFES
@@ -1083,6 +1119,12 @@ export class Game {
     // v75 «СВОБОДНЫЙ МИР»: ботов нет вовсе (BotManager с count=0 —
     // все его циклы/жеребьёнки вырождаются в пустоту, апдейт — noop)
     this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, this.freeMode ? 0 : settings.botCount)
+    // v113 «СТОРОЖА» (восстановлено в v158 из опубликованного деплоя):
+    // подземный город охраняют СТОРОЖ_N — броня/шлем 2 ур. чаще, пул
+    // из 14 стволов; спавн у точек лута подземки, пол DEPTH=−9
+    if (UNDERCITY_SPAWNS.length) {
+      this.bots.spawnUnderground(UNDERCITY_SPAWNS, -9, 6)
+    }
     this.bots.assignDrops(
       // v59 БАГФИКС «робинзоны на острове»: ОСТРОВ «КАРАСЬ» участвовал
       // в жеребьёвке десанта — севший туда бот не мог сойти с суши
@@ -1100,6 +1142,10 @@ export class Game {
     // (v76: тоже каждый кадр — плавно с плотностью тумана)
     this.bots.detectMul = this.weather.visibilityK
     this.vehicles = new VehicleManager(this.scene, this.rand, this.world.towns, audio, settings.quality)
+    // v152R: GLB-модели транспорта (текстуры автора, v147/v150) грузим
+    // до спавна — прототипы должны быть готовы к buildVehicleModel;
+    // непрогрузка не фатальна: spawn падает на процедурный фолбэк
+    try { loadVehicles() } catch (e) { console.warn('[vehicles3d] load skip', e) }
     // v60 «ПЛАВНОСТЬ»: техника отсекается по той же дальности тумана
     // (900+ м — неразличимые точки; каждая машина ~15-20 draw calls)
     if (this.scene.fog instanceof THREE.Fog) {
@@ -1185,6 +1231,23 @@ export class Game {
 
     // ---------- v16 «ЗАПРАВКА»: взрывные бочки ----------
     this.barrels = new BarrelManager(this.scene, this.world.barrelSpots, this.rand)
+    // v152R «ВОССТАНОВЛЕНИЕ»: конусы v141 — самперы высот (рельеф-
+    // функция + пол подземки), пара конусов-«лежачих полицейских»
+    // у АЗС и СТАРТ слаломной трассы; заезд стартует аркой СТАРТ
+    setConeGroundSampler((x, z) => groundHeight(x, z, 999))
+    setConeFloorSampler((x, z, fy) => floorHeight(x, z, fy))
+    setConeTerrainSampler((x, z) => terrainHeight(x, z))
+    this.cones = new ConeManager(this.scene, settings.quality !== 'low')
+    this.cones.hooks = {
+      onParticles: (at, color, count, speed) => this.spawnParticles(at, color, count, speed),
+      onSound: kind => { if (kind === 'hit') audio.click() },
+      onSlalomCone: (_cone, byPlayer) => {
+        const msg = this.slalom.addPenalty(byPlayer)
+        if (msg) this.callbacks.onEventToast?.('СЛАЛОМ', msg)
+      },
+    }
+    this.slalom = new SlalomSystem(this.cones, this.scene)
+    this.slalom.build()
     this.barrels.hooks = {
       onExplode: (pos, byPlayer) => this.explosion(pos, 8.5, 100, byPlayer, 'БОЧКА'),
       onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
@@ -1849,7 +1912,7 @@ export class Game {
 
   cycleSpectate() {
     if (!this.spectating) return
-    const alive = this.bots.bots.filter(b => b.alive
+    const alive = this.bots.bots.filter(b => b.alive && !b.underground
       && b.state !== 'inplane' && b.state !== 'freefall' && b.state !== 'parachute')
     if (alive.length === 0) { this.stopSpectate(null); return }
     const idx = this.spectateBot ? alive.indexOf(this.spectateBot) : -1
@@ -1877,7 +1940,8 @@ export class Game {
       // режима наблюдения)
       if (!this.spectating && !this.concluded && this.player.state === 'dead' && this.bots.aliveCount() <= 1) {
         this.concluded = true
-        const last = this.bots.bots.find(b => b.alive)
+        // v113 «СТОРОЖА» (v158): победитель — участник матча, не сторож
+        const last = this.bots.bots.find(b => b.alive && !b.underground)
         if (this.result) this.result = { ...this.result, winner: last?.name ?? undefined }
         audio.stopRain()
         this.callbacks.onSpectateEnd?.(last?.name ?? null)
@@ -1897,7 +1961,7 @@ export class Game {
    *  и выйти из наблюдения было нельзя вообще) */
   exitSpectate() {
     if (!this.spectating) return
-    const alive = this.bots.bots.filter(b => b.alive
+    const alive = this.bots.bots.filter(b => b.alive && !b.underground
       && b.state !== 'inplane' && b.state !== 'freefall' && b.state !== 'parachute')
     const last = alive.length ? alive[alive.length - 1] : null
     this.stopSpectate(last?.name ?? null)
@@ -3541,11 +3605,16 @@ export class Game {
   // ------------------------------------------------------------
   toggleCamera(): string {
     if (this.phase !== 'playing' && this.phase !== 'over') return ''
-    if (this.player.state !== 'ground' || this.player.driving || this.player.riding
-      || this.player.manning || this.spectating || this.drone.active || this.fishing.active) {
+    // v149 «ЗА РУЛЁМ [X]» (восстановлено в v157): за рулём ТОЖЕ можно
+    // третье лицо — камера-погоня в update(); riding без машины
+    // (дрезина/фуникуёр) остаётся от первого лица
+    const driving = this.player.driving || this.player.riding
+    if (this.player.state !== 'ground' || this.player.manning
+      || this.spectating || this.drone.active || this.fishing.active) {
       return 'ВИД — ТОЛЬКО ПЕШКОМ НА ЗЕМЛЕ'
     }
-    if (!this.playerChar) return 'ПЕРСОНАЖ ЕЩЁ ГРУЗИТСЯ...'
+    if (driving && !this.vehicles?.current()) return 'ВИД — ТОЛЬКО ПЕШКОМ НА ЗЕМЛЕ'
+    if (!driving && !this.playerChar) return 'ПЕРСОНАЖ ЕЩЁ ГРУЗИТСЯ...'
     this.camMode = this.camMode === 'fp' ? 'tp' : 'fp'
     return this.camMode === 'tp' ? 'ВИД ОТ ТРЕТЬЕГО ЛИЦА · [X] — ВЕРНУТЬ' : 'ВИД ОТ ПЕРВОГО ЛИЦА'
   }
@@ -3569,7 +3638,28 @@ export class Game {
       this.playerCharW = wid
       return
     }
-    const gun = buildWeaponModel(wid)
+    // v160 «АКМ КАК ВИНТОВКА» (репорт: «как выглядит акм как винтовка
+    // или снайперка — исправь со всеми оружиями»): в 3-м лице было
+    // ПРОЦЕДУРНОЕ бокс-ружьё buildWeaponModel даже при загруженных
+    // FPS-китах. Теперь — клон НАСТОЯЩЕГО кита с текстурами автора
+    // (тот же прототип, что у вьюмодели), нормированный по длине
+    // класса: updateGunInHands ставит его в кисти по lookAt
+    const proto = fpsGunProto(wid)
+    let gun: THREE.Group
+    if (proto) {
+      gun = proto.clone(true)
+      let span = 0.6
+      gun.traverse(o => {
+        const mm = o as THREE.Mesh
+        if (!mm.isMesh || mm.name === 'flash') return
+        mm.geometry.computeBoundingBox()
+        const bb = mm.geometry.boundingBox
+        if (bb) span = Math.max(span, bb.max.z - bb.min.z)
+      })
+      gun.scale.setScalar(weaponLength(wid) / span)
+    } else {
+      gun = buildWeaponModel(wid)
+    }
     gun.name = 'gun'
     gun.visible = false
     ch.add(gun)
@@ -3920,6 +4010,18 @@ export class Game {
 
   interact(): string | null {
     if (this.player.state !== 'ground') return null
+
+    // v152R: лифт подземки v121-2 — [F] у рычага (или стоя на
+    // платформе) вызывает платформу / едет
+    const liftMsg = undercityLiftCall(this.player.pos)
+    if (liftMsg) return liftMsg
+    // v152R: конусы v141 — [F] пинает стоящий рядом конус
+    const kickCone = this.cones?.kickable(this.player.pos)
+    if (kickCone) {
+      const yaw = this.player.yaw
+      this.cones.kick(kickCone, Math.sin(yaw), Math.cos(yaw))
+      return 'КОНУС СБИТ'
+    }
 
     // v45 «ПРОКАТ»: на аттракционе — F значит «выйти» (ветка
     // ПЕРВОЙ: пулемёт/машина подождут — игрок в кабинке на высоте)
@@ -4702,6 +4804,9 @@ export class Game {
 
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
+    // v152R: лифты подземного города (v121) — платформы ходят,
+    // стоящий на них игрок едет вместе с ними (перенос по dy)
+    try { updateUndercityLifts(dt, this.player.state === 'ground' ? this.player.pos : undefined) } catch { /*noop*/ }
     // v68 «КОЛОС»: нория элеватора — лента бежит, зерно сыплется,
     // грохот затухает (преемник качания колоколов v64)
     updateElevatorAnim(dt)
@@ -4737,6 +4842,13 @@ export class Game {
     }
 
     this.vehicles.update(dt, this.player, this.bots.bots)
+    // v152R: конусы v141 — физика сбитых (полёт/кувырок/лежание) +
+    // слалом: детект старта/финиша по аркам, тосты и штрафы
+    this.cones.update(dt)
+    {
+      const smsg = this.slalom.update(dt, this.player.pos, !!this.vehicles.current())
+      if (smsg) this.callbacks.onEventToast?.('СЛАЛОМ', smsg)
+    }
     // v28 «ВЫСОТА»: кабины канатки — циркуляция + пассажир
     this.cable.update(dt, this.player)
     // v46 «МУРАВЕЙ»: дрезина — ручной привод + синхронизация ездока
@@ -4863,13 +4975,51 @@ export class Game {
       }
     } else if (this.player.state === 'plane' && this.plane && !this.planeJumped) {
       // уже установлена выше (интерьер самолёта)
+    } else if (this.camMode === 'tp' && this.player.state === 'ground'
+      && (this.player.driving || this.player.riding) && this.vehicles?.current()) {
+      // v149 «ЗА РУЛЁМ [X]» (восстановлено в v157): камера-погоня за
+      // машиной — сглаженный yaw (без рывков на кочках), позиция за
+      // спиной по курсу машины; наклон камеры — как смотрит игрок
+      // (viewPitch), обзор свободный мышью. Не втыкаемся в грунт.
+      const v = this.vehicles.current()!
+      // сглаживание рысканья: числовая «вертикаль» на разрыве ±π
+      let yawS = v.yaw
+      const dy = yawS - this._chaseYaw
+      if (dy > Math.PI) yawS -= Math.PI * 2
+      else if (dy < -Math.PI) yawS += Math.PI * 2
+      this._chaseYaw += (yawS - this._chaseYaw) * Math.min(1, dt * 5)
+      if (this._chaseYaw > Math.PI) this._chaseYaw -= Math.PI * 2
+      else if (this._chaseYaw < -Math.PI) this._chaseYaw += Math.PI * 2
+      const fx = Math.sin(this._chaseYaw), fz = Math.cos(this._chaseYaw)
+      const eye = this.player.eyePos()
+      // за машиной камера держится за кормой/кормовым бампером:
+      // отступ по курсу машины, взгляд — ТОЖЕ по курсу (GTA-стиль:
+      // курс пружинит, наклон камеры остаётся игроку)
+      // v164 «КАМЕРА ПО ГАБАРИТАМ»: дистанции были под ПРОЦЕДУРНЫЕ
+      // модели, а парк с v152R — GLB с другой геометрией: у катера
+      // глаза попадали ВНУТРИ рубки (клип «насквозь»), у вельбота
+      // камера улетала на 6.9 м за корму, у багги (высота 1.0 м)
+      // висела в 2.8 м над машиной. Тюним под реальные GLB-размеры
+      const back = v.kind === 'truck' ? 8.6 : v.kind === 'boat' ? 6.0 : v.kind === 'rowboat' ? 5.5 : v.kind === 'moto' || v.kind === 'bike' ? 5.2 : v.kind === 'buggy' ? 6.2 : 7.2
+      const up = v.kind === 'truck' ? 3.4 : v.kind === 'boat' ? 2.6 : v.kind === 'rowboat' ? 2.0 : v.kind === 'moto' || v.kind === 'bike' ? 2.2 : v.kind === 'buggy' ? 1.9 : 2.8
+      this.camera.position.set(
+        eye.x - fx * back,
+        eye.y + up,
+        eye.z - fz * back
+      )
+      // взгляд вдоль курса и чуть вниз НА МАШИНУ: точка прицеливания
+      // на 4 м вперёд от сиденья, на 0.5 м ниже глаз — транспорт в
+      // нижней трети кадра (NDC y ≈ −0.6), горизонт над ним
+      this.camera.lookAt(eye.x + fx * 4, eye.y - 0.5, eye.z + fz * 4)
+      const gy = groundHeight(this.camera.position.x, this.camera.position.z, this.camera.position.y)
+      if (this.camera.position.y < gy + 0.5) this.camera.position.y = gy + 0.5
     } else if (this.camMode === 'tp' && this.player.state === 'ground' && !this.player.driving && !this.player.riding) {
       // v83 [X] «ПЕРСОНАЖ»: от третьего лица — за правым плечом
       // (курс/наклон те же, что в FP — прицел по сетке честен),
       // камера не втыкается в стены (луч от головы) и в грунт
       const eye = this.player.eyePos()
       this.camera.position.copy(eye)
-      this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), -this.player.lean * 0.072, 'YXZ')
+      this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), 0, 'YXZ')
       this.camera.getWorldDirection(this._tpFwd)
       this._tpRight.crossVectors(this._tpFwd, this._upV)
       if (this._tpRight.lengthSq() < 1e-6) this._tpRight.set(1, 0, 0)
@@ -4895,7 +5045,7 @@ export class Game {
       // v17 «ШТОРМА»: крен камеры при заглядывании Q/E — лёгкий
       // наклон горизонта (±4°) + смещённые глаза из eyePos()
       // v22: углы — по голове (свободный обзор ALT)
-      this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), -this.player.lean * 0.072, 'YXZ')
+      this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), 0, 'YXZ')
     }
     // v18 «БАРРАЖ»: тряска камеры — смещение после установки позиции
     // (действует во всех режимах: пешком, за рулём, наблюдатель)
@@ -5176,6 +5326,9 @@ export class Game {
     // ---- погода: фронталы живой погоды (облачность/дождь/гроза/
     // туман), дождь следует за камерой, молнии бьют вспышкой ----
     const wres = this.weather.update(dt, this.camera.position, this.matchTime)
+    // v162 «ПОГОДА-ФИЗИКА»: сцепление транспорта с дорогой — от дождя
+    // (ливень: тормозной путь ×1.6, занос срывается легче)
+    this.vehicles.roadGrip = this.weather.gripK
     // v76: погодные множители света — плавно с фронтами (раньше
     // спекались один раз на старте матча). Дождь 1.0: солнце ×~0.45,
     // ambient ×~0.63 — численно совпадает со старым раскладом;
@@ -5565,6 +5718,19 @@ export class Game {
       this.hudTimer = 0.1
       this.callbacks.onHUD?.(this.hudState())
       this.callbacks.onLootPrompt?.(this.interactLabel())
+      // v113 «СТОРОЖА» (восстановлено в v158 из опубликованного деплоя):
+      // при подходе к стволу-входу подземки (12 м) — однократная
+      // подсказка, как в опубликованной версии эпохи v113-v115
+      if (!this.ucHintShown && this.player.state === 'ground') {
+        const p = this.player.pos
+        for (const e of UNDERCITY_ENTRANCES) {
+          if (Math.hypot(p.x - e.x, p.z - e.z) < 12) {
+            this.ucHintShown = true
+            this.callbacks.onEventToast?.('М — ПОДЗЕМНЫЙ ГОРОД', 'спускайся: метро, боты и лут')
+            break
+          }
+        }
+      }
     }
 
     if (!this.debugSkipRender && !this.contextLost) {
@@ -5599,8 +5765,14 @@ export class Game {
       const vmWas = vm.visible
       if (vmWas) vm.visible = false
       this.renderer.info.reset()   // один сброс на кадр — дальше копится
-      if (this.composer) this.composer.render(dt)
-      else this.renderer.render(this.scene, this.camera)
+      // v156 «ТИМЛАПС»: отладочный прогон без GPU-проходов — логика
+      // живёт (боты/зона/физика/погода), рендер скипается. Нужно
+      // автотестам на слабых машинах: без рендера тики ускоряются
+      // в разы. Снимки делаются до включения / после выключения.
+      if (!this.renderOff) {
+        if (this.composer) this.composer.render(dt)
+        else this.renderer.render(this.scene, this.camera)
+      }
       if (vmWas) {
         vm.visible = true
         vm.traverse(o => { o.layers.set(1) })
