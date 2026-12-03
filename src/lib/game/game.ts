@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
+import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -783,6 +783,9 @@ export class Game {
   // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
   private weather!: WeatherSystem
   private rainStarted = false
+  /** v168 «КАПЛИ НА СТЕКЛЕ»: план-ребёнок камеры (1-е лицо) —
+   *  CanvasTexture с каплями/потёками; перерисовка ~20 Гц */
+  private dropsOverlay: { mesh: THREE.Mesh; tex: THREE.CanvasTexture; cv: HTMLCanvasElement; drops: { x: number; y: number; r: number; vy: number; life: number }[]; t: number; k: number } | null = null
   /** v76 «ЦИКЛОН»: прогресс суток 0..1 — БР: min(1,t/630);
    *  свободный мир: непрерывный круг DAY_LOOP (день→ночь→РАССВЕТ) */
   private _dayP = 0
@@ -1408,6 +1411,27 @@ export class Game {
     this.bots.playerNick = this.playerNick
     this.player.attachViewModel(this.camera)
     this.scene.add(this.camera)
+    // v168 «КАПЛИ НА СТЕКЛЕ»: план перед камерой (1-е лицо) — капли
+    // дождя и потёки на «лобовом стекле»; слой 0 (не вьюмодельный
+    // проход), depthTest false → поверх кабины, под стволом
+    {
+      const cv = document.createElement('canvas')
+      cv.width = 256; cv.height = 144
+      const tex = new THREE.CanvasTexture(cv)
+      tex.colorSpace = THREE.SRGBColorSpace
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex, transparent: true, depthTest: false, depthWrite: false, fog: false,
+      })
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat)
+      mesh.position.set(0, 0, -0.32)
+      mesh.scale.setScalar(2.6)   // ×запас на FOV-спринт/freefall
+      mesh.frustumCulled = false
+      mesh.renderOrder = 8
+      mesh.visible = false
+      mesh.layers.set(0)
+      this.camera.add(mesh)
+      this.dropsOverlay = { mesh, tex, cv, drops: [], t: 0, k: 0 }
+    }
     // v83 «ПЕРСОНАЖ КАК У БОТОВ»: тело игрока — SWAT из того же кита
     // (loadSoldierKit — синглтон, боты делят его же); виден в виде от
     // третьего лица [X], в FP скрыт. Ствол в руках — настоящий,
@@ -5400,6 +5424,25 @@ export class Game {
     // v166: АКВАПЛАНИРОВАНИЕ — лужи в полный рост бьют по управляемости
     // (руль/тормоз ×(1 − 0.5·depth), брызги-«фонтан» из-под колёс)
     this.vehicles.puddleDepth = (x, z) => this.weather.puddleDepthAt(x, z)
+    // v168 «ГРЯЗЕВЫЕ БРЫЗГИ»: мокрость мира и предикат «грунтовка» —
+    // карьер/нефтепровод/ГЭС/тропа (полилинии мира, ±7 м; тропа 5 м);
+    // асфальт и мосты грязью не считаются (на них — белёсые брызги)
+    this.vehicles.wetness = this.weather.wetness
+    this.vehicles.dirtAt = (x, z) => {
+      if (roadSurfaceY(x, z) !== null) return false          // мост/палуба
+      for (let i = 0; i < ROAD_AXES.length; i++) {
+        const r = ROAD_AXES[i]
+        // асфальт — ровно hw=3.5 (hw<4 ловил и тропу 1.6 — v168-багфикс)
+        if (r.hw === 3.5 && distToSeg2D(x, z, r.ax, r.az, r.bx, r.bz) < r.hw + 1) return false   // асфальт
+      }
+      const near = (pts: [number, number][], lim: number) => {
+        for (let i = 0; i + 1 < pts.length; i++)
+          if (distToSeg2D(x, z, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]) < lim) return true
+        return false
+      }
+      return near(DIRT_ROAD_PTS, 7) || near(OILFIELD_PATH, 7)
+        || near(GES_PATH, 7) || near(ARTESIAN_PATH, 5)
+    }
     // v167 «МОКРЫЙ АСФАЛЬТ» + «БЛЕСК КУЗОВА»: асфальт темнеет в
     // дождь (×(1−0.38·wet) — мокрая дорога заметно темнее сухой и
     // остаётся тёмной, пока сохнет); env-отражения усиливаются с
@@ -5442,11 +5485,72 @@ export class Game {
       audio.startRain()
     }
     if (this.rainStarted) {
-      if (wres.rain > 0.05) {
-        audio.rainSet(wres.rain)
+      if (wres.rain > 0.05 || this.weather.wetness > 0.25) {
+        // v168 «ХВОСТ ДОЖДЯ»: пока земля мокрая (wetness сохнет
+        // ~170 с), лёгкий шум дождя остаётся — капли с листвы и
+        // шорох по лужам, затихая вместе с высыханием
+        audio.rainSet(Math.max(wres.rain, this.weather.wetness * 0.35))
       } else {
         this.rainStarted = false
         audio.stopRain()
+      }
+    }
+
+    // v168 «КАПЛИ НА СТЕКЛЕ»: в 1-м лице под дождём на «стекле»
+    // оседают капли и потёки; интенсивность оседания ~rainK,
+    // стекло остаётся мокрым, пока не высохнет мир (wetness);
+    // перерисовка канваса ~20 Гц (только когда есть капли)
+    if (this.dropsOverlay) {
+      const ov = this.dropsOverlay
+      const fp = !this.spectating && !this.drone.active
+        && this.player.state === 'ground' && this.camMode === 'fp'
+      const rainNow = Math.max(wres.rain, this.weather.wetness > 0.08 ? 0.1 : 0)
+      const want = fp && rainNow > 0.02 && wres.rain > 0.02
+      ov.mesh.visible = want
+      if (want || ov.drops.length) {
+        ov.t += dt
+        if (ov.t >= 0.05) {
+          const step = ov.t
+          ov.t = 0
+          // физика капель: спавн ~rainK·30/с, медленное сползание
+          const spawn = wres.rain * 30 * step
+          for (let k = 0; k < spawn && ov.drops.length < 90; k++) {
+            if (Math.random() < spawn - k) ov.drops.push({
+              x: Math.random() * 256, y: Math.random() * 144,
+              r: 1.2 + Math.random() * 2.4, vy: 6 + Math.random() * 22,
+              life: 2 + Math.random() * 4,
+            })
+          }
+          for (let i = ov.drops.length - 1; i >= 0; i--) {
+            const d = ov.drops[i]
+            d.life -= step
+            d.y += d.vy * step
+            if (d.life <= 0 || d.y > 150) ov.drops.splice(i, 1)
+          }
+          const ctx = ov.cv.getContext('2d')!
+          ctx.clearRect(0, 0, 256, 144)
+          for (const d of ov.drops) {
+            const a = Math.min(1, d.life) * (0.22 + d.r * 0.09)
+            // тело капли — радиальный градиент, блик сверху-слева
+            const g = ctx.createRadialGradient(d.x - d.r * 0.3, d.y - d.r * 0.3, 0, d.x, d.y, d.r * 1.6)
+            g.addColorStop(0, `rgba(210,228,240,${a})`)
+            g.addColorStop(1, 'rgba(160,190,210,0)')
+            ctx.fillStyle = g
+            ctx.beginPath()
+            ctx.arc(d.x, d.y, d.r * 1.6, 0, Math.PI * 2)
+            ctx.fill()
+            // потёк — след над ползущей каплей
+            if (d.vy > 14) {
+              ctx.strokeStyle = `rgba(200,220,235,${a * 0.5})`
+              ctx.lineWidth = d.r * 0.7
+              ctx.beginPath()
+              ctx.moveTo(d.x, d.y - d.vy * 0.35)
+              ctx.lineTo(d.x, d.y - d.r)
+              ctx.stroke()
+            }
+          }
+          ov.tex.needsUpdate = true
+        }
       }
     }
 
