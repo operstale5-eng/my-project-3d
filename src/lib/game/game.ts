@@ -837,60 +837,57 @@ export class Game {
   private _sunDir = new THREE.Vector3()
   private _sunBase = 1
   private _vehWetApplied = -1   // v166: последняя применённая мокрость кузовов
-  /** v171: тест-зона Kenney-природы уже показала тост (один раз) */
-  private _natureToastShown = false
 
-  /** v171 «KENNEY-ПРИРОДА»: поляна GLB-растительности за ЛУГОВЫМ
-   *  (z −250, ровный флаттен деревни) — деревья 4 видов, кусты,
-   *  трава, цветы из Nature Kit (CC0). ТЕСТ: оставить по всей
-   *  карте или снять — решает игрок; зона не мешает геймплею
-   *  (декорация без коллизий, как процедурные ёлки) */
+  /** v172 «ФОТОРЕАЛ-ПРИРОДА»: поляна ультра-реалистичных деревьев
+   *  за ЛУГОВЫМ (z −250) — Polyy.AI PBR (CC0) + freegameui киты.
+   *  ТЕСТ: оставить по всей карте или снять — решает игрок;
+   *  декорация без коллизий (как процедурные ёлки) */
   private initNatureTestZone(): void {
     loadNatureKit().then(ok => {
       if (!ok || this.disposed) return
-      const ZC = -250, ZX = -180, R = 22     // центр и радиус поляны
+      const ZC = -250, ZX = -180, R = 24     // центр и радиус поляны
       const rand = this.rand
-      // деревья: 4 вида × 2, высоты 5-8 м, по кругу с рандомом
-      const treeKeys = ['tree_detailed', 'tree_pineTall', 'tree_pineRound', 'tree_thin']
       let n = 0
-      for (const key of treeKeys) {
+      // хвойные группой в центре: ель/пихта/кедр 9-15 м
+      for (const key of ['spruce', 'fir', 'cedar']) {
         for (let i = 0; i < 2; i++) {
           const a = rand() * Math.PI * 2
-          const rr = 6 + rand() * (R - 7)
+          const rr = 2 + rand() * (R * 0.55)
           const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-          const h = 5 + rand() * 3
+          const h = 9 + rand() * 6
           const g = buildNatureInstance(key, h)
           if (!g) continue
-          g.position.set(x, terrainHeight(x, z) - 0.06, z)
+          g.position.set(x, terrainHeight(x, z) - 0.15, z)
           this.scene.add(g)
           n++
         }
       }
-      // кусты: 2 вида × 3, по внутренней площадке
-      for (const key of ['bush_large', 'bush_small']) {
-        for (let i = 0; i < 3; i++) {
-          const a = rand() * Math.PI * 2, rr = rand() * (R - 4)
+      // лиственные по кромке: дуб/берёза/лиственное 10-16 м
+      for (const key of ['oak', 'birch', 'broadleaf']) {
+        for (let i = 0; i < 2; i++) {
+          const a = rand() * Math.PI * 2
+          const rr = R * 0.6 + rand() * (R * 0.4)
           const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-          const g = buildNatureInstance(key, 0.8 + rand() * 0.5)
+          const h = 10 + rand() * 6
+          const g = buildNatureInstance(key, h)
           if (!g) continue
-          g.position.set(x, terrainHeight(x, z) - 0.03, z)
+          g.position.set(x, terrainHeight(x, z) - 0.15, z)
           this.scene.add(g)
           n++
         }
       }
-      // трава + цветы: россыпь по всей поляне
-      for (let i = 0; i < 26; i++) {
-        const key = i % 3 === 0 ? (rand() < 0.5 ? 'flower_red' : 'flower_yellow')
-          : (rand() < 0.5 ? 'grass_large' : 'grass_leafs')
+      // подлесок: кусты 1-1.6 м и трава 0.5-0.8 м россыпью
+      for (let i = 0; i < 14; i++) {
+        const key = i % 3 === 0 ? 'bush' : (rand() < 0.5 ? 'grass' : 'grass_detail')
         const a = rand() * Math.PI * 2, rr = rand() * (R - 2)
         const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-        const g = buildNatureInstance(key, key.startsWith('flower') ? 0.35 : 0.55 + rand() * 0.25)
+        const g = buildNatureInstance(key, key === 'bush' ? 1 + rand() * 0.6 : 0.5 + rand() * 0.3)
         if (!g) continue
-        g.position.set(x, terrainHeight(x, z) - 0.02, z)
+        g.position.set(x, terrainHeight(x, z) - 0.03, z)
         this.scene.add(g)
         n++
       }
-      console.log('[nature] тест-зона:', n, 'инстансов у Лугового (', ZX, ZC, ')')
+      console.log('[nature] тест-зона v172:', n, 'инстансов у Лугового (', ZX, ZC, ')')
     }).catch(() => { /* зона необязательна */ })
   }
   private _dayAmbI = 1
