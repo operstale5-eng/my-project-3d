@@ -29,7 +29,7 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
-import { loadNatureKit, buildNatureInstance } from './nature'
+import { loadNatureKit, buildNatureInstance, tickNature } from './nature'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
@@ -838,56 +838,80 @@ export class Game {
   private _sunBase = 1
   private _vehWetApplied = -1   // v166: последняя применённая мокрость кузовов
 
-  /** v172 «ФОТОРЕАЛ-ПРИРОДА»: поляна ультра-реалистичных деревьев
-   *  за ЛУГОВЫМ (z −250) — Polyy.AI PBR (CC0) + freegameui киты.
-   *  ТЕСТ: оставить по всей карте или снять — решает игрок;
-   *  декорация без коллизий (как процедурные ёлки) */
+  /** v173 «ФОТОРЕАЛ-СКАНЫ»: роща из Sketchfab-фотограмметрии
+   *  (как на скринах игрока: тот же путь — Sketchfab CC-BY) за
+   *  ЛУГОВЫМ: дубы-сканы, сосна, берёзы + АНИМИРОВАННЫЕ травы
+   *  с его же скринов. ТЕСТ: решение за игроком. */
   private initNatureTestZone(): void {
     loadNatureKit().then(ok => {
       if (!ok || this.disposed) return
-      const ZC = -250, ZX = -180, R = 24     // центр и радиус поляны
+      const ZC = -250, ZX = -180, R = 26     // центр и радиус рощи
       const rand = this.rand
       let n = 0
-      // хвойные группой в центре: ель/пихта/кедр 9-15 м
+      // АНИМИРОВАННЫЕ деревья (ветер!) в центре — то что на
+      // скринах игрока: качающиеся дубы + цветущее
+      for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
+        for (let i = 0; i < 2; i++) {
+          const a = rand() * Math.PI * 2
+          const rr = 2 + rand() * (R * 0.35)
+          const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+          const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
+          if (!g) continue
+          g.position.set(x, terrainHeight(x, z) - 0.15, z)
+          this.scene.add(g)
+          n++
+        }
+      }
+      // крупные сканы-деревья по кольцу
+      const bigs: [string, number, number][] = [
+        ['oak', 12, 17], ['pine', 10, 15], ['oak_group', 14, 18],
+        ['birch', 8, 12], ['tree_lush', 10, 14], ['birch_twist', 7, 10],
+      ]
+      for (let i = 0; i < bigs.length; i++) {
+        const [key, h0, h1] = bigs[i]
+        const a = (i / bigs.length) * Math.PI * 2 + rand() * 0.8
+        const rr = R * 0.55 + rand() * (R * 0.45)
+        const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+        const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
+        if (!g) continue
+        g.position.set(x, terrainHeight(x, z) - 0.15, z)
+        this.scene.add(g)
+        n++
+      }
+      // хвойные Polyy группой: ель/пихта/кедр 9-14 м в центре
       for (const key of ['spruce', 'fir', 'cedar']) {
-        for (let i = 0; i < 2; i++) {
-          const a = rand() * Math.PI * 2
-          const rr = 2 + rand() * (R * 0.55)
-          const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-          const h = 9 + rand() * 6
-          const g = buildNatureInstance(key, h)
-          if (!g) continue
-          g.position.set(x, terrainHeight(x, z) - 0.15, z)
-          this.scene.add(g)
-          n++
-        }
+        const a = rand() * Math.PI * 2
+        const rr = 3 + rand() * (R * 0.4)
+        const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+        const g = buildNatureInstance(key, 9 + rand() * 5)
+        if (!g) continue
+        g.position.set(x, terrainHeight(x, z) - 0.15, z)
+        this.scene.add(g)
+        n++
       }
-      // лиственные по кромке: дуб/берёза/лиственное 10-16 м
-      for (const key of ['oak', 'birch', 'broadleaf']) {
-        for (let i = 0; i < 2; i++) {
-          const a = rand() * Math.PI * 2
-          const rr = R * 0.6 + rand() * (R * 0.4)
-          const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-          const h = 10 + rand() * 6
-          const g = buildNatureInstance(key, h)
-          if (!g) continue
-          g.position.set(x, terrainHeight(x, z) - 0.15, z)
-          this.scene.add(g)
-          n++
-        }
+      // кусты-сканы 1.2-2 м по опушке
+      for (let i = 0; i < 6; i++) {
+        const a = rand() * Math.PI * 2
+        const rr = R * 0.5 + rand() * (R * 0.5)
+        const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+        const g = buildNatureInstance('bush', 1.2 + rand() * 0.8)
+        if (!g) continue
+        g.position.set(x, terrainHeight(x, z) - 0.05, z)
+        this.scene.add(g)
+        n++
       }
-      // подлесок: кусты 1-1.6 м и трава 0.5-0.8 м россыпью
-      for (let i = 0; i < 14; i++) {
-        const key = i % 3 === 0 ? 'bush' : (rand() < 0.5 ? 'grass' : 'grass_detail')
+      // травы: анимированные (со скринов юзера) + скан-кочки
+      for (let i = 0; i < 18; i++) {
+        const key = i % 2 === 0 ? 'grass_anim' : (i % 3 === 0 ? 'grass_yard' : 'grass')
         const a = rand() * Math.PI * 2, rr = rand() * (R - 2)
         const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-        const g = buildNatureInstance(key, key === 'bush' ? 1 + rand() * 0.6 : 0.5 + rand() * 0.3)
+        const g = buildNatureInstance(key, 0.5 + rand() * 0.4)
         if (!g) continue
         g.position.set(x, terrainHeight(x, z) - 0.03, z)
         this.scene.add(g)
         n++
       }
-      console.log('[nature] тест-зона v172:', n, 'инстансов у Лугового (', ZX, ZC, ')')
+      console.log('[nature] тест-зона v173:', n, 'инстансов у Лугового (', ZX, ZC, ')')
     }).catch(() => { /* зона необязательна */ })
   }
   private _dayAmbI = 1
@@ -4682,6 +4706,8 @@ export class Game {
     const dt = Math.min(0.05, rawDt)
     if (dt <= 0) return true
     this.matchTime += dt
+    // v173: анимации растительности (травы со скринов юзера)
+    tickNature(dt)
     // v29 «ЗАКАТ»/v76 «ЦИКЛОН»: состояние дня — в начале кадра (до
     // всех consumers). БР: расписание 630 с ОДНОСТОРОННЕЕ (утро→
     // ночь, эндшпиль в темноте — контракт v33 не тронут). СВОБОДНЫЙ
