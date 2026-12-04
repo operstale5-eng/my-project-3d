@@ -18387,6 +18387,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // не должны прорастать ёлками)
   const onJunkSite = (x: number, z: number): boolean =>
     x > -648 && x < -572 && z > 64 && z < 128
+  // v173 «ФОТОРЕАЛ-СКАНЫ»: роща GLB-сканов у Лугового (−180,−250,
+  // r=28) — процедурные ели/лиственные там вырублены, чтобы
+  // low-poly конусы не торчали между скан-деревьями
+  const onGroveSite = (x: number, z: number): boolean =>
+    Math.hypot(x + 180, z + 250) < 28
   const coniferCount = ultra ? 1050 : hi ? 850 : 480
   const decidCount = ultra ? 470 : hi ? 380 : 200
   const trunkGeo = new THREE.CylinderGeometry(0.28, 0.4, 4.2, 5)
@@ -18483,7 +18488,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       // порога h<3!) — ель в воде невозможна
       if (isWater(x, z)) continue
       // v55: площадка ГЭС чиста — плотина/зал/подход к пирсу
-      if (onGesSite(x, z) || onJunkSite(x, z)) continue
+      if (onGesSite(x, z) || onJunkSite(x, z) || onGroveSite(x, z)) continue
       if (onRoadOrTown(x, z, 12)) continue
       // v41 «УЛИЦЫ»: ёлки не на «пятнах» хуторов — ровный двор без
       // деревьев сквозь дом/сарай (пятно накрывает и двор с сараем)
@@ -18569,7 +18574,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // v55 «ПРИЛИВ»: кусты не в воде озера (дно чаши как раз
     // 2.5-6.5 — выше старого порога!) и не на площадке ГЭС
     if (isWater(x, z)) continue
-    if (onGesSite(x, z) || onJunkSite(x, z)) continue
+    if (onGesSite(x, z) || onJunkSite(x, z) || onGroveSite(x, z)) continue
     if (overlapsBuilding(x, z, 2.5)) continue
     if (onRunwayPad(x, z)) continue   // v17: кусты не растут на ВПП
     // v24: в котловане кустов нет
@@ -18625,7 +18630,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       if (h < 2.5 || h > 28) continue
       // v55 «ПРИЛИВ»: трава не в воде озера и не на площадке ГЭС
       if (isWater(x, z)) continue
-      if (onGesSite(x, z) || onJunkSite(x, z)) continue
+      if (onGesSite(x, z) || onJunkSite(x, z) || onGroveSite(x, z)) continue
       if (overlapsBuilding(x, z, 1.8)) continue
       if (onRunwayPad(x, z)) continue   // v17: трава не растёт на ВПП
       // v39: трава не растёт на ДОРОГАХ (асфальт + грунтовка) —
@@ -18670,7 +18675,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     if (h < 2.5) continue
     // v55 «ПРИЛИВ»: валуны не в воде озера и не на площадке ГЭС
     if (isWater(x, z)) continue
-    if (onGesSite(x, z) || onJunkSite(x, z)) continue
+    if (onGesSite(x, z) || onJunkSite(x, z) || onGroveSite(x, z)) continue
     let inTown = false
     for (const t of towns) {
       if (Math.hypot(x - t.x, z - t.z) < t.radius) { inTown = true; break }
