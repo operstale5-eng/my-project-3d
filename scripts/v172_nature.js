@@ -1,4 +1,4 @@
-// v172 живой тест: фотореал-зона (Polyy.AI + freegameui) у Лугового
+// v173 живой тест: фотореал-зона (Polyy.AI + freegameui) у Лугового
 const { chromium } = require('/home/z/.npm-global/lib/node_modules/playwright');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fs = require('fs');
@@ -44,9 +44,9 @@ const fs = require('fs');
   }).catch(e => ({ crash: String(e).slice(0, 120) }))
   console.log('ЗОНА:', JSON.stringify(info), 'natOk:', natOk)
 
-  fs.mkdirSync('/home/z/my-project/download/v172', { recursive: true })
+  fs.mkdirSync('/home/z/my-project/download/v173', { recursive: true })
   await sleep(1200)
-  try { await p.screenshot({ path: '/home/z/my-project/download/v172/real_zone_far.jpg', type: 'jpeg', quality: 72, timeout: 90000 }) } catch (e) { console.log('shot1:', String(e).slice(0, 60)) }
+  try { await p.screenshot({ path: '/home/z/my-project/download/v173/real_zone_far.jpg', type: 'jpeg', quality: 72, timeout: 90000 }) } catch (e) { console.log('shot1:', String(e).slice(0, 60)) }
 
   // внутри рощи
   await p.evaluate(() => {
@@ -54,9 +54,9 @@ const fs = require('fs');
     g.player.pos.set(-180 + 8, 0, -250 + 10)
   })
   await sleep(1500)
-  try { await p.screenshot({ path: '/home/z/my-project/download/v172/real_zone_close.jpg', type: 'jpeg', quality: 72, timeout: 90000 }) } catch (e) { console.log('shot2:', String(e).slice(0, 60)) }
+  try { await p.screenshot({ path: '/home/z/my-project/download/v173/real_zone_close.jpg', type: 'jpeg', quality: 72, timeout: 90000 }) } catch (e) { console.log('shot2:', String(e).slice(0, 60)) }
 
-  fs.writeFileSync('/home/z/my-project/download/v172/live.json', JSON.stringify({ info, natOk, errors: errs.slice(0, 5) }, null, 1))
+  fs.writeFileSync('/home/z/my-project/download/v173/live.json', JSON.stringify({ info, natOk, errors: errs.slice(0, 5) }, null, 1))
   console.log('ERRORS:', errs.length ? errs.slice(0, 5) : 'нет')
   await b.close();
 })().catch(e => { console.error('FAIL', String(e).slice(0, 300)); process.exit(1) });
