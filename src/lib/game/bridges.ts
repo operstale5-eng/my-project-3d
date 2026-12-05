@@ -292,6 +292,17 @@ export function bridgeDeckY(b: BridgeInfo, x: number, z: number): number {
   return b.nodes[i] + (b.nodes[i + 1] - b.nodes[i]) * t
 }
 
+/** v179 «ФИКС ПРОВАЛИВАНИЯ»: сэмплер ВИДИМОГО рельефа (билиней
+ *  по сетке террейн-меша). Физика (groundHeight) раньше стояла на
+ *  аналитической terrainHeight — меш на склонах выше функции до
+ *  2 м, игрок/объекты «утопали» на 0.5-2 м каждые ~100 м. Теперь
+ *  если сэмплер зарегистрирован — земля = ВИДИМАЯ поверхность
+ *  (то, что под ногами на экране). Регистрирует buildWorld. */
+let terrainMeshSample: ((x: number, z: number) => number) | null = null
+export function setTerrainMeshSampler(fn: (x: number, z: number) => number): void {
+  terrainMeshSample = fn
+}
+
 /** Земля с учётом мостов: на палубе — палуба, иначе рельеф.
  *  v12 БАГФИКС «телепорт под мостом»: bridgeAt — чисто 2D-проверка,
  *  и раньше пловец/катер ПОД пролётом получал высоту ПАЛУБЫ —
@@ -321,7 +332,12 @@ export function groundHeight(x: number, z: number, feetY?: number): number {
     if (uc !== null) return uc
   }
   const b = bridgeAt(x, z)
-  const th = terrainHeight(x, z)
+  let th = terrainHeight(x, z)
+  // v179: земля = видимый рельеф (меш). Дыры (-Infinity) не трогаем.
+  if (terrainMeshSample) {
+    const mh = terrainMeshSample(x, z)
+    if (isFinite(mh)) th = Math.max(th, mh)
+  }
   if (!b) return th
   const deck = bridgeDeckY(b, x, z)
   if (feetY !== undefined && feetY < deck - 0.9) return th

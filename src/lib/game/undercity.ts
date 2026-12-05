@@ -29,6 +29,7 @@
 // ============================================================
 
 import * as THREE from 'three'
+import { mergeStaticGroup } from './staticmerge'
 import type { Collider } from './physics'
 import { dynamicColliders } from './physics'
 import type { LootSpot } from './world'
@@ -1278,6 +1279,22 @@ export function buildUndercity(
     root.add(sign)
   }
 
-  scene.add(root)
+  // v179 «ОПТИМИЗАЦИЯ»: подземка = 2084 отдельных меша → 2565 draw
+  // calls всей карты! Статику (стены/полы/трубы/станции) СКЛЕИВАЕМ
+  // по материалу в десятки мешей. НЕ склеиваем: платформы лифтов
+  // (L.mesh ездит: position.y) и решётки вентшахт (visible вкл/выкл)
+  // — их выносим в scene напрямую, до merge
+  {
+    const moving: THREE.Object3D[] = []
+    for (const L of UNDERCITY_LIFTS) {
+      if (L.mesh.parent === root) { root.remove(L.mesh); moving.push(L.mesh) }
+    }
+    for (const V of VENT_SHAFTS) {
+      if (V.mesh.parent === root) { root.remove(V.mesh); moving.push(V.mesh) }
+    }
+    const merged = mergeStaticGroup(root)
+    for (const m of merged) scene.add(m)
+    for (const m of moving) scene.add(m)
+  }
   return { colliders, spawns: UNDERCITY_SPAWNS.slice(), lootSpots: loot }
 }

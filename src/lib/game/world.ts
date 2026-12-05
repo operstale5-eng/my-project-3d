@@ -16,10 +16,8 @@ import {
 } from './textures'
 // v10 «МОСТЫ»: детекция переходов воды, геометрия мостов,
 // мосто-совместимая высота земли (пере-экспорт для player/vehicles/bots)
-import {
-  BRIDGES, detectBridges, buildBridges, bridgeAt, bridgeDeckY,
-  groundHeight, roadSurfaceY, BOAT_SPOTS, type BridgeInfo,
-} from './bridges'
+import { BRIDGES, detectBridges, buildBridges, bridgeAt, bridgeDeckY,
+  groundHeight, roadSurfaceY, BOAT_SPOTS, type BridgeInfo, setTerrainMeshSampler } from './bridges'
 
 // v11 «ВЫСОТА»: физика коллизий — в чистом модуле physics.ts
 // (без DOM — юнит-тесты лестниц/пандусов гоняются в bun headless)
@@ -279,6 +277,12 @@ export interface Building {
 // ------------------------------------------------------------
 // Рельеф
 // ------------------------------------------------------------
+/** v179 «ИНТЕГРАЦИЯ ПРИРОДЫ»: точки рассадки деревьев (сборка
+ *  мира) → по ним game.ts ставит GLB-инстансы из nature.ts */
+export const NATURE_SPOTS: { x: number; z: number; h: number; s: number; conifer: boolean }[] = []
+/** v179: точки кустов (бывшие процедурные сферы) */
+export const BUSH_SPOTS: { x: number; z: number; h: number; s: number }[] = []
+
 const noise2D = createNoise2D(() => 999)
 
 /** v43 «ГАЗОН»: точная дистанция до ближайшей ОСИ асфальтового
@@ -2270,6 +2274,10 @@ export interface MeteorVisual {
 export interface WorldData {
   colliders: Collider[]
   lootSpots: LootSpot[]
+  /** v179 «ФИКС ПРОВАЛИВАНИЯ»: сэмплер ВИДИМОГО рельефа (билиней
+   *  по сетке террейн-меша) — по нему ставится вся природа и
+   *  объекты, чтобы не утопать на склонах до 2 м */
+  meshHeight: (x: number, z: number) => number
   towns: Town[]
   /** v16 «ЗАПРАВКА»: точки взрывных бочек (у складов и АЗС) */
   barrelSpots: { x: number; z: number }[]
@@ -5385,7 +5393,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
 
   for (const t of towns) {
     for (const b of t.buildings) {
-      const baseY = terrainHeight(b.cx, b.cz)
+      // v179 ФИКС: база дома — по ВИДИМОМУ рельефу (meshHeight):
+      // на склонах сетка выше функции до 2 м — дома «утопали».
+      // Двор-пятна городов плоские, тут расходение мало, но краевые
+      // дома/хутора сидели в земле
+      const baseY = Math.max(terrainHeight(b.cx, b.cz), meshHeight(b.cx, b.cz))
       buildHouse(b, baseY, t.tier)
       // лут во дворе
       if (Math.random() < 0.5) {
@@ -18488,10 +18500,22 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // v50 «ГРИБ»: координаты посаженных деревьев — съедобные грибы
   // растут У ДЕРЕВЬЕВ (лес, а не поле/город)
   const treePts: number[] = []
+  // v179 «ПОЛНАЯ ИНТЕГРАЦИЯ»: точки рассадки деревьев/кустов для
+  // GLB-кита (nature.ts). conifer=true → сосна/ель-сканы,
+  // false → лиственные. После buildWorld массивы копируются в
+  // экспорт NATURE_SPOTS/BUSH_SPOTS (см. конец buildWorld)
+  NATURE_SPOTS.length = 0
+  BUSH_SPOTS.length = 0
+  let placeTreesConifer = true
   function placeTrees(count: number, trunkG: THREE.BufferGeometry, crownG: THREE.BufferGeometry, crownM: THREE.Material, trunkH: number, crownLift: number) {
-    const trunks = new THREE.InstancedMesh(trunkG, trunkMat, count)
-    const crowns = new THREE.InstancedMesh(crownG, crownM, count)
-    const cCol = new THREE.Color()
+    // v179 «ПОЛНАЯ ИНТЕГРАЦИЯ ПРИРОДЫ»: процедурные ели/берёзы
+    // (конус на цилиндре) УБРАНЫ — точки рассадки копятся в
+    // NATURE_SPOTS (экспорт), по ним game.ts рассаживает GLB-модели
+    // деревьев (InstancedMesh, 1 draw call на вид). Коллайдеры
+    // стволов остаются честными (модель по радиусу кроны).
+    // trunkG/crownG/trunkM больше не используются — параметры
+    // сохранены сигнатурой (вызовы не трогаем)
+    void trunkG; void crownG; void crownM; void trunkH; void crownLift
     let placed = 0
     let guard = 0
     while (placed < count && guard < count * 8) {
@@ -18514,25 +18538,20 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       }
       if (onHamletPad) continue
       const s = 0.8 + Math.random() * 0.6
-      m4.makeScale(s, s, s).setPosition(x, h + trunkH * s / 2, z)
-      trunks.setMatrixAt(placed, m4)
-      m4.makeScale(s, s * (0.9 + Math.random() * 0.25), s).setPosition(x, h + trunkH * s + crownLift * s, z)
-      crowns.setMatrixAt(placed, m4)
       colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: h, y1: h + 5, r: 0.45 * s + 0.15 })
-      // вариация оттенка крон — лес не «пластиковый»
-      cCol.setHSL(0.28 + (Math.random() - 0.5) * 0.05, 0.32, 0.62 + Math.random() * 0.36)
-      crowns.setColorAt(placed, cCol)
+      // v179: точка для GLB-рассадки (хвойное/лиственное чередование
+      // задаётся ниже при экспорте: conifer → pine/tree_scan,
+      // deciduous → birch/oak_group/birch_twist)
+      NATURE_SPOTS.push({ x, z, h, s, conifer: placeTreesConifer })
       // v50 «ГРИБ»: дерево записано — грибы растут у деревьев
       treePts.push(x, z, h)
       placed++
     }
-    trunks.count = placed
-    crowns.count = placed
-    trunks.castShadow = hi
-    crowns.castShadow = hi
-    scene.add(trunks); scene.add(crowns)
   }
+  // v179: обе волны — хвойные, потом лиственные
+  placeTreesConifer = true
   placeTrees(coniferCount, trunkGeo, crownGeo, crownMat, 4.2, 1.6)
+  placeTreesConifer = false
   placeTrees(decidCount, trunkGeo2, crownGeo2, crownMat2, 3.6, 1.4)
 
   // ---------- Кусты ----------
@@ -18574,10 +18593,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   const bushCount = ultra ? 380 : hi ? 260 : 120
-  const bushGeo = new THREE.SphereGeometry(1.05, 7, 5)
-  const bushMat = new THREE.MeshLambertMaterial({ color: 0x3a5230 })
-  const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount)
-  const bushCol = new THREE.Color()
+  // v179 «ИНТЕГРАЦИЯ»: процедурные сферы-кусты УБРАНЫ — точки
+  // копятся в BUSH_SPOTS, game.ts рассаживает куст-скан GLB
+  // (InstancedMesh). Радиус коллайдера — по модели
+  const bushes = { count: 0 }   // совместимость имени для счётчика ниже
   let placedBush = 0
   let guard = 0
   outer_bush:
@@ -18620,14 +18639,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // клумбы/аллеи/плаза)
     if (onParkProps(x, z)) continue
     const s = 0.7 + Math.random() * 0.9
-    m4.makeScale(s, s * 0.65, s).setPosition(x, h + 0.55 * s, z)
-    bushes.setMatrixAt(placedBush, m4)
-    bushCol.setHSL(0.3 + (Math.random() - 0.5) * 0.06, 0.34, 0.6 + Math.random() * 0.4)
-    bushes.setColorAt(placedBush, bushCol)
+    BUSH_SPOTS.push({ x, z, h, s })
     placedBush++
   }
   bushes.count = placedBush
-  scene.add(bushes)
 
   // ---------- Трава (только high/ultra; не сквозь полы домов) ----------
   if (hi) {
@@ -19042,7 +19057,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
 
-  return { colliders, lootSpots, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, roadMats: [roadMat, roadMat2], clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, aurora, auroraMats, auroraTexs, meteorPool, fireflies, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
+  // v179 «ФИКС ПРОВАЛИВАНИЯ»: физика земли (groundHeight в bridges.ts)
+// теперь использует ВИДИМЫЙ рельеф — сэмплер меша, а не аналитическую
+// функцию (расхождение на склонах до 2 м = «объекты в земле»)
+setTerrainMeshSampler(meshHeight)
+
+return { colliders, lootSpots, meshHeight, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, roadMats: [roadMat, roadMat2], clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, aurora, auroraMats, auroraTexs, meteorPool, fireflies, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
 }
 
 // ------------------------------------------------------------

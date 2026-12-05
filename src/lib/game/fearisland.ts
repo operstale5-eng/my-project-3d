@@ -21,6 +21,7 @@
 // ============================================================
 
 import * as THREE from 'three'
+import { mergeStaticGroup } from './staticmerge'
 import type { Collider } from './physics'
 import type { LootSpot } from './world'
 
@@ -1005,9 +1006,13 @@ export function buildFearIsland(
     { x: mx - 1, y: FLOOR + 0.3, z: mz - 1.5, tier: 'mid', inside: true }, // у входа
   )
 
-  scene.add(root)
-  // v115-2 страховка: весь остров на СЛОЕ 0 (основной мировой
-  // проход; слой 1 = вьюмодель, и никаких исключений)
-  root.traverse(o => { o.layers.set(0) })
+  // v179 «ОПТИМИЗАЦИЯ»: 481 меш острова → склейка по материалу
+  // (статика: ни один меш не анимируется после сборки)
+  {
+    const merged = mergeStaticGroup(root)
+    // v115-2 страховка: весь остров на СЛОЕ 0 (основной мировой
+    // проход; слой 1 = вьюмодель, и никаких исключений)
+    for (const m of merged) { m.layers.set(0); scene.add(m) }
+  }
   return { colliders, lootSpots: loot }
 }
