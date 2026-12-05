@@ -6,7 +6,7 @@
 
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { getGLTFLoader } from './gltfLoaders'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { makeGunWoodTexture } from './textures'
@@ -1854,7 +1854,7 @@ function animGunOrientation(wp: Float32Array): {
 
 function parseGLBData(buf: ArrayBuffer): Promise<THREE.Object3D> {
   return new Promise((resolve, reject) => {
-    new GLTFLoader().parse(buf, '', g => resolve(g.scene), e => reject(e))
+    getGLTFLoader().parse(buf, '', g => resolve(g.scene), e => reject(e))
   })
 }
 

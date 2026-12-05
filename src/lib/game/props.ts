@@ -17,7 +17,7 @@
 //    (там, где процедурные addWindow не ставит), норм-высота.
 // ============================================================
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { getGLTFLoader } from './gltfLoaders'
 
 /** колесо «Припять» (Yarik16): центры/радиусы в МОДЕЛЬНЫХ единицах
  *  (проверено пробой scripts/probe_ferris.mjs: ступица (0, 0.14, −0.04),
@@ -66,7 +66,7 @@ export function loadProps(): Promise<boolean> {
     return propsPromise
   }
   propsPromise = (async () => {
-    const loader = new GLTFLoader()
+    const loader = getGLTFLoader()
     // --- колесо ---
     try {
       const g = await loader.loadAsync('/models/props/ferris_wheel.glb')

@@ -26,7 +26,8 @@
 // передние колёса — в frontSteer-группах (rotation.y = steerVis).
 // ============================================================
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { getGLTFLoader } from './gltfLoaders'
+import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 export interface VehProto {
   body: THREE.BufferGeometry | null      // v161: не используется (null), кузов = bodyParts
@@ -502,7 +503,7 @@ export function loadVehicles(): Promise<boolean> {
     return vehPromise
   }
   vehPromise = (async () => {
-    if (!loader) loader = new GLTFLoader()
+    if (!loader) loader = getGLTFLoader()
     let ok = 0
     for (const kind of kinds) {
       try {

@@ -14,7 +14,7 @@
 // grass_scan УДАЛЁН по репорту юзера (30 МБ, 265К трис).
 // ============================================================
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { getGLTFLoader } from './gltfLoaders'
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
@@ -156,7 +156,7 @@ export function loadNatureKit(): Promise<boolean> {
     return natPromise
   }
   natPromise = (async () => {
-    const loader = new GLTFLoader()
+    const loader = getGLTFLoader()
     let ok = 0, packed = 0
     // v179-ФИКС «ЗАГРУЗКА МИНУТЫ»: модели грузились ПОСЛЕДОВАТЕЛЬНО
     // (каждая ждала распарса предыдущей — 15→78→100→136 с на 4 из
