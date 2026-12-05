@@ -105,16 +105,56 @@ export function loadProps(): Promise<boolean> {
       console.warn('[props] колесо load fail:', (e as Error).message?.slice(0, 80))
     }
     // --- окна ---
+    // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М»: у GLB-меша окна origin в
+    // стороне от самого переплёта (модель-сцена со смещением) —
+    // клон ставился «рядом с точкой», а не В точке. Репивот:
+    // обёртка переносит bbox-центр в (0,0,0), низ меша — на y=0.
+    // v179 ФИКС «НЕ ПРОЗРАЧНЫЕ»: стекло модели — opaque-материал
+    // (Sketchfab конвертация) → делаем полупрозрачным (opacity
+    // 0.55, тёмно-синее бутылочное) + рама остаётся деревом
     try {
       const g = await loader.loadAsync('/models/props/window_wood.glb')
-      const w = new THREE.Group()
       const first = g.scene.getObjectByName('WINDOW1_standardSurface6_0')
       if (first) {
-        w.add(first)
-        const b = new THREE.Box3().setFromObject(w)
-        const s = b.getSize(new THREE.Vector3())
-        windowProto = { group: w, w: Math.max(0.1, s.x), h: Math.max(0.1, s.y) }
-        console.log('[props] окно дерево:', windowProto.w.toFixed(2), '×', windowProto.h.toFixed(2))
+        // прозрачное стекло: материалы с картой в названии glass
+        // ИЛИ самый гладкий/тёмный материал → PhysicalMaterial
+        first.traverse(o => {
+          const m = o as THREE.Mesh
+          if (!m.isMesh) return
+          const mats = Array.isArray(m.material) ? m.material : [m.material]
+          for (const mat of mats) {
+            const std = mat as THREE.MeshStandardMaterial
+            const nm = (std.name || '').toLowerCase() + (std.userData?.name || '')
+            if (/glass|стекл/.test(nm) || std.metalness > 0.1) {
+              std.transparent = true
+              std.opacity = 0.55
+              std.roughness = 0.1
+              std.metalness = 0
+              std.depthWrite = false
+              std.side = THREE.DoubleSide
+              std.color.multiplyScalar(0.6)
+            }
+          }
+        })
+        // репивот: bbox-центр (x,z) и низ — в origin обёртки
+        const wrap = new THREE.Group()
+        wrap.add(first)
+        const b = new THREE.Box3().setFromObject(wrap)
+        const c = b.getCenter(new THREE.Vector3())
+        first.position.sub(c)                      // центр bbox → (0,0,0)
+        first.position.y += b.getSize(new THREE.Vector3()).y / 2   // низ на 0
+        // замеряем уже репивоченный
+        const b2 = new THREE.Box3().setFromObject(wrap)
+        const s2 = b2.getSize(new THREE.Vector3())
+        // v179-ФИКС «ОКНО 130 МЕТРОВ»: модель в сантиметрах (Sketchfab
+        // export) — нормируем прототип к 1×1 м: тогда игровой масштаб
+        // задаётся ТОЛЬКО в game.ts (targetH/targetW), сюрпризов нет
+        const norm = 1 / Math.max(s2.x, s2.y)
+        first.scale.setScalar(norm)
+        const b3 = new THREE.Box3().setFromObject(wrap)
+        const s3 = b3.getSize(new THREE.Vector3())
+        windowProto = { group: wrap, w: Math.max(0.01, s3.x), h: Math.max(0.01, s3.y) }
+        console.log('[props] окно дерево (репивот+норм v179):', windowProto.w.toFixed(3), '×', windowProto.h.toFixed(3))
       }
     } catch (e) {
       console.warn('[props] окно load fail:', (e as Error).message?.slice(0, 80))

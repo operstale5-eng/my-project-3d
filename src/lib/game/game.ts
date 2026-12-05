@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
+import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -29,7 +29,7 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
-import { loadNatureKit, buildNatureInstance, tickNature } from './nature'
+import { loadNatureKit, buildNatureInstance, tickNature, placeNatureInstanced, natureInstCounts } from './nature'
 import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
@@ -698,7 +698,14 @@ export class Game {
   private playerCharSpeed = 0
   /** v84: меши головы тела (в FP скрыты — камера внутри черепа) */
   private playerCharHeads: THREE.Mesh[] = []
-  camMode: 'fp' | 'tp' = 'fp'
+  /** v179 «КАМЕРЫ В ТРАНСПОРТЕ»: цикл [X] из ТРЁХ видов 3-го лица:
+   *  tp — прежняя v164 «погоня» (за кормой по курсу, сглаженный
+   *  yaw, взгляд вперёд — как просил юзер «оставь как прежде»);
+   *  orbit — v177 свободная орбита мышью вокруг сиденья;
+   *  free — ПОЛНОСТЬЮ свободная камера (как у персонажа в fp:
+   *  свой pitch/yaw, никакого автоповорота, можно смотреть в
+   *  любую сторону включая салон/колёса). fp — как было. */
+  camMode: 'fp' | 'tp' | 'orbit' | 'free' = 'fp'
   private _tpFwd = new THREE.Vector3()
   private _tpRight = new THREE.Vector3()
   private _tpHead = new THREE.Vector3()
@@ -849,67 +856,90 @@ export class Game {
    *  (как на скринах игрока: тот же путь — Sketchfab CC-BY) за
    *  ЛУГОВЫМ: дубы-сканы, сосна, берёзы + АНИМИРОВАННЫЕ травы
    *  с его же скринов. ТЕСТ: решение за игроком. */
-  private initNatureTestZone(): void {
+  /** v179 «ПОЛНАЯ ИНТЕГРАЦИЯ ПРИРОДЫ»: ВСЕ деревья/кусты острова —
+   *  GLB-модели со скринов юзера. Точки рассадки собрал buildWorld
+   *  (NATURE_SPOTS/BUSH_SPOTS — вся карта, дороги/города/площадки
+   *  уже исключены), ставим InstancedMesh-пулами (1 draw call на
+   *  вид) по СЭМПЛЕРУ ВИДИМОГО РЕЛЬЕФА meshHeight (фикс провалов
+   *  до 2 м на склонах: сетка меша ~9 м расходится с функцией).
+   *  Анимированные деревья (ветер) — геройскими рощами: центр
+   *  Лугового + опушки; травы анимированные — у городов/дорог. */
+  private initNatureIsland(): void {
     loadNatureKit().then(ok => {
       if (!ok || this.disposed) return
-      const ZC = -250, ZX = -180, R = 26     // центр и радиус рощи
       const rand = this.rand
-      let n = 0
-      // АНИМИРОВАННЫЕ деревья (ветер!) в центре — то что на
-      // скринах игрока: качающиеся дубы + цветущее
-      for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
-        for (let i = 0; i < 2; i++) {
-          const a = rand() * Math.PI * 2
-          const rr = 2 + rand() * (R * 0.35)
-          const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-          const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-          if (!g) continue
-          g.position.set(x, terrainHeight(x, z) - 0.15, z)
-          this.scene.add(g)
-          n++
+      const meshY = this.world.meshHeight
+      // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
+      // хвойные: сосна-скан (70%) + tree_scan (30%); лиственные:
+      // берёзы-скан (50%) + группа дубов (25%) + изогнутая берёза (25%)
+      let trees = 0
+      for (const sp of NATURE_SPOTS) {
+        const y = meshY(sp.x, sp.z)
+        if (!isFinite(y)) continue
+        let key: string
+        if (sp.conifer) key = rand() < 0.7 ? 'pine' : 'tree_scan'
+        else key = rand() < 0.5 ? 'birch' : rand() < 0.5 ? 'oak_group' : 'birch_twist'
+        const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
+        if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, h, 0.25)) trees++
+      }
+      // ---- 2. ГЕРОЙСКИЕ ДУБЫ: Savernake-скан — редко, крупно ----
+      // (792К трис — не для сплошного леса; единичные великаны)
+      let oaks = 0
+      const oakEvery = Math.max(24, Math.floor(NATURE_SPOTS.length / 40))
+      for (let i = 0; i < NATURE_SPOTS.length; i += oakEvery) {
+        const sp = NATURE_SPOTS[i]
+        const y = meshY(sp.x, sp.z)
+        if (!isFinite(y)) continue
+        if (placeNatureInstanced(this.scene, 'oak', sp.x, sp.z, y, 14 + rand() * 5, 0.3)) oaks++
+      }
+      // ---- 3. КУСТЫ по всему острову (bush_scan, инстансы) ----
+      let bushes = 0
+      for (const sp of BUSH_SPOTS) {
+        const y = meshY(sp.x, sp.z)
+        if (!isFinite(y)) continue
+        if (placeNatureInstanced(this.scene, 'bush', sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
+      }
+      // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
+      // + Node_Art с юзерских скринов — клонами (микшеры)
+      let anim = 0
+      {
+        const ZC = -250, ZX = -180, R = 26
+        for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
+          for (let i = 0; i < 2; i++) {
+            const a = rand() * Math.PI * 2
+            const rr = 2 + rand() * (R * 0.35)
+            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+            const y = meshY(x, z)
+            if (!isFinite(y)) continue
+            const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
+            if (!g) continue
+            g.position.set(x, y - 0.15, z)
+            this.scene.add(g)
+            anim++
+          }
         }
       }
-      // крупные сканы-деревья по кольцу
-      const bigs: [string, number, number][] = [
-        ['oak', 12, 17], ['pine', 10, 15], ['oak_group', 14, 18],
-        ['birch', 8, 12], ['tree_scan', 10, 15], ['birch_twist', 7, 10],
-        ['oak', 11, 16], ['pine', 11, 16],
-      ]
-      for (let i = 0; i < bigs.length; i++) {
-        const [key, h0, h1] = bigs[i]
-        const a = (i / bigs.length) * Math.PI * 2 + rand() * 0.8
-        const rr = R * 0.55 + rand() * (R * 0.45)
-        const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-        const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-        if (!g) continue
-        g.position.set(x, terrainHeight(x, z) - 0.15, z)
-        this.scene.add(g)
-        n++
+      // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
+      // пучки у жилых кварталов: живая трава видна там, где игрок
+      // ходит чаще всего; 12 микшеров на город — по бюджету CPU
+      let grass = 0
+      for (const t of this.world.towns) {
+        if (t.kind !== 'village' && t.kind !== 'town' && t.kind !== 'sanatorium') continue
+        for (let i = 0; i < 8; i++) {
+          const a = rand() * Math.PI * 2, rr = t.radius * (0.4 + rand() * 0.55)
+          const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
+          const y = meshY(x, z)
+          if (!isFinite(y)) continue
+          const g = buildNatureInstance(i % 2 ? 'grass_anim' : 'grass_yard', 0.45 + rand() * 0.35)
+          if (!g) continue
+          g.position.set(x, y - 0.04, z)
+          this.scene.add(g)
+          grass++
+        }
       }
-      // кусты-сканы 1.2-2 м по опушке
-      for (let i = 0; i < 6; i++) {
-        const a = rand() * Math.PI * 2
-        const rr = R * 0.5 + rand() * (R * 0.5)
-        const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-        const g = buildNatureInstance('bush', 1.2 + rand() * 0.8)
-        if (!g) continue
-        g.position.set(x, terrainHeight(x, z) - 0.05, z)
-        this.scene.add(g)
-        n++
-      }
-      // травы: анимированные (со скринов юзера) + скан-кочки
-      for (let i = 0; i < 18; i++) {
-        const key = i % 2 === 0 ? 'grass_anim' : (i % 3 === 0 ? 'grass_yard' : 'grass')
-        const a = rand() * Math.PI * 2, rr = rand() * (R - 2)
-        const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-        const g = buildNatureInstance(key, 0.5 + rand() * 0.4)
-        if (!g) continue
-        g.position.set(x, terrainHeight(x, z) - 0.03, z)
-        this.scene.add(g)
-        n++
-      }
-      console.log('[nature] тест-зона v173:', n, 'инстансов у Лугового (', ZX, ZC, ')')
-    }).catch(() => { /* зона необязательна */ })
+      console.log('[nature] v179 ПОЛНАЯ ИНТЕГРАЦИЯ:', trees, 'деревьев-инстансов,', oaks, 'дубов-великанов,',
+        bushes, 'кустов,', anim, 'аним-деревьев,', grass, 'аним-трав | пулы:', JSON.stringify(natureInstCounts()))
+    }).catch(() => { /* природа необязательна */ })
   }
 
   /** v176 «КОЛЕСО ЗАГРУЗИЛОСЬ» + HQ: 1) колесо обозрения «Припять»
@@ -991,14 +1021,19 @@ export class Game {
         console.log('[props] Node_Art деревья в рощу:', n)
       }).catch(() => { })
       // ---- 3. HQ ОКНА на фронтонах жилых домов ----
-      // фронтоны (торцы двускатной крыши, плоскость у конька)
-      // пусты: addWindow ставит только на фасады N/S/E/W.
-      // Фронтонное окно — классика: свет на чердак + силуэт дома
-      // как на скринах игрока. Конёк вдоль X → фронтоны восток/
-      // запад (±w/2), окно поворачиваем на 90° (плоскость ZY)
+      // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М ОТ ЗДАНИЙ»: окна ставились
+      // по terrainHeight + смещение GLB-origin (до 3-4 м в
+      // сторону) + высота от конька без учёта формы фронтона.
+      // Теперь: (1) origin окна — ЦЕНТР переплёта (репивот в
+      // props.ts), (2) база — meshHeight сэмплера видимого
+      // рельефа, (3) прижим к ТОРЦУ дома (x = cx ± w/2 + 0.06
+      // НАРУЖУ, плоскость окна = плоскости фронтона), (4) высота —
+      // центр окна на 45% подъёма фронтона, окно МЕНЬШЕ конька
+      // (макс 0.8·rise), (5) масштаб по ФРОНТОНУ: ширина ≤ d·0.4
       {
         const proto = getWoodWindowProto()
         if (proto) {
+          const meshY = this.world.meshHeight
           let placed = 0
           for (const t of this.world.towns) {
             for (const b of t.buildings) {
@@ -1006,20 +1041,27 @@ export class Game {
               if (b.type !== 'house' && b.type !== 'twostory') continue
               if (b.w < 5 || b.d < 5) continue
               const rise = b.type === 'house' ? Math.max(1.3, b.w * 0.24) : 1.4
-              const wy = terrainHeight(b.cx, b.cz) + b.h + rise * 0.45
+              const gy = meshY(b.cx, b.cz)
+              if (!isFinite(gy)) continue
+              // окно по габаритам фронтона: высота ≤ 0.8·rise,
+              // ширина ≤ 0.4·d (не вылезает за скат)
+              const targetH = Math.min(0.8 * rise, 0.9)
+              const targetW = Math.min(0.4 * b.d, 1.1)
+              const scale = Math.min(targetH / proto.h, targetW / proto.w)
+              const wy = gy + b.h + rise * 0.45 - proto.h * scale / 2
               for (const sx of [-1, 1]) {
                 const w = proto.group.clone(true)
-                const s = 1.15 / proto.w   // окно ~1.15 м шириной
-                w.scale.setScalar(s)
+                w.scale.setScalar(scale)
                 w.rotation.y = Math.PI / 2
-                w.position.set(b.cx + sx * (b.w / 2 - 0.02), wy, b.cz)
+                // НАРУЖУ от торца на 6 см: рама не в стене
+                w.position.set(b.cx + sx * (b.w / 2 + 0.06), wy, b.cz)
                 this.scene.add(w)
                 placed++
               }
             }
             if (placed >= 110) break
           }
-          console.log('[props] HQ-окна на фронтонах:', placed)
+          console.log('[props] HQ-окна на фронтонах v179:', placed, '(репивот+прижим к торцу)')
         }
       }
     }).catch(() => { /* HQ-пропы необязательны */ })
@@ -1635,7 +1677,7 @@ export class Game {
     // v171 «KENNEY-ПРИРОДА»: тест-зона — деревья/кусты/трава/цветы
     // из Nature Kit (CC0, стиль = парк машин); поляна за ЛУГОВЫМ,
     // решение «оставить по всей карте» — за игроком
-    this.initNatureTestZone()
+    this.initNatureIsland()
     // v175 «ИСХОДНОЕ КАЧЕСТВО»: HQ-колесо обозрения «Припять» +
     // деревянные окна на домах + Node_Art-деревья в рощу
     this.initHQProps()
@@ -3899,8 +3941,17 @@ export class Game {
     }
     if (driving && !this.vehicles?.current()) return 'ВИД — ТОЛЬКО ПЕШКОМ НА ЗЕМЛЕ'
     if (!driving && !this.playerChar) return 'ПЕРСОНАЖ ЕЩЁ ГРУЗИТСЯ...'
-    this.camMode = this.camMode === 'fp' ? 'tp' : 'fp'
-    return this.camMode === 'tp' ? 'ВИД ОТ ТРЕТЬЕГО ЛИЦА · [X] — ВЕРНУТЬ' : 'ВИД ОТ ПЕРВОГО ЛИЦА'
+    // v179: цикл fp → tp (погоня) → orbit (орбита) → free (свободная) → fp
+    const order: ('fp' | 'tp' | 'orbit' | 'free')[] = ['fp', 'tp', 'orbit', 'free']
+    const idx = order.indexOf(this.camMode)
+    this.camMode = order[(idx + 1) % order.length]
+    const names: Record<string, string> = {
+      fp: 'ВИД ОТ ПЕРВОГО ЛИЦА',
+      tp: 'ТРЕТЬЕ ЛИЦО · ПОГОНЯ (как прежде)',
+      orbit: 'ТРЕТЬЕ ЛИЦО · ОРБИТА (мышь крутит)',
+      free: 'СВОБОДНАЯ КАМЕРА (полный обзор)',
+    }
+    return `${names[this.camMode]} · [X] — ДАЛЬШЕ`
   }
 
   /** v83: сменить ствол в руках тела игрока (по активному слоту) */
@@ -3981,7 +4032,8 @@ export class Game {
     const bodyOk = !this.spectating && !this.drone.active
       && (this.player.state === 'ground' || this.player.state === 'dead')
       && !this.player.driving && !this.player.riding && !this.player.manning
-    const inTp = this.camMode === 'tp' && bodyOk
+    // v179: тело видно во всех видах 3-го лица (tp/orbit/free)
+    const inTp = this.camMode !== 'fp' && bodyOk
     ch.visible = inTp
     // v85: в FP тела НЕТ — винтовку в руках прячет (ствол рисует
     // вьюмодель камеры на слое 1), голова — только в TP
@@ -5311,59 +5363,79 @@ export class Game {
       }
     } else if (this.player.state === 'plane' && this.plane && !this.planeJumped) {
       // уже установлена выше (интерьер самолёта)
-    } else if (this.camMode === 'tp' && this.player.state === 'ground'
+    } else if ((this.camMode === 'tp' || this.camMode === 'orbit' || this.camMode === 'free')
+      && this.player.state === 'ground'
       && (this.player.driving || this.player.riding) && this.vehicles?.current()) {
-      // v177 «СВОБОДНАЯ КАМЕРА»: камера-орбита вокруг сиденья —
-      // МЫШЬ вращает её куда угодно (360° по горизонтали, вверх/
-      // вниз), без автоповорота за корму: хочешь — смотри назад
-      // на кильватер, хочешь — в бок на повороте.Yaw камеры =
-      // viewYaw игрока (в FP-режиме этот же угол смотрит по курсу,
-      // при входе в TP камера стартует за кормой и дальше живёт
-      // мышью). Дистанции/защита от стен и грунта — как в v164/165
       const v = this.vehicles.current()!
-      const camYaw = this.player.viewYaw()
-      const camPitch = Math.max(-0.9, Math.min(0.55, this.player.viewPitch()))
-      // орбита: за спиной по НАПРАВЛЕНИЮ ВЗГЛЯДА (не курсу машины)
-      const ox = -Math.sin(camYaw) * Math.cos(camPitch)
-      const oz = -Math.cos(camYaw) * Math.cos(camPitch)
-      const oy = -Math.sin(camPitch)
-      const eye = this.player.eyePos()
-      // v165 «КАЧКА»: меш лодки качается на волнах (mesh.y = pos.y +
-      // wave·0.75), а якорь камеры брался по «сухой» v.pos → камера
-      // втыкалась в палубу на гребнях. Синхронизируем якорь с мешем
-      // (дельта = фактическое волновое смещение меша)
+      const eye0 = this.player.eyePos()
+      // v165 «КАЧКА»: якорь камеры синхронен с мешем лодки
+      const eye = eye0.clone()
       if (v.kind === 'boat' || v.kind === 'rowboat') eye.y += v.mesh.position.y - v.pos.y
-      // v164 «КАМЕРА ПО ГАБАРИТАМ»: дистанции под реальные GLB-размеры
+      // v164 «КАМЕРА ПО ГАБАРИТАМ»: дистанции под реальные GLB
       const back = v.kind === 'truck' ? 8.6 : v.kind === 'boat' ? 6.0 : v.kind === 'rowboat' ? 5.5 : v.kind === 'moto' || v.kind === 'bike' ? 5.2 : v.kind === 'buggy' ? 6.2 : 7.2
       const up = v.kind === 'truck' ? 3.4 : v.kind === 'boat' ? 2.6 : v.kind === 'rowboat' ? 2.0 : v.kind === 'moto' || v.kind === 'bike' ? 2.2 : v.kind === 'buggy' ? 1.9 : 2.8
-      this.camera.position.set(
-        eye.x - ox * back,
-        eye.y + up - oy * back * 0.35,
-        eye.z - oz * back
-      )
-      // v165 «СТЕНЫ»: сокращаем дистанцию до первого препятствия
-      // по лучу глаза→камера (камера не входит в здания/мосты)
-      this._tpDir.subVectors(this.camera.position, eye)
-      const camLenV = this._tpDir.length()
-      if (camLenV > 0.01) {
-        this._tpDir.divideScalar(camLenV)
-        const wallV = raycastColliders(this._tpHead.copy(eye), this._tpDir, camLenV)
-        if (wallV) {
-          const dV = Math.max(1.2, wallV.dist - 0.5)
-          this.camera.position.copy(eye).addScaledVector(this._tpDir, dV)
+      const camYaw = this.player.viewYaw()
+      const camPitch = Math.max(-0.9, Math.min(0.55, this.player.viewPitch()))
+      if (this.camMode === 'tp') {
+        // ---- v179 «КАК ПРЕЖДЕ» (v149/v164): ПОГОНЯ за кормой по
+        // КУРСУ машины (сглаженный yaw, без рывков на кочках),
+        // взгляд вперёд вдоль курса, машина в нижней трети кадра
+        let yawS = v.yaw
+        const dy = yawS - this._chaseYaw
+        if (dy > Math.PI) yawS -= Math.PI * 2
+        else if (dy < -Math.PI) yawS += Math.PI * 2
+        this._chaseYaw += (yawS - this._chaseYaw) * Math.min(1, dt * 5)
+        if (this._chaseYaw > Math.PI) this._chaseYaw -= Math.PI * 2
+        else if (this._chaseYaw < -Math.PI) this._chaseYaw += Math.PI * 2
+        const fx = Math.sin(this._chaseYaw), fz = Math.cos(this._chaseYaw)
+        this.camera.position.set(eye.x - fx * back, eye.y + up, eye.z - fz * back)
+        this.camera.lookAt(eye.x + fx * 4, eye.y - 0.5, eye.z + fz * 4)
+      } else if (this.camMode === 'orbit') {
+        // ---- v177 «ОРБИТА»: мышь вращает камеру вокруг сиденья
+        // (360° горизонт, вверх/вниз), машина всегда в центре
+        const ox = -Math.sin(camYaw) * Math.cos(camPitch)
+        const oz = -Math.cos(camYaw) * Math.cos(camPitch)
+        const oy = -Math.sin(camPitch)
+        this.camera.position.set(
+          eye.x - ox * back,
+          eye.y + up - oy * back * 0.35,
+          eye.z - oz * back
+        )
+        this.camera.lookAt(
+          eye.x + Math.sin(camYaw) * 4 * Math.cos(camPitch),
+          eye.y + Math.sin(camPitch) * 4 - 0.5,
+          eye.z + Math.cos(camYaw) * 4 * Math.cos(camPitch)
+        )
+      } else {
+        // ---- v179 «СВОБОДНАЯ КАМЕРА»: как у персонажа от первого
+        // лица, только корпус камеры вынесен за машину: pitch/yaw
+        // полностью у мыши (можно смотреть в салон/на колёса/в
+        // небо), НИКАКОЙ автоповорот и привязки к курсу
+        this.camera.position.copy(eye)
+        this.camera.rotation.set(camPitch, camYaw, 0, 'YXZ')
+        // вынос назад ПО НАПРАВЛЕНИЮ ВЗГЛЯДА (не по курсу): камера
+        // «висит» за плечом водителя в любой точке обзора
+        this.camera.getWorldDirection(this._tpFwd)
+        this.camera.position.addScaledVector(this._tpFwd, -back * 0.55)
+        this.camera.position.y += up * 0.45
+      }
+      // v165 «СТЕНЫ»: не входим в здания (луч глаза→камера)
+      if (this.camMode !== 'free') {
+        this._tpDir.subVectors(this.camera.position, eye)
+        const camLenV = this._tpDir.length()
+        if (camLenV > 0.01) {
+          this._tpDir.divideScalar(camLenV)
+          const wallV = raycastColliders(this._tpHead.copy(eye), this._tpDir, camLenV)
+          if (wallV) {
+            const dV = Math.max(1.2, wallV.dist - 0.5)
+            this.camera.position.copy(eye).addScaledVector(this._tpDir, dV)
+          }
         }
       }
-      // взгляд В сторону, откуда смотрит игрок: точка перед глазом
-      // по направлению взгляда — машина остаётся в кадре при обзоре
-      // за кормой, а при взгляде вперёд камера видит курс
-      this.camera.lookAt(
-        eye.x + Math.sin(camYaw) * 4 * Math.cos(camPitch),
-        eye.y + Math.sin(camPitch) * 4 - 0.5,
-        eye.z + Math.cos(camYaw) * 4 * Math.cos(camPitch)
-      )
       const gy = groundHeight(this.camera.position.x, this.camera.position.z, this.camera.position.y)
       if (this.camera.position.y < gy + 0.5) this.camera.position.y = gy + 0.5
-    } else if (this.camMode === 'tp' && this.player.state === 'ground' && !this.player.driving && !this.player.riding) {
+    } else if ((this.camMode === 'tp' || this.camMode === 'orbit' || this.camMode === 'free')
+      && this.player.state === 'ground' && !this.player.driving && !this.player.riding) {
       // v83 [X] «ПЕРСОНАЖ»: от третьего лица — за правым плечом
       // (курс/наклон те же, что в FP — прицел по сетке честен),
       // камера не втыкается в стены (луч от головы) и в грунт
