@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ } from './world'
+import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -30,6 +30,7 @@ import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
 import { loadNatureKit, buildNatureInstance, tickNature } from './nature'
+import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
@@ -108,6 +109,12 @@ export interface HUDState {
   speedKmh: number
   vehicleHp: number
   vehicleName: string
+  /** v178 «ТОПЛИВО»: бак машины (л) — 0 у вёсельной/велосипеда
+   *  (HUD тогда не показывает топливо) */
+  vehicleFuel: number
+  vehicleFuelMax: number
+  /** v178 «КПП»: активная передача (0 N, 1..5, -1 R) */
+  vehicleGear: number
   /** v35 «ИСКАТЕЛЬ»: горит фара-прожектор «БАРСА» (ночная поездка) */
   vehicleSpot: boolean
   fps: number
@@ -865,7 +872,8 @@ export class Game {
       // крупные сканы-деревья по кольцу
       const bigs: [string, number, number][] = [
         ['oak', 12, 17], ['pine', 10, 15], ['oak_group', 14, 18],
-        ['birch', 8, 12], ['tree_lush', 10, 14], ['birch_twist', 7, 10],
+        ['birch', 8, 12], ['tree_scan', 10, 15], ['birch_twist', 7, 10],
+        ['oak', 11, 16], ['pine', 11, 16],
       ]
       for (let i = 0; i < bigs.length; i++) {
         const [key, h0, h1] = bigs[i]
@@ -873,17 +881,6 @@ export class Game {
         const rr = R * 0.55 + rand() * (R * 0.45)
         const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
         const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-        if (!g) continue
-        g.position.set(x, terrainHeight(x, z) - 0.15, z)
-        this.scene.add(g)
-        n++
-      }
-      // хвойные Polyy группой: ель/пихта/кедр 9-14 м в центре
-      for (const key of ['spruce', 'fir', 'cedar']) {
-        const a = rand() * Math.PI * 2
-        const rr = 3 + rand() * (R * 0.4)
-        const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-        const g = buildNatureInstance(key, 9 + rand() * 5)
         if (!g) continue
         g.position.set(x, terrainHeight(x, z) - 0.15, z)
         this.scene.add(g)
@@ -913,6 +910,145 @@ export class Game {
       }
       console.log('[nature] тест-зона v173:', n, 'инстансов у Лугового (', ZX, ZC, ')')
     }).catch(() => { /* зона необязательна */ })
+  }
+
+  /** v176 «КОЛЕСО ЗАГРУЗИЛОСЬ» + HQ: 1) колесо обозрения «Припять»
+   *  (Yarik16, CC-BY, 103К вершин) заменяет процедурное «ЛУЧ-22»:
+   *  снимаем процедурный обод/кабинки/опоры/ось/мотор, ставим
+   *  HQ-спин в parkAnim.wheel (вращение v44 работает), HQ-опоры
+   *  ровно на землю (hubLift — по геометрии модели), коллайдеры
+   *  под ноги опор; gondolas-схема v45 сохранена (посадка F);
+   *  2) Node_Art деревья (со скринов игрока) в рощу Лугового;
+   *  3) деревянные окна (Colin.Greenall, CC-BY) на фронтоны жилых
+   *  домов — фронтоны пустуют (addWindow ставит на фасады N/S/E/W),
+   *  а фронтонное окно — классика жилой архитектуры */
+  private initHQProps(): void {
+    loadProps().then(ok => {
+      if (!ok || this.disposed) return
+      // ---- 1. КОЛЕСО ОБОЗРЕНИЯ «ПРИПЯТЬ» ----
+      {
+        const pa = this.world.parkAnim
+        const built = buildFerrisWheel(PARK.wheelR)
+        if (built && built.gondolas.length > 0) {
+          // 1a. снять ВСЁ процедурное колесо: обод/ступицу/кабинки
+          // (children parkAnim.wheel) и опоры/ось/мотор/затяжки
+          // (staticRoot-меши вокруг wheelX/wheelZ) — HQ-модель
+          // самодостаточна, процедурные трубы сквозь неё мешают
+          this.removeProceduralWheel()
+          // 1b. HQ-спин в wheel: pivot спина = ЦЕНТР колеса,
+          // wheel.position ставим в ступицу — спин в (0,0,0)
+          built.spin.position.set(0, 0, 0)
+          built.spin.rotation.set(0, 0, 0)
+          pa.wheel.add(built.spin)
+          // 1c. HQ-опоры: pivot тоже в центре колеса; ступицу
+          // опускаем так, чтобы низ опор HQ встал на землю:
+          // hubLift = высота ступицы над землёй у этой модели
+          const gy = PARK.baseH
+          const hubY = gy + built.hubLift
+          pa.wheel.position.set(PARK.wheelX, hubY, PARK.wheelZ)
+          built.support.position.set(PARK.wheelX, hubY, PARK.wheelZ)
+          this.scene.add(built.support)
+          // 1d. кабинки: обёртки живут ВНУТРИ масштабированного
+          // спина (контр-вращение game.ts крутит rotation.z);
+          // регистрируем как gondolas
+          pa.gondolas.length = 0
+          for (const g of built.gondolas) pa.gondolas.push(g)
+          // 1e. коллайдеры под ноги опор (замер пробы: ноги модели
+          // в ±(0.7, ±0.6..0.97) от центра, ступица z=−0.04):
+          // 4 цилиндра, чтобы игрок не проходил сквозь опоры
+          const sc = PARK.wheelR / 1.57
+          for (const [lx, lz] of [[-0.8, 0.6], [0.8, 0.6], [-0.8, -0.6], [0.8, -0.6]] as [number, number][]) {
+            this.world.colliders.push({
+              kind: 'cylinder', cx: PARK.wheelX + lx * sc, cz: PARK.wheelZ + lz * sc,
+              y0: gy, y1: gy + 3.2, r: 0.5,
+            })
+          }
+          console.log('[props] колесо «Припять» установлено:', built.gondolas.length, 'кабинок, ступица y=', hubY.toFixed(1),
+            '(низ кабинок над землёй', (hubY - (PARK.wheelR + 0.35 * sc)).toFixed(1), 'м)')
+        } else {
+          console.warn('[props] колесо «Припять» НЕ собрано (кабинок 0) — остаётся процедурное')
+        }
+      }
+      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу (со скринов игрока) ----
+      // ВАЖНО: ключи node_* грузит loadNatureKit — он мог ещё не
+      // закончиться (гонка параллельных промисов). Ждём ЕГО.
+      loadNatureKit().then(natOk => {
+        if (!natOk || this.disposed) return
+        const ZC = -250, ZX = -180
+        let n = 0
+        for (const [key, cnt, h0, h1] of [['node_oak_wind', 3, 10, 14], ['node_tree_wind', 3, 9, 13]] as [string, number, number, number][]) {
+          for (let i = 0; i < cnt; i++) {
+            const a = this.rand() * Math.PI * 2
+            const rr = 4 + this.rand() * 18
+            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+            const g = buildNatureInstance(key, h0 + this.rand() * (h1 - h0))
+            if (!g) continue
+            g.position.set(x, terrainHeight(x, z) - 0.15, z)
+            this.scene.add(g)
+            n++
+          }
+        }
+        console.log('[props] Node_Art деревья в рощу:', n)
+      }).catch(() => { })
+      // ---- 3. HQ ОКНА на фронтонах жилых домов ----
+      // фронтоны (торцы двускатной крыши, плоскость у конька)
+      // пусты: addWindow ставит только на фасады N/S/E/W.
+      // Фронтонное окно — классика: свет на чердак + силуэт дома
+      // как на скринах игрока. Конёк вдоль X → фронтоны восток/
+      // запад (±w/2), окно поворачиваем на 90° (плоскость ZY)
+      {
+        const proto = getWoodWindowProto()
+        if (proto) {
+          let placed = 0
+          for (const t of this.world.towns) {
+            for (const b of t.buildings) {
+              if (placed >= 110) break
+              if (b.type !== 'house' && b.type !== 'twostory') continue
+              if (b.w < 5 || b.d < 5) continue
+              const rise = b.type === 'house' ? Math.max(1.3, b.w * 0.24) : 1.4
+              const wy = terrainHeight(b.cx, b.cz) + b.h + rise * 0.45
+              for (const sx of [-1, 1]) {
+                const w = proto.group.clone(true)
+                const s = 1.15 / proto.w   // окно ~1.15 м шириной
+                w.scale.setScalar(s)
+                w.rotation.y = Math.PI / 2
+                w.position.set(b.cx + sx * (b.w / 2 - 0.02), wy, b.cz)
+                this.scene.add(w)
+                placed++
+              }
+            }
+            if (placed >= 110) break
+          }
+          console.log('[props] HQ-окна на фронтонах:', placed)
+        }
+      }
+    }).catch(() => { /* HQ-пропы необязательны */ })
+  }
+
+  /** v176: снять процедурное «ЛУЧ-22» — обод/ступицу/кабинки
+   *  (дети parkAnim.wheel) и опоры/ось/мотор (меши staticRoot в
+   *  радиусе колеса), чтобы HQ-модель не пробивалась трубами.
+   *  Балкон южной опоры (лестница/лут v44) ОСТАВЛЯЕМ — он сбоку
+   *  и HQ-моделью не перекрывается */
+  private removeProceduralWheel(): void {
+    const pa = this.world.parkAnim
+    for (const ch of [...pa.wheel.children]) pa.wheel.remove(ch)
+    pa.gondolas.length = 0
+    // опоры/ось/мотор искали по позиции: staticMeshes мира —
+    // удаляем те, чей центр в цилиндре r=7 вокруг оси колеса
+    const R2 = 7 * 7
+    let removed = 0
+    for (const m of this.world.staticMeshes) {
+      if (!m.parent) continue
+      const p = m.getWorldPosition(new THREE.Vector3())
+      const dx = p.x - PARK.wheelX, dz = p.z - PARK.wheelZ
+      const dy = p.y - (PARK.baseH + PARK.hubH)
+      if (dx * dx + dz * dz < R2 && Math.abs(dy) < PARK.hubH + 1.5) {
+        m.parent.remove(m)
+        removed++
+      }
+    }
+    console.log('[props] процедурное колесо снято:', removed, 'мешей опор/оси')
   }
   private _dayAmbI = 1
   /** v29: состояние дня — считается ОДИН раз в начале кадра
@@ -1500,6 +1636,9 @@ export class Game {
     // из Nature Kit (CC0, стиль = парк машин); поляна за ЛУГОВЫМ,
     // решение «оставить по всей карте» — за игроком
     this.initNatureTestZone()
+    // v175 «ИСХОДНОЕ КАЧЕСТВО»: HQ-колесо обозрения «Припять» +
+    // деревянные окна на домах + Node_Art-деревья в рощу
+    this.initHQProps()
     this.player.sensitivity = settings.sensitivity
     this.player.fovBase = settings.fov
     this.playerNick = (settings.nick ?? '').trim() || 'ВЫ'
@@ -4401,6 +4540,56 @@ export class Game {
   }
 
   // ------------------------------------------------------------
+  // v178 «ТОПЛИВО»: [G] — заправка. Два источника:
+  //  1) канистра из рюкзака (fuelcans) — у ЛЮБОЙ моторной машины
+  //     в 3.5 м (в т.ч. своей): +20 л, канистра расходуется;
+  //  2) колонка АЗС «Галоген» (r 6 м от GAS_STATION) — БЕЗ
+  //     канистры, но медленно: 8 л/с, пока держишь G (насос качает).
+  // Вёсельная лодка/велосипед — «не нужно» (бака нет).
+  // Возвращает подпись для тоста.
+  refuel(): string | null {
+    if (this.player.state !== 'ground') return null
+    const p = this.player.pos
+    // ближайшая моторная машина
+    let veh: import('./vehicles').Vehicle | null = null
+    let bd = 3.5
+    for (const v of this.vehicles.vehicles) {
+      if (v.destroyed || v.fuelMax <= 0) continue
+      const d = Math.hypot(p.x - v.pos.x, p.z - v.pos.z)
+      if (d < bd) { bd = d; veh = v }
+    }
+    const atPump = Math.hypot(p.x - GAS_STATION.x, p.z - GAS_STATION.z) < 6
+    if (!veh && !atPump) return 'ЗАПРАВКА: НУЖНА МАШИНА РЯДОМ (ИЛИ АЗС «ГАЛОГЕН»)'
+    // канистра — быстрый способ
+    if (veh && this.player.inv.fuelcans > 0) {
+      const before = veh.fuel
+      veh.fuel = Math.min(veh.fuelMax, veh.fuel + 20)
+      const added = Math.round(veh.fuel - before)
+      this.player.inv.fuelcans--
+      audio.pickup()
+      return `ЗАПРАВЛЕНО +${added} л · ОСТАЛОСЬ ${Math.round(veh.fuel)}/${veh.fuelMax} л (канистр: ${this.player.inv.fuelcans})`
+    }
+    // колонка: без канистры — качаем помалу, машина в 6 м от пистолета
+    if (atPump) {
+      // ищем машину у колонки пошире
+      let pv: import('./vehicles').Vehicle | null = null
+      let pbd = 8
+      for (const v of this.vehicles.vehicles) {
+        if (v.destroyed || v.fuelMax <= 0) continue
+        const d = Math.hypot(p.x - v.pos.x, p.z - v.pos.z)
+        if (d < pbd) { pbd = d; pv = v }
+      }
+      if (!pv) return 'КОЛОНКА «ГАЛОГЕН»: ПОДВЕДИ МАШИНУ (8 М) И ДЕРЖИ [G]'
+      if (pv.fuel >= pv.fuelMax - 0.01) return 'БАК ПОЛОН'
+      pv.fuel = Math.min(pv.fuelMax, pv.fuel + 8 * 0.25)   // один «нажим» = 2 л
+      audio.pickup()
+      return `НАСОС: ${Math.round(pv.fuel)}/${pv.fuelMax} л (ДЕРЖИ [G])`
+    }
+    if (veh) return 'НЕТ КАНИСТРЫ — ЗАПРАВЬСЯ НА АЗС «ГАЛОГЕН» ([G] У КОЛОНКИ)'
+    return null
+  }
+
+  // ------------------------------------------------------------
 
   // ------------------------------------------------------------
   // v36 «КАРАУЛ»: СТАНЦИОНАРНЫЙ НСВ-12,7 «УТЁС»
@@ -5124,44 +5313,36 @@ export class Game {
       // уже установлена выше (интерьер самолёта)
     } else if (this.camMode === 'tp' && this.player.state === 'ground'
       && (this.player.driving || this.player.riding) && this.vehicles?.current()) {
-      // v149 «ЗА РУЛЁМ [X]» (восстановлено в v157): камера-погоня за
-      // машиной — сглаженный yaw (без рывков на кочках), позиция за
-      // спиной по курсу машины; наклон камеры — как смотрит игрок
-      // (viewPitch), обзор свободный мышью. Не втыкаемся в грунт.
+      // v177 «СВОБОДНАЯ КАМЕРА»: камера-орбита вокруг сиденья —
+      // МЫШЬ вращает её куда угодно (360° по горизонтали, вверх/
+      // вниз), без автоповорота за корму: хочешь — смотри назад
+      // на кильватер, хочешь — в бок на повороте.Yaw камеры =
+      // viewYaw игрока (в FP-режиме этот же угол смотрит по курсу,
+      // при входе в TP камера стартует за кормой и дальше живёт
+      // мышью). Дистанции/защита от стен и грунта — как в v164/165
       const v = this.vehicles.current()!
-      // сглаживание рысканья: числовая «вертикаль» на разрыве ±π
-      let yawS = v.yaw
-      const dy = yawS - this._chaseYaw
-      if (dy > Math.PI) yawS -= Math.PI * 2
-      else if (dy < -Math.PI) yawS += Math.PI * 2
-      this._chaseYaw += (yawS - this._chaseYaw) * Math.min(1, dt * 5)
-      if (this._chaseYaw > Math.PI) this._chaseYaw -= Math.PI * 2
-      else if (this._chaseYaw < -Math.PI) this._chaseYaw += Math.PI * 2
-      const fx = Math.sin(this._chaseYaw), fz = Math.cos(this._chaseYaw)
+      const camYaw = this.player.viewYaw()
+      const camPitch = Math.max(-0.9, Math.min(0.55, this.player.viewPitch()))
+      // орбита: за спиной по НАПРАВЛЕНИЮ ВЗГЛЯДА (не курсу машины)
+      const ox = -Math.sin(camYaw) * Math.cos(camPitch)
+      const oz = -Math.cos(camYaw) * Math.cos(camPitch)
+      const oy = -Math.sin(camPitch)
       const eye = this.player.eyePos()
       // v165 «КАЧКА»: меш лодки качается на волнах (mesh.y = pos.y +
       // wave·0.75), а якорь камеры брался по «сухой» v.pos → камера
       // втыкалась в палубу на гребнях. Синхронизируем якорь с мешем
       // (дельта = фактическое волновое смещение меша)
       if (v.kind === 'boat' || v.kind === 'rowboat') eye.y += v.mesh.position.y - v.pos.y
-      // за машиной камера держится за кормой/кормовым бампером:
-      // отступ по курсу машины, взгляд — ТОЖЕ по курсу (GTA-стиль:
-      // курс пружинит, наклон камеры остаётся игроку)
-      // v164 «КАМЕРА ПО ГАБАРИТАМ»: дистанции были под ПРОЦЕДУРНЫЕ
-      // модели, а парк с v152R — GLB с другой геометрией: у катера
-      // глаза попадали ВНУТРИ рубки (клип «насквозь»), у вельбота
-      // камера улетала на 6.9 м за корму, у багги (высота 1.0 м)
-      // висела в 2.8 м над машиной. Тюним под реальные GLB-размеры
+      // v164 «КАМЕРА ПО ГАБАРИТАМ»: дистанции под реальные GLB-размеры
       const back = v.kind === 'truck' ? 8.6 : v.kind === 'boat' ? 6.0 : v.kind === 'rowboat' ? 5.5 : v.kind === 'moto' || v.kind === 'bike' ? 5.2 : v.kind === 'buggy' ? 6.2 : 7.2
       const up = v.kind === 'truck' ? 3.4 : v.kind === 'boat' ? 2.6 : v.kind === 'rowboat' ? 2.0 : v.kind === 'moto' || v.kind === 'bike' ? 2.2 : v.kind === 'buggy' ? 1.9 : 2.8
       this.camera.position.set(
-        eye.x - fx * back,
-        eye.y + up,
-        eye.z - fz * back
+        eye.x - ox * back,
+        eye.y + up - oy * back * 0.35,
+        eye.z - oz * back
       )
-      // v165 «СТЕНЫ»: в пешей ветке луч от стен уже был, в ветке езды
-      // камера входила в здания/мосты. Тот же приём: сокращаем
-      // дистанцию до первого препятствия по лучу глаза→камера
+      // v165 «СТЕНЫ»: сокращаем дистанцию до первого препятствия
+      // по лучу глаза→камера (камера не входит в здания/мосты)
       this._tpDir.subVectors(this.camera.position, eye)
       const camLenV = this._tpDir.length()
       if (camLenV > 0.01) {
@@ -5172,10 +5353,14 @@ export class Game {
           this.camera.position.copy(eye).addScaledVector(this._tpDir, dV)
         }
       }
-      // взгляд вдоль курса и чуть вниз НА МАШИНУ: точка прицеливания
-      // на 4 м вперёд от сиденья, на 0.5 м ниже глаз — транспорт в
-      // нижней трети кадра (NDC y ≈ −0.6), горизонт над ним
-      this.camera.lookAt(eye.x + fx * 4, eye.y - 0.5, eye.z + fz * 4)
+      // взгляд В сторону, откуда смотрит игрок: точка перед глазом
+      // по направлению взгляда — машина остаётся в кадре при обзоре
+      // за кормой, а при взгляде вперёд камера видит курс
+      this.camera.lookAt(
+        eye.x + Math.sin(camYaw) * 4 * Math.cos(camPitch),
+        eye.y + Math.sin(camPitch) * 4 - 0.5,
+        eye.z + Math.cos(camYaw) * 4 * Math.cos(camPitch)
+      )
       const gy = groundHeight(this.camera.position.x, this.camera.position.z, this.camera.position.y)
       if (this.camera.position.y < gy + 0.5) this.camera.position.y = gy + 0.5
     } else if (this.camMode === 'tp' && this.player.state === 'ground' && !this.player.driving && !this.player.riding) {
@@ -6352,6 +6537,10 @@ export class Game {
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
       vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : drv.kind === 'pickup' ? 'ПИКАП «БАРС»' : drv.kind === 'bike' ? 'ВЕЛОСИПЕД «СТРЕЛА»' : 'БАГГИ «ШИЛО»') : '',
+      // v178 «ТОПЛИВО»/«КПП»: бак и передача для панели машины
+      vehicleFuel: drv ? Math.round(drv.fuel) : 0,
+      vehicleFuelMax: drv ? drv.fuelMax : 0,
+      vehicleGear: drv ? drv.gear : 0,
       vehicleSpot: this.spotSearchOn,
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),

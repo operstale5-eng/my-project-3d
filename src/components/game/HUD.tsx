@@ -911,7 +911,13 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             {hud.vehicleSpot && <span className="text-[10px] text-amber-200 font-bold bg-amber-900/40 border border-amber-400/40 px-1.5 py-0.5 rounded tracking-wider">ИСКАТЕЛЬ ВКЛ · ДЕМАСКАЦИЯ</span>}
             <span>{hud.vehicleName}</span>
           </div>
-          <div className="text-4xl font-bold leading-none">
+          <div className="text-4xl font-bold leading-none flex items-baseline gap-2 justify-end">
+            {/* v178 «КПП»: передача рядом со скоростью — N/R/1..5 */}
+            {hud.vehicleFuelMax > 0 && (
+              <span className={`text-lg font-black px-1.5 py-0.5 rounded border ${hud.vehicleGear === -1 ? 'text-amber-200 border-amber-400/50 bg-amber-900/30' : hud.vehicleGear === 0 ? 'text-white/60 border-white/25 bg-black/40' : 'text-emerald-200 border-emerald-400/50 bg-emerald-900/30'}`}>
+                {hud.vehicleGear === -1 ? 'R' : hud.vehicleGear === 0 ? 'N' : hud.vehicleGear}
+              </span>
+            )}
             {hud.speedKmh}<span className="text-base text-white/50"> км/ч</span>
           </div>
           <div className="h-1.5 w-40 bg-black/60 mt-2 rounded overflow-hidden ml-auto border border-white/20">
@@ -920,7 +926,23 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
               background: hud.vehicleHp > 50 ? '#7dc95e' : hud.vehicleHp > 25 ? '#e8b830' : '#d03030',
             }} />
           </div>
-          <div className="text-[10px] text-white/60 mt-1.5">F — ВЫЙТИ · SPACE — ТОРМОЗ</div>
+          {/* v178 «ТОПЛИВО»: бак — только у моторных (у вёсельной/велосипеда fuelMax 0) */}
+          {hud.vehicleFuelMax > 0 && (
+            <div className="mt-1.5 flex items-center gap-1.5 justify-end">
+              <span className={`text-[10px] font-bold tracking-wider ${hud.vehicleFuel <= 0 ? 'text-red-400 animate-pulse' : hud.vehicleFuel / hud.vehicleFuelMax < 0.2 ? 'text-amber-300' : 'text-white/60'}`}>
+                {hud.vehicleFuel <= 0 ? 'БАК ПУСТ — ДВИГАТЕЛЬ ЗАГЛОХ' : `БЕНЗИН ${hud.vehicleFuel}/${hud.vehicleFuelMax} л`}
+              </span>
+              <div className="h-1.5 w-28 bg-black/60 rounded overflow-hidden border border-white/20">
+                <div className="h-full" style={{
+                  width: `${Math.max(0, Math.min(100, hud.vehicleFuel / hud.vehicleFuelMax * 100))}%`,
+                  background: hud.vehicleFuel / hud.vehicleFuelMax > 0.2 ? '#5aa8d8' : '#d03030',
+                }} />
+              </div>
+            </div>
+          )}
+          <div className="text-[10px] text-white/60 mt-1.5">
+            F — ВЫЙТИ · SPACE — ТОРМОЗ{hud.vehicleFuelMax > 0 ? ' · G — ЗАПРАВКА' : ''}
+          </div>
         </div>
       )}
 

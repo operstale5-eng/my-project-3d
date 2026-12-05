@@ -1284,7 +1284,7 @@ export class GameAudio {
   }
 
   /** v48: снятие one-shot цепочки по onended — раньше транзиенты
-   * (src→hp→lp→g→panner→master) оставались подключёнными до GC;
+   * (src→hp→lp→panner→g→master) оставались подключёнными до GC;
    * в затяжных перестрелках голоса/ноды накапливались. Не критично,
    * но на длинных сессиях с десятками ботов — заметно */
   private release(main: AudioScheduledSourceNode, ...nodes: AudioNode[]) {
@@ -1297,4 +1297,211 @@ export class GameAudio {
   }
 }
 
+// ============================================================
+// v177 «МУЗЫКА МЕНЮ»: процедурный трек в духе Arena Breakout —
+// тёмный военный эмбиент на входе. НИКАКИХ внешних ассетов
+// (лицензии!): всё синтезируется WebAudio «на лету»:
+//  • суб-бас-пульс 55 Гц (сердцебиение, каждые ~1.85 с),
+//  • низкий дрон A1+A2 с медленным LFO-фильтром (тянущая тревога),
+//  • редкие «удары» (кик 60→30 Гц + шумовой хвост) на 2/4 доли
+//    такта по кругу аккордов Am → F → C → G (тёмная гармония),
+//  • «виниловый» шум + редкие далёкие «сигналы» (высокий бип
+//    с эхом, как рация в наушниках).
+// Цикл бесконечный (4 такта × 16 шагов), громкость ниже боя.
+// start() при входе в меню, stop(fade) — при старте матча.
+// ============================================================
+export class MenuMusic {
+  private ctx: AudioContext | null = null
+  private master: GainNode | null = null
+  private nodes: AudioNode[] = []
+  private timers: ReturnType<typeof setTimeout>[] = []
+  private playing = false
+  private volume = 0.55
+
+  /** запустить трек (idempotent — повторный вызов игнор) */
+  start(ctx: AudioContext, dest: AudioNode, vol = 0.55) {
+    if (this.playing) return
+    this.playing = true
+    this.volume = vol
+    this.ctx = ctx
+    try {
+      const g = ctx.createGain()
+      g.gain.value = 0
+      g.gain.linearRampToValueAtTime(vol, ctx.currentTime + 2.2)  // мягкий вход
+      g.connect(dest)
+      this.master = g
+      this.buildDrone()
+      this.loopHeartbeat()
+      this.loopHits()
+      this.loopRadio()
+    } catch { this.playing = false }
+  }
+
+  /** остановить с fade-out (сек) — при старте матча */
+  stop(fadeSec = 2.4) {
+    if (!this.playing || !this.ctx || !this.master) { this.hardStop(); return }
+    this.playing = false
+    try {
+      const t = this.ctx.currentTime
+      this.master.gain.cancelScheduledValues(t)
+      this.master.gain.setValueAtTime(this.master.gain.value, t)
+      this.master.gain.linearRampToValueAtTime(0.0001, t + fadeSec)
+    } catch { /* noop */ }
+    setTimeout(() => this.hardStop(), (fadeSec + 0.3) * 1000)
+  }
+
+  private hardStop() {
+    this.timers.forEach(id => clearTimeout(id))
+    this.timers = []
+    for (const n of this.nodes) {
+      try { (n as OscillatorNode).stop?.() } catch { /* noop */ }
+      try { n.disconnect() } catch { /* noop */ }
+    }
+    this.nodes = []
+    this.playing = false
+    this.master = null
+  }
+
+  private later(ms: number, fn: () => void) {
+    this.timers.push(setTimeout(fn, ms))
+  }
+
+  /** дрон: два детюненных sawtooth A1/A2 через медленный lowpass-LFO */
+  private buildDrone() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx
+    const mk = (f: number, det: number) => {
+      const o = ctx.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.value = f
+      o.detune.value = det
+      return o
+    }
+    const o1 = mk(55, -6), o2 = mk(55, 7), o3 = mk(110, -4), o4 = mk(110, 5)
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = 320
+    lp.Q.value = 1.2
+    // LFO на фильтр: тянущее «дыхание» 0.07 Гц
+    const lfo = ctx.createOscillator()
+    lfo.type = 'sine'
+    lfo.frequency.value = 0.07
+    const lfoG = ctx.createGain()
+    lfoG.gain.value = 170
+    lfo.connect(lfoG); lfoG.connect(lp.frequency)
+    const g = ctx.createGain()
+    g.gain.value = 0.16
+    o1.connect(lp); o2.connect(lp); o3.connect(lp); o4.connect(lp)
+    lp.connect(g); g.connect(this.master)
+    o1.start(); o2.start(); o3.start(); o4.start(); lfo.start()
+    this.nodes.push(o1, o2, o3, o4, lfo, lp, g, lfoG)
+  }
+
+  /** сердцебиение: суб-бас 55 Гц, двухударный пульс «туду-тудум» */
+  private loopHeartbeat() {
+    const beat = () => {
+      if (!this.playing) return
+      this.thump(55, 0.5, 0.34)
+      this.later(310, () => this.thump(49, 0.42, 0.26))
+      // темп чуть «дышит» (живой пульс, не метроном)
+      this.later(1780 + Math.random() * 160, beat)
+    }
+    beat()
+  }
+
+  private thump(freq: number, dur: number, vol: number) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const o = ctx.createOscillator()
+    o.type = 'sine'
+    o.frequency.setValueAtTime(freq * 1.6, t)
+    o.frequency.exponentialRampToValueAtTime(freq, t + 0.09)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(vol, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur)
+    o.connect(g); g.connect(this.master)
+    o.start(t); o.stop(t + dur + 0.05)
+    o.onended = () => { try { g.disconnect(); o.disconnect() } catch { /* noop */ } }
+  }
+
+  /** редкие «удары» (кик + шумовой хвост) на слабые доли —
+   *  акцент каждые ~3.7 с, как сведение боя вдалеке */
+  private loopHits() {
+    const hit = () => {
+      if (!this.playing) return
+      // кик 90→35 Гц
+      if (Math.random() < 0.75) {
+        this.later(0, () => this.kick())
+        // шумовой хвост (реверб-подобный)
+        this.later(30, () => this.noiseTail())
+      }
+      this.later(3300 + Math.random() * 900, hit)
+    }
+    this.later(1200, hit)
+  }
+
+  private kick() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const o = ctx.createOscillator()
+    o.type = 'sine'
+    o.frequency.setValueAtTime(90, t)
+    o.frequency.exponentialRampToValueAtTime(34, t + 0.16)
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(0.4, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.34)
+    o.connect(g); g.connect(this.master)
+    o.start(t); o.stop(t + 0.4)
+    o.onended = () => { try { g.disconnect(); o.disconnect() } catch { /* noop */ } }
+  }
+
+  private noiseTail() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const len = Math.floor(ctx.sampleRate * 0.9)
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate)
+    const d = buf.getChannelData(0)
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6)
+    const src = ctx.createBufferSource()
+    src.buffer = buf
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'; lp.frequency.value = 900
+    const g = ctx.createGain()
+    g.gain.value = 0.1
+    src.connect(lp); lp.connect(g); g.connect(this.master)
+    src.start(t)
+    src.onended = () => { try { g.disconnect(); lp.disconnect(); src.disconnect() } catch { /* noop */ } }
+  }
+
+  /** «рация»: редкий высокий бип с эхом — сигнал оператора,
+   *  как звуки лута/экипировки в меню AB */
+  private loopRadio() {
+    const beep = () => {
+      if (!this.playing) return
+      const f = 640 + Math.floor(Math.random() * 3) * 160
+      this.later(0, () => this.blip(f, 0.09))
+      this.later(190, () => this.blip(f * 0.995, 0.06))  // эхо-повтор
+      this.later(6400 + Math.random() * 5200, beep)
+    }
+    this.later(4100 + Math.random() * 2400, beep)
+  }
+
+  private blip(freq: number, vol: number) {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const o = ctx.createOscillator()
+    o.type = 'square'
+    o.frequency.value = freq
+    const g = ctx.createGain()
+    g.gain.setValueAtTime(vol * 0.5, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.12)
+    const lp = ctx.createBiquadFilter()
+    lp.type = 'lowpass'; lp.frequency.value = 2200
+    o.connect(lp); lp.connect(g); g.connect(this.master)
+    o.start(t); o.stop(t + 0.14)
+    o.onended = () => { try { g.disconnect(); lp.disconnect(); o.disconnect() } catch { /* noop */ } }
+  }
+}
+
 export const audio = new GameAudio()
+export const menuMusic = new MenuMusic()

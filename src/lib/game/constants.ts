@@ -455,7 +455,7 @@ export const DIFFICULTIES: DifficultyDef[] = [
 // ------------------------------------------------------------
 // Лут-таблицы по тиру
 // ------------------------------------------------------------
-export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone'; id?: string; weight: number }
+export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan'; id?: string; weight: number }
 
 export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   common: [
@@ -541,11 +541,13 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'extmag', weight: 8 },
     { kind: 'attach', id: 'suppressor', weight: 6 },
     { kind: 'attach', id: 'scope4x', weight: 4 },
+    { kind: 'fuelcan', id: 'fuelcan', weight: 5 }, // v178 «ТОПЛИВО»: канистра у дорог/деревень
   ],
   military: [
     { kind: 'weapon', id: 'flare', weight: 5 }, // v61 «ЗАРНИЦА»: тактическая вызывная ракета
     { kind: 'ammo', id: 'flare', weight: 4 },  // v61: патроны к ней
     { kind: 'drone', id: 'drone', weight: 3 }, // v63 «ФИЛИН»: разведывательный квадрокоптер
+    { kind: 'fuelcan', id: 'fuelcan', weight: 2 }, // v178 «ТОПЛИВО»: канистра в военных ящиках
     { kind: 'weapon', id: 'm416', weight: 16 },
     { kind: 'weapon', id: 'akm', weight: 14 },
     { kind: 'weapon', id: 'bizon', weight: 9 },

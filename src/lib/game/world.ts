@@ -4410,8 +4410,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // v74 «КЕРАМИКА»: коньковая черепица — чуть светлее ската (контур
   // гребня читается отдельным элементом, VLM-урок: «простая грань»)
   const ridgeTileMat = new THREE.MeshLambertMaterial({ color: 0x7d6a53 })
-  const winMat = new THREE.MeshLambertMaterial({ color: 0x1c2b3a })
-  const winMatLit = new THREE.MeshLambertMaterial({ color: 0x2c4356, emissive: 0x1a2733 })
+  // v176 «ПРОЗРАЧНЫЕ ОКНА»: юзер просил видеть сквозь окна зданий
+  // и домов — стекло стало ПОЛУПРОЗРАЧНЫМ (opacity 0.42, лёгкий
+  // голубой оттенок). Часть окон светится ночью (winMatLit) —
+  // сохраняем и прозрачность, и тёплую подсветку интерьера
+  const winMat = new THREE.MeshLambertMaterial({ color: 0x9fb6c2, transparent: true, opacity: 0.42 })
+  const winMatLit = new THREE.MeshLambertMaterial({ color: 0xbcccd6, transparent: true, opacity: 0.42, emissive: 0x1a2733 })
   const frameMat = new THREE.MeshLambertMaterial({ color: 0xd8d2c2 })
   const foundationMat = new THREE.MeshLambertMaterial({ color: 0x8a8578 })
   // v74 «КЕРАМИКА»: кирпичный цоколь (twostory/townhouse) и печная
@@ -6130,6 +6134,17 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     lootAt(2.9, 2.0)    // у колонки
     lootAt(-4.0, 2.6)   // под навесом
     lootAt(6.4, 3.4)    // угол площадки
+    // v178 «ТОПЛИВО»: фирменные КАНИСТРЫ у заправки (forceId — без
+    // рандома: на АЗС бензин ЕСТЬ всегда, иначе заправленный бак —
+    // рулетка) — по одной у каждой колонки + пара у склада
+    {
+      const [fx, fz] = toW(3.6, 2.6)
+      const [gx, gz] = toW(-5.6, 2.2)
+      const [hx, hz] = toW(5.4, -2.6)
+      lootSpots.push({ x: fx, z: fz, y: terrainHeight(fx, fz) + 0.25, tier: 'mid', inside: false, forceId: 'fuelcan' })
+      lootSpots.push({ x: gx, z: gz, y: terrainHeight(gx, gz) + 0.25, tier: 'mid', inside: false, forceId: 'fuelcan' })
+      lootSpots.push({ x: hx, z: hz, y: terrainHeight(hx, hz) + 0.25, tier: 'mid', inside: false, forceId: 'fuelcan' })
+    }
     lootSpots.push({ x: cx, z: cz - 4.4, y: y + 0.25, tier: 'mid', inside: true })
   }
 
@@ -6928,11 +6943,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     colliders.push({ kind: 'box', cx: hx2, cz: hz2, y0: zy, y1: zy + 0.26, hx: 3.5, hz: 0.6, stair: true, bump: true })
     // v163: якорь гребня для подвески (профиль колёсам) и тестов
     BUMP_SPOTS.push({ x: hx2, z: hz2, y: zy, ux, uz, h: 0.26 })
-    // знак города — НА ОСЕВОЙ ЛИНИИ дороги (посреди полотна):
-    // обычная дорожная стойка 2.6 м + щит с названием, виден
-    // встречному потоку; полотно в центре ровное — не висит
+    // знак города — НА ОБОЧИНЕ полотна (v175: юзер просил убрать
+    // знаки из середины дороги — стойка на осевой мешала езде;
+    // сдвигаем на 4.4 м наружу от оси, лицом едущим): обычная
+    // дорожная стойка 2.6 м + щит с названием
     const tP = (town.radius + 24) / len
-    const gx = town.x + dx * tP, gz = town.z + dz * tP
+    const gx = town.x + dx * tP - uz * 4.4, gz = town.z + dz * tP + ux * 4.4
     const gy = meshHeight(gx, gz)
     if (gy <= 1.6) continue
     const sg = new THREE.Group()
@@ -9152,7 +9168,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const creamDark = lam(0xbfb49c)
       const trim = lam(0xa89e88)
       const roofGreen = lam(0x6e7f6a)   // медная зелень крыш
-      const glassM = lam(0x2a3e46)      // тёмное стекло окон
+      const glassM = lam(0x8fa8b4, { transparent: true, opacity: 0.42 })  // v176: прозрачное стекло окон (было тёмное 0x2a3e46)
       const concM = lam(0x8f8a80)
       const woodM = lam(0x7a5c38)
       const woodDarkM = lam(0x5c4426)
@@ -12080,7 +12096,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const woodMat = lam(0x6a5238)
       const rustMat = lam(0x6e4a32)
       const roofMat = lam(0x5a5e64)
-      const glassMat = lam(0x1e2a32)
+      const glassMat = lam(0x8fa8b4, { transparent: true, opacity: 0.42 })  // v176: прозрачное стекло (было 0x1e2a32)
 
       // ---- ПЛАЦ: бетонная плита 22×16 (центр (-10,-5) — ЗАПАДНЕЕ
       // оси ворот: асфальт Р-20 входит через ворота и упирается
