@@ -68,6 +68,17 @@ export interface Vehicle {
    *  хранится ЗДЕСЬ, чтобы пережить GLB-апгрейд (материалы тогда
    *  пересоздаются — тинт пере aplicar в game.ts по гистерезису) */
   dirtK?: number
+  // v178 «ТОПЛИВО»: бак конечен — расход по газу/скорости, заправка
+  // канистрой (поиск в луте) или на колонке АЗС «Галоген» (GAS_STATION).
+  // Вёсельная лодка/велосипед — без топлива (мускульная сила)
+  fuelMax: number      // объём бака, «литры» (условные)
+  fuel: number         // остаток 0..fuelMax
+  fuelRate: number     // расход л/с на полном газу
+  /** v178 «КПП»: механическая коробка — 5 передач + R. Переключение
+   *  автоматическое по оборотам (аркадно, но с ЧЕСТНЫМИ провалами
+   *  тяги в момент переключения и «мычанием» на несвоевременном газе) */
+  gear: number         // 0 N, 1..5 вперёд, -1 R
+  gearT: number        // сек до конца переключения (>0 — сцепление выжато)
 }
 
 export interface VehicleHooks {
@@ -1347,6 +1358,17 @@ export class VehicleManager {
       accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isRow ? 1.7 : isMoto ? 10.5 : isTruck ? 4.6 : isPickup ? 6.0 : isBike ? 3.0 : 8.6,
       steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isRow ? 1.1 : isMoto ? 2.5 : isTruck ? 1.4 : isPickup ? 1.9 : isBike ? 2.4 : 2.15,
       rpm: 900,
+      // v178 «ТОПЛИВО»: баки по виду — у самосвала 120 л (жрёт как
+      // положено), у мото 14 л, катер 60 л. Старт с ПОЛУПУСТЫМ баком
+      // (55-75%) — на острове машины стоят давно, finding fuel =
+      // часть геймплея. Вёсельная лодка/велик — топливо не нужно
+      // (fuelRate 0, fuelMax 0 — HUD не показывает)
+      fuelMax: isRow || isBike ? 0 : isTruck ? 120 : isMoto ? 14 : isBoat ? 60 : isPickup ? 80 : kind === 'jeep' ? 75 : 55,
+      fuel: 0,   // заполняется ниже (полупустой старт)
+      fuelRate: isRow || isBike ? 0 : isTruck ? 0.32 : isMoto ? 0.05 : isBoat ? 0.24 : isPickup ? 0.16 : kind === 'jeep' ? 0.14 : 0.12,
+      // v178 «КПП»: старт на нейтрали, движок молотит холостые
+      gear: 0,
+      gearT: 0,
       smokeT: 0,
       dustT: 0,
       wheelR: glb ? (vehicleWheelR(kind) ?? (isMoto ? 0.33 : isTruck ? 0.62 : isPickup ? 0.5 : isBike ? 0.34 : 0.46)) : (isMoto ? 0.33 : isTruck ? 0.62 : isPickup ? 0.5 : isBike ? 0.34 : 0.46),
@@ -1357,6 +1379,9 @@ export class VehicleManager {
       unstuckDir: 0,
       runHitCd: 0,
     }
+    // v178 «ТОПЛИВО»: старт с полупустым баком (55-75%) — машина
+    // стоит на острове давно; находим бензин = часть геймплея
+    v.fuel = v.fuelMax * (0.55 + rand() * 0.2)
     this.vehicles.push(v)
     return v
   }
@@ -1601,17 +1626,53 @@ export class VehicleManager {
           // «всплытие»: небольшая потеря курса (случайный увод)
           v.yaw += (Math.random() - 0.5) * pd * 0.35 * dt * 6
         }
+        // v178 «ТОПЛИВО»: бензина нет — не едем. Двигатель глохнет:
+        // газ игнорируется, машина только катится по инерции.
+        // Боты-водители честно останавливаются (их throttle=0 ниже)
+        const outOfFuel = v.fuelMax > 0 && v.fuel <= 0
+        // v178 «КПП»: диапазоны передач — доля от maxSpeed. На своей
+        // передаче тяга ПОЛНАЯ, на высшей на малой скорости — «мычит»
+        // и не тянет (честная механика без выжима сцепления игроком:
+        // коробка автомат по оборотам, но с провалом тяги при сдвиге)
+        const GEAR_TOP = [0, 0.22, 0.4, 0.62, 0.82, 1.0]  // доля maxSpeed на каждой передаче (1..5)
+        if (v.gearT > 0) v.gearT = Math.max(0, v.gearT - dt)   // сцепление включается
+        if (!outOfFuel) {
+          // автомат по скорости: включаем передачу под текущую скорость
+          let g = 0
+          const spdFrac = Math.abs(v.speed) / v.maxSpeed
+          for (let i = 1; i <= 5; i++) if (spdFrac <= GEAR_TOP[i] + 0.02) { g = i; break }
+          if (v.speed < -0.5) g = -1                          // задний ход
+          else if (spdFrac > 1.0) g = 5
+          if (g !== v.gear && v.gearT <= 0) {
+            v.gear = g
+            v.gearT = 0.35          // 0.35 с — «переключение» без тяги
+          } else if (g !== v.gear) v.gear = g  // сдвиг сразу, сцепление догонит
+        } else if (v.gear !== 0) { v.gear = 0; v.gearT = 0.2 }
+        // тяга: на своей передаче 1.0, вне диапазона — падает до 0.25
+        let gearPull = 1
+        if (v.fuelMax > 0 && v.gear !== 0) {
+          const lo = v.gear > 0 ? GEAR_TOP[v.gear - 1] : 0
+          const hi = v.gear > 0 ? GEAR_TOP[v.gear] : 0.3
+          const frac = Math.abs(v.speed) / v.maxSpeed
+          if (frac < lo - 0.03) gearPull = 0.35 + 0.65 * Math.max(0, frac / Math.max(0.05, lo))  // слишком медленно для передачи — тянет вяло
+          else if (frac > hi + 0.03) gearPull = 0.55             // перегазовка — отсечка
+        }
+        if (v.gearT > 0) gearPull = 0.12                          // сцепление выжато — накат
         if (braking) {
           const s = Math.sign(v.speed)
           v.speed -= s * Math.min(Math.abs(v.speed), 16 * grip * aquaK * dt)
-        } else if (throttle > 0) {
-          v.speed += v.accel * (0.55 + 0.45 * grip * aquaK) * dt * Math.max(0.25, 1 - v.speed / v.maxSpeed)
+        } else if (throttle > 0 && !outOfFuel) {
+          v.speed += v.accel * (0.55 + 0.45 * grip * aquaK) * gearPull * dt * Math.max(0.25, 1 - v.speed / v.maxSpeed)
+          // расход: газ на месте — холостой, в движении — по газу+скорости
+          if (v.fuelMax > 0) v.fuel = Math.max(0, v.fuel - v.fuelRate * dt * (0.3 + 0.7 * Math.min(1, Math.abs(v.speed) / v.maxSpeed)))
         } else if (throttle < 0) {
           if (v.speed > 0.4) v.speed -= 18 * dt
-          else v.speed -= v.accel * 0.5 * aquaK * dt
+          else if (!outOfFuel) v.speed -= v.accel * 0.5 * aquaK * gearPull * dt
         } else {
           v.speed *= Math.exp(-0.55 * dt)
           if (Math.abs(v.speed) < 0.15) v.speed = 0
+          // холостой расход на нейтрали/стоянке с работающим мотором
+          if (v.fuelMax > 0 && v.occupied) v.fuel = Math.max(0, v.fuel - v.fuelRate * 0.06 * dt)
         }
         v.speed = Math.max(v.kind === 'bike' ? -3.2 : -9, Math.min(v.maxSpeed, v.speed))
 
@@ -2097,14 +2158,31 @@ export class VehicleManager {
       if (v.occupied && !v.destroyed) {
         const seat = this.seatWorld(v)
         player.pos.copy(seat)
-        // v149 «ПОДВЕСКА» (восстановлено в v157): обороты — псевдо-КПП
-        // (холостые 900 → ~5800 на максималке), сглаженные к цели по
-        // газу/скорости; звук строит частоту от них (audio.engineUpdate)
-        const rpmTarget = 900 + Math.abs(v.speed) / v.maxSpeed * 4900 + Math.abs(throttle) * 700
-        v.rpm += (rpmTarget - v.rpm) * Math.min(1, dt * 3)
+        // v178 «КПП»: обороты — ЧЕСТНАЯ механика. В пределах передачи
+        // rpm растут со скоростью (1000..5800); в момент переключения
+        // (gearT>0 — сцепление выжато) — падают к холостым; на газу
+        // без движения — «рёв» до 2500. Заглохший мотор (нет топлива)
+        // — тишина (rpm → 0), audio.engineUpdate сам заглушит
+        const outOfFuel = v.fuelMax > 0 && v.fuel <= 0
+        let rpmTarget: number
+        if (outOfFuel) {
+          rpmTarget = 0
+        } else if (v.gearT > 0) {
+          rpmTarget = 900 + Math.abs(throttle) * 300   // сцепление: обороты падают
+        } else if (v.gear === 0) {
+          rpmTarget = 900 + Math.abs(throttle) * 1600  // нейтраль: газ — рёв без движения
+        } else {
+          // доля скорости в диапазоне передачи → 1000..5800
+          const GEAR_TOP = [0, 0.22, 0.4, 0.62, 0.82, 1.0]
+          const lo = v.gear > 0 ? GEAR_TOP[v.gear - 1] : 0
+          const hi = v.gear > 0 ? GEAR_TOP[v.gear] : 0.3
+          const frac = Math.max(0, Math.min(1, (Math.abs(v.speed) / v.maxSpeed - lo) / Math.max(0.05, hi - lo)))
+          rpmTarget = 1000 + frac * 4300 + Math.abs(throttle) * 500
+        }
+        v.rpm += (rpmTarget - v.rpm) * Math.min(1, dt * (v.gearT > 0 ? 8 : 3))
         // v56: вёсельная лодка — без мотора (гребём тихо);
         // v59: велосипед — тоже (шины шуршат, не гудят)
-        if (v.kind !== 'rowboat' && v.kind !== 'bike') this.audio.engineUpdate(v.speed, Math.abs(throttle), v.rpm)
+        if (v.kind !== 'rowboat' && v.kind !== 'bike') this.audio.engineUpdate(v.speed, outOfFuel ? 0 : Math.abs(throttle), v.rpm)
       }
       // v19 «ПЕРЕКАТ»: бот-водитель — позиция за рулём (в его update
       // бот сам решает, когда выйти; здесь только синхронизация)
@@ -2255,18 +2333,24 @@ export class VehicleManager {
   // ------------------------------------------------------------
   private updateBoat(v: Vehicle, dt: number, throttle: number, steerIn: number, braking: boolean) {
     const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+    // v178 «ТОПЛИВО»: моторный катер без бензина — глиссер не глиссирует:
+    // газ игнорируется, катер только дрейфует по инерции. Вёсельная
+    // лодка (fuelMax 0) — как была, гребём руками
+    const outOfFuel = v.fuelMax > 0 && v.fuel <= 0
     // ---- продольная динамика (вязкость воды) ----
     if (braking) {
       const s = Math.sign(v.speed)
       v.speed -= s * Math.min(Math.abs(v.speed), 5 * dt)
-    } else if (throttle > 0) {
+    } else if (throttle > 0 && !outOfFuel) {
       v.speed += v.accel * dt * Math.max(0.3, 1 - v.speed / v.maxSpeed)
+      if (v.fuelMax > 0) v.fuel = Math.max(0, v.fuel - v.fuelRate * dt * (0.35 + 0.65 * Math.min(1, Math.abs(v.speed) / v.maxSpeed)))
     } else if (throttle < 0) {
       if (v.speed > 0.4) v.speed -= 8 * dt
-      else v.speed = Math.max(-4, v.speed - v.accel * 0.45 * dt)
+      else if (!outOfFuel) v.speed = Math.max(-4, v.speed - v.accel * 0.45 * dt)
     } else {
       v.speed *= Math.exp(-0.75 * dt)
       if (Math.abs(v.speed) < 0.1) v.speed = 0
+      if (v.fuelMax > 0 && v.occupied) v.fuel = Math.max(0, v.fuel - v.fuelRate * 0.06 * dt)
     }
     v.speed = Math.max(-4, Math.min(v.maxSpeed, v.speed))
 

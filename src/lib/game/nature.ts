@@ -10,29 +10,30 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
-/** набор v173 (public/models/nature/, 16 моделей 244 МБ):
- *  - *_scan/big_tree/tree_lush — Sketchfab фотограмметрия CC-BY
- *  - spruce/fir/cedar — Polyy.AI PBR CC0
- *  - *_wind/grass_anim/grass_yard — АНИМИРОВАННЫЕ (ветер, со
- *    скринов игрока: анимация травы + качающиеся деревья) */
+/** набор v173.1 (public/models/nature/, 12 моделей 204 МБ, ВСЁ
+ *  в git — песочница перезапускалась и стёрла незакоммиченное):
+ *  - *_scan/tree_scan — Sketchfab фотограмметрия CC-BY
+ *  - oak_wind/blossom_wind/grass_anim/grass_yard — АНИМИРОВАННЫЕ
+ *    (ветер, со скринов игрока)
+ *  Polyy-хвойные (spruce/fir/cedar) сняты: источник утерян при
+ *  recycle, зона полностью из сканов и аним-деревьев */
 const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake
   { key: 'oak_group', file: 'oak_group.glb' },   // группа дубов
   { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан
   { key: 'birch', file: 'birch_scan.glb' },      // берёзы-скан
-  { key: 'tree_lush', file: 'tree_lush.glb' },   // пышное дерево
+  { key: 'tree_scan', file: 'tree_scan.glb' },   // дерево-скан
   { key: 'birch_twist', file: 'birch_twist.glb' },// изогнутая берёза
-  // big_tree.glb (43МБ, 517K vtx) исключён: SwiftShader OOM в
-  // headless-тесте при 244МБ ките; файл остаётся в public
   { key: 'oak_wind', file: 'oak_wind.glb' },     // АНИМ: качается
   { key: 'blossom_wind', file: 'blossom_wind.glb' }, // АНИМ: цветущее
-  { key: 'spruce', file: 'spruce.glb' },         // ель Polyy CC0
-  { key: 'fir', file: 'fir.glb' },               // пихта Polyy CC0
-  { key: 'cedar', file: 'cedar.glb' },           // кедр Polyy CC0
   { key: 'bush', file: 'bush_scan.glb' },        // куст-скан
   { key: 'grass', file: 'grass_scan.glb' },      // трава-скан
   { key: 'grass_anim', file: 'grass_anim.glb' },  // АНИМ (скрин юзера)
   { key: 'grass_yard', file: 'grass_yard.glb' },   // АНИМ (скрин юзера)
+  // v175 «ИСХОДНОЕ КАЧЕСТВО»: Node_Art деревья с юзерских скринов
+  // (download-API, исходное качество): морф-дуб + скелетное дерево
+  { key: 'node_oak_wind', file: 'node_oak_wind.glb' },   // АНИМ (MorphBake)
+  { key: 'node_tree_wind', file: 'node_tree_wind.glb' }, // АНИМ (ArmatureAction)
 ]
 
 interface NatureProto {

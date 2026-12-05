@@ -7,7 +7,8 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { Game } from '@/lib/game/game'
 import type { GameSettings } from '@/lib/game/game'
-import { audio } from '@/lib/game/audio'
+import { terrainHeight } from '@/lib/game/world'
+import { audio, menuMusic } from '@/lib/game/audio'
 import { useGameStore } from '@/store/gameStore'
 import HUD from './HUD'
 import RadioPanel from './RadioPanel'
@@ -103,6 +104,41 @@ export default function GameShell() {
     setGameKey(k => k + 1)
     setScreen('game')
   }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused, resetTransient])
+
+  // ------------------------------------------------------------
+  // v177 «МУЗЫКА МЕНЮ»: тёмный военный эмбиент (Arena Breakout-
+  // стиль) играет в ГЛАВНОМ МЕНЮ. Браузеры разрешают аудио только
+  // после жеста пользователя — слушаем первый клик/клавишу/тач в
+  // меню и запускаем трек (fade-in 2.2 с). При старте матча —
+  // fade-out 2.4 с (музыка уступает месту боевым звукам), при
+  // возврате в меню (смерть → «В ЛОББИ») — запускается снова.
+  // ------------------------------------------------------------
+  useEffect(() => {
+    if (screen === 'game') {
+      // старт матча: гасим музыку с фейдом
+      menuMusic.stop(2.4)
+      return
+    }
+    // мы в меню (или на экране выбора): ждём первый жест
+    const kick = () => {
+      audio.init()
+      audio.resume()
+      if (audio.ctx && audio.master) {
+        menuMusic.start(audio.ctx, audio.master, 0.5)
+      }
+      window.removeEventListener('pointerdown', kick)
+      window.removeEventListener('keydown', kick)
+      window.removeEventListener('touchstart', kick)
+    }
+    window.addEventListener('pointerdown', kick)
+    window.addEventListener('keydown', kick)
+    window.addEventListener('touchstart', kick)
+    return () => {
+      window.removeEventListener('pointerdown', kick)
+      window.removeEventListener('keydown', kick)
+      window.removeEventListener('touchstart', kick)
+    }
+  }, [screen])
 
   // ------------------------------------------------------------
   // Создание игры + игровой цикл (один эффект — без setState внутри)
@@ -318,6 +354,17 @@ export default function GameShell() {
         }
       }
       if (e.code === 'KeyZ') g.player.toggleProne()
+      // v178 «ТОПЛИВО»: G — заправка машины канистрой из рюкзака
+      // (+20 л мгновенно) или у колонки АЗС «Галоген» (повторные
+      // нажатия/удержание — насос качает по 2 л)
+      if (e.code === 'KeyG' && !e.repeat) {
+        const label = g.refuel()
+        if (label) {
+          setPickupToast(label)
+          if (toastTimer.current) clearTimeout(toastTimer.current)
+          toastTimer.current = setTimeout(() => setPickupToast(null), 1900)
+        }
+      }
       // v33 «НОЧНАЯ СМЕНА»: фонарик — конус света от камеры;
       // ночью ДЕМАСКИРУЕТ (боты замечают с ×1.55 дистанции)
       if (e.code === 'KeyL') {
@@ -569,7 +616,20 @@ export default function GameShell() {
               const g = gameRef.current
               if (!g) return 'игрок на острове'
               const p = g.player
-              return `фаза ${g.phase}; позиция ${Math.round(p.pos.x)},${Math.round(p.pos.z)}; HP ${Math.round(p.hp)}; в машине: ${!!g.vehicles?.current?.()}; живых ботов: ${g.bots?.bots?.filter((b: { hp: number }) => b.hp > 0).length ?? '?'}`
+              // v178 БАГФИКС «ЖИВОЙ ЭФИР»: формат сводки РАССИНХРОНИЛСЯ с
+              // parseHud() в RadioPanel (v98-v163 сброс: сводку переписали,
+              // парсер остался на старых регэкспах «убито: N»/«за рулём» —
+              // всё парсилось нулями, штаб МОЛЧАЛ: ни фрагов, ни ранений,
+              // ни «финал близко»). Теперь сводка содержит ВСЕ маркеры,
+              // которые ждёт парсер: «убито: N», «здоровье N», «скорость N»,
+              // «за рулём», «в живых ещё N», «подземка» — эфир снова живой
+              const drv = g.vehicles?.current?.() ?? null
+              const fuelNote = drv && drv.fuelMax > 0 ? `; бензин ${Math.round(drv.fuel)}/${drv.fuelMax} л` : ''
+              // v129-триггер «ГОЛОС ПОДЗЕМКИ»: игрок глубоко под землёй
+              // (подземный город/тех-зал ИЛИ тайный ход ИТК-9 — оба
+              // ниже рельефа на 3+ м)
+              const underground = p.pos.y < terrainHeight(p.pos.x, p.pos.z) - 3
+              return `фаза ${g.phase}; позиция ${Math.round(p.pos.x)},${Math.round(p.pos.z)}${underground ? ', подземка' : ''}; здоровье ${Math.round(p.hp)}; убито: ${p.stats.kills}; ${drv ? 'за рулём' : 'пешком'}${drv ? `, скорость ${Math.abs(Math.round(drv.speed * 3.6))}` : ''}; в живых ещё ${g.bots?.bots?.filter((b: { hp: number }) => b.hp > 0).length ?? '?'}${fuelNote}`
             }}
           />
 

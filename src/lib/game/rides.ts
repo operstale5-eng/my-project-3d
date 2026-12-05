@@ -45,11 +45,13 @@ export interface ParkAnimRef {
 export type RideTicket = { kind: 'wheel' | 'carousel'; idx: number }
 
 export const RIDE = {
-  // КОЛЕСО: сиденье кабинки — на 2.62 ниже точки подвеса
-  // (кабинка v44: пол −2.35, скамья −2.1; сидя с согнутыми
-  // ногами «стремена» на −2.62, глаз (crouch 1.05) = −1.57 —
-  // ровно в пояс окон −1.53..−2.08)
-  wheelSeatDrop: 2.62,
+  // КОЛЕСО: v175 HQ «Припять» — кабинки прижаты к ободу (корпуса
+  // cab###, без тяг); обёртка gondolas[i] стоит в ЦЕНТРЕ корпуса,
+  // пол на 0.12 модельных ниже → сиденье 0.91 модельных (глаз
+  // crouch выше — над окнами кабинки). Обёртки живут ВНУТРИ
+  // масштабированного спина (×5.478), поэтому localToWorld
+  // домножит drop на масштаб — в rides.gondolaSeat делим НА него
+  wheelSeatDrop: 0.91,
   // посадка: горизонталь до сиденья + сиденье в пределах шага
   wheelBoardR: 2.3,
   wheelStepUp: 1.0,
@@ -73,10 +75,13 @@ export class RideSystem {
     this.pa = pa
   }
 
-  /** мировая точка сиденья кабинки idx (низ кабинки) */
+  /** мировая точка сиденья кабинки idx (низ кабинки).
+   *  v175: обёртки HQ-кабинок лежат в масштабированном спине —
+   *  localToWorld умножит drop на масштаб родителя, компенсируем */
   gondolaSeat(idx: number, out: THREE.Vector3): THREE.Vector3 {
     this.pa.wheel.updateMatrixWorld(true)
-    out.set(0, -RIDE.wheelSeatDrop, 0)
+    const sc = this.pa.gondolas[idx].parent?.scale.x || 1
+    out.set(0, -RIDE.wheelSeatDrop / sc, 0)
     return this.pa.gondolas[idx].localToWorld(out)
   }
 
