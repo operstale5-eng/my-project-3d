@@ -9,7 +9,7 @@ import type { LootSpot } from './world'
 import { buildWeaponModel, onRealGunsLoaded } from './weapons3d'
 import { resolveCollisions } from './physics'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone'
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan'
 
 export interface LootItem {
   kind: LootKind
@@ -68,6 +68,8 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     case 'pnv': return { kind: 'pnv', id: 'pnv', amount: 0 }
     // v63 «ФИЛИН»: разведдрон — один борт в упаковке
     case 'drone': return { kind: 'drone', id: 'drone', amount: 1 }
+    // v178 «ТОПЛИВО»: канистра — 20 л бензина, одна за подбор
+    case 'fuelcan': return { kind: 'fuelcan', id: 'fuelcan', amount: 20 }
     case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
   }
 }
@@ -87,6 +89,7 @@ export function lootLabel(item: LootItem): string {
     case 'pnv': return 'ПНВ «СОВА»' // v38 «СОВА»
     case 'drone': return 'Дрон-разведчик «ФИЛИН»' // v63 «ФИЛИН»
     case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
+    case 'fuelcan': return 'Канистра бензина 20 л' // v178 «ТОПЛИВО»
   }
 }
 
@@ -168,6 +171,7 @@ export class LootManager {
       case 'pnv': return 0x1f3a2a // v38 «СОВА»: тёмная зелень оптики
       case 'drone': return 0x2a3a4a // v63 «ФИЛИН»: тёмный авиационный пластик
       case 'attach': return 0x3a6a8a
+      case 'fuelcan': return 0xb03020 // v178 «ТОПЛИВО»: красная армейская канистра
     }
   }
 
@@ -204,6 +208,9 @@ export class LootManager {
             // v63 «ФИЛИН»: фирменный дрон (кружок юных техников
             // пионерлагеря «ВЁСНА» — борт на столе вожатого)
             else if (s.forceId === 'drone') this.spawn({ kind: 'drone', id: 'drone', amount: 1 } as LootItem, s.x, s.y, s.z, s.tier)
+            // v178 «ТОПЛИВО»: фирменная канистра (у колонок АЗС
+            // «Галоген» — бензин на заправке есть всегда)
+            else if (s.forceId === 'fuelcan') this.spawn({ kind: 'fuelcan', id: 'fuelcan', amount: 20 } as LootItem, s.x, s.y, s.z, s.tier)
           }
         }
         continue
@@ -333,6 +340,36 @@ export class LootManager {
       const strap = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.2, 0.16), this.mat(0x141710))
       strap.position.set(0.06, 0.16, 0)
       g.add(strap)
+      mesh = g
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'fuelcan') {
+      // v178 «ТОПЛИВО»: 20-л канистра — плоский корпус с рёбрами,
+      // ручка-переноска, носик с крышкой (красная, армейская)
+      const g = new THREE.Group()
+      const red = this.mat(0xb03020)
+      const dark = this.mat(0x6a1810)
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.44, 0.19), red)
+      body.position.y = 0.22
+      g.add(body)
+      // рёбра жёсткости (три горизонтальные полосы)
+      for (const ry of [0.12, 0.24, 0.36]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.345, 0.035, 0.2), dark)
+        rib.position.y = ry
+        g.add(rib)
+      }
+      // ручка сверху
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.07), dark)
+      handle.position.y = 0.475
+      g.add(handle)
+      // носик сбоку с крышкой
+      const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.13, 8), red)
+      spout.rotation.z = Math.PI / 2
+      spout.position.set(0.22, 0.4, 0)
+      g.add(spout)
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 8), dark)
+      cap.rotation.z = Math.PI / 2
+      cap.position.set(0.29, 0.4, 0)
+      g.add(cap)
       mesh = g
       mesh.rotation.y = this.rand() * Math.PI * 2
     } else if (item.kind === 'flash') {

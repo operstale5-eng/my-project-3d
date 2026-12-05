@@ -46,6 +46,7 @@ export interface PlayerInventory {
   mines: number         // v37 «ЗАПАДНЯ»: осколочные мины «ЛЕПЕСТОК»
   drones: number        // v63 «ФИЛИН»: разведдроны в рюкзаке
   droneCharge: number   // v63: остаток батареи текущего борта, с
+  fuelcans: number      // v178 «ТОПЛИВО»: канистры бензина 20 л
   pnv: boolean          // v38 «СОВА»: прибор ночного видения надет (в рюкзаке)
   pnvCharge: number     // v38: остаток батареи, с
   vestLevel: number   // 0..3
@@ -225,6 +226,7 @@ export class PlayerController {
     mines: 0, // v37 «ЗАПАДНЯ»
     drones: 0,      // v63 «ФИЛИН»
     droneCharge: 0, // v63: батарея текущего борта
+    fuelcans: 0,    // v178 «ТОПЛИВО»: канистры 20 л
     pnv: false,       // v38 «СОВА»
     pnvCharge: 0,     // v38: заряд батареи, с
     vestLevel: 0,
@@ -1653,6 +1655,12 @@ export class PlayerController {
         this.inv.drones += item.amount
         this.inv.droneCharge = DRONE.batterySec
         return `Дрон «ФИЛИН» · БАТАРЕЯ ${DRONE.batterySec} с · [V]`
+      }
+      // v178 «ТОПЛИВО»: канистра в рюкзаке — заправка по [G] у машины
+      // (в т.ч. своей, стоящей рядом) или на колонке АЗС
+      case 'fuelcan': {
+        this.inv.fuelcans += 1
+        return 'Канистра 20 л · [G] У МАШИНЫ — ЗАПРАВИТЬ'
       }
       // v38 «СОВА»: ПНВ — единственный (как броня: вторая пара
       // не нужна — null, остаётся на земле для другого беглеца)
