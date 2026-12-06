@@ -36,6 +36,15 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'grass_yard', file: 'grass_yard.glb' },  // АНИМ дворовая
   { key: 'node_oak_wind', file: 'node_oak_wind.glb' },   // АНИМ (морф)
   { key: 'node_tree_wind', file: 'node_tree_wind.glb' }, // АНИМ (скелет)
+  // v180 «РЕАЛИЗМ»: сканы Poly Haven (CC0, Draco+WebP) — камни/пни/
+  // ветки досыпают натурализма между деревьями; все статичные
+  // (без анимации) → пакуются в атлас + InstancedMesh, как деревья
+  { key: 'rock_moss', file: 'rock_moss_set.glb' },       // мшистые валуны
+  { key: 'rock_moss2', file: 'rock_moss_set2.glb' },     // второй набор
+  { key: 'stones', file: 'stones_set.glb' },             // россыпь камней
+  { key: 'stump', file: 'tree_stump.glb' },              // пень
+  { key: 'stump2', file: 'tree_stump2.glb' },            // второй пень
+  { key: 'dead_branch', file: 'dead_branch.glb' },       // сухая ветка
 ]
 
 interface NatureProto {
