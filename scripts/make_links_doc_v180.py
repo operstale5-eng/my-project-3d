@@ -56,7 +56,12 @@ model_names = {'rock_moss_set': 'Комплект мшистых валунов'
 for x in by_kind('model'):
     name = x['dst'].split('/')[-2]
     if name in model_names:
-        src_mb = round(sum(os.path.getsize('/home/z/my-project/' + p['dst']) for p in M if p['slug'] == x['slug']) / 1048576, 1)
+        # v182: исходники GLTF после конвертации переехали в .backup_models
+        src_mb = round(sum(
+            (os.path.getsize('/home/z/my-project/' + p['dst']) if os.path.exists('/home/z/my-project/' + p['dst'])
+             else os.path.getsize('/home/z/my-project/.backup_models/assets_v180/models/' + p['dst'].split('/')[-2] + '/' + p['dst'].split('/')[-1]) if os.path.exists('/home/z/my-project/.backup_models/assets_v180/models/' + p['dst'].split('/')[-2] + '/' + p['dst'].split('/')[-1])
+             else 0)
+            for p in M if p['slug'] == x['slug']) / 1048576, 1)
         out_mb = round(os.path.getsize(f"/home/z/my-project/public/models/nature/{name}.glb") / 1048576, 1)
         out.append(f"| {model_names[name]} | `public/models/nature/{name}.glb` | {src_mb} → {out_mb} | [polyhaven.com/a/{x['slug']}](https://polyhaven.com/a/{x['slug']}) |")
 out.append('')

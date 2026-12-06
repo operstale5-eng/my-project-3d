@@ -17,7 +17,7 @@
 # ============================================================
 set -euo pipefail
 TOKEN="${1:?Укажите PAT: ./gh_backup.sh <token>}"
-REPO="${REPO:-open-world-3d}"
+REPO="${REPO:-my-project-3d}"
 OWNER="${OWNER:-operstale5-eng}"
 cd /home/z/my-project
 
