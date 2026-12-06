@@ -6,7 +6,7 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul, MAP_SIZE } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
+import { buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -847,6 +847,10 @@ export class Game {
   private _shadowTexel = 0.1
   // v15 «ШТУРМ»: цвет молочной дымки (низ неба в туман)
   private _milkColor = new THREE.Color(0xc5ccd0)
+  /** v183: белый — якорь тонировки HDRI-панорамы купола */
+  private _whiteColor = new THREE.Color(1, 1, 1)
+  /** v183: HDRI прибыл раньше buildWorld — применит первый кадр */
+  private _skyHdriPending: THREE.Texture | null = null
   // v29 «ЗАКАТ»: направление на солнце (едет по небу весь матч)
   // и базовая интенсивность (после погодных множителей)
   private _sunDir = new THREE.Vector3()
@@ -872,15 +876,21 @@ export class Game {
       const meshY = this.world.meshHeight
       const ultra = this.settings.quality === 'ultra'
       // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
-      // хвойные: сосна-скан (70%) + tree_scan (30%); лиственные:
-      // берёзы-скан (50%) + группа дубов (25%) + изогнутая берёза (25%)
+      // v183 «БЮДЖЕТ ТРЕУГОЛЬНИКОВ»: рассадка v179 была неподъёмной —
+      // 735 сосен × 477К трис = 350 млн трис/кадр (ultra), плюс дубы
+      // 792К. Теперь: МАССОВАЯ рассадка идёт децимированными _lod
+      // (pine_lod 7К / tree_lod 71К / oak_lod 22К / birch 13К /
+      // oak_group 14К), а тяжёлые сканы — только героическими
+      // единицами (см. блок 2). Итог: ~950 деревьев ≈ 25 млн трис.
+      // хвойные: сосна-лод (70%) + дерево-лод (30%); лиственные:
+      // берёзы-скан (35%) + группа дубов (35%) + изогнутая берёза-лод (30%)
       let trees = 0
       for (const sp of NATURE_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
         let key: string
-        if (sp.conifer) key = rand() < 0.7 ? 'pine' : 'tree_scan'
-        else key = rand() < 0.5 ? 'birch' : rand() < 0.5 ? 'oak_group' : 'birch_twist'
+        if (sp.conifer) key = rand() < 0.7 ? 'pine_lod' : 'tree_lod'
+        else key = rand() < 0.35 ? 'birch' : rand() < 0.54 ? 'oak_group' : 'birch_twist_lod'
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, h, 0.25)) trees++
       }
@@ -894,12 +904,27 @@ export class Game {
         if (!isFinite(y)) continue
         if (placeNatureInstanced(this.scene, 'oak', sp.x, sp.z, y, 14 + rand() * 5, 0.3)) oaks++
       }
-      // ---- 3. КУСТЫ по всему острову (bush_scan, инстансы) ----
+      // ---- 2b. v183: ГЕРОИЧЕСКИЕ СОСНЫ (полный скан 477К) — на
+      // видных местах берегов: опушки/мысы, по 5-8 шт на весь остров
+      {
+        let pines = 0
+        for (let i = 3; i < NATURE_SPOTS.length && pines < 8; i += Math.max(37, Math.floor(NATURE_SPOTS.length / 8))) {
+          const sp = NATURE_SPOTS[i]
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          if (placeNatureInstanced(this.scene, 'pine', sp.x, sp.z, y, 12 + rand() * 4, 0.3)) pines++
+        }
+      }
+      // ---- 3. КУСТЫ по всему острову (bush_lod, инстансы) ----
+      // v183: куст-скан 135К трис × 380 = 51 млн — меняем на bush_lod
+      // (58К) как основу, каждый 5-й — полный скан (героические)
       let bushes = 0
+      let bushI = 0
       for (const sp of BUSH_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
-        if (placeNatureInstanced(this.scene, 'bush', sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
+        const key = (bushI++ % 5 === 0) ? 'bush' : 'bush_lod'
+        if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
       }
       // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
       // + Node_Art с юзерских скринов — клонами (микшеры)
@@ -937,6 +962,35 @@ export class Game {
           g.position.set(x, y - 0.04, z)
           this.scene.add(g)
           grass++
+        }
+      }
+      // ---- 5b. v183: СТАТИЧНАЯ ТРАВА-GLB по всему острову ----
+      // (заменяет процедурные конусы world.ts; grass_yard 5.2К трис,
+      // атлас-упаковка + InstancedMesh = 1 draw call)
+      {
+        let staticGrass = 0
+        for (const sp of GRASS_SPOTS) {
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          // высота кустика 30-55 см — как была у конусов
+          if (placeNatureInstanced(this.scene, 'grass_yard', sp.x, sp.z, y, 0.3 + rand() * 0.25, 0.02)) staticGrass++
+        }
+        grass += staticGrass
+      }
+      // ---- 5c. v183: ШХЕРА «БЕЛЯК» — процедурные ёлки (конус на
+      // цилиндре) заменены сосной-сканом pine_lod; точки совпадают
+      // с прежними декорациями (+/-6.5..7.5 м от центра шхеры)
+      {
+        const isl = ISLETS[0]
+        if (isl) {
+          let planted = 0
+          for (const [ox, oz] of [[-6.5, 4.5], [7.5, -3.5]] as [number, number][]) {
+            const x = isl.x + ox, z = isl.z + oz
+            const y = meshY(x, z)
+            if (!isFinite(y) || isWater(x, z)) continue
+            if (placeNatureInstanced(this.scene, 'pine_lod', x, z, y, 7 + rand() * 2, 0.25)) planted++
+          }
+          if (planted) console.log('[nature] шхера «Беляк»: сосны-скан x', planted)
         }
       }
       // ---- 6. v180 «РЕАЛИЗМ»: камни/пни/ветки (Poly Haven CC0) ----
@@ -1305,6 +1359,14 @@ export class Game {
       // мгновенный старт — ни одного кадра без IBL
       fallback()
       // v180: RGBELoader + 2k .hdr (~6 МБ, не блокирует игру)
+      // v183 «НЕБО НА КУПОЛЕ»: панорама больше НЕ ставится в
+      // scene.background — текстура-фон рисуется fullscreen-квадом
+      // в КАЖДОМ renderer.render(), и второй проход вьюмодели
+      // (v83, слой 1) перекрывал ею мир: в 1-м лице оставалась одна
+      // панорама («кружусь на месте»), в 3-м лице её не было видно
+      // за градиентным куполом. Теперь панорама — на куполе
+      // (skyUniforms.uHdriMap, шейдер world.ts), env для PBR
+      // остаётся прежним.
       new RGBELoader().load(
         '/assets/v180/hdri/sky_day_2k.hdr',
         (hdrTex) => {
@@ -1316,12 +1378,19 @@ export class Game {
             // привычную общую освещённость (ACES уже включён выше)
             this.scene.environmentIntensity = 0.44
             envReady = true
-            // v180: ВИДИМОЕ НЕБО — та же панорама как фон горизонта
-            // (плоский цвет 0x9db8c9 был заметен за туманом); текстура
-            // одна на env+фон — двойной пользы без двойной памяти
-            this.scene.background = hdrTex
-            this.scene.backgroundIntensity = 0.85
-            console.log('[sky] v180 HDRI-небо (день, Poly Haven CC0): IBL + горизонт готовы')
+            // v183: ВИДИМОЕ НЕБО — панорама НА КУПОЛЕ (текстуру
+            // держит купол; env-кубмап — своя копия в PMREM).
+            // Гонка: buildWorld синхронный и ниже по коду — при
+            // быстром кэше HDRI world ещё null; текстуру приберём,
+            // применит первый кадр (см. _skyHdriPending)
+            if (this.world) {
+              this.world.skyUniforms.uHdriMap.value = hdrTex
+              this.world.skyUniforms.uHdriMix.value = 1
+              this.world.skyUniforms.uHdriBright.value = 0.85
+            } else {
+              this._skyHdriPending = hdrTex
+            }
+            console.log('[sky] v183 HDRI-небо НА КУПОЛЕ (день, Poly Haven CC0): IBL + горизонт, FP безопасен')
           } catch (e) {
             console.warn('[sky] HDRI-PMREM упал — остаётся комната', e)
             hdrTex.dispose()
@@ -6193,6 +6262,12 @@ export class Game {
     this.ambientLight.groundColor.copy(day.ambGround)
     this._dayAmbI = day.ambI
     this.world.skyMesh.position.copy(this.camera.position)
+    // v183: HDRI прибыл раньше buildWorld — вешаем на купол сейчас
+    if (this._skyHdriPending) {
+      this.world.skyUniforms.uHdriMap.value = this._skyHdriPending
+      this.world.skyUniforms.uHdriMix.value = 1
+      this._skyHdriPending = null
+    }
 
     // ---- v60 «ПЛАВНОСТЬ»: дистанционное отсечение чанков статики ----
     // Карта 1.8 км, туман «съедает» мир уже к ~950 м — но far-плоскость
@@ -6439,6 +6514,19 @@ export class Game {
     const rainTop = 1 - 0.45 * wres.rain
     this.world.skyUniforms.topColor.value.copy(day.top).multiplyScalar(rainTop)
     this.world.skyUniforms.bottomColor.value.copy(day.bot).multiplyScalar(rainTop)
+    // v183: HDRI-панорама купола тонируется тем же состоянием дня
+    // (панорама — дневная; ночью/в дождь она гаснет к градиентной
+    // палитре daycycle, чтобы не светило солнце в полночь)
+    {
+      const su = this.world.skyUniforms
+      // яркость панорамы: день 1 → сумерки 0.35 → ночь 0.12; дождь ×0.55
+      const dayK = 0.12 + 0.88 * Math.max(0, Math.min(1, (day.sunI - 0.12) / 0.68))
+      su.uHdriBright.value = 0.85 * dayK * rainTop
+      // тон: к ночи панорама уходит в синеву палитры дня
+      su.uHdriTint.value.copy(day.top).lerp(this._whiteColor, 0.55)
+      // ночное небо почти целиком градиент (звёзды/Луна поверх)
+      su.uHdriMix.value = Math.min(1, dayK * 1.35)
+    }
     // v15/v76: туман высветляет низ неба в молочно-серое — теперь
     // по ПЛОТНОСТИ фронта (0.55 уже «туман», 1.0 — полное молоко)
     if (wres.fog > 0.01) {
@@ -6830,6 +6918,13 @@ export class Game {
     // v51: IBL-кубмап — см. комментарий у PMREMGenerator (не плыл
     // через pmrem.dispose())
     if (this.envRT) { this.envRT.dispose(); this.envRT = null; this.scene.environment = null }
+    // v183: HDRI-панорама купола (world уже мог смениться — берём
+    // текстуру до обнуления; PMREM-копия освобождена выше)
+    {
+      const hdriTex = this.world?.skyUniforms?.uHdriMap?.value
+      if (hdriTex) { this.world.skyUniforms.uHdriMap.value = null; this.world.skyUniforms.uHdriMix.value = 0; hdriTex.dispose() }
+      if (this._skyHdriPending) { this._skyHdriPending.dispose(); this._skyHdriPending = null }
+    }
     audio.stopAmbient()
     audio.stopRain()
     // v14: отложенные звуки (победа/смерть/перезарядка) не играют в меню

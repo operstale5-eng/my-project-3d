@@ -280,6 +280,10 @@ export interface Building {
 /** v179 «ИНТЕГРАЦИЯ ПРИРОДЫ»: точки рассадки деревьев (сборка
  *  мира) → по ним game.ts ставит GLB-инстансы из nature.ts */
 export const NATURE_SPOTS: { x: number; z: number; h: number; s: number; conifer: boolean }[] = []
+
+/** v183: точки статичной GLB-травы (grass_yard) — заполняет
+ *  buildWorld, рассаживает game.ts (initNatureIsland) */
+export const GRASS_SPOTS: { x: number; z: number; h: number }[] = []
 /** v179: точки кустов (бывшие процедурные сферы) */
 export const BUSH_SPOTS: { x: number; z: number; h: number; s: number }[] = []
 
@@ -2287,7 +2291,14 @@ export interface WorldData {
   waterUniforms: { uTime: { value: number }; uSkyTint: { value: THREE.Color } }
   skyMesh: THREE.Mesh
   sunGroup: THREE.Group
-  skyUniforms: { topColor: { value: THREE.Color }; bottomColor: { value: THREE.Color } }
+  skyUniforms: {
+    topColor: { value: THREE.Color }; bottomColor: { value: THREE.Color };
+    /** v183: HDRI-панорама на куполе (см. шейдер купола) */
+    uHdriMap: { value: THREE.Texture | null }
+    uHdriMix: { value: number }
+    uHdriTint: { value: THREE.Color }
+    uHdriBright: { value: number }
+  }
   roads: THREE.Group
   /** v167 «МОКРЫЙ АСФАЛЬТ»: материалы дорожных плит — game.ts
    *  затемняет в дождь (мокрый асфальт темнее и блестит) и
@@ -3488,9 +3499,23 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // ---------- Небо-купол с градиентом + солнце ----------
+  // v183 «НЕБО НА КУПОЛЕ»: HDRI-панорама рисуется НА ЭТОМ куполе
+  // (шейдер ниже), а НЕ как scene.background. Причина: текстура-фон
+  // в three.js рисуется fullscreen-квадом с depthTest:false В КАЖДОМ
+  // renderer.render() — второй проход вьюмодели (слой 1, v83) ею
+  // перекрывал мировой проход: в 1-м лице оставалась одна панорама
+  // (репорт «просто кружусь на месте»), v84-фикс лечил только фон-
+  // ЦВЕТ (forceClear), на текстуру он не действует. Купол же —
+  // обычный меш сцены: рисуется один раз, во всех режимах камеры.
   const skyUniforms = {
     topColor: { value: new THREE.Color(0x5f97cf) },
     bottomColor: { value: new THREE.Color(0xd9e6ec) },
+    // v183: HDRI-панорама на куполе (заполняет game.ts после загрузки
+    // sky_day_2k.hdr; пока null — классический градиент сверху)
+    uHdriMap: { value: null as THREE.Texture | null },
+    uHdriMix: { value: 0 },          // 0=градиент … 1=панорама
+    uHdriTint: { value: new THREE.Color(1, 1, 1) }, // день/ночь/дождь
+    uHdriBright: { value: 1.0 },     // ~ backgroundIntensity 0.85
   }
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -3504,11 +3529,30 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       }`,
     fragmentShader: `uniform vec3 topColor;
       uniform vec3 bottomColor;
+      uniform sampler2D uHdriMap;
+      uniform float uHdriMix;
+      uniform vec3 uHdriTint;
+      uniform float uHdriBright;
       varying vec3 vDir;
+      // equirect-развёртка как у three.js-фона (common.glsl equirectUv)
+      vec2 equirectUv(vec3 dir) {
+        return vec2(atan(dir.z, dir.x) * 0.15915494 + 0.5,
+                    asin(clamp(dir.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+      }
       void main() {
         float h = clamp(normalize(vDir).y, -1.0, 1.0);
         float t = pow(clamp(h + 0.06, 0.0, 1.0), 0.62);
-        gl_FragColor = vec4(mix(bottomColor, topColor, t), 1.0);
+        vec3 grad = mix(bottomColor, topColor, t);
+        // v183: панорама в ЛОКАЛЬНЫХ координатах купола (купол
+        // позиционируется на камеру БЕЗ вращения — направления
+        // остаются мировыми), UV как у фоновой equirect-текстуры
+        vec3 sky = grad;
+        if (uHdriMix > 0.001) {
+          vec3 pano = texture2D(uHdriMap, equirectUv(normalize(vDir))).rgb
+                      * uHdriTint * uHdriBright;
+          sky = mix(grad, pano, uHdriMix);
+        }
+        gl_FragColor = vec4(sky, 1.0);
       }`,
   })
   const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1500, 24, 15), skyMat)
@@ -12016,24 +12060,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       else lootSpots.push({ x: isl.x, z: isl.z, y: topY + 0.25, tier: isl.tier, inside: false, guaranteed: true })
     }
     // ---- «Беляк»: сосны + перевёрнутый вельбот ----
+    // v183: процедурные ёлки (конус на цилиндре) убраны — шхеру
+    // озеленяет game.ts сосной-сканом pine_lod (initNatureIsland 5c);
+    // коллайдеры стволов сохранены (модель по радиусу кроны)
     {
       const isl = ISLETS[0]
-      const topY = terrainHeight(isl.x, isl.z)
-      const trunkMat3 = lam(0x5c4128)
-      const crownMat3 = lam(0x2e5230)
-      for (const [ox, oz, s, lean] of [[-6.5, 4.5, 1.15, 0.16], [7.5, -3.5, 0.9, -0.22]] as [number, number, number, number][]) {
+      for (const [ox, oz, s] of [[-6.5, 4.5, 1.15], [7.5, -3.5, 0.9]] as [number, number, number][]) {
         const px = isl.x + ox, pz = isl.z + oz
         const py = terrainHeight(px, pz)
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.34 * s, 3.4 * s, 6), trunkMat3)
-        trunk.position.set(px, py + 1.7 * s, pz)
-        trunk.rotation.z = lean
-        trunk.castShadow = hi
-        staticRoot.add(trunk)
-        const crown = new THREE.Mesh(new THREE.ConeGeometry(1.9 * s, 4.6 * s, 7), crownMat3)
-        crown.position.set(px + Math.sin(lean) * 1.2 * s, py + 3.4 * s + 1.9 * s, pz)
-        crown.rotation.z = lean * 0.6
-        crown.castShadow = hi
-        staticRoot.add(crown)
         colliders.push({ kind: 'cylinder', cx: px, cz: pz, y0: py, y1: py + 4 * s, r: 0.4 })
       }
       // перевёрнутый вельбот (килем вверх) — старая «рыбацкая» история
@@ -18506,6 +18540,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // экспорт NATURE_SPOTS/BUSH_SPOTS (см. конец buildWorld)
   NATURE_SPOTS.length = 0
   BUSH_SPOTS.length = 0
+  GRASS_SPOTS.length = 0
   let placeTreesConifer = true
   function placeTrees(count: number, trunkG: THREE.BufferGeometry, crownG: THREE.BufferGeometry, crownM: THREE.Material, trunkH: number, crownLift: number) {
     // v179 «ПОЛНАЯ ИНТЕГРАЦИЯ ПРИРОДЫ»: процедурные ели/берёзы
@@ -18645,12 +18680,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   bushes.count = placedBush
 
   // ---------- Трава (только high/ultra; не сквозь полы домов) ----------
+  // v183 «ТРАВА-GLB»: процедурные конусы (ConeGeometry, до 2600
+  // инстансов) заменены моделью grass_yard.glb (5.2К трис, со скринов
+  // юзера) — статик-упаковка в nature.ts + InstancedMesh. Точки
+  // копятся в GRASS_SPOTS (экспорт), рассадка в game.ts (initNatureIsland);
+  // пучки анимированной травы у городов остаются клонами (микшеры).
   if (hi) {
-    const grassCount = ultra ? 2600 : 1400
-    const grassGeo = new THREE.ConeGeometry(0.14, 0.5, 4)
-    const grassMat = new THREE.MeshLambertMaterial({ color: 0x517043 })
-    const grass = new THREE.InstancedMesh(grassGeo, grassMat, grassCount)
-    const grassCol = new THREE.Color()
+    const grassCount = ultra ? 2200 : 1200
     let placedGrass = 0
     let gguard = 0
     while (placedGrass < grassCount && gguard < grassCount * 5) {
@@ -18678,17 +18714,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       // v31 «ЗАСОВ»: внутри периметра тюрьмы трава выкошена (бетон
       // плаца + грунтовые дорожки между корпусами)
       if (Math.abs(x - PRISON.x) < PRISON.halfX + 3 && Math.abs(z - PRISON.z) < PRISON.halfZ + 3) continue
-      // v45: трава не сквозь гравий плазы/аллей и реквизит парка
+      // v45: трава не сквозь гравий плузы/аллей и реквизит парка
       if (onParkProps(x, z)) continue
-      const s = 0.7 + Math.random() * 0.8
-      m4.makeScale(s, s, s).setPosition(x, h + 0.25 * s, z)
-      grass.setMatrixAt(placedGrass, m4)
-      grassCol.setHSL(0.26 + (Math.random() - 0.5) * 0.07, 0.35, 0.62 + Math.random() * 0.38)
-      grass.setColorAt(placedGrass, grassCol)
+      GRASS_SPOTS.push({ x, z, h })
       placedGrass++
     }
-    grass.count = placedGrass
-    scene.add(grass)
+    // (меш травы не строим — рассадит game.ts по GRASS_SPOTS)
   }
 
   // ---------- Камни ----------

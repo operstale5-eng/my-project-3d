@@ -24,11 +24,21 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (геройский, 792К трис)
   { key: 'oak_group', file: 'oak_group.glb' },   // группа дубов (лёгкий — массовый лес)
-  { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан
+  { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (героическая)
   { key: 'birch', file: 'birch_scan.glb' },      // берёзы-скан (лёгкий)
-  { key: 'tree_scan', file: 'tree_scan.glb' },   // дерево-скан
+  { key: 'tree_scan', file: 'tree_scan.glb' },   // дерево-скан (героическое)
   { key: 'birch_twist', file: 'birch_twist.glb' },// изогнутая берёза
   { key: 'bush', file: 'bush_scan.glb' },        // куст-скан
+  // v183 «ЛОДЫ ДЛЯ ЛЕСА»: децимированные версии тяжёлых сканов
+  // (gltf-transform simplify из несжатых оригиналов .backup_models):
+  // массовая рассадка инстансами требовала ≤15% треугольников —
+  // иначе 735 сосен × 477К = 350 млн трис/кадр. Героические сканы
+  // (без _lod) остаются для одиночных экземпляров.
+  { key: 'pine_lod', file: 'pine_scan_lod.glb' },      // 477К → 7К трис (лес)
+  { key: 'oak_lod', file: 'oak_scan_lod.glb' },        // 792К → 22К (рощи)
+  { key: 'tree_lod', file: 'tree_scan_lod.glb' },      // 369К → 71К (лес)
+  { key: 'bush_lod', file: 'bush_scan_lod.glb' },      // 135К → 58К (заросли)
+  { key: 'birch_twist_lod', file: 'birch_twist_lod.glb' }, // 104К → 13К (лес)
   // АНИМИРОВАННЫЕ (клоны, не инстансы):
   { key: 'oak_wind', file: 'oak_wind.glb' },     // АНИМ: качается
   { key: 'blossom_wind', file: 'blossom_wind.glb' }, // АНИМ: цветущее
