@@ -4,9 +4,9 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
+import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul, MAP_SIZE } from './constants'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
+import { buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -49,6 +49,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 
 export type GamePhase = 'plane' | 'playing' | 'over'
 export type MatchResult = { win: boolean; place: number; total?: number; kills: number; damage: number; time: number; killer: string; winner?: string; accuracy?: number; headshots?: number; medals?: string[] } | null
@@ -869,6 +870,7 @@ export class Game {
       if (!ok || this.disposed) return
       const rand = this.rand
       const meshY = this.world.meshHeight
+      const ultra = this.settings.quality === 'ultra'
       // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
       // хвойные: сосна-скан (70%) + tree_scan (30%); лиственные:
       // берёзы-скан (50%) + группа дубов (25%) + изогнутая берёза (25%)
@@ -936,6 +938,58 @@ export class Game {
           this.scene.add(g)
           grass++
         }
+      }
+      // ---- 6. v180 «РЕАЛИЗМ»: камни/пни/ветки (Poly Haven CC0) ----
+      // валуны — у БЕРЕГА и на СКЛОНАХ (там им место в природе),
+      // пни — в лесу (у NATURE_SPOTS, как остатки деревьев),
+      // россыпь камней и сухие ветки — по всему острову редко
+      {
+        let placed6 = 0
+        // валуны: случайные точки с фильтром воды (высота 2.5..6 м —
+        // кромка берега по карте высот); дороги/здания не трогаем:
+        // коллайдеров у декора нет, а стоит он по кромке воды
+        const tryPlace = (key: string, hMin: number, hMax: number, size0: number, size1: number, tries: number, nearShore = false) => {
+          let n = 0
+          for (let i = 0; i < tries; i++) {
+            const x = (rand() - 0.5) * MAP_SIZE * 0.9
+            const z = (rand() - 0.5) * MAP_SIZE * 0.9
+            const h = meshY(x, z)
+            if (!isFinite(h) || h < hMin || h > hMax) continue
+            if (isWater(x, z)) continue
+            if (nearShore) {
+              // «у берега» — высота 2.5..6 м (кромка воды по карте высот)
+              if (h < 2.5 || h > 6) continue
+            }
+            // города/дороги отсекаем по деревням (towns) — их центры
+            // известны; 12 м запас от края застройки
+            let inTown = false
+            for (const t of this.world.towns) {
+              if (Math.hypot(x - t.x, z - t.z) < t.radius + 12) { inTown = true; break }
+            }
+            if (inTown) continue
+            if (placeNatureInstanced(this.scene, key, x, z, h - 0.15, size0 + rand() * (size1 - size0), 0.05)) n++
+          }
+          return n
+        }
+        placed6 += tryPlace('rock_moss', 2, 30, 0.8, 2.2, ultra ? 26 : 18, true)
+        placed6 += tryPlace('rock_moss2', 2, 30, 0.8, 2.0, ultra ? 22 : 16, true)
+        placed6 += tryPlace('stones', 2.5, 26, 0.5, 1.2, ultra ? 24 : 16)
+        // пни — у деревьев (лес): берём случайные NATURE_SPOTS и
+        // отступаем 2-4 м, чтобы не совпадать со стволом
+        let stumps = 0
+        const stumpEvery = Math.max(9, Math.floor(NATURE_SPOTS.length / 22))
+        for (let i = 0; i < NATURE_SPOTS.length; i += stumpEvery) {
+          const sp = NATURE_SPOTS[i]
+          const a = rand() * Math.PI * 2
+          const x = sp.x + Math.cos(a) * (2 + rand() * 2)
+          const z = sp.z + Math.sin(a) * (2 + rand() * 2)
+          const y = meshY(x, z)
+          if (!isFinite(y) || isWater(x, z)) continue
+          if (placeNatureInstanced(this.scene, rand() < 0.5 ? 'stump' : 'stump2', x, z, y - 0.06, 0.6 + rand() * 0.5, 0.04)) stumps++
+        }
+        // сухие ветки — редкие, у земли
+        const branches = tryPlace('dead_branch', 2.5, 24, 0.8, 1.6, ultra ? 18 : 12)
+        console.log('[nature] v180 рельеф-декор:', placed6, 'валунов/камней,', stumps, 'пней,', branches, 'веток')
       }
       console.log('[nature] v179 ПОЛНАЯ ИНТЕГРАЦИЯ:', trees, 'деревьев-инстансов,', oaks, 'дубов-великанов,',
         bushes, 'кустов,', anim, 'аним-деревьев,', grass, 'аним-трав | пулы:', JSON.stringify(natureInstCounts()))
@@ -1225,6 +1279,10 @@ export class Game {
     this.scene.add(this.sunLight.target)
 
     // IBL-окружение: металл оружия и оптика бликуют (PBR)
+    // v180 «РЕАЛИСТИЧНОЕ НЕБО»: вместо синтетической RoomEnvironment —
+    // HDRI-панорама Poly Haven (CC0): сцена получает физически
+    // корректный свет неба одним файлом; пока он едет по сети и ПРИ
+    // ЛЮБОМ СБОЕ — прежняя RoomEnvironment (игра не ломается).
     if (hiQ) {
       const pmrem = new THREE.PMREMGenerator(this.renderer)
       // v51 БАГФИКС «утечка IBL»: PMREMGenerator.dispose() освобождает
@@ -1233,10 +1291,45 @@ export class Game {
       // остаётся валидным и принадлежит вызывающему. На том же canvas
       // (тот же WebGL-контекст) каждая смена матча на high/ultra
       // оставляла в GPU ещё один HalfFloat-кубмап. Храним и диспозим
-      const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04)
-      this.envRT = envRT
-      this.scene.environment = envRT.texture
-      this.scene.environmentIntensity = 0.5
+      const setEnv = (rt: THREE.WebGLRenderTarget) => {
+        this.envRT?.dispose()
+        this.envRT = rt
+        this.scene.environment = rt.texture
+      }
+      let envReady = false
+      const fallback = () => {
+        if (envReady || this.disposed) return
+        setEnv(pmrem.fromScene(new RoomEnvironment(), 0.04))
+        this.scene.environmentIntensity = 0.5
+      }
+      // мгновенный старт — ни одного кадра без IBL
+      fallback()
+      // v180: RGBELoader + 2k .hdr (~6 МБ, не блокирует игру)
+      new RGBELoader().load(
+        '/assets/v180/hdri/sky_day_2k.hdr',
+        (hdrTex) => {
+          if (this.disposed) { hdrTex.dispose(); return }
+          try {
+            hdrTex.mapping = THREE.EquirectangularReflectionMapping
+            setEnv(pmrem.fromEquirectangular(hdrTex))
+            // HDRI-панорама ярче комнаты: 0.44 против 0.5 сохраняет
+            // привычную общую освещённость (ACES уже включён выше)
+            this.scene.environmentIntensity = 0.44
+            envReady = true
+            // v180: ВИДИМОЕ НЕБО — та же панорама как фон горизонта
+            // (плоский цвет 0x9db8c9 был заметен за туманом); текстура
+            // одна на env+фон — двойной пользы без двойной памяти
+            this.scene.background = hdrTex
+            this.scene.backgroundIntensity = 0.85
+            console.log('[sky] v180 HDRI-небо (день, Poly Haven CC0): IBL + горизонт готовы')
+          } catch (e) {
+            console.warn('[sky] HDRI-PMREM упал — остаётся комната', e)
+            hdrTex.dispose()
+          }
+        },
+        undefined,
+        () => { /* сети нет — живём с фолбэком */ },
+      )
       pmrem.dispose()
     }
 
