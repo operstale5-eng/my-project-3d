@@ -1,4 +1,4 @@
-# v184_build_web.mjs — веб-бандл игры для десктоп-упаковки.
+// v184_build_web.mjs — веб-бандл игры для десктоп-упаковки.
 // Обход OOM Next-сборки: esbuild для JS, @tailwindcss/node для CSS.
 // Выход: desktop-web/ (index.html, app.js, app.css, шрифты,
 // модели, draco, sky HDR) — самодостаточная статика без /api/ai

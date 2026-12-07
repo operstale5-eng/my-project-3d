@@ -36,7 +36,7 @@ try { globalThis.navigator = { userAgent: 'node-test' } } catch { /* node24 им
 const entry = path.join(tmp, 'entry.mjs')
 writeFileSync(entry, `
 import * as THREE from 'three'
-import { buildWorld, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS } from '${(ROOT + '/src/lib/game/world.ts').replaceAll('\\', '/')}'
+import { buildWorld, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS } from '${(ROOT + '/src/lib/game/world.ts').replaceAll('\\\\', '/')}'
 export function run(quality) {
   const scene = new THREE.Scene()
   const wd = buildWorld(scene, quality)
