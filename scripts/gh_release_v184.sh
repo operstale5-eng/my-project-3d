@@ -3,7 +3,7 @@
 # gh_release_v184.sh <PAT> — Release v184 на GitHub my-project-3d
 # с архивом десктоп-игры StalnoyRevers-win_x64.zip (105 МБ).
 #
-# ИСПОЛЬЗОВАНИЕ:  ./gh_release_v184.sh <PAT>
+# ИСПОЛЬЗОВАНИЕ:  ./gh_release_v184.sh <fine-grained PAT>
 #   PAT: Settings → Developer settings → Fine-grained tokens →
 #   repo my-project-3d, Contents: Read and Write
 #   (релевантные эндпоинты: releases/create + upload asset)
