@@ -1,5 +1,5 @@
 // v184_smoke_live.mjs — браузерный смоук ЖИВОГО сайта (прод).
-// Меню → «НАЧАТЬ МАТЧ» → 40с загрузки → скриншот; ловим 404/5xx.
+// Меню → «НАЧАТЬ МАТЧ» → 35с загрузки → скриншот; ловим 404/5xx.
 import { chromium } from '/home/z/.npm-global/lib/node_modules/playwright/index.mjs'
 
 const URL = 'https://arseny-island-3d-z9ya.zai-ai.site/'
