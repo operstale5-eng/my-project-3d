@@ -2,17 +2,16 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  /* config options here */
   typescript: {
     ignoreBuildErrors: true,
   },
   reactStrictMode: false,
-  // v180: билд в 4ГБ-песочнице — Turbopack-воркер поднимался до
-  // ~3 ГБ и умирал от OOM-killer при холодной сборке (вчерашний
-  // успешный билд шёл по тёплому кэшу). experimental.cpus=1 —
-  // один воркер; memoryLimit — жёсткий потолок воркера.
+  // v183r: сборка в отдельном воркере падает OOM (worker 3ГБ RSS,
+  // лимит кучи до него не доходит); in-process сборка уважает
+  // NODE_OPTIONS --max-old-space-size
   experimental: {
-    cpus: 1,
-    workerThreads: false,
+    webpackBuildWorker: false,
   },
 };
 
