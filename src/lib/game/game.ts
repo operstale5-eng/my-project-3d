@@ -29,7 +29,7 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
-import { loadNatureKit, buildNatureInstance, tickNature, placeNatureInstanced, natureInstCounts, natureCellMeshes } from './nature'
+import { loadNatureKit, buildNatureInstance, tickNature, placeNatureInstanced, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, naturePacked } from './nature'
 import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
@@ -873,33 +873,42 @@ export class Game {
       const ultra = this.settings.quality === 'ultra'
       const hi2 = this.settings.quality !== 'low'
       // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
-      // v183 «БЮДЖЕТ ТРЕУГОЛЬНИКОВ»: рассадка v179 была неподъёмной —
-      // 735 сосен × 477К трис = 350 млн трис/кадр (ultra), плюс дубы
-      // 792К. Теперь: МАССОВАЯ рассадка идёт децимированными _lod
-      // (pine_lod 7К / tree_lod 71К / oak_lod 22К / birch 13К /
-      // oak_group 14К), а тяжёлые сканы — только героическими
-      // единицами (см. блок 2). Итог: ~950 деревьев ≈ 25 млн трис.
-      // хвойные: сосна-лод (90%) + дерево-лод (10%); лиственные:
-      // берёзы-скан (30%) + группа дубов (45%) + изогнутая берёза-лод (25%)
-      // v185 «НА ВСЮ КАРТУ»: деревьев БОЛЬШЕ (~1710 против ~1520), а
-      // трис МЕНЬШЕ: tree_lod (71К) теперь 10% вместо 30%; плюс
-      // ячеистый фрустум-каллинг в nature.ts — лес за спиной камеры
-      // и вне теневого фрустума больше не шейпится (было ~116 М трис)
+      // v186 «НАСТОЯЩИЙ ЛЕС»: v185 было ~1710 деревьев (6.7/га —
+      // саванна по лесоводным нормам), юзер справедливо не увидел
+      // «лес на всю карту». Теперь world.ts даёт джиттер-сетку 12 м
+      // с шумовыми полянами (~40-55К точек), а здесь — трёхуровневый
+      // LOD-микс:
+      //  • МАССА (вся карта): pine_lod2 673 трис / oak_group_lod 3.9К /
+      //    birch_lod 5.2К — бюджет ~3М трис на кадр (sweet spot)
+      //  • БЛИЖНЯЯ ЗОНА (каждый 7-й, <550 м от спавна): pine_lod 7К /
+      //    oak_group 14.5К / birch 13К — детализация у игрока
+      //  • ГЕРОИ (каждый ~250-й): полные сканы дуба/сосны
+      // Тени решает updateNatureShadowCulling() — только ячейки
+      // в 260 м от игрока (теневая камера 300×300 м дальше не видит)
       let trees = 0
+      const spawn = this.player.pos
+      let idx = 0
       for (const sp of NATURE_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
+        idx++
+        // ближайшая к спавну зона получает детальные модели —
+        // игрок стартует в Луговом, роща там уже героическая
+        const nearSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z) < 550
+        const detail = nearSpawn || (idx % 7 === 0)
         let key: string
-        if (sp.conifer) key = rand() < 0.9 ? 'pine_lod' : 'tree_lod'
-        else key = rand() < 0.3 ? 'birch' : rand() < 0.62 ? 'oak_group' : 'birch_twist_lod'
+        if (sp.conifer) key = detail ? (rand() < 0.9 ? 'pine_lod' : 'tree_lod') : 'pine_lod2'
+        else key = detail ? (rand() < 0.3 ? 'birch' : rand() < 0.62 ? 'oak_group' : 'birch_twist_lod')
+          : (rand() < 0.45 ? 'oak_group_lod' : rand() < 0.78 ? 'birch_lod' : 'oak_group')
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, h, 0.25)) trees++
       }
       // ---- 2. ГЕРОЙСКИЕ ДУБЫ: Savernake-скан — редко, крупно ----
-      // (792К трис — не для сплошного леса; v185: 18 великанов вместо
-      // 40 — 14 М трис вместо 32 М, а плотность леса ВЫШЕ (блок 1))
+      // (792К трис — не для сплошного леса; v186: плотность леса
+      // выросла ×25, героев разредили до ~20 на ultra — великанов
+      // видно на опушках, а чаща из массовых LOD)
       let oaks = 0
-      const oakEvery = Math.max(24, Math.round(NATURE_SPOTS.length / (ultra ? 18 : hi2 ? 12 : 8)))
+      const oakEvery = Math.max(60, Math.round(NATURE_SPOTS.length / (ultra ? 20 : hi2 ? 14 : 9)))
       for (let i = 0; i < NATURE_SPOTS.length; i += oakEvery) {
         const sp = NATURE_SPOTS[i]
         const y = meshY(sp.x, sp.z)
@@ -917,14 +926,16 @@ export class Game {
           if (placeNatureInstanced(this.scene, 'pine', sp.x, sp.z, y, 12 + rand() * 4, 0.3)) pines++
         }
       }
-      // ---- 3. КУСТЫ ПО ВСЕМУ ОСТРОВУ (v185: масса — bush_lod2 17К;
-      // каждый 9-й — полный куст-скан 135К, герой зарослей) ----
+      // ---- 3. КУСТЫ ПО ВСЕМУ ОСТРОВУ (v186: кустов ×3 от v185;
+      // масса — bush_lod3 2.3К трис, каждый 12-й детальный bush_lod2
+      // 17.6К, каждый ~60-й — полный куст-скан 135К, герой) ----
       let bushes = 0
       let bushI = 0
       for (const sp of BUSH_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
-        const key = (bushI++ % 9 === 0) ? 'bush' : 'bush_lod2'
+        const m = bushI++
+        const key = m % 60 === 0 ? 'bush' : m % 12 === 0 ? 'bush_lod2' : 'bush_lod3'
         if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
       }
       // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
@@ -968,6 +979,13 @@ export class Game {
       // ---- 5b. v183: СТАТИЧНАЯ ТРАВА-GLB по всему острову ----
       // (заменяет процедурные конусы world.ts; grass_yard 5.2К трис,
       // атлас-упаковка + InstancedMesh = 1 draw call)
+      // v186 «ТРАВА НА ВСЮ КАРТУ»: сетка 9 м из world.ts даёт ~20К
+      // пучков (вместо 2400 рандомных); дальность скрывает НЕ
+      // геометрия, а onBeforeCompile-шейдер: fade после 120 м,
+      // полный прозрачный обрыв на 150 м (Skyrim Ultra 100 м,
+      // Unity max 250 м, GoT ~83К травинок — мы в том же бюджете:
+      // 20К × 5.2К трис = 104М… стоп, пучки в ячейках 200 м и
+      // фрустум-каллинг режут до ~3-5К видимых ≈ 20М трис)
       {
         let staticGrass = 0
         for (const sp of GRASS_SPOTS) {
@@ -5108,6 +5126,10 @@ export class Game {
     this.matchTime += dt
     // v173: анимации растительности (травы со скринов юзера)
     tickNature(dt)
+    // v186 «ТЕНИ ПО ДИСТАНЦИИ»: castShadow только у ячеек леса
+    // в 260 м от игрока (теневая камера 300×300 м дальше не видит,
+    // а вершинный теневой проход по всему лесу — двойная цена кадра)
+    updateNatureShadowCulling(this.player.pos.x, this.player.pos.z)
     // v29 «ЗАКАТ»/v76 «ЦИКЛОН»: состояние дня — в начале кадра (до
     // всех consumers). БР: расписание 630 с ОДНОСТОРОННЕЕ (утро→
     // ночь, эндшпиль в темноте — контракт v33 не тронут). СВОБОДНЫЙ
