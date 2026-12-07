@@ -1,6 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* v185 «СБОРКА ПАДАЛА» (второй раз, v88 — тогда были upload/download):
+ * tailwind-oxide при авто-детекции сканирует ВСЁ, что не в .gitignore,
+ * включая public/ — 327 МБ бинарных GLB-моделей и текстур. Сканер
+ * грузит их в память → OOM-убийца песочницы убивал и postcss-воркер
+ * (Turbopack «failed to receive message»), и весь next build (137) —
+ * на этапе «Creating an optimized production build». public/ — чистые
+ * бинарники без классов, исключаем из скана: классы живут в src/** */
+@source not "../../public";
+
 
 @custom-variant dark (&:is(.dark *));
 

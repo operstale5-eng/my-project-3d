@@ -2293,11 +2293,14 @@ export interface WorldData {
   sunGroup: THREE.Group
   skyUniforms: {
     topColor: { value: THREE.Color }; bottomColor: { value: THREE.Color };
-    /** v183: HDRI-панорама на куполе (см. шейдер купола) */
-    uHdriMap: { value: THREE.Texture | null }
-    uHdriMix: { value: number }
-    uHdriTint: { value: THREE.Color }
-    uHdriBright: { value: number }
+    /** v185 «ЖИВОЕ НЕБО»: динамика купола (см. шейдер купола) */
+    uSunDir: { value: THREE.Vector3 }
+    uSunCol: { value: THREE.Color }
+    uNightK: { value: number }
+    uCloudK: { value: number }
+    uRain: { value: number }
+    uTime: { value: number }
+    uCamPos: { value: THREE.Vector3 }
   }
   roads: THREE.Group
   /** v167 «МОКРЫЙ АСФАЛЬТ»: материалы дорожных плит — game.ts
@@ -3498,24 +3501,31 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     scene.add(chMesh)
   }
 
-  // ---------- Небо-купол с градиентом + солнце ----------
-  // v183 «НЕБО НА КУПОЛЕ»: HDRI-панорама рисуется НА ЭТОМ куполе
-  // (шейдер ниже), а НЕ как scene.background. Причина: текстура-фон
-  // в three.js рисуется fullscreen-квадом с depthTest:false В КАЖДОМ
-  // renderer.render() — второй проход вьюмодели (слой 1, v83) ею
-  // перекрывал мировой проход: в 1-м лице оставалась одна панорама
-  // (репорт «просто кружусь на месте»), v84-фикс лечил только фон-
-  // ЦВЕТ (forceClear), на текстуру он не действует. Купол же —
-  // обычный меш сцены: рисуется один раз, во всех режимах камеры.
+  // ---------- Небо-купол: v185 «ЖИВОЕ НЕБО» ----------
+  // ДО v183 купол был градиентом, красился палитрой daycycle (цвета
+  // ходили за солнцем весь день); v183 закрыл его HDRI-фотографией —
+  // красиво, но МЁРТВОЕ: пиксели не двигаются, солнце «ездит» по
+  // статичной панораме. v185: ЖИВОЙ купол — та же палитра daycycle
+  // (цвета меняются, как до текстур) + ми-рассеяние вокруг солнца
+  // (гало едет за солнцем) + дрейфующий циррус + ACES/тонмаппинг
+  // в общем пайплайне с моделями (качество — как у моделей).
   const skyUniforms = {
     topColor: { value: new THREE.Color(0x5f97cf) },
     bottomColor: { value: new THREE.Color(0xd9e6ec) },
-    // v183: HDRI-панорама на куполе (заполняет game.ts после загрузки
-    // sky_day_2k.hdr; пока null — классический градиент сверху)
-    uHdriMap: { value: null as THREE.Texture | null },
-    uHdriMix: { value: 0 },          // 0=градиент … 1=панорама
-    uHdriTint: { value: new THREE.Color(1, 1, 1) }, // день/ночь/дождь
-    uHdriBright: { value: 1.0 },     // ~ backgroundIntensity 0.85
+    /** v185: направление на солнце (day.sunRawDir, каждый кадр) */
+    uSunDir: { value: new THREE.Vector3(0.4, 0.8, -0.3).normalize() },
+    /** v185: цвет/яркость солнца (day.sun × sunI) */
+    uSunCol: { value: new THREE.Color(1, 1, 1) },
+    /** v185: ночь 0..1 (гасим гало) */
+    uNightK: { value: 0 },
+    /** v185: облачность фронта 0..1 (циррус уступает вате) */
+    uCloudK: { value: 0.15 },
+    /** v185: дождь 0..1 */
+    uRain: { value: 0 },
+    /** v185: время (с) — ветер тащит циррус */
+    uTime: { value: 0 },
+    /** v185: позиция камеры — циррус заякорен в МИР (параллакс) */
+    uCamPos: { value: new THREE.Vector3() },
   }
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -3529,33 +3539,69 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       }`,
     fragmentShader: `uniform vec3 topColor;
       uniform vec3 bottomColor;
-      uniform sampler2D uHdriMap;
-      uniform float uHdriMix;
-      uniform vec3 uHdriTint;
-      uniform float uHdriBright;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunCol;
+      uniform float uNightK;
+      uniform float uCloudK;
+      uniform float uRain;
+      uniform float uTime;
+      uniform vec3 uCamPos;
       varying vec3 vDir;
-      // equirect-развёртка как у three.js-фона (common.glsl equirectUv)
-      vec2 equirectUv(vec3 dir) {
-        return vec2(atan(dir.z, dir.x) * 0.15915494 + 0.5,
-                    asin(clamp(dir.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+      // ---- шум (значение + fbm) для дрейфующего цирруса ----
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+                  mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0, a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p = p * 2.03 + vec2(19.7, 7.3);
+          a *= 0.5;
+        }
+        return v;
       }
       void main() {
-        float h = clamp(normalize(vDir).y, -1.0, 1.0);
+        vec3 d = normalize(vDir);
+        float h = clamp(d.y, -1.0, 1.0);
         float t = pow(clamp(h + 0.06, 0.0, 1.0), 0.62);
-        vec3 grad = mix(bottomColor, topColor, t);
-        // v183: панорама в ЛОКАЛЬНЫХ координатах купола (купол
-        // позиционируется на камеру БЕЗ вращения — направления
-        // остаются мировыми), UV как у фоновой equirect-текстуры
-        vec3 sky = grad;
-        if (uHdriMix > 0.001) {
-          vec3 pano = texture2D(uHdriMap, equirectUv(normalize(vDir))).rgb
-                      * uHdriTint * uHdriBright;
-          sky = mix(grad, pano, uHdriMix);
+        vec3 sky = mix(bottomColor, topColor, t);
+        // ---- ми-рассеяние: гало вокруг солнца, ЕДЕТ за ним по небу;
+        // на низком солнце — тёплая краска (закатный воздух) ----
+        float cosSun = dot(d, uSunDir);
+        float sunUp = clamp(uSunDir.y * 2.2, 0.0, 1.0);
+        float glow = pow(max(cosSun, 0.0), 6.0) * 0.22 + pow(max(cosSun, 0.0), 48.0) * 0.6;
+        vec3 warm = mix(uSunCol * 1.3 + vec3(0.30, 0.08, -0.04), uSunCol, sunUp);
+        sky += warm * glow * (1.0 - uNightK * 0.85);
+        // ---- циррус 650 м: тонкий слой, дрейфует ветром; при фронте
+        // (вата из world.ts) слой редеет, в грозу — исчезает ----
+        if (d.y > 0.015) {
+          float dist = (650.0 - uCamPos.y) / d.y;
+          vec2 wp = (uCamPos + d * dist).xz;
+          vec2 uv = wp * 0.0016 + vec2(uTime * 0.006, uTime * 0.0023);
+          float n = fbm(uv * 3.0 + fbm(uv) * 0.6);
+          float clearK = clamp(1.0 - uCloudK * 1.8 - uRain * 0.8, 0.0, 1.0);
+          float cirr = smoothstep(0.5, 0.78, n) * 0.55 * clearK;
+          float band = smoothstep(0.015, 0.12, d.y);
+          vec3 cirCol = mix(bottomColor * 1.25 + vec3(0.05), uSunCol * 0.6 + topColor * 0.75, sunUp);
+          cirCol *= (1.0 - 0.45 * uNightK);
+          sky = mix(sky, cirCol, cirr * band);
         }
+        // дизеринг — гасит бандинг на плавных переходах
+        sky += vec3(hash21(d.xz * 211.0 + d.zy * 137.0) - 0.5) * 0.004;
         gl_FragColor = vec4(sky, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }`,
   })
-  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1500, 24, 15), skyMat)
+  const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 20), skyMat)
   skyMesh.frustumCulled = false
   skyMesh.renderOrder = -100
   scene.add(skyMesh)
@@ -18454,8 +18500,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // low-poly конусы не торчали между скан-деревьями
   const onGroveSite = (x: number, z: number): boolean =>
     Math.hypot(x + 180, z + 250) < 28
-  const coniferCount = ultra ? 1050 : hi ? 850 : 480
-  const decidCount = ultra ? 470 : hi ? 380 : 200
+  // v185 «НА ВСЮ КАРТУ»: плотность леса выше (карта 1600×1600 м,
+  // раньше 1520 деревьев на весь остров = 1 на ~950 м²): теперь
+  // ~1710 на ultra + кусты/трава/камни — см. также game.ts
+  // (LOD-микс и ячеистый фрустум-каллинг держат ФПС)
+  const coniferCount = ultra ? 1150 : hi ? 950 : 520
+  const decidCount = ultra ? 560 : hi ? 460 : 240
   const trunkGeo = new THREE.CylinderGeometry(0.28, 0.4, 4.2, 5)
   const crownGeo = new THREE.ConeGeometry(2.4, 6, 6)
   const trunkGeo2 = new THREE.CylinderGeometry(0.3, 0.42, 3.6, 5)
@@ -18627,7 +18677,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return false
   }
 
-  const bushCount = ultra ? 380 : hi ? 260 : 120
+  const bushCount = ultra ? 480 : hi ? 320 : 160
   // v179 «ИНТЕГРАЦИЯ»: процедурные сферы-кусты УБРАНЫ — точки
   // копятся в BUSH_SPOTS, game.ts рассаживает куст-скан GLB
   // (InstancedMesh). Радиус коллайдера — по модели
@@ -18686,7 +18736,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // копятся в GRASS_SPOTS (экспорт), рассадка в game.ts (initNatureIsland);
   // пучки анимированной травы у городов остаются клонами (микшеры).
   if (hi) {
-    const grassCount = ultra ? 2200 : 1200
+    const grassCount = ultra ? 2400 : 1400
     let placedGrass = 0
     let gguard = 0
     while (placedGrass < grassCount && gguard < grassCount * 5) {

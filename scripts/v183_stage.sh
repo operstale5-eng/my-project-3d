@@ -31,6 +31,13 @@ done
 mkdir -p "$STAGE/public/assets/v180/hdri"
 cp public/assets/v180/hdri/sky_day_2k.hdr "$STAGE/public/assets/v180/hdri/"
 
+# z-ai-config для SDK (/api/ai — ГОЛОСА ШТАБА): конфиг живёт в /etc
+# песочницы; на ZCode Sites его нет — кладём рядом с server.js
+if [ -f /etc/.z-ai-config ]; then
+  cp /etc/.z-ai-config "$STAGE/.z-ai-config"
+  chmod 444 "$STAGE/.z-ai-config"
+fi
+
 # start.sh (шаблон скилла, уже настроен на standalone server.js)
 cat > "$STAGE/start.sh" <<'EOF'
 #!/usr/bin/env bash
