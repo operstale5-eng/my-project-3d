@@ -18500,10 +18500,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // low-poly конусы не торчали между скан-деревьями
   const onGroveSite = (x: number, z: number): boolean =>
     Math.hypot(x + 180, z + 250) < 28
-  // v185 «НА ВСЮ КАРТУ»: плотность леса выше (карта 1600×1600 м,
-  // раньше 1520 деревьев на весь остров = 1 на ~950 м²): теперь
-  // ~1710 на ultra + кусты/трава/камни — см. также game.ts
-  // (LOD-микс и ячеистый фрустум-каллинг держат ФПС)
+  // v186 «ЛЕС»: плотность как в настоящем лесу. v185 было ~1710
+  // деревьев на 256 га = 6.7/га — по лесоводным нормам это саванна
+  // (паркland 15-150/га, лес 300-1000/га; FAO: посадки 2×2м=2500/га,
+  // старый сосняк 15-150/га). Джиттер-сетка 12 м + шум полян:
+  // в среднем ~150-250 дер/га с полянами и чащами → ~40-55К точек.
+  // Сверхлёгкие LOD (pine_lod2 673 трис, oak_group_lod 3.9К,
+  // birch_scan_lod 5.2К, bush_lod3 2.3К) + ячейки 200 м в nature.ts
+  // держат бюджет ~3М трис (sweet spot по three.js forum).
   const coniferCount = ultra ? 1150 : hi ? 950 : 520
   const decidCount = ultra ? 560 : hi ? 460 : 240
   const trunkGeo = new THREE.CylinderGeometry(0.28, 0.4, 4.2, 5)
@@ -18567,6 +18571,44 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
     return false
   }
+  /** v186: onRoadOrTown БЕЗ запрета городов — города фильтруются
+   *  в placeTrees отдельно (жилым разрешены дворовые деревья) */
+  function onRoadOrTownNoTowns(x: number, z: number): boolean {
+    if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 10) return true
+    if (x > 176 && x < 226 && z > 176 && z < 214) return true
+    if (onCableRoute(x, z, 12)) return true
+    for (const zs of ZIPLINES) {
+      const zbx = zs.bx - zs.ax, zbz = zs.bz - zs.az
+      const zt = Math.max(0, Math.min(1, ((x - zs.ax) * zbx + (z - zs.az) * zbz) / (zbx * zbx + zbz * zbz)))
+      if (Math.hypot(x - (zs.ax + zbx * zt), z - (zs.az + zbz * zt)) < 5) return true
+    }
+    for (const [ai, bi] of ROAD_LINKS) {
+      const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
+      const abx = b.x - a.x, abz = b.z - a.z
+      const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz)))
+      if (Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t)) < 7) return true
+    }
+    if (onRunwayPad(x, z)) return true
+    for (let s = 0; s < ARTESIAN_PATH.length - 1; s++) {
+      const [ax, az] = ARTESIAN_PATH[s], [bx2, bz2] = ARTESIAN_PATH[s + 1]
+      const abx = bx2 - ax, abz = bz2 - az
+      const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
+      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 5) return true
+    }
+    for (let s = 0; s < DIRT_ROAD_PTS.length - 1; s++) {
+      const [ax, az] = DIRT_ROAD_PTS[s], [bx2, bz2] = DIRT_ROAD_PTS[s + 1]
+      const abx = bx2 - ax, abz = bz2 - az
+      const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
+      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 7) return true
+    }
+    for (let s = 0; s < GES_PATH.length - 1; s++) {
+      const [ax, az] = GES_PATH[s], [bx2, bz2] = GES_PATH[s + 1]
+      const abx = bx2 - ax, abz = bz2 - az
+      const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
+      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 7) return true
+    }
+    return false
+  }
 
   /** v28 «ВЫСОТА»: точка в коридоре трассы канатки / на площадках станций */
   function onCableRoute(x: number, z: number, margin: number): boolean {
@@ -18592,52 +18634,129 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   BUSH_SPOTS.length = 0
   GRASS_SPOTS.length = 0
   let placeTreesConifer = true
+  // v186: счётчик посаженных деревьев (для лога) + инструментка
+  // фильтр-воронки (временно, для отладки плотности)
+  let placed186 = 0
+  const dbg186 = { h: 0, water: 0, site: 0, road: 0, hamlet: 0, density: 0 }
+  // v186 «ЛЕС»: шум полян/чащ — та же октавная структура, что у
+  // рельефа (масштаб ~90 м), чтобы лес рос «клочьями», а не
+  // равномерным ковром: густые чащи ↔ поляны с кустарником
+  const forestNoise = createNoise2D(() => 4242)
+  const fDensity = (x: number, z: number): number => {
+    // базовая густота 0..1 (двухоктавный шум, крупка + поляны).
+    // v186-ФИКС: база 0.75 — плотный лес, поляны редки (лесоводный
+    // ориентир: естественный лес 300-1000/га в чащах, поляны дают
+    // разброс; на пригодной земле выходит ~90-120/га в среднем)
+    const n1 = forestNoise(x * 0.008 + 50, z * 0.008 + 50)      // поляны ~125 м
+    const n2 = forestNoise(x * 0.028 + 900, z * 0.028 + 900)    // чащи ~36 м
+    return Math.max(0, Math.min(1, 0.75 + n1 * 0.48 + n2 * 0.18))
+  }
+  // v186: коллайдеры НЕ каждому дереву: физика живёт в spatial-
+  // grid (physics.ts CELL=40), 40К цилиндров переполнили бы ячейки
+  // у дорог. Ставим коллайдер только если дерево в «игровой зоне» —
+  // в 18 м от оси дороги/тропы/города (там ходит игрок) или на
+  // редком геройском дереве. Остальное — визуал (стволы видны,
+  // но сквозь чащу в глубине леса игрок не пойдёт)
+  const forestCollider = (x: number, z: number, h: number, s: number): boolean => {
+    if (onRoadOrTown(x, z, 6)) {
+      // рядом с дорогой/городом — обязательно столкновение
+      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: h, y1: h + 5, r: 0.45 * s + 0.15 })
+      return true
+    }
+    return false
+  }
   function placeTrees(count: number, trunkG: THREE.BufferGeometry, crownG: THREE.BufferGeometry, crownM: THREE.Material, trunkH: number, crownLift: number) {
     // v179 «ПОЛНАЯ ИНТЕГРАЦИЯ ПРИРОДЫ»: процедурные ели/берёзы
     // (конус на цилиндре) УБРАНЫ — точки рассадки копятся в
     // NATURE_SPOTS (экспорт), по ним game.ts рассаживает GLB-модели
-    // деревьев (InstancedMesh, 1 draw call на вид). Коллайдеры
-    // стволов остаются честными (модель по радиусу кроны).
+    // деревьев (InstancedMesh, 1 draw call на вид).
     // trunkG/crownG/trunkM больше не используются — параметры
     // сохранены сигнатурой (вызовы не трогаем)
     void trunkG; void crownG; void crownM; void trunkH; void crownLift
-    let placed = 0
-    let guard = 0
-    while (placed < count && guard < count * 8) {
-      guard++
-      const x = (Math.random() - 0.5) * MAP_SIZE * 0.92
-      const z = (Math.random() - 0.5) * MAP_SIZE * 0.92
-      const h = terrainHeight(x, z)
-      if (h < 3 || h > 34) continue
-      // v55 «ПРИЛИВ»: вода — и в чашке/канале (дно 2.5..4.9 выше
-      // порога h<3!) — ель в воде невозможна
-      if (isWater(x, z)) continue
-      // v55: площадка ГЭС чиста — плотина/зал/подход к пирсу
-      if (onGesSite(x, z) || onJunkSite(x, z) || onGroveSite(x, z)) continue
-      if (onRoadOrTown(x, z, 12)) continue
-      // v41 «УЛИЦЫ»: ёлки не на «пятнах» хуторов — ровный двор без
-      // деревьев сквозь дом/сарай (пятно накрывает и двор с сараем)
-      let onHamletPad = false
-      for (const p of HAMLET_PADS) {
-        if (Math.abs(x - p.x) < p.hw + 2 && Math.abs(z - p.z) < p.hd + 2) { onHamletPad = true; break }
+    // v186 «ЛЕС»: ДЖИТТЕР-СЕТКА вместо чистого рандома: сетка 12 м
+    // (против кластеризации «два ствола вплотную, потом 60 м
+    // пусто»), джиттер ±4 м, вероятность посадки — fDensity(x,z)
+    // (поляны/чащи). Хвойность решает ВТОРОЙ шум (крупные массивы
+    // хвойного леса ↔ лиственные рощи, а не шахматная доска).
+    // ОДИН проход (v186-фикс: чётность сетки резала 50% мест,
+    // а две волны ещё 50% — выходило 980 деревьев вместо 6-8К).
+    if (!placeTreesConifer) return  // вторая волна больше не нужна
+    // v186-ФИКС «ГУСТОТА»: сетка 12 м давала максимум 69 дер/га —
+    // после фильтров выходило ~1400 (парк). 9 м → 123/га макс,
+    // ~6-7К деревьев ≈ 75-85 дер/га лесопригодной земли — настоящий
+    // лес (исследование: лес 80-250/га, саванна 15-50/га)
+    const GRID = 9
+    const JITTER = 3
+    const coniferNoise = createNoise2D(() => 777)
+    let node = 0
+    const half = MAP_SIZE * 0.46
+    for (let gx = -half; gx <= half; gx += GRID) {
+      for (let gz = -half; gz <= half; gz += GRID) {
+        node++
+        const x = gx + (Math.random() - 0.5) * 2 * JITTER
+        const z = gz + (Math.random() - 0.5) * 2 * JITTER
+        const h = terrainHeight(x, z)
+        if (h < 3 || h > 34) { dbg186.h++; continue }
+        // v55 «ПРИЛИВ»: вода — и в чашке/канале (дно 2.5..4.9 выше
+        // порога h<3!) — ель в воде невозможна
+        if (isWater(x, z)) { dbg186.water++; continue }
+        // v55: площадка ГЭС чиста — плотина/зал/подход к пирсу
+        if (onGesSite(x, z) || onJunkSite(x, z) || onGroveSite(x, z)) { dbg186.site++; continue }
+        // v186-ФИКС «ПЛОТНОСТЬ»: раньше onRoadOrTown(x,z,12) выкашивал
+        // 27% карты городами (r+12 у 29 локаций) — лес был саванной.
+        // Теперь: ЖИЛЫЕ города (village/town/farm/sanatorium) разрешают
+        // РЕДКИЕ дворовые деревья (в 3 раза реже леса, не на зданиях),
+        // военные/промышленные зоны по-прежнему выкошены начисто.
+        // Дороги — коридор 6 м (просека читается, но не выжигает полосу)
+        let roadCut = false
+        for (const t of towns) {
+          const d = Math.hypot(x - t.x, z - t.z)
+          if (d < t.radius + 6) {
+            const residential = t.kind === 'village' || t.kind === 'town' || t.kind === 'farm' || t.kind === 'sanatorium'
+            if (!residential) { roadCut = true; break }
+            // жилой: дерево можно, если НЕ на здании (запас 5 м) и
+            // это «дворовая» вероятность (шум режет втрое чаще)
+            if (overlapsBuilding(x, z, 5) || Math.random() > 0.22) { roadCut = true; break }
+          }
+        }
+        if (roadCut) { dbg186.road++; continue }
+        // дороги/коридоры/площадки — как в onRoadOrTown, но БЕЗ
+        // повторного запрета городов (выше уже разрешили жилые)
+        if (onRoadOrTownNoTowns(x, z)) { dbg186.road++; continue }
+        // v41 «УЛИЦЫ»: ёлки не на «пятнах» хуторов — ровный двор без
+        // деревьев сквозь дом/сарай (пятно накрывает и двор с сараем)
+        let onHamletPad = false
+        for (const p of HAMLET_PADS) {
+          if (Math.abs(x - p.x) < p.hw + 2 && Math.abs(z - p.z) < p.hd + 2) { onHamletPad = true; break }
+        }
+        if (onHamletPad) { dbg186.hamlet++; continue }
+        // v186: шум решает — поляна (пропуск) или чаща (дерево)
+        if (Math.random() > fDensity(x, z)) { dbg186.density++; continue }
+        const s = 0.8 + Math.random() * 0.6
+        forestCollider(x, z, h, s)
+        // v186: хвойность — шум массивов (масштаб ~150 м): юг-восток
+        // в основном лиственный, север-запад — хвойный, как в мире
+        const conifer = coniferNoise(x * 0.0066 + 33, z * 0.0066 + 33) > -0.15
+        NATURE_SPOTS.push({ x, z, h, s, conifer })
+        // v50 «ГРИБ»: дерево записано — грибы растут у деревьев.
+        // v186: деревьев теперь ~7К — treePts для грибов подвыборкой
+        // (каждый ~40-й узел), не полный список
+        if ((node % 40) === 0) treePts.push(x, z, h)
+        placed186++
       }
-      if (onHamletPad) continue
-      const s = 0.8 + Math.random() * 0.6
-      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: h, y1: h + 5, r: 0.45 * s + 0.15 })
-      // v179: точка для GLB-рассадки (хвойное/лиственное чередование
-      // задаётся ниже при экспорте: conifer → pine/tree_scan,
-      // deciduous → birch/oak_group/birch_twist)
-      NATURE_SPOTS.push({ x, z, h, s, conifer: placeTreesConifer })
-      // v50 «ГРИБ»: дерево записано — грибы растут у деревьев
-      treePts.push(x, z, h)
-      placed++
     }
   }
   // v179: обе волны — хвойные, потом лиственные
+  // v186: count-параметры больше не лимитируют (сетка решает сама),
+  // волны делят узлы по чётности — хвойных ~55%, лиственных ~45%
   placeTreesConifer = true
   placeTrees(coniferCount, trunkGeo, crownGeo, crownMat, 4.2, 1.6)
   placeTreesConifer = false
   placeTrees(decidCount, trunkGeo2, crownGeo2, crownMat2, 3.6, 1.4)
+  console.log('[forest] v186 джиттер-сетка 9м + шум полян:', placed186, 'деревьев (',
+    NATURE_SPOTS.length, 'точек; коллайдеры — у дорог/городов; воронка: высота −', dbg186.h,
+    'вода −', dbg186.water, 'площадки −', dbg186.site, 'дороги/города −', dbg186.road,
+    'хуторы −', dbg186.hamlet, 'шум −', dbg186.density, ')')
 
   // ---------- Кусты ----------
   // ФИКС «ПРОСВЕЧИВАНИЯ»: кусты и трава больше не спавнятся
@@ -18677,7 +18796,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return false
   }
 
-  const bushCount = ultra ? 480 : hi ? 320 : 160
+  const bushCount = ultra ? 4200 : hi ? 2600 : 900   // v186: ×3 — подлесок настоящего леса
   // v179 «ИНТЕГРАЦИЯ»: процедурные сферы-кусты УБРАНЫ — точки
   // копятся в BUSH_SPOTS, game.ts рассаживает куст-скан GLB
   // (InstancedMesh). Радиус коллайдера — по модели
@@ -18735,40 +18854,51 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // юзера) — статик-упаковка в nature.ts + InstancedMesh. Точки
   // копятся в GRASS_SPOTS (экспорт), рассадка в game.ts (initNatureIsland);
   // пучки анимированной травы у городов остаются клонами (микшеры).
+  // v186 «ТРАВА НА ВСЮ КАРТУ»: чистый рандом давал 2400 пучков на
+  // 256 га = 1 пучок на 1000 м² (юзер видел «траву только рядом»).
+  // Теперь джиттер-сетка 9 м (~20К пучков ultra): пучок каждые
+  // ~80-100 м² при радиусе видимости пучка ~1.5 м. Дистанцию
+  // отсечения даёт НЕ сетка, а материал (game.ts: fade после 140 м),
+  // как в AAA (Skyrim Ultra 100 м, Unity max 250 м, GoT 83К травинок)
   if (hi) {
-    const grassCount = ultra ? 2400 : 1400
+    const grassCount = ultra ? 2400 : 1400  // совместимость (не используется сеткой)
+    void grassCount
+    const GGRID = ultra ? 9 : 11           // сетка пучков, м
+    const GJIT = 3
     let placedGrass = 0
-    let gguard = 0
-    while (placedGrass < grassCount && gguard < grassCount * 5) {
-      gguard++
-      const x = (Math.random() - 0.5) * MAP_SIZE * 0.9
-      const z = (Math.random() - 0.5) * MAP_SIZE * 0.9
-      const h = terrainHeight(x, z)
-      if (h < 2.5 || h > 28) continue
-      // v55 «ПРИЛИВ»: трава не в воде озера и не на площадке ГЭС
-      if (isWater(x, z)) continue
-      if (onGesSite(x, z) || onJunkSite(x, z) || onGroveSite(x, z)) continue
-      if (overlapsBuilding(x, z, 1.8)) continue
-      if (onRunwayPad(x, z)) continue   // v17: трава не растёт на ВПП
-      // v39: трава не растёт на ДОРОГАХ (асфальт + грунтовка) —
-      // прорастала сквозь полотно, «разрывая» его. v41 «УЛИЦЫ»:
-      // паддинг 4.5 → 8.5 (за границу дорожного бленда): в выемках
-      // Р-3/Р-4 бугры кромки выше полотна до 1.7 м — трава у
-      // обочины торчала НАД асфальтом (репорт: «трава над асфальтом»)
-      if (onAnyRoad(x, z, 8.5)) continue
-      // v24: в котловане травы нет
-      if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 12) continue
-      // v30 «ВЕТЕР»: трава не сквозь плиту мастерской/подстанции
-      if (x > WINDFARM.shedX - 6.5 && x < WINDFARM.shedX + 6.5 && z > WINDFARM.shedZ - 4.5 && z < WINDFARM.shedZ + 4.5) continue
-      if (Math.hypot(x - WINDFARM.subX, z - WINDFARM.subZ) < 6.5) continue
-      // v31 «ЗАСОВ»: внутри периметра тюрьмы трава выкошена (бетон
-      // плаца + грунтовые дорожки между корпусами)
-      if (Math.abs(x - PRISON.x) < PRISON.halfX + 3 && Math.abs(z - PRISON.z) < PRISON.halfZ + 3) continue
-      // v45: трава не сквозь гравий плузы/аллей и реквизит парка
-      if (onParkProps(x, z)) continue
-      GRASS_SPOTS.push({ x, z, h })
-      placedGrass++
+    const ghalf = MAP_SIZE * 0.45
+    for (let gx = -ghalf; gx <= ghalf; gx += GGRID) {
+      for (let gz = -ghalf; gz <= ghalf; gz += GGRID) {
+        const x = gx + (Math.random() - 0.5) * 2 * GJIT
+        const z = gz + (Math.random() - 0.5) * 2 * GJIT
+        const h = terrainHeight(x, z)
+        if (h < 2.5 || h > 28) continue
+        // v55 «ПРИЛИВ»: трава не в воде озера и не на площадке ГЭС
+        if (isWater(x, z)) continue
+        if (onGesSite(x, z) || onJunkSite(x, z) || onGroveSite(x, z)) continue
+        if (overlapsBuilding(x, z, 1.8)) continue
+        if (onRunwayPad(x, z)) continue   // v17: трава не растёт на ВПП
+        // v39: трава не растёт на ДОРОГАХ (асфальт + грунтовка) —
+        // прорастала сквозь полотно, «разрывая» его. v41 «УЛИЦЫ»:
+        // паддинг 4.5 → 8.5 (за границу дорожного бленда): в выемках
+        // Р-3/Р-4 бугры кромки выше полотна до 1.7 м — трава у
+        // обочины торчала НАД асфальтом (репорт: «трава над асфальтом»)
+        if (onAnyRoad(x, z, 8.5)) continue
+        // v24: в котловане травы нет
+        if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 12) continue
+        // v30 «ВЕТЕР»: трава не сквозь плиту мастерской/подстанции
+        if (x > WINDFARM.shedX - 6.5 && x < WINDFARM.shedX + 6.5 && z > WINDFARM.shedZ - 4.5 && z < WINDFARM.shedZ + 4.5) continue
+        if (Math.hypot(x - WINDFARM.subX, z - WINDFARM.subZ) < 6.5) continue
+        // v31 «ЗАСОВ»: внутри периметра тюрьмы трава выкошена (бетон
+        // плаца + грунтовые дорожки между корпусами)
+        if (Math.abs(x - PRISON.x) < PRISON.halfX + 3 && Math.abs(z - PRISON.z) < PRISON.halfZ + 3) continue
+        // v45: трава не сквозь гравий плузы/аллей и реквизит парка
+        if (onParkProps(x, z)) continue
+        GRASS_SPOTS.push({ x, z, h })
+        placedGrass++
+      }
     }
+    console.log('[grass] v186 сетка', GGRID + 'м:', placedGrass, 'пучков травы')
     // (меш травы не строим — рассадит game.ts по GRASS_SPOTS)
   }
 

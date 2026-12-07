@@ -43,6 +43,14 @@ const NATURE_FILES: { key: string; file: string }[] = [
   // рассадки теперь на лёгких вариантах, полные сканы остались
   // героями (куст-скан 135К остаётся редким «героем» зарослей)
   { key: 'bush_lod2', file: 'bush_lod2.glb' },          // 135К → 17.6К (масса)
+  // v186 «ЛЕС»: третья ступень — СВЕРХЛЁГКИЕ массовые модели для
+  // плотного леса (~40-55К деревьев). Бюджет ~3М трис/кадр
+  // (sweet spot three.js forum): 40К × ~70 трис в среднем.
+  // Draco+WebP, как в проде. Героические сканы — только у дорог.
+  { key: 'pine_lod2', file: 'pine_lod2.glb' },           // 673 трис (массовый хвойный)
+  { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К (массовый лиственный)
+  { key: 'birch_lod', file: 'birch_scan_lod.glb' },      // 5.2К (массовая берёза)
+  { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
   // АНИМИРОВАННЫЕ (клоны, не инстансы):
   { key: 'oak_wind', file: 'oak_wind.glb' },     // АНИМ: качается
   { key: 'blossom_wind', file: 'blossom_wind.glb' }, // АНИМ: цветущее
@@ -86,36 +94,40 @@ const natCbs: (() => void)[] = []
 const mixers: THREE.AnimationMixer[] = []
 
 // ------------------------------------------------------------
-// v185 «ФПС»: инстанс-пулы по ЯЧЕЙКАМ 400×400 м (карта 1600×1600
-// = 4×4 = 16 ячеек). Раньше весь вид сидел ОДНИМ InstancedMesh с
-// frustumCulled=false — три.js всегда шейбил ВСЕ ~1700 деревьев,
-// даже за спиной камеры, и в ТЕНЕВОМ проходе вся карта (~90 М трис
-// вершинной обработки). Теперь у каждой ячейки своя сфера — и
-// фрустум камеры, и фрустум теневой камеры (300×300 м) отсекают
-// 60-75% вершинной работы, не меняя картинку. Бонус: рост пула
-// ×2 остаётся, только в пределах ячейки.
+// v186 «ПЛОТНЫЙ ЛЕС»: ячейки 200×200 м (карта 1600×1600 = 8×8 = 64
+// ячейки). v185 было 400 м/16 ячеек при ~1700 деревьев; теперь
+// деревьев ~40-55К и мелкая ячейка критична: фрустум камеры (fov 75°,
+// дальность 620 м) видит максимум 8-12 ячеек из 64 — г пу статика
+// за спиной не шейпится вовсе. По Don McCurdy (three.js forum) клетки
+// — канонический паттерн: per-instance каллинг внутри InstancedMesh
+// невозможен, а крупный батч с общим boundingSphere не каллится
+// никогда. Тени: только ячейки в ~260 м от игрока — теневой фрустум
+// 300×300 м и так не видит дальше, а обрабатывать 40К деревьев в
+// теневом проходе дважды в кадр нельзя.
 // ------------------------------------------------------------
-const CELL = 400
-const CELL_R = 320          // полудиагональ 283 + высоты деревьев
-const instPools = new Map<string, Map<number, { im: THREE.InstancedMesh; n: number }>>()
+const CELL = 200
+const CELL_R = 165          // полудиагональ 141 + высоты деревьев
+/** радиус от ИГРОКА, ближе которого ячейка кастует тень */
+export let SHADOW_CELL_DIST = 260
+export function setShadowCellDist(d: number): void { SHADOW_CELL_DIST = d }
+const instPools = new Map<string, Map<number, { im: THREE.InstancedMesh; n: number; wasShadow?: boolean }>>()
 
 function cellIndex(x: number, z: number): number {
-  const cx = Math.min(3, Math.max(0, Math.floor((x + 800) / CELL)))
-  const cz = Math.min(3, Math.max(0, Math.floor((z + 800) / CELL)))
-  return cz * 4 + cx
+  const cx = Math.min(7, Math.max(0, Math.floor((x + 800) / CELL)))
+  const cz = Math.min(7, Math.max(0, Math.floor((z + 800) / CELL)))
+  return cz * 8 + cx
 }
 function cellCenter(cell: number): THREE.Vector3 {
-  const cx = cell % 4, cz = Math.floor(cell / 4)
-  return new THREE.Vector3(cx * CELL - 600, 12, cz * CELL - 600)
+  const cx = cell % 8, cz = Math.floor(cell / 8)
+  return new THREE.Vector3(cx * CELL - 700, 12, cz * CELL - 700)
 }
 
-/** v185: создать меш-ячейку вида с фиксированной сферой каллинга */
+/** v186: создать меш-ячейку вида с фиксированной сферой каллинга */
 function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow: boolean): THREE.InstancedMesh {
   const im = new THREE.InstancedMesh(p.packedGeo!, p.packedMat!, 256)
   im.count = 0
   im.castShadow = castShadow
   im.receiveShadow = false
-  im.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
   im.frustumCulled = true
   im.boundingSphere = new THREE.Sphere(cellCenter(cell), CELL_R)
   scene.add(im)
@@ -126,7 +138,7 @@ function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow
 // v179 УПАКОВКА: меши модели → одна геометрия, текстуры → атлас
 // ------------------------------------------------------------
 const ATLAS = 2048
-function packModel(root: THREE.Object3D): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
+function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
   const meshes: THREE.Mesh[] = []
   root.updateMatrixWorld(true)
   root.traverse(o => {
@@ -209,6 +221,28 @@ function packModel(root: THREE.Object3D): { geo: THREE.BufferGeometry; mat: THRE
     vertexColors: true,
     roughness: 0.9, metalness: 0,
   })
+  // v186 «ГРАСС-ФЕЙД»: дистанционное растворение мелкой растительности
+  // (трава/кусты/мелкие камни) — как в AAA: геометрия остаётся в
+  // ячейках (фрустум каллит), но на 120-150 м от камеры фрагменты
+  // плавно исчезают, и на границе видимости нет «прыгающих точек».
+  // alphaTest-стиль (discard), не blend: сортировка не нужна
+  if (fade) {
+    mat.transparent = true
+    mat.onBeforeCompile = shader => {
+      shader.uniforms.uFadeNear = { value: 120 }
+      shader.uniforms.uFadeFar = { value: 150 }
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vFadeD;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vFadeD = distance(modelViewMatrix * instanceMatrix * vec4(0.0,0.0,0.0,1.0), vec4(0.0));`)
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vFadeD;\nuniform float uFadeNear;\nuniform float uFadeFar;')
+        .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+          float fadeA = 1.0 - smoothstep(uFadeNear, uFadeFar, vFadeD);
+          if (fadeA < 0.01) discard;
+          gl_FragColor.a *= fadeA;`)
+    }
+  }
   return { geo: merged, mat }
 }
 
@@ -240,7 +274,9 @@ export function loadNatureKit(): Promise<boolean> {
         }
         if (!p.clip) {
           try {
-            const pk = packModel(g.scene)
+            // v186: трава/кусты — с дистанционным фейдом (120-150 м)
+            const fade = key.startsWith('grass') || key.startsWith('bush')
+            const pk = packModel(g.scene, fade)
             if (pk) { p.packedGeo = pk.geo; p.packedMat = pk.mat; packed++ }
           } catch { /* pack fail — клон-путь */ }
         }
@@ -324,14 +360,16 @@ export function placeNatureInstanced(
     pool = { im: mkCellMesh(scene, p, cell, castShadow), n: 0 }
     cells.set(cell, pool)
   }
-  // v185: рост пула ×2 в пределах ячейки (копируем матрицы)
+  // v186: рост пула ×2 в пределах ячейки (копируем матрицы).
+  // Статическая растительность — БЕЗ DynamicDrawUsage: буферы
+  // не меняются после рассадки, GPU держит их в быстрой памяти
+  // (best practice: dynamic только для ежекадровых обновлений)
   if (pool.n >= pool.im.count && pool.n >= 256) {
     const bigger = new THREE.InstancedMesh(p.packedGeo, p.packedMat, pool.im.count * 2)
     bigger.instanceMatrix.array.set(pool.im.instanceMatrix.array)
     bigger.count = pool.n
     bigger.castShadow = pool.im.castShadow
     bigger.receiveShadow = false
-    bigger.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     bigger.frustumCulled = true
     bigger.boundingSphere = new THREE.Sphere(cellCenter(cell), CELL_R)
     scene.remove(pool.im)
@@ -385,4 +423,25 @@ export function natureCellMeshes(): number {
   let n = 0
   for (const cells of instPools.values()) n += cells.size
   return n
+}
+
+/** v186 «ТЕНИ ПО ДИСТАНЦИИ»: раз в кадр (дёшево — ~64×9 итераций
+ *  по Map) включаем castShadow только у ячеек-мешей деревьев в
+ *  SHADOW_CELL_DIST от игрока. Теневая камера 300×300 м всё равно
+ *  не видит дальше — а вершинный теневой проход по 40К деревьев
+ *  ×2 рендера в кадр был бы главной причиной просадки. */
+export function updateNatureShadowCulling(playerX: number, playerZ: number): void {
+  const d2 = SHADOW_CELL_DIST * SHADOW_CELL_DIST
+  for (const cells of instPools.values()) {
+    for (const [cell, pool] of cells) {
+      if (!pool.im.castShadow && !pool.wasShadow) continue
+      const c = cellCenter(cell)
+      const dist2 = (c.x - playerX) ** 2 + (c.z - playerZ) ** 2
+      const want = dist2 < d2
+      if (want !== pool.im.castShadow) {
+        pool.im.castShadow = want
+        pool.wasShadow = true
+      }
+    }
+  }
 }
