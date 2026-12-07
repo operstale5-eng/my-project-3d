@@ -39,6 +39,10 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'tree_lod', file: 'tree_scan_lod.glb' },      // 369К → 71К (лес)
   { key: 'bush_lod', file: 'bush_scan_lod.glb' },      // 135К → 58К (заросли)
   { key: 'birch_twist_lod', file: 'birch_twist_lod.glb' }, // 104К → 13К (лес)
+  // v185 «ФПС + НА ВСЮ КАРТУ»: вторая ступень децимации — массовые
+  // рассадки теперь на лёгких вариантах, полные сканы остались
+  // героями (куст-скан 135К остаётся редким «героем» зарослей)
+  { key: 'bush_lod2', file: 'bush_lod2.glb' },          // 135К → 17.6К (масса)
   // АНИМИРОВАННЫЕ (клоны, не инстансы):
   { key: 'oak_wind', file: 'oak_wind.glb' },     // АНИМ: качается
   { key: 'blossom_wind', file: 'blossom_wind.glb' }, // АНИМ: цветущее
@@ -55,6 +59,12 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'stump', file: 'tree_stump.glb' },              // пень
   { key: 'stump2', file: 'tree_stump2.glb' },            // второй пень
   { key: 'dead_branch', file: 'dead_branch.glb' },       // сухая ветка
+  // v185: их же децимации — рассадка на всю карту без риска ФПС
+  { key: 'rock_moss_lod', file: 'rock_moss_lod.glb' },     // 61К → 23К
+  { key: 'rock_moss2_lod', file: 'rock_moss2_lod.glb' },   // 55К → 15К
+  { key: 'stones_lod', file: 'stones_lod.glb' },           // 62К → 16К
+  { key: 'stump_lod', file: 'stump_lod.glb' },             // 39К → 22К
+  { key: 'stump2_lod', file: 'stump2_lod.glb' },           // 54К → 19К
 ]
 
 interface NatureProto {
@@ -74,8 +84,43 @@ let natPromise: Promise<boolean> | null = null
 const natCbs: (() => void)[] = []
 /** живые микшеры анимированной растительности */
 const mixers: THREE.AnimationMixer[] = []
-/** v179: инстанс-пулы по ключу */
-const instPools = new Map<string, { im: THREE.InstancedMesh; n: number }>()
+
+// ------------------------------------------------------------
+// v185 «ФПС»: инстанс-пулы по ЯЧЕЙКАМ 400×400 м (карта 1600×1600
+// = 4×4 = 16 ячеек). Раньше весь вид сидел ОДНИМ InstancedMesh с
+// frustumCulled=false — три.js всегда шейбил ВСЕ ~1700 деревьев,
+// даже за спиной камеры, и в ТЕНЕВОМ проходе вся карта (~90 М трис
+// вершинной обработки). Теперь у каждой ячейки своя сфера — и
+// фрустум камеры, и фрустум теневой камеры (300×300 м) отсекают
+// 60-75% вершинной работы, не меняя картинку. Бонус: рост пула
+// ×2 остаётся, только в пределах ячейки.
+// ------------------------------------------------------------
+const CELL = 400
+const CELL_R = 320          // полудиагональ 283 + высоты деревьев
+const instPools = new Map<string, Map<number, { im: THREE.InstancedMesh; n: number }>>()
+
+function cellIndex(x: number, z: number): number {
+  const cx = Math.min(3, Math.max(0, Math.floor((x + 800) / CELL)))
+  const cz = Math.min(3, Math.max(0, Math.floor((z + 800) / CELL)))
+  return cz * 4 + cx
+}
+function cellCenter(cell: number): THREE.Vector3 {
+  const cx = cell % 4, cz = Math.floor(cell / 4)
+  return new THREE.Vector3(cx * CELL - 600, 12, cz * CELL - 600)
+}
+
+/** v185: создать меш-ячейку вида с фиксированной сферой каллинга */
+function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow: boolean): THREE.InstancedMesh {
+  const im = new THREE.InstancedMesh(p.packedGeo!, p.packedMat!, 256)
+  im.count = 0
+  im.castShadow = castShadow
+  im.receiveShadow = false
+  im.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  im.frustumCulled = true
+  im.boundingSphere = new THREE.Sphere(cellCenter(cell), CELL_R)
+  scene.add(im)
+  return im
+}
 
 // ------------------------------------------------------------
 // v179 УПАКОВКА: меши модели → одна геометрия, текстуры → атлас
@@ -259,37 +304,36 @@ export function buildNatureInstance(key: string, heightM: number): THREE.Group |
 const _m4 = new THREE.Matrix4()
 const _v3 = new THREE.Vector3()
 
-/** v179: статичный инстанс через пул InstancedMesh — ВЕСЬ вид
- *  деревьев = 1 draw call. Возвращает true если поставлено. */
+/** v179→v185: статичный инстанс через ячеистый пул InstancedMesh.
+ * МЕШИ деревьев (высота >2.5 м) КАСТУЮТ ТЕНЬ, мелочь (трава/кусты/
+ * камни/пни) — нет: раньше каждый пул с castShadow=true отправлял в
+ * теневой проход и 12М трис травы, и 27М кустов — половина цены
+ * рендера уходила в тень от травинок. Возвращает true если поставлено. */
 export function placeNatureInstanced(
   scene: THREE.Scene, key: string,
   x: number, z: number, groundY: number, heightM: number, sink = 0.15,
 ): boolean {
   const p = protos.get(key)
   if (!p?.packedGeo || !p?.packedMat) return false
-  let pool = instPools.get(key)
+  const cell = cellIndex(x, z)
+  let cells = instPools.get(key)
+  if (!cells) { cells = new Map(); instPools.set(key, cells) }
+  let pool = cells.get(cell)
+  const castShadow = heightM > 2.5
   if (!pool) {
-    const im = new THREE.InstancedMesh(p.packedGeo, p.packedMat, 512)
-    im.count = 0
-    im.castShadow = true
-    im.receiveShadow = false
-    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    // инстансы по всему острову: единый bbox чанка не имеет смысла
-    im.frustumCulled = false
-    scene.add(im)
-    pool = { im, n: 0 }
-    instPools.set(key, pool)
+    pool = { im: mkCellMesh(scene, p, cell, castShadow), n: 0 }
+    cells.set(cell, pool)
   }
-  // v179: динамический рост пула (лес > 512 — расширяем ×2,
-  // копируя матрицы; дешевле, чем держать 4096 пустых сразу)
-  if (pool.n >= pool.im.count && pool.n >= 512) {
+  // v185: рост пула ×2 в пределах ячейки (копируем матрицы)
+  if (pool.n >= pool.im.count && pool.n >= 256) {
     const bigger = new THREE.InstancedMesh(p.packedGeo, p.packedMat, pool.im.count * 2)
     bigger.instanceMatrix.array.set(pool.im.instanceMatrix.array)
     bigger.count = pool.n
-    bigger.castShadow = true
+    bigger.castShadow = pool.im.castShadow
     bigger.receiveShadow = false
     bigger.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    bigger.frustumCulled = false
+    bigger.frustumCulled = true
+    bigger.boundingSphere = new THREE.Sphere(cellCenter(cell), CELL_R)
     scene.remove(pool.im)
     pool.im.dispose()
     scene.add(bigger)
@@ -325,9 +369,20 @@ export function natureKeys(): string[] {
   return [...protos.keys()]
 }
 
-/** v179: итоговое число инстансов по видам (пруфы) */
+/** v185: итоговое число инстансов по видам (пруфы, сумма ячеек) */
 export function natureInstCounts(): Record<string, number> {
   const out: Record<string, number> = {}
-  for (const [k, v] of instPools) out[k] = v.n
+  for (const [k, cells] of instPools) {
+    let n = 0
+    for (const c of cells.values()) n += c.n
+    out[k] = n
+  }
   return out
+}
+
+/** v185: число ячеек-мешей (draw calls растительности) */
+export function natureCellMeshes(): number {
+  let n = 0
+  for (const cells of instPools.values()) n += cells.size
+  return n
 }

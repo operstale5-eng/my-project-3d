@@ -29,7 +29,7 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
-import { loadNatureKit, buildNatureInstance, tickNature, placeNatureInstanced, natureInstCounts } from './nature'
+import { loadNatureKit, buildNatureInstance, tickNature, placeNatureInstanced, natureInstCounts, natureCellMeshes } from './nature'
 import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
@@ -847,10 +847,6 @@ export class Game {
   private _shadowTexel = 0.1
   // v15 «ШТУРМ»: цвет молочной дымки (низ неба в туман)
   private _milkColor = new THREE.Color(0xc5ccd0)
-  /** v183: белый — якорь тонировки HDRI-панорамы купола */
-  private _whiteColor = new THREE.Color(1, 1, 1)
-  /** v183: HDRI прибыл раньше buildWorld — применит первый кадр */
-  private _skyHdriPending: THREE.Texture | null = null
   // v29 «ЗАКАТ»: направление на солнце (едет по небу весь матч)
   // и базовая интенсивность (после погодных множителей)
   private _sunDir = new THREE.Vector3()
@@ -875,6 +871,7 @@ export class Game {
       const rand = this.rand
       const meshY = this.world.meshHeight
       const ultra = this.settings.quality === 'ultra'
+      const hi2 = this.settings.quality !== 'low'
       // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
       // v183 «БЮДЖЕТ ТРЕУГОЛЬНИКОВ»: рассадка v179 была неподъёмной —
       // 735 сосен × 477К трис = 350 млн трис/кадр (ultra), плюс дубы
@@ -882,48 +879,52 @@ export class Game {
       // (pine_lod 7К / tree_lod 71К / oak_lod 22К / birch 13К /
       // oak_group 14К), а тяжёлые сканы — только героическими
       // единицами (см. блок 2). Итог: ~950 деревьев ≈ 25 млн трис.
-      // хвойные: сосна-лод (70%) + дерево-лод (30%); лиственные:
-      // берёзы-скан (35%) + группа дубов (35%) + изогнутая берёза-лод (30%)
+      // хвойные: сосна-лод (90%) + дерево-лод (10%); лиственные:
+      // берёзы-скан (30%) + группа дубов (45%) + изогнутая берёза-лод (25%)
+      // v185 «НА ВСЮ КАРТУ»: деревьев БОЛЬШЕ (~1710 против ~1520), а
+      // трис МЕНЬШЕ: tree_lod (71К) теперь 10% вместо 30%; плюс
+      // ячеистый фрустум-каллинг в nature.ts — лес за спиной камеры
+      // и вне теневого фрустума больше не шейпится (было ~116 М трис)
       let trees = 0
       for (const sp of NATURE_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
         let key: string
-        if (sp.conifer) key = rand() < 0.7 ? 'pine_lod' : 'tree_lod'
-        else key = rand() < 0.35 ? 'birch' : rand() < 0.54 ? 'oak_group' : 'birch_twist_lod'
+        if (sp.conifer) key = rand() < 0.9 ? 'pine_lod' : 'tree_lod'
+        else key = rand() < 0.3 ? 'birch' : rand() < 0.62 ? 'oak_group' : 'birch_twist_lod'
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, h, 0.25)) trees++
       }
       // ---- 2. ГЕРОЙСКИЕ ДУБЫ: Savernake-скан — редко, крупно ----
-      // (792К трис — не для сплошного леса; единичные великаны)
+      // (792К трис — не для сплошного леса; v185: 18 великанов вместо
+      // 40 — 14 М трис вместо 32 М, а плотность леса ВЫШЕ (блок 1))
       let oaks = 0
-      const oakEvery = Math.max(24, Math.floor(NATURE_SPOTS.length / 40))
+      const oakEvery = Math.max(24, Math.round(NATURE_SPOTS.length / (ultra ? 18 : hi2 ? 12 : 8)))
       for (let i = 0; i < NATURE_SPOTS.length; i += oakEvery) {
         const sp = NATURE_SPOTS[i]
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
         if (placeNatureInstanced(this.scene, 'oak', sp.x, sp.z, y, 14 + rand() * 5, 0.3)) oaks++
       }
-      // ---- 2b. v183: ГЕРОИЧЕСКИЕ СОСНЫ (полный скан 477К) — на
-      // видных местах берегов: опушки/мысы, по 5-8 шт на весь остров
+      // ---- 2b. v183: ГЕРОЙЧЕСКИЕ СОСНЫ (полный скан 477К) — на
+      // видных местах берегов: опушки/мысы, по 5 на весь остров ----
       {
         let pines = 0
-        for (let i = 3; i < NATURE_SPOTS.length && pines < 8; i += Math.max(37, Math.floor(NATURE_SPOTS.length / 8))) {
+        for (let i = 3; i < NATURE_SPOTS.length && pines < 5; i += Math.max(37, Math.floor(NATURE_SPOTS.length / 5))) {
           const sp = NATURE_SPOTS[i]
           const y = meshY(sp.x, sp.z)
           if (!isFinite(y)) continue
           if (placeNatureInstanced(this.scene, 'pine', sp.x, sp.z, y, 12 + rand() * 4, 0.3)) pines++
         }
       }
-      // ---- 3. КУСТЫ по всему острову (bush_lod, инстансы) ----
-      // v183: куст-скан 135К трис × 380 = 51 млн — меняем на bush_lod
-      // (58К) как основу, каждый 5-й — полный скан (героические)
+      // ---- 3. КУСТЫ ПО ВСЕМУ ОСТРОВУ (v185: масса — bush_lod2 17К;
+      // каждый 9-й — полный куст-скан 135К, герой зарослей) ----
       let bushes = 0
       let bushI = 0
       for (const sp of BUSH_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
-        const key = (bushI++ % 5 === 0) ? 'bush' : 'bush_lod'
+        const key = (bushI++ % 9 === 0) ? 'bush' : 'bush_lod2'
         if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
       }
       // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
@@ -1025,13 +1026,20 @@ export class Game {
           }
           return n
         }
-        placed6 += tryPlace('rock_moss', 2, 30, 0.8, 2.2, ultra ? 26 : 18, true)
-        placed6 += tryPlace('rock_moss2', 2, 30, 0.8, 2.0, ultra ? 22 : 16, true)
-        placed6 += tryPlace('stones', 2.5, 26, 0.5, 1.2, ultra ? 24 : 16)
+        // v185 «НА ВСЮ КАРТУ + ФПС»: валуны/камни — МАССОВО на лёгких
+        // децимациях (rock_*_lod / stones_lod 15-23К), каждый 6-й —
+        // полный скан как герой; счёт попыток ~×3 против v180
+        placed6 += tryPlace('rock_moss_lod', 2, 30, 0.8, 2.2, ultra ? 40 : hi2 ? 26 : 14, true)
+        placed6 += tryPlace('rock_moss2_lod', 2, 30, 0.8, 2.0, ultra ? 34 : hi2 ? 22 : 12, true)
+        placed6 += tryPlace('stones_lod', 2.5, 26, 0.5, 1.2, ultra ? 44 : hi2 ? 28 : 14)
+        placed6 += tryPlace('rock_moss', 2, 30, 0.9, 2.4, ultra ? 8 : hi2 ? 5 : 3, true)
+        placed6 += tryPlace('rock_moss2', 2, 30, 0.9, 2.2, ultra ? 6 : hi2 ? 4 : 2, true)
+        placed6 += tryPlace('stones', 2.5, 26, 0.55, 1.3, ultra ? 8 : hi2 ? 5 : 3)
         // пни — у деревьев (лес): берём случайные NATURE_SPOTS и
-        // отступаем 2-4 м, чтобы не совпадать со стволом
+        // отступаем 2-4 м, чтобы не совпадать со стволом;
+        // v185: ~120 пней на ultra (масса — лёгкие stump_lod)
         let stumps = 0
-        const stumpEvery = Math.max(9, Math.floor(NATURE_SPOTS.length / 22))
+        const stumpEvery = Math.max(4, Math.floor(NATURE_SPOTS.length / (ultra ? 120 : hi2 ? 80 : 40)))
         for (let i = 0; i < NATURE_SPOTS.length; i += stumpEvery) {
           const sp = NATURE_SPOTS[i]
           const a = rand() * Math.PI * 2
@@ -1039,14 +1047,16 @@ export class Game {
           const z = sp.z + Math.sin(a) * (2 + rand() * 2)
           const y = meshY(x, z)
           if (!isFinite(y) || isWater(x, z)) continue
-          if (placeNatureInstanced(this.scene, rand() < 0.5 ? 'stump' : 'stump2', x, z, y - 0.06, 0.6 + rand() * 0.5, 0.04)) stumps++
+          const key = (i % 9 === 0) ? (rand() < 0.5 ? 'stump' : 'stump2') : (rand() < 0.5 ? 'stump_lod' : 'stump2_lod')
+          if (placeNatureInstanced(this.scene, key, x, z, y - 0.06, 0.6 + rand() * 0.5, 0.04)) stumps++
         }
-        // сухие ветки — редкие, у земли
-        const branches = tryPlace('dead_branch', 2.5, 24, 0.8, 1.6, ultra ? 18 : 12)
-        console.log('[nature] v180 рельеф-декор:', placed6, 'валунов/камней,', stumps, 'пней,', branches, 'веток')
+        // сухие ветки — по всему острову, у земли
+        const branches = tryPlace('dead_branch', 2.5, 24, 0.8, 1.6, ultra ? 28 : hi2 ? 18 : 10)
+        console.log('[nature] v185 рельеф-декор:', placed6, 'валунов/камней,', stumps, 'пней,', branches, 'веток')
       }
-      console.log('[nature] v179 ПОЛНАЯ ИНТЕГРАЦИЯ:', trees, 'деревьев-инстансов,', oaks, 'дубов-великанов,',
-        bushes, 'кустов,', anim, 'аним-деревьев,', grass, 'аним-трав | пулы:', JSON.stringify(natureInstCounts()))
+      console.log('[nature] v185 ПОЛНАЯ ИНТЕГРАЦИЯ НА ВСЮ КАРТУ:', trees, 'деревьев,', oaks, 'дубов-великанов,',
+        bushes, 'кустов,', anim, 'аним-деревьев,', grass, 'трав | пулы:', JSON.stringify(natureInstCounts()),
+        '| ячеек-мешей:', natureCellMeshes(), '(фрустум-каллинг вкл, тени только у деревьев)')
     }).catch(() => { /* природа необязательна */ })
   }
 
@@ -1359,14 +1369,12 @@ export class Game {
       // мгновенный старт — ни одного кадра без IBL
       fallback()
       // v180: RGBELoader + 2k .hdr (~6 МБ, не блокирует игру)
-      // v183 «НЕБО НА КУПОЛЕ»: панорама больше НЕ ставится в
-      // scene.background — текстура-фон рисуется fullscreen-квадом
-      // в КАЖДОМ renderer.render(), и второй проход вьюмодели
-      // (v83, слой 1) перекрывал ею мир: в 1-м лице оставалась одна
-      // панорама («кружусь на месте»), в 3-м лице её не было видно
-      // за градиентным куполом. Теперь панорама — на куполе
-      // (skyUniforms.uHdriMap, шейдер world.ts), env для PBR
-      // остаётся прежним.
+      // v185 «ЖИВОЕ НЕБО»: HDRI остаётся ТОЛЬКО IBL-окружением для
+      // PBR (металл оружия/оптика бликуют физически корректно);
+      // ВИДИМЫМ небом снова стал процедурный купол world.ts — он
+      // меняет цвета и двигается вместе с солнцем, панорама-фото
+      // зымораживала кадр. Сразу после PMREM исходную панораму
+      // диспозим (кубмап хранит свою копию — минус ~24 МБ VRAM)
       new RGBELoader().load(
         '/assets/v180/hdri/sky_day_2k.hdr',
         (hdrTex) => {
@@ -1378,19 +1386,8 @@ export class Game {
             // привычную общую освещённость (ACES уже включён выше)
             this.scene.environmentIntensity = 0.44
             envReady = true
-            // v183: ВИДИМОЕ НЕБО — панорама НА КУПОЛЕ (текстуру
-            // держит купол; env-кубмап — своя копия в PMREM).
-            // Гонка: buildWorld синхронный и ниже по коду — при
-            // быстром кэше HDRI world ещё null; текстуру приберём,
-            // применит первый кадр (см. _skyHdriPending)
-            if (this.world) {
-              this.world.skyUniforms.uHdriMap.value = hdrTex
-              this.world.skyUniforms.uHdriMix.value = 1
-              this.world.skyUniforms.uHdriBright.value = 0.85
-            } else {
-              this._skyHdriPending = hdrTex
-            }
-            console.log('[sky] v183 HDRI-небо НА КУПОЛЕ (день, Poly Haven CC0): IBL + горизонт, FP безопасен')
+            hdrTex.dispose()
+            console.log('[sky] v185 ЖИВОЕ НЕБО: HDRI — только IBL для PBR; купол динамический (цвета+солнце+циррус)')
           } catch (e) {
             console.warn('[sky] HDRI-PMREM упал — остаётся комната', e)
             hdrTex.dispose()
@@ -6262,12 +6259,6 @@ export class Game {
     this.ambientLight.groundColor.copy(day.ambGround)
     this._dayAmbI = day.ambI
     this.world.skyMesh.position.copy(this.camera.position)
-    // v183: HDRI прибыл раньше buildWorld — вешаем на купол сейчас
-    if (this._skyHdriPending) {
-      this.world.skyUniforms.uHdriMap.value = this._skyHdriPending
-      this.world.skyUniforms.uHdriMix.value = 1
-      this._skyHdriPending = null
-    }
 
     // ---- v60 «ПЛАВНОСТЬ»: дистанционное отсечение чанков статики ----
     // Карта 1.8 км, туман «съедает» мир уже к ~950 м — но far-плоскость
@@ -6514,18 +6505,18 @@ export class Game {
     const rainTop = 1 - 0.45 * wres.rain
     this.world.skyUniforms.topColor.value.copy(day.top).multiplyScalar(rainTop)
     this.world.skyUniforms.bottomColor.value.copy(day.bot).multiplyScalar(rainTop)
-    // v183: HDRI-панорама купола тонируется тем же состоянием дня
-    // (панорама — дневная; ночью/в дождь она гаснет к градиентной
-    // палитре daycycle, чтобы не светило солнце в полночь)
+    // v185 «ЖИВОЕ НЕБО»: юниформы динамики купола — солнце/гало
+    // ездят по небу, цвета ходят палитрой daycycle, циррус дрейфует
+    // ветром и редеет с облачностью фронта (вата перекрывает его)
     {
       const su = this.world.skyUniforms
-      // яркость панорамы: день 1 → сумерки 0.35 → ночь 0.12; дождь ×0.55
-      const dayK = 0.12 + 0.88 * Math.max(0, Math.min(1, (day.sunI - 0.12) / 0.68))
-      su.uHdriBright.value = 0.85 * dayK * rainTop
-      // тон: к ночи панорама уходит в синеву палитры дня
-      su.uHdriTint.value.copy(day.top).lerp(this._whiteColor, 0.55)
-      // ночное небо почти целиком градиент (звёзды/Луна поверх)
-      su.uHdriMix.value = Math.min(1, dayK * 1.35)
+      su.uSunDir.value.copy(day.sunRawDir)
+      su.uSunCol.value.copy(day.sun).multiplyScalar(0.35 + 0.65 * day.sunI)
+      su.uNightK.value = day.nightK
+      su.uCloudK.value = this.weather.cloudK
+      su.uRain.value = wres.rain
+      su.uTime.value = this.matchTime
+      su.uCamPos.value.copy(this.camera.position)
     }
     // v15/v76: туман высветляет низ неба в молочно-серое — теперь
     // по ПЛОТНОСТИ фронта (0.55 уже «туман», 1.0 — полное молоко)
@@ -6918,13 +6909,8 @@ export class Game {
     // v51: IBL-кубмап — см. комментарий у PMREMGenerator (не плыл
     // через pmrem.dispose())
     if (this.envRT) { this.envRT.dispose(); this.envRT = null; this.scene.environment = null }
-    // v183: HDRI-панорама купола (world уже мог смениться — берём
-    // текстуру до обнуления; PMREM-копия освобождена выше)
-    {
-      const hdriTex = this.world?.skyUniforms?.uHdriMap?.value
-      if (hdriTex) { this.world.skyUniforms.uHdriMap.value = null; this.world.skyUniforms.uHdriMix.value = 0; hdriTex.dispose() }
-      if (this._skyHdriPending) { this._skyHdriPending.dispose(); this._skyHdriPending = null }
-    }
+    // v185: HDRI больше не на куполе (живое небо), панораму держит
+    // только PMREM — освобождена выше
     audio.stopAmbient()
     audio.stopRain()
     // v14: отложенные звуки (победа/смерть/перезарядка) не играют в меню

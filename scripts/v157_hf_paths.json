@@ -1,0 +1,42 @@
+{
+ "5cd3ea8eb94c4f5597cc086b2df40e58": {
+  "label": "jeep (HUMMER H2)",
+  "path": "glbs/000-053/5cd3ea8eb94c4f5597cc086b2df40e58.glb",
+  "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-053/5cd3ea8eb94c4f5597cc086b2df40e58.glb"
+ },
+ "b6a04764e3ea42cc9021327fdccd45ab": {
+  "label": "buggy (BMW M3 NFS MW)",
+  "path": "glbs/000-015/b6a04764e3ea42cc9021327fdccd45ab.glb",
+  "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-015/b6a04764e3ea42cc9021327fdccd45ab.glb"
+ },
+ "7d446ec9135c4e35892714d117b37268": {
+  "label": "moto (Harley Breakout)",
+  "path": "glbs/000-150/7d446ec9135c4e35892714d117b37268.glb",
+  "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-150/7d446ec9135c4e35892714d117b37268.glb"
+ },
+ "e55c3adad31749fa8c78496048f7f191": {
+  "label": "pickup (Chevy Silverado)",
+  "path": "glbs/000-068/e55c3adad31749fa8c78496048f7f191.glb",
+  "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-068/e55c3adad31749fa8c78496048f7f191.glb"
+ },
+ "b4c755eab3d54436b7ec8f9d2fa772dc": {
+  "label": "truck (Kenworth T800)",
+  "path": "glbs/000-086/b4c755eab3d54436b7ec8f9d2fa772dc.glb",
+  "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-086/b4c755eab3d54436b7ec8f9d2fa772dc.glb"
+ },
+ "99d6dce2e49e4ba185ac108ab044524d": {
+  "label": "bike (Ardis Verona 28)",
+  "path": "glbs/000-054/99d6dce2e49e4ba185ac108ab044524d.glb",
+  "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-054/99d6dce2e49e4ba185ac108ab044524d.glb"
+ },
+ "5179fae82dad4ef88fab9fd683bb23bf": {
+  "label": "boat (Sjark i Vardo, boatQ15)",
+  "path": "glbs/000-116/5179fae82dad4ef88fab9fd683bb23bf.glb",
+  "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-116/5179fae82dad4ef88fab9fd683bb23bf.glb"
+ },
+ "673b12ee248d4ff5a919f1678517d8be": {
+  "label": "rowboat (Meixizhen 3)",
+  "path": "glbs/000-057/673b12ee248d4ff5a919f1678517d8be.glb",
+  "url": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-057/673b12ee248d4ff5a919f1678517d8be.glb"
+ }
+}

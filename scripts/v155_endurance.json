@@ -1,0 +1,27 @@
+{
+ "playedSec": 519.2959999999999,
+ "cycles": 9,
+ "towns": [
+  "КАМЕНКА [village]",
+  "ПРИМОРСК [town]",
+  "ДУБКИ [village]",
+  "ЖЕЛЕЗНОГОРСК [town]",
+  "ЦЕНТРАЛЬНЫЙ [town]",
+  "ФЕРМА ЗАРЕЧЬЕ [farm]",
+  "ВОЕННАЯ БАЗА «ЩИТ» [military]",
+  "ЛУГОВОЕ [village]"
+ ],
+ "shots": 3,
+ "jsErrors": 0,
+ "kills": 0,
+ "startedAt": "2026-12-01T20:55:48.588Z",
+ "lastActs": 0,
+ "lastSt": {
+  "hp": 100,
+  "pos": [
+   -177,
+   -164
+  ],
+  "bots": 29
+ }
+}
