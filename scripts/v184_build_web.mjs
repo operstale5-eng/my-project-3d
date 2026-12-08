@@ -137,6 +137,13 @@ cpSync(
   path.join(ROOT, 'public/assets/v180/hdri/sky_day_2k.hdr'),
   path.join(OUT, 'assets/v180/hdri/sky_day_2k.hdr'),
 )
+// v187 «ФОТО»: PBR-текстуры PolyHaven (loadPhotoTexture в world.ts)
+mkdirSync(path.join(OUT, 'assets/v187/textures'), { recursive: true })
+cpSync(
+  path.join(ROOT, 'public/assets/v187/textures'),
+  path.join(OUT, 'assets/v187/textures'),
+  { recursive: true },
+)
 
 // ---------- 6. финальный CSS ----------
 writeFileSync(path.join(OUT, 'app.css'), varsCss + fontCss + outCss)

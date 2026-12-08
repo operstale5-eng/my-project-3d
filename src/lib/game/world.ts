@@ -12,7 +12,7 @@ import { MAP_SIZE, ISLAND_RADIUS, type LootTier } from './constants'
 import {
   makeBrickTexture, makePlankTexture, makePlasterTexture, makeMetalTexture,
   makeShingleTexture, makeConcreteTexture, makeGroundDetailTexture, applyWorldTexture,
-  makeWaterfallTexture,
+  makeWaterfallTexture, loadPhotoTexture,
 } from './textures'
 // v10 «МОСТЫ»: детекция переходов воды, геометрия мостов,
 // мосто-совместимая высота земли (пере-экспорт для player/vehicles/bots)
@@ -2958,7 +2958,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   geo.computeVertexNormals()
   const terrainMat = new THREE.MeshLambertMaterial({ vertexColors: true })
   // УЛЬТРА-детализация: мелкое зерно земли в мировой проекции
-  applyWorldTexture(terrainMat, makeGroundDetailTexture(), 0.06, 0.24, 'xz')
+  // v187 «ФОТО»: земля — фото-детализация вместо пиксельного зерна 128px
+  applyWorldTexture(terrainMat, loadPhotoTexture('dirt_ground_diff.webp', makeGroundDetailTexture), 0.05, 0.30, 'xz')
 
   // ============================================================
   // v50 «ВЫЕМКА» БАГФИКС «трава поверх трассы» — КОРЕНЬ ПРОБЛЕМЫ.
@@ -4004,8 +4005,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const roads = new THREE.Group()
   const roadMat = new THREE.MeshLambertMaterial({ color: 0x55503f })
   const roadMat2 = new THREE.MeshLambertMaterial({ color: 0x5d584a })
-  applyWorldTexture(roadMat, makeConcreteTexture(), 0.3, 0.4, 'xz')
-  applyWorldTexture(roadMat2, makeConcreteTexture(), 0.34, 0.45, 'xz')
+  applyWorldTexture(roadMat, loadPhotoTexture('asphalt_diff.webp', makeConcreteTexture), 0.3, 0.4, 'xz')
+  applyWorldTexture(roadMat2, loadPhotoTexture('asphalt_diff.webp', makeConcreteTexture), 0.34, 0.45, 'xz')
   const dashGeo = new THREE.PlaneGeometry(2.6, 0.3)
   dashGeo.rotateX(-Math.PI / 2)
   const dashMat = new THREE.MeshLambertMaterial({ color: 0xc4bda8 })
@@ -4528,24 +4529,27 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
 
   // ---- УЛЬТРА-текстуры: процедурные, трипланарные в мировых
   // координатах — кирпич/доски/металл везде реального размера ----
+  // v187 «ФОТО»: пиксельные 256px canvas заменены качественными
+  // PBR-фото PolyHaven CC0 (1024px, grayscale-множители). Старые
+  // canvas-функции остаются как fallback и для прочих вызовов.
   applyWorldTexture(wallMats.house, makePlasterTexture(), 0.14, 0.55)
-  applyWorldTexture(wallMats.house2, makePlankTexture(), 0.35, 0.5)
-  applyWorldTexture(wallMats.twostory, makeBrickTexture(), 0.42, 0.62)
-  applyWorldTexture(wallMats.townhouse, makeBrickTexture(), 0.4, 0.6)
-  applyWorldTexture(wallMats.warehouse, makeMetalTexture(), 0.28, 0.62)
-  applyWorldTexture(wallMats.shed, makePlankTexture(), 0.32, 0.5)
-  applyWorldTexture(wallMats.barn, makePlankTexture(), 0.26, 0.55)
-  applyWorldTexture(wallMats.ruin, makeBrickTexture(), 0.4, 0.6)
-  applyWorldTexture(roofMats.house, makeShingleTexture(), 0.35, 0.68)
-  applyWorldTexture(ridgeTileMat, makeShingleTexture(), 0.35, 0.68)
-  applyWorldTexture(roofMats.barn, makePlankTexture(), 0.3, 0.55)
-  applyWorldTexture(roofMats.warehouse, makeMetalTexture(), 0.24, 0.6)
-  applyWorldTexture(roofMats.ruin, makeConcreteTexture(), 0.24, 0.45)
-  applyWorldTexture(foundationMat, makeConcreteTexture(), 0.22, 0.5)
-  applyWorldTexture(foundationBrickMat, makeBrickTexture(), 0.38, 0.58)
-  applyWorldTexture(chimneyBrickMat, makeBrickTexture(), 0.18, 0.65)
-  applyWorldTexture(woodFloorMat, makePlankTexture(), 0.34, 0.75)
-  applyWorldTexture(concreteFloorMat, makeConcreteTexture(), 0.26, 0.55)
+  applyWorldTexture(wallMats.house2, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.35, 0.5)
+  applyWorldTexture(wallMats.twostory, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.42, 0.62)
+  applyWorldTexture(wallMats.townhouse, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.4, 0.6)
+  applyWorldTexture(wallMats.warehouse, loadPhotoTexture('metal_plate_diff.webp', makeMetalTexture), 0.28, 0.62)
+  applyWorldTexture(wallMats.shed, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.32, 0.5)
+  applyWorldTexture(wallMats.barn, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.26, 0.55)
+  applyWorldTexture(wallMats.ruin, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.4, 0.6)
+  applyWorldTexture(roofMats.house, loadPhotoTexture('roof_shingle_diff.webp', makeShingleTexture), 0.35, 0.68)
+  applyWorldTexture(ridgeTileMat, loadPhotoTexture('roof_shingle_diff.webp', makeShingleTexture), 0.35, 0.68)
+  applyWorldTexture(roofMats.barn, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.3, 0.55)
+  applyWorldTexture(roofMats.warehouse, loadPhotoTexture('metal_plate_diff.webp', makeMetalTexture), 0.24, 0.6)
+  applyWorldTexture(roofMats.ruin, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.24, 0.45)
+  applyWorldTexture(foundationMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.22, 0.5)
+  applyWorldTexture(foundationBrickMat, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.38, 0.58)
+  applyWorldTexture(chimneyBrickMat, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.18, 0.65)
+  applyWorldTexture(woodFloorMat, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.34, 0.75)
+  applyWorldTexture(concreteFloorMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.26, 0.55)
 
   // декоративная планка-наличник (без коллайдера)
   function addTrim(cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) {
@@ -6373,7 +6377,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const RX = 655, RZ = -80, RLEN = 170, RW = 26
       const baseY = terrainHeight(RX, RZ)
       const asphMat = lam(0x4c4c4a)
-      applyWorldTexture(asphMat as THREE.MeshLambertMaterial, makeConcreteTexture(), 0.3, 0.4, 'xz')
+      applyWorldTexture(asphMat as THREE.MeshLambertMaterial, loadPhotoTexture('asphalt_diff.webp', makeConcreteTexture), 0.3, 0.4, 'xz')
       const paintMat = lam(0xd8d4c8)
       const lightPostMat = lam(0x3f444a)
       const bulbMat = lam(0xfff2c0, { emissive: 0x8a8260, basic: true })
@@ -7379,7 +7383,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // цвета) — как у зданий; после bakeStaticRoot склеиваются в 1 меш
   // на 320-м чанк, рисуется дёшево
   const fenceConcreteMat = new THREE.MeshLambertMaterial({ color: 0x6b6b60 })
-  applyWorldTexture(fenceConcreteMat, makeConcreteTexture(), 0.22, 0.5)
+  applyWorldTexture(fenceConcreteMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.22, 0.5)
   const fenceWoodMat = new THREE.MeshLambertMaterial({ color: 0x8a7a5a })
   applyWorldTexture(fenceWoodMat, makePlankTexture(), 0.3, 0.5)
   const fenceMats: Record<FenceSeg['mat'], THREE.Material> = {

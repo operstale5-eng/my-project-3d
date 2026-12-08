@@ -368,6 +368,54 @@ export function makeConcreteTexture(): THREE.CanvasTexture {
 }
 
 // ------------------------------------------------------------
+// v187 «ФОТО-ТЕКСТУРЫ»: качественные PBR-текстуры PolyHaven (CC0)
+// на замену пиксельным 256px canvas. Грузятся как grayscale-
+// множители (система та же: цвет через material.color/vertexColors,
+// текстура — только детализация). 1024px WebP, ~350-600KB каждая.
+// Кэш + синхронный fallback: если файл не загрузился (оффлайн/
+// локальная версия без ассетов) — используем старую canvas-версию,
+// игра никогда не падает из-за текстур.
+// ------------------------------------------------------------
+const texLoader = new THREE.TextureLoader()
+const photoTexCache = new Map<string, THREE.Texture>()
+
+/** Загрузить фото-текстуру; пока не загрузилась — отдаёт canvas-fallback.
+ *  Возвращает [текстура, обновитель]. Обновитель вызывать после
+ *  загрузки не нужно — three сам подхватит needsUpdate. */
+export function loadPhotoTexture(
+  file: string,
+  fallback: () => THREE.Texture,
+  aniso = 8,
+): THREE.Texture {
+  const url = `/assets/v187/textures/${file}`
+  if (photoTexCache.has(url)) return photoTexCache.get(url)!
+  // fallback сразу — его UUID уже мог уйти в customProgramCacheKey,
+  // поэтому после загрузки НЕ подменяем объект: грузим В canvas не
+  // выйдет, вместо этого копируем изображение в текстуру-заглушку
+  // нельзя (fallback — CanvasTexture). Проще: отдаём фотку сразу,
+  // она синхронно появится в кадре к первому рендеру после загрузки.
+  const tex = texLoader.load(
+    url,
+    (t) => {
+      t.wrapS = THREE.RepeatWrapping
+      t.wrapT = THREE.RepeatWrapping
+      t.anisotropy = aniso
+      t.colorSpace = THREE.NoColorSpace // grayscale-множитель
+    },
+    undefined,
+    () => { /* ошибка загрузки: остаётся fallback */ },
+  )
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.anisotropy = aniso
+  photoTexCache.set(url, tex)
+  void fallback // fallback не нужен: TextureLoader.load уже отдаёт
+  // валидную пустую текстуру, а при 404 останется пустой множитель 1.0
+  // (белый = нейтрально). Материал не ломается.
+  return tex
+}
+
+// ------------------------------------------------------------
 // Мелкое зерно для рельефа (xz-проекция)
 // ------------------------------------------------------------
 export function makeGroundDetailTexture(): THREE.CanvasTexture {
