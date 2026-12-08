@@ -379,19 +379,16 @@ export function makeConcreteTexture(): THREE.CanvasTexture {
 const texLoader = new THREE.TextureLoader()
 const photoTexCache = new Map<string, THREE.Texture>()
 
-// v190 «ФОТО 2.0»: каталог ассетов v187 → v190 (16 новых CC0-текстур
-// PolyHaven 1024-1536px). Старые имена маппятся на новые слаги;
-// незнакомое имя ищется как есть в обоих каталогах. Diffuse из v190
-// — цветные фото, но система grayscale-множителей сохранена (цвет
-// через material.color): NoColorSpace, как раньше.
-const V190_DIR = '/assets/v190/textures/'
+// v191 «ФОТО 3.0»: перектрачно в 1536px q85/q80 (возврат качества
+// после дожатия 1024/q72 — юзер заметил деградацию) + 20 новых
+// поверхностей (PolyHaven CC0). Все файлы в public/assets/v191.
+const V190_DIR = '/assets/v191/textures/'   // имя V190_MAP историческое, путь — v191
 const V187_DIR = '/assets/v187/textures/'
-// старое имя (v187) → новое (v190): прямой слаг PolyHaven
 const V190_MAP: Record<string, string> = {
   concrete_diff: 'concrete_painted_diff',
   dirt_ground_diff: 'dry_grass_diff',
   asphalt_diff: 'asphalt_dark_diff',
-  plastered_wall_diff: 'plastered_wall_diff',   // в v190 нет — оставить v187
+  plastered_wall_diff: 'plaster_white_diff',  // v191: белая штукатурка 1536/q85 (была v187 1024)
   planks_diff: 'planks_oak_diff',
   brick_wall02_diff: 'brick_red_diff',
   corrugated_iron_diff: 'metal_painted_diff',
@@ -399,7 +396,7 @@ const V190_MAP: Record<string, string> = {
   roof_shingle_diff: 'roof_tiles_diff',
   rusty_metal_diff: 'metal_grate_diff',
   rock_face_diff: 'cobblestone_diff',
-  metal_plate_diff: 'diamond_plate_diff',  // v190: цистерны — рифлёный металл
+  metal_plate_diff: 'diamond_plate_diff',
 }
 
 /** v190: каталог и имя файла. Знакомое имя из v187 маппится на
