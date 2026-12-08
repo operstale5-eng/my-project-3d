@@ -30,15 +30,13 @@ done
 # подключённые ассеты (остальное не входит в бандл — см. grep 'assets/v180')
 mkdir -p "$STAGE/public/assets/v180/hdri"
 cp public/assets/v180/hdri/sky_day_2k.hdr "$STAGE/public/assets/v180/hdri/"
-# v187 «ФОТО»: PBR-текстуры PolyHaven (кирпич/доски/металл/асфальт/
-# бетон/земля/крыша) — грузятся через loadPhotoTexture() в world.ts
-mkdir -p "$STAGE/public/assets/v187/textures"
-cp public/assets/v187/textures/*.webp "$STAGE/public/assets/v187/textures/"
-# v190 «ФОТО 2.0»: 16 новых CC0-текстур PolyHaven (гравий/доски-полы/
-# плитка/булыжник/сухая трава...) — маппинг v187→v190 в textures.ts
-# (V190_MAP) + новые применения (щебень-обочины, настил вышки)
-mkdir -p "$STAGE/public/assets/v190/textures"
-cp public/assets/v190/textures/*.webp "$STAGE/public/assets/v190/textures/"
+# v191 «ФОТО 3.0»: фото-текстуры PolyHaven 1536px q85 — в стейдж идут
+# ТОЛЬКО подключённые в код (14 diff, ~7МБ); остальные 22 поверхности
+# (28МБ целиком) — в десктоп-билде и в репозитории, web-пакет не тянет
+mkdir -p "$STAGE/public/assets/v191/textures"
+for f in concrete_painted dry_grass asphalt_dark plaster_white planks_oak brick_red metal_painted wood_wall roof_tiles metal_grate cobblestone diamond_plate gravel; do
+  cp "public/assets/v191/textures/${f}_diff.webp" "$STAGE/public/assets/v191/textures/" 2>/dev/null || true
+done
 
 # z-ai-config для SDK (/api/ai — ГОЛОСА ШТАБА): конфиг живёт в /etc
 # песочницы; на ZCode Sites его нет — кладём рядом с server.js
