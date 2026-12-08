@@ -35,7 +35,8 @@ import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
 import { ConeManager, SlalomSystem, setConeGroundSampler, setConeFloorSampler, setConeTerrainSampler } from './cones'
-import { updateUndercityLifts, undercityLiftCall, UNDERCITY_ENTRANCES, UNDERCITY_LIFTS, UNDERCITY_SPAWNS, type UndercityLift } from './undercity'
+// v189: подземный город УДАЛЁН по решению юзера («удали этот подземный город он не нужен прям вообще»):
+// undercity.ts не собирается, лифты/входы/спавны/дыры убраны из всех точек вызова
 import { SLALOM } from './cones'
 import { FEAR_ISLAND } from './fearisland'
 import { RideSystem } from './rides'
@@ -672,8 +673,6 @@ export class Game {
   result: MatchResult = null
   playerKiller = ''
   hudTimer = 0
-  /** v113 «СТОРОЖА» (v158): подсказка про подземный город показана */
-  private ucHintShown = false
   hitMarkerT = 0
   hitDmgVal = 0
   hitKillFlag = false
@@ -1428,15 +1427,13 @@ export class Game {
       // v163 «ПОЛИЦЕЙСКИЙ»: якоря гребней — живой тест проезда
       ;(window as unknown as { __bumps?: { x: number; z: number; y: number; ux: number; uz: number, h: number }[] }).__bumps = BUMP_SPOTS
       // v155 «МАРАФОН»: координаты систем для тест-агентов Playwright
-      // (подземка/слалом/зипы/турели/города/день/погода — телепорты
-      // и проверки, см. scripts/v155_marathon.js)
+      // (слалом/зипы/турели/города/день/погода — телепорты и проверки,
+      // см. scripts/v155_marathon.js); v189: подземка убрана
       ;(window as unknown as { __probe155?: unknown }).__probe155 = {
-        get undercityEntrances() { return UNDERCITY_ENTRANCES.slice() },
         slalom: { x: SLALOM.x, z: SLALOM.z, dir: SLALOM.dir, len: SLALOM.len },
         ziplines: ZIPLINES.map((z: { ax: number; ay: number; az: number; bx: number; by: number; bz: number }) => ({ ax: z.ax, ay: z.ay, az: z.az, bx: z.bx, by: z.by, bz: z.bz })),
         turrets: TURRET_SPOTS.map((t: { x: number; y: number; z: number }) => ({ x: t.x, y: t.y, z: t.z })),
-        towns: TOWNS_LAYOUT.map((t: { name: string; x: number; z: number; kind: string; radius: number }) => ({ name: t.name, x: t.x, z: t.z, kind: t.kind })),
-        lifts: UNDERCITY_LIFTS.map((l: UndercityLift) => ({ x: l.x, z: l.z, yBot: l.yBot, yTop: l.yTop })),
+        towns: TOWNS_LAYOUT.map((t: { name: string; x: number; z: number; kind: string; radius: number }) => ({ name: t.name, x: t.x, z: t.z, kind: t.kind, radius: t.radius })),
         fishSpots: FISHING_SPOTS.map((s: { x: number; z: number; y: number }) => ({ x: s.x, z: s.z, y: s.y })),
         railway: { sx: RAILWAY.sx, sz: RAILWAY.sz, ux: RAIL_UX, uz: RAIL_UZ },
         cable: { ax: CABLECAR.ax, az: CABLECAR.az, bx: CABLECAR.bx, bz: CABLECAR.bz },
@@ -1589,12 +1586,7 @@ export class Game {
     // v75 «СВОБОДНЫЙ МИР»: ботов нет вовсе (BotManager с count=0 —
     // все его циклы/жеребьёнки вырождаются в пустоту, апдейт — noop)
     this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, this.freeMode ? 0 : settings.botCount)
-    // v113 «СТОРОЖА» (восстановлено в v158 из опубликованного деплоя):
-    // подземный город охраняют СТОРОЖ_N — броня/шлем 2 ур. чаще, пул
-    // из 14 стволов; спавн у точек лута подземки, пол DEPTH=−9
-    if (UNDERCITY_SPAWNS.length) {
-      this.bots.spawnUnderground(UNDERCITY_SPAWNS, -9, 6)
-    }
+    // v189: подземки нет — СТОРОЖА подземки и spawnUnderground убраны
     this.bots.assignDrops(
       // v59 БАГФИКС «робинзоны на острове»: ОСТРОВ «КАРАСЬ» участвовал
       // в жеребьёвке десанта — севший туда бот не мог сойти с суши
@@ -4519,10 +4511,6 @@ export class Game {
   interact(): string | null {
     if (this.player.state !== 'ground') return null
 
-    // v152R: лифт подземки v121-2 — [F] у рычага (или стоя на
-    // платформе) вызывает платформу / едет
-    const liftMsg = undercityLiftCall(this.player.pos)
-    if (liftMsg) return liftMsg
     // v152R: конусы v141 — [F] пинает стоящий рядом конус
     const kickCone = this.cones?.kickable(this.player.pos)
     if (kickCone) {
@@ -5369,9 +5357,6 @@ export class Game {
 
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
-    // v152R: лифты подземного города (v121) — платформы ходят,
-    // стоящий на них игрок едет вместе с ними (перенос по dy)
-    try { updateUndercityLifts(dt, this.player.state === 'ground' ? this.player.pos : undefined) } catch { /*noop*/ }
     // v68 «КОЛОС»: нория элеватора — лента бежит, зерно сыплется,
     // грохот затухает (преемник качания колоколов v64)
     updateElevatorAnim(dt)
@@ -6569,19 +6554,6 @@ export class Game {
       this.hudTimer = 0.1
       this.callbacks.onHUD?.(this.hudState())
       this.callbacks.onLootPrompt?.(this.interactLabel())
-      // v113 «СТОРОЖА» (восстановлено в v158 из опубликованного деплоя):
-      // при подходе к стволу-входу подземки (12 м) — однократная
-      // подсказка, как в опубликованной версии эпохи v113-v115
-      if (!this.ucHintShown && this.player.state === 'ground') {
-        const p = this.player.pos
-        for (const e of UNDERCITY_ENTRANCES) {
-          if (Math.hypot(p.x - e.x, p.z - e.z) < 12) {
-            this.ucHintShown = true
-            this.callbacks.onEventToast?.('М — ПОДЗЕМНЫЙ ГОРОД', 'спускайся: метро, боты и лут')
-            break
-          }
-        }
-      }
     }
 
     if (!this.debugSkipRender && !this.contextLost) {
