@@ -30,6 +30,10 @@ done
 # подключённые ассеты (остальное не входит в бандл — см. grep 'assets/v180')
 mkdir -p "$STAGE/public/assets/v180/hdri"
 cp public/assets/v180/hdri/sky_day_2k.hdr "$STAGE/public/assets/v180/hdri/"
+# v187 «ФОТО»: PBR-текстуры PolyHaven (кирпич/доски/металл/асфальт/
+# бетон/земля/крыша) — грузятся через loadPhotoTexture() в world.ts
+mkdir -p "$STAGE/public/assets/v187/textures"
+cp public/assets/v187/textures/*.webp "$STAGE/public/assets/v187/textures/"
 
 # z-ai-config для SDK (/api/ai — ГОЛОСА ШТАБА): конфиг живёт в /etc
 # песочницы; на ZCode Sites его нет — кладём рядом с server.js
