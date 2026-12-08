@@ -86,6 +86,27 @@ export function collidersNear(x: number, z: number): Collider[] {
   return colliderGrid.get(key) ?? []
 }
 
+/** v190 «НЕВИДИМЫЕ СТЕНЫ»: добавить коллайдер(ы) в УЖЕ ПОСТРОЕННУЮ
+ *  сетку (та же раскладка по ячейкам, что у buildColliderGrid).
+ *  Для деревьев, которые отрисовались ПОСЛЕ старта (кит природы
+ *  грузится асинхронно): коллайдер ставится только у РЕАЛЬНО
+ *  отрисованного дерева — слепых «капсул Unity» больше нет */
+export function addCollidersToGrid(cols: Collider[]): void {
+  for (const c of cols) {
+    const ext = (c.hx ?? c.r ?? 0.5) + 2
+    const gx0 = Math.floor((c.cx - ext) / CELL), gx1 = Math.floor((c.cx + ext) / CELL)
+    const gz0 = Math.floor((c.cz - ext) / CELL), gz1 = Math.floor((c.cz + ext) / CELL)
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const key = (gx + 50) * 1000 + (gz + 50)
+        let arr = colliderGrid.get(key)
+        if (!arr) { arr = []; colliderGrid.set(key, arr) }
+        arr.push(c)
+      }
+    }
+  }
+}
+
 /** Тестам/отладке: очистить сетку (новый матч) */
 export function clearColliderGrid() {
   colliderGrid = new Map()

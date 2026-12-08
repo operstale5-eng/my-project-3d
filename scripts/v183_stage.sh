@@ -34,6 +34,11 @@ cp public/assets/v180/hdri/sky_day_2k.hdr "$STAGE/public/assets/v180/hdri/"
 # бетон/земля/крыша) — грузятся через loadPhotoTexture() в world.ts
 mkdir -p "$STAGE/public/assets/v187/textures"
 cp public/assets/v187/textures/*.webp "$STAGE/public/assets/v187/textures/"
+# v190 «ФОТО 2.0»: 16 новых CC0-текстур PolyHaven (гравий/доски-полы/
+# плитка/булыжник/сухая трава...) — маппинг v187→v190 в textures.ts
+# (V190_MAP) + новые применения (щебень-обочины, настил вышки)
+mkdir -p "$STAGE/public/assets/v190/textures"
+cp public/assets/v190/textures/*.webp "$STAGE/public/assets/v190/textures/"
 
 # z-ai-config для SDK (/api/ai — ГОЛОСА ШТАБА): конфиг живёт в /etc
 # песочницы; на ZCode Sites его нет — кладём рядом с server.js
