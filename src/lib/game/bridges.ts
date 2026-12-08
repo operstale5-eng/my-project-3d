@@ -12,7 +12,7 @@ import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT, tunnelAt } from './world'
 import { undercityHoleAt, ventShaftOpenAt, undercityFloorAt } from './undercity'
 import type { Collider } from './physics'
 import type { Town } from './world'
-import { makeConcreteTexture, applyWorldTexture } from './textures'
+import { makeConcreteTexture, applyWorldTexture, loadPhotoTexture } from './textures'
 
 export interface BridgeInfo {
   name: string            // «КАМЕНСКИЙ МОСТ»
@@ -362,10 +362,11 @@ export function buildBridges(
   ensureDetected()
 
   // материалы (в кэше статики склеятся в несколько мешей)
+  // v188: фото-бетон PolyHaven (пиксельный canvas — в fallback)
   const concreteMat = new THREE.MeshLambertMaterial({ color: 0x8f8d86 })
-  applyWorldTexture(concreteMat, makeConcreteTexture(), 0.24, 0.34, 'xz')
+  applyWorldTexture(concreteMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.24, 0.34, 'xz')
   const deckMat = new THREE.MeshLambertMaterial({ color: 0x9a978f })
-  applyWorldTexture(deckMat, makeConcreteTexture(), 0.3, 0.4, 'xz')
+  applyWorldTexture(deckMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.3, 0.4, 'xz')
   const steelMat = new THREE.MeshLambertMaterial({ color: 0x46525c })
   const railMat = new THREE.MeshLambertMaterial({ color: 0xb4b9be })
   const lampPoleMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })
