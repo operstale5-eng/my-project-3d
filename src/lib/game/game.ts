@@ -6,6 +6,9 @@
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul, MAP_SIZE } from './constants'
 import type { WeaponDef } from './constants'
+// v190: коллайдеры деревьев — в живую сетку (после старта физики)
+import { addCollidersToGrid } from './physics'
+import type { Collider } from './physics'
 import { buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
@@ -886,6 +889,23 @@ export class Game {
       let trees = 0
       const spawn = this.player.pos
       let idx = 0
+      // v190: коллайдер дерева — только если дерево РЕАЛЬНО отрисовано
+      // (раньше world.ts пихал цилиндры вслепую — «капсулы Unity»:
+      // стены там, где дерева нет; FPS чуть выше, т.к. деревьев нет)
+      const treeCols: Collider[] = []
+      const trunkCollider = (sp: { x: number; z: number; h: number; s: number; road?: boolean }, y: number, heightM: number, placed: boolean): void => {
+        if (!placed || !sp.road) return
+        // ствол у дороги/города: игрок должен обходить дерево, а не проходить сквозь
+        treeCols.push({ kind: 'cylinder', cx: sp.x, cz: sp.z, y0: y, y1: y + Math.min(5, heightM * 0.55), r: 0.45 * sp.s + 0.15 })
+      }
+      // v190: fallback-цепочки — если P0-модель не загрузилась
+      // (слабое железо/таймаут), пробуем следующую по лёгкости
+      const tryPlace = (keys: string[], sp: { x: number; z: number; h: number; s: number; road?: boolean }, y: number, hM: number, sink = 0.25): boolean => {
+        for (const k of keys) {
+          if (placeNatureInstanced(this.scene, k, sp.x, sp.z, y, hM, sink)) return true
+        }
+        return false
+      }
       for (const sp of NATURE_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
@@ -894,13 +914,15 @@ export class Game {
         // стартует в Луговом, роща там уже героическая
         const nearSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z) < 350
         const detail = nearSpawn && (idx % 2 === 0)
-        let key: string
-        if (sp.conifer) key = detail ? 'pine_lod' : 'pine_lod2'
-        else key = detail
-          ? (rand() < 0.5 ? 'oak_group_lod' : 'birch_lod')
-          : (rand() < 0.5 ? 'oak_group_lod2' : 'birch_lod2')
+        let keys: string[]
+        if (sp.conifer) keys = detail ? ['pine_lod', 'pine_lod2'] : ['pine_lod2']
+        else keys = detail
+          ? (rand() < 0.5 ? ['oak_group_lod', 'oak_group_lod2'] : ['birch_lod', 'birch_lod2'])
+          : (rand() < 0.5 ? ['oak_group_lod2'] : ['birch_lod2'])
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
-        if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, h, 0.25)) trees++
+        const placed = tryPlace(keys, sp, y, h)
+        trunkCollider(sp, y, h, placed)
+        if (placed) trees++
       }
       // ---- 2. ГЕРОЙСКИЕ ДУБЫ: Savernake-скан — редко, крупно ----
       // (792К трис — не для сплошного леса; v186: плотность леса
@@ -1065,6 +1087,13 @@ export class Game {
         // сухие ветки — по всему острову, у земли
         const branches = tryPlace('dead_branch', 2.5, 24, 0.8, 1.6, ultra ? 28 : hi2 ? 18 : 10)
         console.log('[nature] v185 рельеф-декор:', placed6, 'валунов/камней,', stumps, 'пней,', branches, 'веток')
+      }
+      // v190 «НЕВИДИМЫЕ СТЕНЫ»: коллайдеры деревьев (только у реально
+      // отрисованных) — в живую сетку физики; без этого боты/игрок
+      // упирались в «капсулы» несуществующих деревьев у дорог/городов
+      if (treeCols.length) {
+        addCollidersToGrid(treeCols)
+        console.log('[nature] v190 коллайдеры стволов:', treeCols.length, '(только у отрисованных деревьев)')
       }
       console.log('[nature] v185 ПОЛНАЯ ИНТЕГРАЦИЯ НА ВСЮ КАРТУ:', trees, 'деревьев,', oaks, 'дубов-великанов,',
         bushes, 'кустов,', anim, 'аним-деревьев,', grass, 'трав | пулы:', JSON.stringify(natureInstCounts()),

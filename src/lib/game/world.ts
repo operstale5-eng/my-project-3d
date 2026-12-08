@@ -280,7 +280,7 @@ export interface Building {
 // ------------------------------------------------------------
 /** v179 «ИНТЕГРАЦИЯ ПРИРОДЫ»: точки рассадки деревьев (сборка
  *  мира) → по ним game.ts ставит GLB-инстансы из nature.ts */
-export const NATURE_SPOTS: { x: number; z: number; h: number; s: number; conifer: boolean }[] = []
+export const NATURE_SPOTS: { x: number; z: number; h: number; s: number; conifer: boolean; road?: boolean }[] = []
 
 /** v183: точки статичной GLB-травы (grass_yard) — заполняет
  *  buildWorld, рассаживает game.ts (initNatureIsland) */
@@ -6381,7 +6381,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       rw.receiveShadow = hi
       staticRoot.add(rw)
       // грунтовая обочина (щебень)
+      // v190 «ФОТО 2.0»: щебень-обочина — фото-текстура gravel (PolyHaven CC0)
       const shMat = lam(0x8a8070)
+      applyWorldTexture(shMat, loadPhotoTexture('gravel_diff.webp', makeConcreteTexture), 0.06, 0.5, 'xz')
       const shoulder = new THREE.Mesh(boxGeo, shMat)
       shoulder.scale.set(RW + 14, 0.06, RLEN + 14)
       shoulder.position.set(RX, baseY + 0.03, RZ)
@@ -11264,6 +11266,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         const gy2 = terrainHeight(TX, TZ)          // 9.2 — всё на плато
         const H1 = 12.16, H2 = 24.32               // 38×0.32 и 76×0.32
         const deckMat = lam(0x8a6a42)              // деревянный настил
+        // v190 «ФОТО 2.0»: настил вышки — фото-доски planks_oak (CC0)
+        applyWorldTexture(deckMat, loadPhotoTexture('planks_oak_diff.webp', makePlankTexture), 0.35, 0.5, 'xz')
         const steel2 = lam(0x4a5054)
 
         // площадки (учебная L1 — восточная, боевая P2 — западная)
@@ -18663,13 +18667,15 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // в 18 м от оси дороги/тропы/города (там ходит игрок) или на
   // редком геройском дереве. Остальное — визуал (стволы видны,
   // но сквозь чащу в глубине леса игрок не пойдёт)
-  const forestCollider = (x: number, z: number, h: number, s: number): boolean => {
-    if (onRoadOrTown(x, z, 6)) {
-      // рядом с дорогой/городом — обязательно столкновение
-      colliders.push({ kind: 'cylinder', cx: x, cz: z, y0: h, y1: h + 5, r: 0.45 * s + 0.15 })
-      return true
-    }
-    return false
+  // v190 «НЕВИДИМЫЕ СТЕНЫ»: раньше здесь стоял слепой colliders.push
+  // (цилиндр вслепую — по факту «капсула-коллайдер» Unity: коллайдер
+  // есть, а дерева может не быть, если модель не загрузилась).
+  // Теперь — только ФЛАГ road в NATURE_SPOTS; game.ts ставит коллайдер
+  // ТОЛЬКО если дерево реально отрисовано (placeNatureInstanced=true)
+  // и добавляет его в живую сетку (addCollidersToGrid)
+  const forestNearRoad = (x: number, z: number, _h: number, _s: number): boolean => {
+    void _h; void _s
+    return onRoadOrTown(x, z, 6)
   }
   function placeTrees(count: number, trunkG: THREE.BufferGeometry, crownG: THREE.BufferGeometry, crownM: THREE.Material, trunkH: number, crownLift: number) {
     // v179 «ПОЛНАЯ ИНТЕГРАЦИЯ ПРИРОДЫ»: процедурные ели/берёзы
@@ -18754,11 +18760,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // v186: шум решает — поляна (пропуск) или чаща (дерево)
         if (Math.random() > fDensity(x, z)) { dbg186.density++; continue }
         const s = 0.8 + Math.random() * 0.6
-        forestCollider(x, z, h, s)
+        // v190: флаг «у дороги» вместо слепого коллайдера (см. лес выше)
+        const road = forestNearRoad(x, z, h, s)
         // v186: хвойность — шум массивов (масштаб ~150 м): юг-восток
         // в основном лиственный, север-запад — хвойный, как в мире
         const conifer = coniferNoise(x * 0.0066 + 33, z * 0.0066 + 33) > -0.15
-        NATURE_SPOTS.push({ x, z, h, s, conifer })
+        NATURE_SPOTS.push({ x, z, h, s, conifer, road })
         // v50 «ГРИБ»: дерево записано — грибы растут у деревьев.
         // v188: деревьев теперь ~12К — treePts подвыборкой (каждый
         // ~60-й узел — плотность грибов не раздуваем), не полный список

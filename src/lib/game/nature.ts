@@ -21,56 +21,47 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 /** v179: кит моделей. СТАТИЧЕСКИЕ (без анимации) упаковываются в
  *  атлас + InstancedMesh. АНИМИРОВАННЫЕ (oak_wind/blossom_wind/
  *  grass_anim/grass_yard/node_*) остаются клонами. */
+// v190 «ПРИОРИТЕТ КИТА»: порядок = порядок батчей загрузки. Раньше
+// первыми грузились герои-сканы (oak/pine 5-8МБ) — массовый лес
+// (лёгкие LOD) ждал в хвосте, и на слабом железе кит не доезжал
+// до него (деревья «не росли»). Теперь: МАССОВЫЙ ЛЕС первым
+// (лес виден через первые же батчи), герои и анимации — потом.
+// Волны помечены приоритетом P0/P1/P2.
 const NATURE_FILES: { key: string; file: string }[] = [
-  { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (геройский, 792К трис)   // группа дубов (лёгкий — массовый лес)
-  { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (героическая)      // берёзы-скан (лёгкий)   // дерево-скан (героическое)// изогнутая берёза
-  { key: 'bush', file: 'bush_scan.glb' },        // куст-скан
-  // v183 «ЛОДЫ ДЛЯ ЛЕСА»: децимированные версии тяжёлых сканов
-  // (gltf-transform simplify из несжатых оригиналов .backup_models):
-  // массовая рассадка инстансами требовала ≤15% треугольников —
-  // иначе 735 сосен × 477К = 350 млн трис/кадр. Героические сканы
-  // (без _lod) остаются для одиночных экземпляров.
-  { key: 'pine_lod', file: 'pine_scan_lod.glb' },      // 477К → 7К трис (лес)        // 792К → 22К (рощи)      // 369К → 71К (лес)      // 135К → 58К (заросли) // 104К → 13К (лес)
-  // v185 «ФПС + НА ВСЮ КАРТУ»: вторая ступень децимации — массовые
-  // рассадки теперь на лёгких вариантах, полные сканы остались
-  // героями (куст-скан 135К остаётся редким «героем» зарослей)
-  { key: 'bush_lod2', file: 'bush_lod2.glb' },          // 135К → 17.6К (масса)
-  // v186 «ЛЕС»: третья ступень — СВЕРХЛЁГКИЕ массовые модели для
-  // плотного леса (~40-55К деревьев). Бюджет ~3М трис/кадр
-  // (sweet spot three.js forum): 40К × ~70 трис в среднем.
-  // Draco+WebP, как в проде. Героические сканы — только у дорог.
+  // ---- P0: МАССОВЫЙ ЛЕС (критично: без них «деревьев нет») ----
   { key: 'pine_lod2', file: 'pine_lod2.glb' },           // 673 трис (массовый хвойный)
-  { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К (массовый лиственный)
-  { key: 'birch_lod', file: 'birch_scan_lod.glb' },      // 5.2К (массовая берёза)
+  { key: 'oak_group_lod2', file: 'oak_group_lod2.glb' }, // 1.3К (масса)
+  { key: 'birch_lod2', file: 'birch_lod2.glb' },         // 1.6К (масса)
   { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
-  // v188 «ГЛУХОЙ ЛЕС + ФПС»: третья ступень для плотной рассадки
-  // (~12К деревьев) и лёгкой травы — главный пожиратель вершин был
-  // grass_yard 5.2К трис × 10К пучков = 51.6М трис; теперь 775 трис
-  { key: 'grass_lod', file: 'grass_lod.glb' },          // 5173 → 775 (трава)
-  { key: 'oak_group_lod2', file: 'oak_group_lod2.glb' },      // 3862 → 1.3К (масса)
-  { key: 'birch_lod2', file: 'birch_lod2.glb' },        // 5245 → 1.6К (масса)
-  // АНИМИРОВАННЫЕ (клоны, не инстансы):
+  { key: 'grass_lod', file: 'grass_lod.glb' },           // 775 (трава)
+  // ---- P1: детализация ближней зоны + кусты ----
+  { key: 'pine_lod', file: 'pine_scan_lod.glb' },        // 7К (ближняя зона)
+  { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К
+  { key: 'birch_lod', file: 'birch_scan_lod.glb' },      // 5.2К
+  { key: 'bush_lod2', file: 'bush_lod2.glb' },           // 17.6К
+  // ---- P2: ГЕРОИ (сканы) — одиночные экземпляры ----
+  { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (герой)
+  { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (герой)
+  { key: 'bush', file: 'bush_scan.glb' },        // куст-скан (герой зарослей)
+  // ---- P2: АНИМИРОВАННЫЕ (клоны, не инстансы) ----
   { key: 'oak_wind', file: 'oak_wind.glb' },     // АНИМ: качается
   { key: 'blossom_wind', file: 'blossom_wind.glb' }, // АНИМ: цветущее
-  { key: 'grass_anim', file: 'grass_anim.glb' },  // АНИМ трава (скрин юзера)
+  { key: 'grass_anim', file: 'grass_anim.glb' },  // АНИМ трава
   { key: 'grass_yard', file: 'grass_yard.glb' },  // АНИМ дворовая
   { key: 'node_oak_wind', file: 'node_oak_wind.glb' },   // АНИМ (морф)
   { key: 'node_tree_wind', file: 'node_tree_wind.glb' }, // АНИМ (скелет)
-  // v180 «РЕАЛИЗМ»: сканы Poly Haven (CC0, Draco+WebP) — камни/пни/
-  // ветки досыпают натурализма между деревьями; все статичные
-  // (без анимации) → пакуются в атлас + InstancedMesh, как деревья
-  { key: 'rock_moss', file: 'rock_moss_set.glb' },       // мшистые валуны
-  { key: 'rock_moss2', file: 'rock_moss_set2.glb' },     // второй набор
-  { key: 'stones', file: 'stones_set.glb' },             // россыпь камней
-  { key: 'stump', file: 'tree_stump.glb' },              // пень
-  { key: 'stump2', file: 'tree_stump2.glb' },            // второй пень
-  { key: 'dead_branch', file: 'dead_branch.glb' },       // сухая ветка
-  // v185: их же децимации — рассадка на всю карту без риска ФПС
-  { key: 'rock_moss_lod', file: 'rock_moss_lod.glb' },     // 61К → 23К
-  { key: 'rock_moss2_lod', file: 'rock_moss2_lod.glb' },   // 55К → 15К
-  { key: 'stones_lod', file: 'stones_lod.glb' },           // 62К → 16К
-  { key: 'stump_lod', file: 'stump_lod.glb' },             // 39К → 22К
-  { key: 'stump2_lod', file: 'stump2_lod.glb' },           // 54К → 19К
+  // ---- P2: ДЕКОР (камни/пни/ветки) ----
+  { key: 'rock_moss_lod', file: 'rock_moss_lod.glb' },   // 23К
+  { key: 'rock_moss2_lod', file: 'rock_moss2_lod.glb' }, // 15К
+  { key: 'stones_lod', file: 'stones_lod.glb' },         // 16К
+  { key: 'stump_lod', file: 'stump_lod.glb' },           // 22К
+  { key: 'stump2_lod', file: 'stump2_lod.glb' },         // 19К
+  { key: 'rock_moss', file: 'rock_moss_set.glb' },       // герой
+  { key: 'rock_moss2', file: 'rock_moss_set2.glb' },     // герой
+  { key: 'stones', file: 'stones_set.glb' },             // герой
+  { key: 'stump', file: 'tree_stump.glb' },              // герой
+  { key: 'stump2', file: 'tree_stump2.glb' },            // герой
+  { key: 'dead_branch', file: 'dead_branch.glb' },       // герой
 ]
 
 interface NatureProto {
@@ -181,16 +172,16 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
   for (const m of meshes) {
     const std = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial
     const geo = m.geometry.clone()
-    geo.applyMatrix4(m.matrixWorld)
-    const n = geo.attributes.position.count
-    if (!geo.index) geo.setIndex(Array.from({ length: n }, (_, i) => i))
-    if (!geo.attributes.normal) geo.computeVertexNormals()
-    if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2))
-    // v189-ФИКС MERGE: meshopt-квантованные GLB (KHR_mesh_quantization)
-    // дают Int16/Uint16 NORMALIZED-атрибуты; у сканов — Float32.
-    // mergeGeometries требует один тип массива на атрибут («consistent
-    // array types») — пакуем инт-атрибуты в Float32 перед merge
-    // (в three 0.186 BufferGeometry.dequantize() вырезан, делаем сами)
+    // v190-ФИКС «ДЕРЕВЬЯ УШЛИ ВНИЗ/РАЗМЕРЫ»: у meshopt-GLB
+    // (KHR_mesh_quantization, gltfpack) POSITION — Int16 БЕЗ
+    // normalized (масштаб зашит в node.matrix), а NORMAL (SNORM8)
+    // и TEXCOORD (UNORM16) — С normalized=true. Ошибка v189:
+    //  1) applyMatrix4 шёл ДО конвертации: запись дробных значений
+    //     в Int16Array обрезала координаты (геометрия ломалась);
+    //  2) позиция умножалась на 1/32767 как нормализованная →
+    //     дерево сжималось в ~точку (низ у земли = «невидимо»).
+    // Теперь: СНАЧАЛА Float32 (с реальным флагом normalized из
+    // glTF-аксессора), ПОТОМ applyMatrix4 с матрицей узла
     for (const an of ['position', 'normal', 'uv'] as const) {
       const at = geo.attributes[an] as THREE.BufferAttribute | undefined
       if (at && !(at.array instanceof Float32Array)) {
@@ -198,13 +189,22 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
         const scale = (src instanceof Int8Array) ? 1 / 127
           : (src instanceof Uint8Array) ? 1 / 255
             : (src instanceof Uint16Array) ? 1 / 65535 : 1 / 32767
+        // v190: множитель только если аксессор normalized
+        // (glTF flag); POSITION у gltfpack — НЕ normalized,
+        // его масштаб живёт в node.matrix (applyMatrix4 ниже)
+        const k = at.normalized ? scale : 1
         const f32 = new Float32Array(at.count * at.itemSize)
-        for (let i = 0; i < f32.length; i++) f32[i] = (src as unknown as number[])[i] * scale
+        for (let i = 0; i < f32.length; i++) f32[i] = (src as unknown as number[])[i] * k
         const re = new THREE.BufferAttribute(f32, at.itemSize)
         re.needsUpdate = true
         geo.setAttribute(an, re)
       }
     }
+    geo.applyMatrix4(m.matrixWorld)
+    const n = geo.attributes.position.count
+    if (!geo.index) geo.setIndex(Array.from({ length: n }, (_, i) => i))
+    if (!geo.attributes.normal) geo.computeVertexNormals()
+    if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2))
     const hasMap = !!std.map && texList.length > 0
     if (hasMap) {
       const k = cellFor.get(std.map!)!

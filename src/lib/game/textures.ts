@@ -379,6 +379,40 @@ export function makeConcreteTexture(): THREE.CanvasTexture {
 const texLoader = new THREE.TextureLoader()
 const photoTexCache = new Map<string, THREE.Texture>()
 
+// v190 «ФОТО 2.0»: каталог ассетов v187 → v190 (16 новых CC0-текстур
+// PolyHaven 1024-1536px). Старые имена маппятся на новые слаги;
+// незнакомое имя ищется как есть в обоих каталогах. Diffuse из v190
+// — цветные фото, но система grayscale-множителей сохранена (цвет
+// через material.color): NoColorSpace, как раньше.
+const V190_DIR = '/assets/v190/textures/'
+const V187_DIR = '/assets/v187/textures/'
+// старое имя (v187) → новое (v190): прямой слаг PolyHaven
+const V190_MAP: Record<string, string> = {
+  concrete_diff: 'concrete_painted_diff',
+  dirt_ground_diff: 'dry_grass_diff',
+  asphalt_diff: 'asphalt_dark_diff',
+  plastered_wall_diff: 'plastered_wall_diff',   // в v190 нет — оставить v187
+  planks_diff: 'planks_oak_diff',
+  brick_wall02_diff: 'brick_red_diff',
+  corrugated_iron_diff: 'metal_painted_diff',
+  weathered_planks_diff: 'wood_wall_diff',
+  roof_shingle_diff: 'roof_tiles_diff',
+  rusty_metal_diff: 'metal_grate_diff',
+  rock_face_diff: 'cobblestone_diff',
+  metal_plate_diff: 'diamond_plate_diff',  // v190: цистерны — рифлёный металл
+}
+
+/** v190: каталог и имя файла. Знакомое имя из v187 маппится на
+ *  замену из v190; если замены нет — v187 (как было). Произвольное
+ *  имя (лесная подстилка/гравий/песок и т.п.) ищется в v190. */
+function resolvePhotoUrl(file: string): string {
+  const stem = file.replace(/\.(webp|jpg|png)$/i, '')
+  const mapped = V190_MAP[stem]
+  if (mapped && mapped !== stem) return V190_DIR + mapped + '.webp'
+  if (mapped === stem) return V187_DIR + file        // «оставить v187»
+  return V190_DIR + file                              // новое имя — v190
+}
+
 /** Загрузить фото-текстуру; пока не загрузилась — отдаёт canvas-fallback.
  *  Возвращает [текстура, обновитель]. Обновитель вызывать после
  *  загрузки не нужно — three сам подхватит needsUpdate. */
@@ -387,7 +421,7 @@ export function loadPhotoTexture(
   fallback: () => THREE.Texture,
   aniso = 8,
 ): THREE.Texture {
-  const url = `/assets/v187/textures/${file}`
+  const url = resolvePhotoUrl(file)
   if (photoTexCache.has(url)) return photoTexCache.get(url)!
   // fallback сразу — его UUID уже мог уйти в customProgramCacheKey,
   // поэтому после загрузки НЕ подменяем объект: грузим В canvas не
