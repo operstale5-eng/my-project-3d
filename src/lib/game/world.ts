@@ -29,7 +29,8 @@ export { dynamicColliders, resolveCollisions, floorHeight, raycastColliders, col
 export type { Collider, RayHit } from './physics'
 
 // v152R «ВОССТАНОВЛЕНИЕ»: локации из убитых коммитов
-import { buildUndercity, UNDERCITY_HOLES, VENT_COORDS } from './undercity'
+// v189: подземный город УДАЛЁН (юзер: «не нужен прям вообще») —
+// импорт undercity снят, дыры/лифты/лут подземки убраны
 import { buildFearIsland } from './fearisland'
 
 export { bridgeAt, groundHeight, roadSurfaceY, BRIDGES, BOAT_SPOTS, type BridgeInfo } from './bridges'
@@ -3206,18 +3207,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
   }
   function meshHeight(x: number, z: number): number {
-    // v113 «ПОДЗЕМНЫЙ ГОРОД»: стволы входов/вентшахт — НАСТОЯЩИЕ дыры
-    // в видимой земле: сэмплер возвращает −∞ внутри радиуса дыры
-    // (физика дыры у groundHeight уже есть — см. undercity.ts),
-    // а грубый билиней врал «земля есть» и закрывал стволы
-    for (const h of UNDERCITY_HOLES) {
-      const dx = x - h.x, dz = z - h.z
-      if (dx * dx + dz * dz < h.r * h.r) return -Infinity
-    }
-    for (const [vx, vz] of VENT_COORDS) {
-      const dx = x - vx, dz = z - vz
-      if (dx * dx + dz * dz < 0.9 * 0.9) return -Infinity
-    }
+    // v189: дыры подземки в meshHeight убраны — города больше нет
     // v24 «ГЛУБИНА»: в зоне карьера видимый рельеф — «крышка»
     // (точный диск +0.13 м), грубая сетка утоплена — берём функцию
     const dq = Math.hypot(x - QUARRY.x, z - QUARRY.z)
@@ -19261,44 +19251,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   })
 
   // ---------- v152R «ВОССТАНОВЛЕНИЕ»: локации из убитых коммитов ----------
-  // Подземный город v113/v121b (дыры в terrain по UNDERCITY_HOLES вырезаются
-  // НИЖЕ, после построения меша земли), Пещера страха v114, Остров страха v115.
-  // Коллайдеры/лут каждой локации вливаются в общие пулы мира.
-  const uc = buildUndercity(scene, (x, z) => groundHeight(x, z, 999))
-  colliders.push(...uc.colliders)
-  lootSpots.push(...uc.lootSpots)
+  // v189: ПОДЗЕМНЫЙ ГОРОД УДАЛЁН ПОЛНОСТЬЮ (юзер: «не нужен прям вообще»):
+  // ни мешей, ни коллайдеров, ни лута, ни дыр в terrain-меше.
   // v159: ПЕЩЕРА СТРАХА (v114) УБРАНА — стояла у самого аэродрома
   // «БЕРЁЗА» (450,−150 vs 560,−80); остров страха (560,620) остаётся
   const fi = buildFearIsland(scene, (x, z) => groundHeight(x, z, 999))
   colliders.push(...fi.colliders)
   lootSpots.push(...fi.lootSpots)
-  // v113: вырезать дыры стволов в terrain-меше — выкидываем треугольники,
-  // чей центр попадает в радиус дыры (физика дыр уже в groundHeight,
-  // сэмплер meshHeight возвращает −∞; здесь — только ВИЗУАЛ дыры)
-  const allHoles: { x: number; z: number; r: number }[] = [
-    ...UNDERCITY_HOLES.map(h => ({ x: h.x, z: h.z, r: h.r * 0.98 })),
-    ...VENT_COORDS.map(([vx, vz]) => ({ x: vx, z: vz, r: 0.9 })),
-  ]
-  if (allHoles.length && terrainMesh) {
-    const tg = terrainMesh.geometry
-    const idx = tg.getIndex()
-    const pos = tg.getAttribute('position') as THREE.BufferAttribute
-    if (idx) {
-      const keep: number[] = []
-      for (let t = 0; t < idx.count; t += 3) {
-        const a = idx.getX(t), b = idx.getX(t + 1), c = idx.getX(t + 2)
-        const cx = (pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3
-        const cz = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3
-        let inside = false
-        for (const h of allHoles) {
-          const dx = cx - h.x, dz = cz - h.z
-          if (dx * dx + dz * dz < h.r * h.r) { inside = true; break }
-        }
-        if (!inside) keep.push(a, b, c)
-      }
-      tg.setIndex(keep)
-    }
-  }
 
   // v179 «ФИКС ПРОВАЛИВАНИЯ»: физика земли (groundHeight в bridges.ts)
 // теперь использует ВИДИМЫЙ рельеф — сэмплер меша, а не аналитическую

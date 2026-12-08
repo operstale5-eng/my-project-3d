@@ -9,7 +9,7 @@
 
 import * as THREE from 'three'
 import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT, tunnelAt } from './world'
-import { undercityHoleAt, ventShaftOpenAt, undercityFloorAt } from './undercity'
+// v189: undercity удалён — импорт снят
 import type { Collider } from './physics'
 import type { Town } from './world'
 import { makeConcreteTexture, applyWorldTexture, loadPhotoTexture } from './textures'
@@ -316,21 +316,7 @@ export function setTerrainMeshSampler(fn: (x: number, z: number) => number): voi
 export function groundHeight(x: number, z: number, feetY?: number): number {
   const t = tunnelAt(x, z)
   if (t && feetY !== undefined && feetY < t.ceilY) return t.floorY
-  // v113 «ПОДЗЕМНЫЙ ГОРОД» (проводка восстановлена в v158): стволы
-  // входов/вентшахт — ФИЗИЧЕСКИЕ дыры: внутри радиуса земли нет
-  // (undercityHoleAt), ноги ниже кромки проваливаются к полу −9
-  // (его поднимут коллайдеры станций через floorHeight). Без этого
-  // осиротевшая проверка не вызывалась нигде: телепорт на этаж
-  // подземки выдавливал игрока/ботов на рельеф наверху
-  if (feetY !== undefined && undercityHoleAt(x, z, feetY)) return -Infinity
-  if (feetY === undefined && ventShaftOpenAt(x, z)) return -Infinity
-  // v158 «СТОРОЖА»: пол подземки — ноги в диапазоне этажа (−9…−5):
-  // отдаём пол, а не рельеф сверху (станции/коридоры — прямоугольники
-  // UNDERCITY_FLOORS, как TUNNEL у v34-«ПОДКОПА»)
-  if (feetY !== undefined) {
-    const uc = undercityFloorAt(x, z, feetY)
-    if (uc !== null) return uc
-  }
+  // v189: подземный город удалён — дыры/полы подземки больше не считаются
   const b = bridgeAt(x, z)
   let th = terrainHeight(x, z)
   // v179: земля = видимый рельеф (меш). Дыры (-Infinity) не трогаем.

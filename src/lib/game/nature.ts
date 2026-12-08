@@ -22,23 +22,15 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
  *  атлас + InstancedMesh. АНИМИРОВАННЫЕ (oak_wind/blossom_wind/
  *  grass_anim/grass_yard/node_*) остаются клонами. */
 const NATURE_FILES: { key: string; file: string }[] = [
-  { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (геройский, 792К трис)
-  { key: 'oak_group', file: 'oak_group.glb' },   // группа дубов (лёгкий — массовый лес)
-  { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (героическая)
-  { key: 'birch', file: 'birch_scan.glb' },      // берёзы-скан (лёгкий)
-  { key: 'tree_scan', file: 'tree_scan.glb' },   // дерево-скан (героическое)
-  { key: 'birch_twist', file: 'birch_twist.glb' },// изогнутая берёза
+  { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (геройский, 792К трис)   // группа дубов (лёгкий — массовый лес)
+  { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (героическая)      // берёзы-скан (лёгкий)   // дерево-скан (героическое)// изогнутая берёза
   { key: 'bush', file: 'bush_scan.glb' },        // куст-скан
   // v183 «ЛОДЫ ДЛЯ ЛЕСА»: децимированные версии тяжёлых сканов
   // (gltf-transform simplify из несжатых оригиналов .backup_models):
   // массовая рассадка инстансами требовала ≤15% треугольников —
   // иначе 735 сосен × 477К = 350 млн трис/кадр. Героические сканы
   // (без _lod) остаются для одиночных экземпляров.
-  { key: 'pine_lod', file: 'pine_scan_lod.glb' },      // 477К → 7К трис (лес)
-  { key: 'oak_lod', file: 'oak_scan_lod.glb' },        // 792К → 22К (рощи)
-  { key: 'tree_lod', file: 'tree_scan_lod.glb' },      // 369К → 71К (лес)
-  { key: 'bush_lod', file: 'bush_scan_lod.glb' },      // 135К → 58К (заросли)
-  { key: 'birch_twist_lod', file: 'birch_twist_lod.glb' }, // 104К → 13К (лес)
+  { key: 'pine_lod', file: 'pine_scan_lod.glb' },      // 477К → 7К трис (лес)        // 792К → 22К (рощи)      // 369К → 71К (лес)      // 135К → 58К (заросли) // 104К → 13К (лес)
   // v185 «ФПС + НА ВСЮ КАРТУ»: вторая ступень децимации — массовые
   // рассадки теперь на лёгких вариантах, полные сканы остались
   // героями (куст-скан 135К остаётся редким «героем» зарослей)
@@ -143,7 +135,9 @@ function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow
 // ------------------------------------------------------------
 // v179 УПАКОВКА: меши модели → одна геометрия, текстуры → атлас
 // ------------------------------------------------------------
-const ATLAS = 2048
+// v189-ПАМЯТЬ: атлас 1024 вместо 2048 (35 канвасов × 4МБ → ×1МБ;
+// на деревьях в клетке 128-512px хватает, мипы сглаживают вдали)
+const ATLAS = 1024
 function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
   const meshes: THREE.Mesh[] = []
   root.updateMatrixWorld(true)
@@ -192,6 +186,25 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
     if (!geo.index) geo.setIndex(Array.from({ length: n }, (_, i) => i))
     if (!geo.attributes.normal) geo.computeVertexNormals()
     if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2))
+    // v189-ФИКС MERGE: meshopt-квантованные GLB (KHR_mesh_quantization)
+    // дают Int16/Uint16 NORMALIZED-атрибуты; у сканов — Float32.
+    // mergeGeometries требует один тип массива на атрибут («consistent
+    // array types») — пакуем инт-атрибуты в Float32 перед merge
+    // (в three 0.186 BufferGeometry.dequantize() вырезан, делаем сами)
+    for (const an of ['position', 'normal', 'uv'] as const) {
+      const at = geo.attributes[an] as THREE.BufferAttribute | undefined
+      if (at && !(at.array instanceof Float32Array)) {
+        const src = at.array as Int16Array | Uint16Array | Int8Array | Uint8Array
+        const scale = (src instanceof Int8Array) ? 1 / 127
+          : (src instanceof Uint8Array) ? 1 / 255
+            : (src instanceof Uint16Array) ? 1 / 65535 : 1 / 32767
+        const f32 = new Float32Array(at.count * at.itemSize)
+        for (let i = 0; i < f32.length; i++) f32[i] = (src as unknown as number[])[i] * scale
+        const re = new THREE.BufferAttribute(f32, at.itemSize)
+        re.needsUpdate = true
+        geo.setAttribute(an, re)
+      }
+    }
     const hasMap = !!std.map && texList.length > 0
     if (hasMap) {
       const k = cellFor.get(std.map!)!
@@ -262,14 +275,39 @@ export function loadNatureKit(): Promise<boolean> {
   natPromise = (async () => {
     const loader = getGLTFLoader()
     let ok = 0, packed = 0
-    // v179-ФИКС «ЗАГРУЗКА МИНУТЫ»: модели грузились ПОСЛЕДОВАТЕЛЬНО
-    // (каждая ждала распарса предыдущей — 15→78→100→136 с на 4 из
-    // 13). Секрет быстрых игр — ПАРАЛЛЕЛЬНЫЙ стриминг: все GLB
-    // качаются одновременно (браузер сам лимитирует 6 соединений),
-    // парс тоже перекрывается с сетью
-    await Promise.all(NATURE_FILES.map(async ({ key, file }) => {
+    const report = (m: string) => {
+      try { fetch('/api/diag', { method: 'POST', body: m }).catch(() => { }) } catch { }
+    }
+    // v189-ФИКС «ДЕРЕВЬЯ НЕ ГРУЗИЛИСЬ» (двухступенчатый):
+    // 1) GLTFLoader.loadAsync (FileLoader) в контексте приложения
+    //    зависал навсегда — ни onLoad, ни onError (сеть качала файлы
+    //    до конца; в изолированной странице тот же loadAsync работал).
+    //    Оружие грузится паттерном fetch()+parse() — природа теперь
+    //    тем же паттерном.
+    // 2) 37 одновременных parse() + упаковка атласов роняли вкладку
+    //    (headless OOM) и замораживали главный поток — теперь БАТЧАМИ
+    //    по 4 модели с таймаутом 30с на модель (герои-гиганты не
+    //    блокируют кит) и общим дедлайном 120с на весь кит.
+    const _t0 = performance.now()
+    const MODEL_TIMEOUT = 60_000
+    // v189: дедлайн 15 мин — на реальном браузере (GPU) кит занимает
+    // ~40-60с и дедлайн не срабатывает; на слабом CPU/headless софт-
+    // рендере парсинг 37 моделей тянется дольше — пусть дольше, но
+    // доедет (деревья появляются на ходу, матч уже идёт)
+    const KIT_DEADLINE = 900_000
+    const BATCH = 3
+    const loadOne = async ({ key, file }: { key: string; file: string }): Promise<void> => {
+      const _s = performance.now()
       try {
-        const g = await loader.loadAsync('/models/nature/' + file)
+        const res = await fetch('/models/nature/' + file)
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' для ' + file)
+        const buf = await res.arrayBuffer()
+        const g = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+          const tm = setTimeout(() => reject(new Error('parse timeout ' + (MODEL_TIMEOUT / 1000) + 's')), MODEL_TIMEOUT)
+          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
+        })
+        report('load ok: ' + key)
+        console.log('[nature-dbg] load ok', key, ((performance.now() - _s) / 1000).toFixed(1) + 's')
         const bb = new THREE.Box3().setFromObject(g.scene)
         const size = bb.getSize(new THREE.Vector3())
         const p: NatureProto = {
@@ -283,16 +321,43 @@ export function loadNatureKit(): Promise<boolean> {
             // v186: трава/кусты — с дистанционным фейдом (120-150 м)
             const fade = key.startsWith('grass') || key.startsWith('bush')
             const pk = packModel(g.scene, fade)
-            if (pk) { p.packedGeo = pk.geo; p.packedMat = pk.mat; packed++ }
+            if (pk) {
+              p.packedGeo = pk.geo; p.packedMat = pk.mat; packed++
+              // v189-ПАМЯТЬ: исходник больше не нужен — инстансится
+              // только упаковка. Диспозим геометрию/текстуры исходника
+              // (иначе 35 моделей держали ~1.5ГБ и вкладка умирала)
+              g.scene.traverse(o => {
+                const m = o as THREE.Mesh
+                if ((m as unknown as { isMesh?: boolean }).isMesh) {
+                  m.geometry?.dispose()
+                  const mats = Array.isArray(m.material) ? m.material : [m.material]
+                  for (const mat of mats) {
+                    const std = mat as THREE.MeshStandardMaterial
+                    std.map?.dispose()
+                    std.normalMap?.dispose()
+                    std.dispose()
+                  }
+                }
+              })
+            }
           } catch { /* pack fail — клон-путь */ }
         }
         protos.set(key, p)
         ok++
+        console.log('[nature-dbg] pack done', key, ((performance.now() - _s) / 1000).toFixed(1) + 's')
       } catch (e) {
+        report('load FAIL: ' + key + ' :: ' + (e as Error).message?.slice(0, 100))
         console.warn('[nature] load fail', key, (e as Error).message?.slice(0, 80))
       }
-    }))
-    console.log('[nature] v179 кит (параллельно):', ok, 'моделей,', packed, 'упаковано (атлас+merge)')
+    }
+    for (let i = 0; i < NATURE_FILES.length; i += BATCH) {
+      if (performance.now() - _t0 > KIT_DEADLINE) { report('kit deadline hit at batch ' + i); break }
+      await Promise.all(NATURE_FILES.slice(i, i + BATCH).map(loadOne))
+      // v189: отдаём главный поток между батчами (рендер/сеть дышат)
+      await new Promise(r => setTimeout(r, 30))
+    }
+    report('kit done: ok=' + ok + ' packed=' + packed + ' за ' + ((performance.now() - _t0) / 1000).toFixed(1) + 's')
+    console.log('[nature] v189 кит (батчами по ' + BATCH + '):', ok, 'моделей,', packed, 'упаковано (атлас+merge), всего', ((performance.now() - _t0) / 1000).toFixed(1) + 's')
     for (const cb of natCbs) { try { cb() } catch (e) { console.warn(e) } }
     natCbs.length = 0
     return ok > 0
