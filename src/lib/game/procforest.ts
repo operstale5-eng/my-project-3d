@@ -96,6 +96,7 @@ export function buildProceduralForest(
     if (im.instanceColor) im.instanceColor.needsUpdate = true
     im.computeBoundingSphere()
     scene.add(im)
+    layer.push(im)
   }
   mk(spots.filter(s => s.conifer), true)
   mk(spots.filter(s => !s.conifer), false)
@@ -103,4 +104,30 @@ export function buildProceduralForest(
   console.log('[forest] v191 ГАРАНТИРОВАННЫЙ лес (процедурный слой):', stats.placed, 'деревьев (',
     stats.conifers, 'хвойных +', stats.deciduous, 'лиственных),', stats.colliders, 'коллайдеров у дорог | 2 draw call, 0 сети,',
     ((performance.now() - t0) / 1000).toFixed(2) + 'с')
+}
+
+// ============================================================
+// v192 «СВАП»: процедурный слой сменяемый. Когда кит загрузился и
+// массовый ГЛБ-лес встал на ТЕ ЖЕ NATURE_SPOTS (game.ts, цикл 1),
+// примитивы убираются со сцены: вся карта получает фото-качество
+// GLB-сканов (те же модели, что «в центре» на скрине юзера).
+// Коллайдеры не трогаем: они привязаны к точкам, ГЛБ встаёт ровно
+// на места примитивов.
+// ============================================================
+let layer: THREE.InstancedMesh[] = []
+
+/** Убрать процедурную страховку (только после того, как массовый
+ *  ГЛБ-лес реально встал). stats сохраняется — история «сколько
+ *  деревьев было с первого кадра». */
+export function disposeProceduralForest(scene: THREE.Scene): boolean {
+  if (!layer.length) return false
+  for (const im of layer) {
+    scene.remove(im)
+    im.geometry.dispose()
+    ;(im.material as THREE.Material).dispose()
+  }
+  layer = []
+  console.log('[forest] v192 СВАП: процедурная страховка убрана —',
+    'весь остров теперь на ГЛБ-сканах (страховкой было', stats.placed, 'примитивов)')
+  return true
 }

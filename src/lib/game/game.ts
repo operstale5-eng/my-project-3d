@@ -7,7 +7,8 @@ import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul, MAP_SIZE } from './constants'
 import type { WeaponDef } from './constants'
 // v191 «Гарантированный лес»: процедурный слой (синхронный, без GLB)
-import { buildProceduralForest, procForestStats } from './procforest'
+// v192: + свап — по загрузке кита примитивы меняются на масс-ГЛБ
+import { buildProceduralForest, procForestStats, disposeProceduralForest } from './procforest'
 import { buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
@@ -885,12 +886,53 @@ export class Game {
       // Ячеистая видимость (updateNatureCellVisibility) режет
       // вершинную обработку дальних ячеек: деревья до 700 м,
       // трава/кусты до 170 м — взгляд ВНИЗ больше не тянет весь остров
-      // v191: массовый лес — ПРОЦЕДУРНЫЙ слой (buildProceduralForest,
-      // ставится синхронно при старте, см. вызов в init). GLB здесь
-      // больше НЕ рассаживаем: зависимость от сети/кита и была
-      // причиной «деревья остались там же». Герои (ниже) и анимации
-      // остаются GLB как детализация поверх гарантированного слоя.
-      const trees = procForestStats().placed
+      // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
+      // v192 «МАСС-ЛЕС ГИБРИД»: юзер по скрину: «в центре новые
+      // (герои-сканы), остальные старые» — v191 заменил масс-лес
+      // примитивами. Теперь примитивы (из init, синхронно, без сети)
+      // = страховка ПЕРВОГО кадра, а этот цикл ставит массовый
+      // ГЛБ-лес на ТЕ ЖЕ NATURE_SPOTS — теми же LOD-моделями, что
+      // были «новыми» у героев, — и убирает примитивы (свап):
+      // фото-качество сканов по ВСЕМУ острову, а не только в центре.
+      // Коллайдеры не дублируем: procforest уже поставил их по тем же
+      // точкам (road); ГЛБ встаёт ровно на места примитивов.
+      // Ячеистая видимость (updateNatureCellVisibility) режет
+      // вершинную обработку дальних ячеек: деревья до 700 м,
+      // трава/кусты до 170 м — взгляд ВНИЗ не тянет весь остров.
+      let trees = 0
+      const spawn = this.player.pos
+      let idx = 0
+      // fallback-цепочки: если P0-модель не загрузилась (слабое
+      // железо/таймаут) — следующая по лёгкости; 0 деревьев = свап
+      // не состоялся, примитивы остаются страховкой навсегда
+      for (const sp of NATURE_SPOTS) {
+        const y = meshY(sp.x, sp.z)
+        if (!isFinite(y)) continue
+        idx++
+        // детальные модели — только ближняя к спавну зона: игрок
+        // стартует в Луговом, роща там уже героическая
+        const nearSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z) < 350
+        const detail = nearSpawn && (idx % 2 === 0)
+        let keys: string[]
+        if (sp.conifer) keys = detail ? ['pine_lod', 'pine_lod2'] : ['pine_lod2']
+        else keys = detail
+          ? (rand() < 0.5 ? ['oak_group_lod', 'oak_group_lod2'] : ['birch_lod', 'birch_lod2'])
+          : (rand() < 0.5 ? ['oak_group_lod2'] : ['birch_lod2'])
+        const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
+        for (const k of keys) {
+          if (placeNatureInstanced(this.scene, k, sp.x, sp.z, y, h)) { trees++; break }
+        }
+      }
+      // v192 СВАП: массовый ГЛБ-лес встал (≥50% точек) → примитивы долой
+      if (trees >= NATURE_SPOTS.length * 0.5) {
+        const insured = procForestStats().placed
+        disposeProceduralForest(this.scene)
+        console.log('[forest] v192: ГЛБ-масс', trees, 'из', NATURE_SPOTS.length,
+          'точек | страховка первого кадра была:', insured)
+      } else {
+        console.warn('[forest] v192: ГЛБ-масс не доехал (', trees, 'из', NATURE_SPOTS.length,
+          ') — процедурная страховка остается (лес есть, но упрощённый)')
+      }
       // ---- 2. ГЕРОЙСКИЕ ДУБЫ: Savernake-скан — редко, крупно ----
       // (792К трис — не для сплошного леса; v186: плотность леса
       // выросла ×25, героев разредили до ~20 на ultra — великанов
