@@ -55,20 +55,26 @@ console.log(`  NATURE_SPOTS: ${n} деревьев (${(n / 256).toFixed(0)}/га
 console.log(`  BUSH_SPOTS:   ${b} кустов`)
 console.log(`  GRASS_SPOTS:  ${g} пучков травы`)
 
-// бюджет трис: массовка pine_lod2 673 / oak_group_lod 3.9К / birch_lod 5.2К
-// детальные (каждый 7-й + ближняя зона): pine_lod 7К / oak_group 14.5К / birch 13К
+// бюджет трис v188: массовка pine_lod2 673 / oak_group_lod2 1.3К /
+// birch_lod2 1.6К; детальные (350 м от спавна, каждый 2-й):
+// pine_lod 7К / oak_group_lod 3.9К / birch_scan_lod 5.2К
 const conif = NATURE_SPOTS.filter(s => s.conifer).length
 const decid = n - conif
-const massC = Math.round(conif * 0.86), detC = conif - massC
-const massD = Math.round(decid * 0.86), detD = decid - massD
+const massC = Math.round(conif * 0.97), detC = conif - massC
+const massD = Math.round(decid * 0.97), detD = decid - massD
 const tris =
   massC * 673 + detC * 7000 +
-  massD * 4300 + detD * 13000 +
-  b * 2343 + g * 5173
+  massD * 1450 + detD * 4500 +
+  b * 2343 + g * 775
 console.log(`  Бюджет трис (все инстансы, без каллинга): ${(tris / 1e6).toFixed(1)}М`)
 console.log(`  Хвойных: ${conif}, лиственных: ${decid}`)
-// видимая доля при ячейках 200 м и фрустуме ~620 м: ~25-35%
-console.log(`  Ожидаемо в кадре (~30%): ${(tris * 0.3 / 1e6).toFixed(1)}М трис — цель ≤3М OK`)
+// ячеистая видимость (v188): деревья ≤700 м ≈ π·700²/1600² = 60%;
+// трава/кусты ≤170 м ≈ π·170²/(200²·64 ячеек)… проще: трава видна
+// в круге 170 м → π·170²/81м² ≈ 1120 пучков из g
+const visTrees = tris * 0.6 - (b * 2343 + g * 775) * 0.4
+const visGrass = Math.min(g, Math.round(Math.PI * 170 * 170 / 81)) * 775
+const visBush = Math.min(b, Math.round(Math.PI * 170 * 170 / 400)) * 2343
+console.log(`  Ожидаемо в кадре: деревья ~${(visTrees / 1e6).toFixed(1)}М + трава ~${(visGrass / 1e6).toFixed(2)}М + кусты ~${(visBush / 1e6).toFixed(2)}М трис`)
 
 // проверка: деревья не в воде и не на дорогах — выборочно
 let badWater = 0

@@ -51,6 +51,12 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К (массовый лиственный)
   { key: 'birch_lod', file: 'birch_scan_lod.glb' },      // 5.2К (массовая берёза)
   { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
+  // v188 «ГЛУХОЙ ЛЕС + ФПС»: третья ступень для плотной рассадки
+  // (~12К деревьев) и лёгкой травы — главный пожиратель вершин был
+  // grass_yard 5.2К трис × 10К пучков = 51.6М трис; теперь 775 трис
+  { key: 'grass_lod', file: 'grass_lod.glb' },          // 5173 → 775 (трава)
+  { key: 'oak_group_lod2', file: 'oak_group_lod2.glb' },      // 3862 → 1.3К (масса)
+  { key: 'birch_lod2', file: 'birch_lod2.glb' },        // 5245 → 1.6К (масса)
   // АНИМИРОВАННЫЕ (клоны, не инстансы):
   { key: 'oak_wind', file: 'oak_wind.glb' },     // АНИМ: качается
   { key: 'blossom_wind', file: 'blossom_wind.glb' }, // АНИМ: цветущее
@@ -442,6 +448,36 @@ export function updateNatureShadowCulling(playerX: number, playerZ: number): voi
         pool.im.castShadow = want
         pool.wasShadow = true
       }
+    }
+  }
+}
+
+// ------------------------------------------------------------
+// v188 «ЯЧЕИСТАЯ ВИДИМОСТЬ»: дистанционное скрытие ячеек-мешей
+// ЦЕЛИКОМ (im.visible=false) — главный фикс просадки при взгляде
+// ВНИЗ: фрустум при наклонённой камере видит ячейки на весь остров
+// (до 64 на вид), фрагментный фейд травы режет только пиксели,
+// а ВЕРШИННАЯ обработка всех инстансов шла по-полной. Теперь:
+//  • трава/кусты — видны только в 170 м (фейд 120-150 + запас);
+//  • пни/камни/ветки — 300 м (мелкий декор дальше не читается);
+//  • деревья — 700 м (дальше их прячет туман 950-1150 м).
+// Итерации: ~9 видов × ≤64 ячейки — копейки на фоне кадра.
+// ------------------------------------------------------------
+const CELL_VIS_TREES = 700
+const CELL_VIS_SMALL = 170
+const CELL_VIS_DECOR = 300
+export function updateNatureCellVisibility(playerX: number, playerZ: number): void {
+  for (const [key, cells] of instPools) {
+    const isSmall = key.startsWith('grass') || key.startsWith('bush')
+    const isDecor = key.startsWith('stump') || key.startsWith('stones')
+      || key.startsWith('rock') || key.startsWith('dead')
+    const lim = isSmall ? CELL_VIS_SMALL : isDecor ? CELL_VIS_DECOR : CELL_VIS_TREES
+    const lim2 = lim * lim
+    for (const [cell, pool] of cells) {
+      const c = cellCenter(cell)
+      const dist2 = (c.x - playerX) ** 2 + (c.z - playerZ) ** 2
+      const want = dist2 < lim2
+      if (want !== pool.im.visible) pool.im.visible = want
     }
   }
 }

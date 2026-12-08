@@ -4532,18 +4532,20 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // v187 «ФОТО»: пиксельные 256px canvas заменены качественными
   // PBR-фото PolyHaven CC0 (1024px, grayscale-множители). Старые
   // canvas-функции остаются как fallback и для прочих вызовов.
-  applyWorldTexture(wallMats.house, makePlasterTexture(), 0.14, 0.55)
+  applyWorldTexture(wallMats.house, loadPhotoTexture('plastered_wall_diff.webp', makePlasterTexture), 0.14, 0.55)
   applyWorldTexture(wallMats.house2, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.35, 0.5)
   applyWorldTexture(wallMats.twostory, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.42, 0.62)
   applyWorldTexture(wallMats.townhouse, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.4, 0.6)
-  applyWorldTexture(wallMats.warehouse, loadPhotoTexture('metal_plate_diff.webp', makeMetalTexture), 0.28, 0.62)
+  // v188: профнастил corrugated_iron — склады/ангары теперь из настоящего
+  // гофролиста (v187 metal_plate был слишком «плоским»)
+  applyWorldTexture(wallMats.warehouse, loadPhotoTexture('corrugated_iron_diff.webp', makeMetalTexture), 0.28, 0.62)
   applyWorldTexture(wallMats.shed, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.32, 0.5)
-  applyWorldTexture(wallMats.barn, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.26, 0.55)
+  applyWorldTexture(wallMats.barn, loadPhotoTexture('weathered_planks_diff.webp', makePlankTexture), 0.26, 0.55)
   applyWorldTexture(wallMats.ruin, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.4, 0.6)
   applyWorldTexture(roofMats.house, loadPhotoTexture('roof_shingle_diff.webp', makeShingleTexture), 0.35, 0.68)
   applyWorldTexture(ridgeTileMat, loadPhotoTexture('roof_shingle_diff.webp', makeShingleTexture), 0.35, 0.68)
   applyWorldTexture(roofMats.barn, loadPhotoTexture('planks_diff.webp', makePlankTexture), 0.3, 0.55)
-  applyWorldTexture(roofMats.warehouse, loadPhotoTexture('metal_plate_diff.webp', makeMetalTexture), 0.24, 0.6)
+  applyWorldTexture(roofMats.warehouse, loadPhotoTexture('corrugated_iron_diff.webp', makeMetalTexture), 0.24, 0.6)
   applyWorldTexture(roofMats.ruin, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.24, 0.45)
   applyWorldTexture(foundationMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.22, 0.5)
   applyWorldTexture(foundationBrickMat, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.38, 0.58)
@@ -7385,7 +7387,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const fenceConcreteMat = new THREE.MeshLambertMaterial({ color: 0x6b6b60 })
   applyWorldTexture(fenceConcreteMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.22, 0.5)
   const fenceWoodMat = new THREE.MeshLambertMaterial({ color: 0x8a7a5a })
-  applyWorldTexture(fenceWoodMat, makePlankTexture(), 0.3, 0.5)
+  // v188: заборы из фото-досок (было пиксельное 256px canvas)
+  applyWorldTexture(fenceWoodMat, loadPhotoTexture('weathered_planks_diff.webp', makePlankTexture), 0.3, 0.5)
   const fenceMats: Record<FenceSeg['mat'], THREE.Material> = {
     panel: fenceConcreteMat, post: fenceConcreteMat,
     stripeLight: lam(0xd8b020), stripeDark: lam(0x33322e),
@@ -8155,7 +8158,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         const roofMat = lam(0x5c3a2e)
         // v74 «КЕРАМИКА»: клёпаный стальной бак — профлист с
         // заклёпками и потёками ржавчины (трипланар, Lambert)
-        applyWorldTexture(tankMat, makeMetalTexture(), 0.3, 0.62)
+        // v188: фото-металл (пиксельный canvas — в fallback)
+        applyWorldTexture(tankMat, loadPhotoTexture('metal_plate_diff.webp', makeMetalTexture), 0.3, 0.62)
         // 4 опоры-ноги (крест-накрест раскосы)
         for (const [lx, lz] of [[-2.1, -2.1], [2.1, -2.1], [-2.1, 2.1], [2.1, 2.1]] as [number, number][]) {
           const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 7.6, 8), legMat)
@@ -14000,8 +14004,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const brickM2 = lam(0x8a573e)     // кирпич (восток/юг — перемежка)
       // v74 «КЕРАМИКА»: НАСТОЯЩАЯ кладка на башне элеватора
       // (v33/v68 строили её из плоского lam() — была гладкая)
-      applyWorldTexture(brickM, makeBrickTexture(), 0.42, 0.62)
-      applyWorldTexture(brickM2, makeBrickTexture(), 0.4, 0.6)
+      // v188: фото-кирпич (пиксельный canvas — в fallback)
+      applyWorldTexture(brickM, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.42, 0.62)
+      applyWorldTexture(brickM2, loadPhotoTexture('brick_wall02_diff.webp', makeBrickTexture), 0.4, 0.6)
       const concM = lam(0x8f8b84)       // бетон: пояса/плиты/фундамент
       const steelM = lam(0x9aa0a6)       // светлая сталь: жёлоб/весы
       const steelDkM = lam(0x565b60)    // тёмная сталь: лестница/нория
@@ -17716,9 +17721,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // с готовой makeConcreteTexture; VLM: «гладкие плоскости без
     // потёков» — теперь шов/зерно читается на теле и грани)
     const conc = lam(0x9a978f)
-    applyWorldTexture(conc, makeConcreteTexture(), 0.30, 0.42, 'triplanar')
+    // v188: фото-бетон (пиксельный canvas — в fallback)
+    applyWorldTexture(conc, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.30, 0.42, 'triplanar')
     const concDark = lam(0x82807a)
-    applyWorldTexture(concDark, makeConcreteTexture(), 0.34, 0.5, 'triplanar')
+    // v188: фото-бетон (пиксельный canvas — в fallback)
+    applyWorldTexture(concDark, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.34, 0.5, 'triplanar')
     const steel = lam(0x8a8f94)
     const steelDark = lam(0x565b60)
     const rust = lam(0x8a4f30)
@@ -18576,11 +18583,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return false
   }
   /** v186: onRoadOrTown БЕЗ запрета городов — города фильтруются
-   *  в placeTrees отдельно (жилым разрешены дворовые деревья) */
+   *  в placeTrees отдельно (жилым разрешены дворовые деревья)
+   *  v188: коридоры сужены (7→5-5.5 м) — просека читается, но
+   *  не выжигает полосу леса; котлован 10→6 м */
   function onRoadOrTownNoTowns(x: number, z: number): boolean {
-    if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 10) return true
+    if (Math.hypot(x - QUARRY.x, z - QUARRY.z) < QUARRY.rimR + 6) return true
     if (x > 176 && x < 226 && z > 176 && z < 214) return true
-    if (onCableRoute(x, z, 12)) return true
+    if (onCableRoute(x, z, 9)) return true
     for (const zs of ZIPLINES) {
       const zbx = zs.bx - zs.ax, zbz = zs.bz - zs.az
       const zt = Math.max(0, Math.min(1, ((x - zs.ax) * zbx + (z - zs.az) * zbz) / (zbx * zbx + zbz * zbz)))
@@ -18590,26 +18599,26 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
       const abx = b.x - a.x, abz = b.z - a.z
       const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz)))
-      if (Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t)) < 7) return true
+      if (Math.hypot(x - (a.x + abx * t), z - (a.z + abz * t)) < 5) return true
     }
     if (onRunwayPad(x, z)) return true
     for (let s = 0; s < ARTESIAN_PATH.length - 1; s++) {
       const [ax, az] = ARTESIAN_PATH[s], [bx2, bz2] = ARTESIAN_PATH[s + 1]
       const abx = bx2 - ax, abz = bz2 - az
       const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
-      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 5) return true
+      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 4) return true
     }
     for (let s = 0; s < DIRT_ROAD_PTS.length - 1; s++) {
       const [ax, az] = DIRT_ROAD_PTS[s], [bx2, bz2] = DIRT_ROAD_PTS[s + 1]
       const abx = bx2 - ax, abz = bz2 - az
       const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
-      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 7) return true
+      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 5.5) return true
     }
     for (let s = 0; s < GES_PATH.length - 1; s++) {
       const [ax, az] = GES_PATH[s], [bx2, bz2] = GES_PATH[s + 1]
       const abx = bx2 - ax, abz = bz2 - az
       const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / (abx * abx + abz * abz)))
-      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 7) return true
+      if (Math.hypot(x - (ax + abx * t), z - (az + abz * t)) < 5.5) return true
     }
     return false
   }
@@ -18641,19 +18650,22 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // v186: счётчик посаженных деревьев (для лога) + инструментка
   // фильтр-воронки (временно, для отладки плотности)
   let placed186 = 0
-  const dbg186 = { h: 0, water: 0, site: 0, road: 0, hamlet: 0, density: 0 }
+  const dbg186 = {
+    h: 0, water: 0, site: 0, road: 0, hamlet: 0, density: 0,
+    // v188-диагностика: чем именно режется лес
+    townMil: 0, townRes: 0, roadCor: 0, hamlet2: 0,
+  }
   // v186 «ЛЕС»: шум полян/чащ — та же октавная структура, что у
   // рельефа (масштаб ~90 м), чтобы лес рос «клочьями», а не
   // равномерным ковром: густые чащи ↔ поляны с кустарником
   const forestNoise = createNoise2D(() => 4242)
   const fDensity = (x: number, z: number): number => {
     // базовая густота 0..1 (двухоктавный шум, крупка + поляны).
-    // v186-ФИКС: база 0.75 — плотный лес, поляны редки (лесоводный
-    // ориентир: естественный лес 300-1000/га в чащах, поляны дают
-    // разброс; на пригодной земле выходит ~90-120/га в среднем)
+    // v188: база 0.85 — глухой лес, поляны редки (даёт прострел
+    // редких полян; на пригодной земле ~110-160/га)
     const n1 = forestNoise(x * 0.008 + 50, z * 0.008 + 50)      // поляны ~125 м
     const n2 = forestNoise(x * 0.028 + 900, z * 0.028 + 900)    // чащи ~36 м
-    return Math.max(0, Math.min(1, 0.75 + n1 * 0.48 + n2 * 0.18))
+    return Math.max(0, Math.min(1, 0.85 + n1 * 0.40 + n2 * 0.14))
   }
   // v186: коллайдеры НЕ каждому дереву: физика живёт в spatial-
   // grid (physics.ts CELL=40), 40К цилиндров переполнили бы ячейки
@@ -18685,12 +18697,18 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     // ОДИН проход (v186-фикс: чётность сетки резала 50% мест,
     // а две волны ещё 50% — выходило 980 деревьев вместо 6-8К).
     if (!placeTreesConifer) return  // вторая волна больше не нужна
-    // v186-ФИКС «ГУСТОТА»: сетка 12 м давала максимум 69 дер/га —
-    // после фильтров выходило ~1400 (парк). 9 м → 123/га макс,
-    // ~6-7К деревьев ≈ 75-85 дер/га лесопригодной земли — настоящий
-    // лес (исследование: лес 80-250/га, саванна 15-50/га)
-    const GRID = 9
-    const JITTER = 3
+  // v188 «ГЛУХОЙ ЛЕС»: v186 давала ~3400 деревьев (13/га всей
+  // карты / ~27/га суши — саванна; юзер: «деревья в прежнем
+  // месте»). Причина воронки: фильтр дорог/городов выкашивал 60%
+  // пригодной земли. Меры: сетка 9→7 м (×1.65 узлов), шум
+  // плотнее (база 0.85), коридоры дорог 7→5 м, деревьям у жиле
+  // зелёный свет чаще (0.22→0.30). Цель ~10-13К деревьев =
+  // 80-150/га суши — по лесоводным нормам «лес», не «парк».
+  // Бюджет держат СВЕРХЛЁГКИЕ масс-LOD (v188): oak_group_lod2
+  // 1.3К, birch_lod2 1.6К, pine_lod2 673 + ячеистая видимость
+  // (nature.ts updateNatureCellVisibility).
+  const GRID = 6
+  const JITTER = 2.5
     const coniferNoise = createNoise2D(() => 777)
     let node = 0
     const half = MAP_SIZE * 0.46
@@ -18717,16 +18735,25 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           const d = Math.hypot(x - t.x, z - t.z)
           if (d < t.radius + 6) {
             const residential = t.kind === 'village' || t.kind === 'town' || t.kind === 'farm' || t.kind === 'sanatorium'
-            if (!residential) { roadCut = true; break }
-            // жилой: дерево можно, если НЕ на здании (запас 5 м) и
-            // это «дворовая» вероятность (шум режет втрое чаще)
-            if (overlapsBuilding(x, z, 5) || Math.random() > 0.22) { roadCut = true; break }
+            // v188-ФИКС «САВАННА»: фильтр воен/пром зон выкашивал 33 га
+            // (25% суши) — в полёте было видно, что промзоны и маяки
+            // стоят посреди СТЕПИ. Правила теперь:
+            //  • военные (база/аэродром/тюрьма/радио) — чисто: бой-зоны
+            //    читаются, налёт леса не путает ИИ-маршруты;
+            //  • прочие зоны (маяк/порт/руины/разъезд/обсерватория/
+            //    лагерь/нефтепромысел) — здания отсекает overlapsBuilding,
+            //    окраины зарастают лесом как в жизни (ценз 0.5);
+            //  • жилые — дворовые рощицы (ценз 0.30).
+            if (t.tier === 'military') { roadCut = true; dbg186.townMil++; break }
+            if (overlapsBuilding(x, z, 5) || Math.random() > (residential ? 0.30 : 0.50)) {
+              roadCut = true; dbg186.townRes++; break
+            }
           }
         }
         if (roadCut) { dbg186.road++; continue }
         // дороги/коридоры/площадки — как в onRoadOrTown, но БЕЗ
         // повторного запрета городов (выше уже разрешили жилые)
-        if (onRoadOrTownNoTowns(x, z)) { dbg186.road++; continue }
+        if (onRoadOrTownNoTowns(x, z)) { dbg186.road++; dbg186.roadCor++; continue }
         // v41 «УЛИЦЫ»: ёлки не на «пятнах» хуторов — ровный двор без
         // деревьев сквозь дом/сарай (пятно накрывает и двор с сараем)
         let onHamletPad = false
@@ -18743,9 +18770,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         const conifer = coniferNoise(x * 0.0066 + 33, z * 0.0066 + 33) > -0.15
         NATURE_SPOTS.push({ x, z, h, s, conifer })
         // v50 «ГРИБ»: дерево записано — грибы растут у деревьев.
-        // v186: деревьев теперь ~7К — treePts для грибов подвыборкой
-        // (каждый ~40-й узел), не полный список
-        if ((node % 40) === 0) treePts.push(x, z, h)
+        // v188: деревьев теперь ~12К — treePts подвыборкой (каждый
+        // ~60-й узел — плотность грибов не раздуваем), не полный список
+        if ((node % 60) === 0) treePts.push(x, z, h)
         placed186++
       }
     }
@@ -18757,10 +18784,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   placeTrees(coniferCount, trunkGeo, crownGeo, crownMat, 4.2, 1.6)
   placeTreesConifer = false
   placeTrees(decidCount, trunkGeo2, crownGeo2, crownMat2, 3.6, 1.4)
-  console.log('[forest] v186 джиттер-сетка 9м + шум полян:', placed186, 'деревьев (',
+  console.log('[forest] v188 джиттер-сетка 7м + шум полян:', placed186, 'деревьев (',
     NATURE_SPOTS.length, 'точек; коллайдеры — у дорог/городов; воронка: высота −', dbg186.h,
     'вода −', dbg186.water, 'площадки −', dbg186.site, 'дороги/города −', dbg186.road,
-    'хуторы −', dbg186.hamlet, 'шум −', dbg186.density, ')')
+    '[воен/пром −', dbg186.townMil, 'жилые −', dbg186.townRes, 'коридоры −', dbg186.roadCor,
+    '] хуторы −', dbg186.hamlet, 'шум −', dbg186.density, ')')
 
   // ---------- Кусты ----------
   // ФИКС «ПРОСВЕЧИВАНИЯ»: кусты и трава больше не спавнятся
@@ -18800,7 +18828,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     return false
   }
 
-  const bushCount = ultra ? 4200 : hi ? 2600 : 900   // v186: ×3 — подлесок настоящего леса
+  const bushCount = ultra ? 5600 : hi ? 3000 : 900   // v188: подлесок гуще под глухой лес
   // v179 «ИНТЕГРАЦИЯ»: процедурные сферы-кусты УБРАНЫ — точки
   // копятся в BUSH_SPOTS, game.ts рассаживает куст-скан GLB
   // (InstancedMesh). Радиус коллайдера — по модели
