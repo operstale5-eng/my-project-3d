@@ -1020,6 +1020,23 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         </div>
       )}
 
+      {/* ------- v199: ТИТУЛ ИНТРО (облёт АН-2) ------- */}
+      {hud.introTitle && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center">
+          <div className="intro-title text-5xl md:text-7xl font-black tracking-[0.18em] text-amber-300"
+            style={{ textShadow: '0 4px 30px rgba(0,0,0,.9), 0 0 60px rgba(245,158,11,.35)' }}>
+            СТАЛЬНОЙ РЕВЕРС
+          </div>
+          <div className="intro-sub mt-3 text-xs md:text-sm tracking-[0.5em] text-slate-200/80"
+            style={{ textShadow: '0 2px 12px rgba(0,0,0,.9)' }}>
+            ОСТРОВ ГРОЗЫ · 30 БОЙЦОВ
+          </div>
+          <div className="intro-skip mt-8 text-[11px] text-slate-400/70 tracking-widest">
+            WASD — пропустить вступление
+          </div>
+        </div>
+      )}
+
       {/* ------- Прыжок из самолёта ------- */}
       {hud.planePrompt && (
         <div className="absolute inset-0 flex items-center justify-center z-20">
