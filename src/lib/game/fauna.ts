@@ -30,6 +30,8 @@
 // ============================================================
 import * as THREE from 'three'
 import { terrainHeight, ROAD_AXES, TOWNS_LAYOUT, resolveCollisions, waterSurfaceAt } from './world'
+import { getGLTFLoader } from './gltfLoaders'
+import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
 export type AnimalKind = 'deer' | 'boar' | 'hare'
 export type AnimalState = 'graze' | 'wander' | 'flee' | 'charge' | 'retreat' | 'dead'
@@ -80,6 +82,12 @@ export interface Animal {
   zigT: number
   zigDir: number
   legPhase0: number
+  /** v200: HQ-модель (GLB) — микшер с анимациями Walk/Trot/… */
+  mixer: THREE.AnimationMixer | null
+  /** v200: клипы по состоянию (idle/walk/trot/gallop/eat/death) */
+  clips: Record<string, THREE.AnimationAction>
+  /** v200: текущее проигрываемое имя клипа (для смены crossfade) */
+  curClip: string
 }
 
 /** точки стада (сеточный отбор v42: h≥4, вне городов/дорог).
@@ -160,6 +168,110 @@ export class FaunaSystem {
   private deerLegGeo: THREE.BufferGeometry
   private hareLegGeo: THREE.BufferGeometry
   private hareArmGeo: THREE.BufferGeometry
+
+  // ---------- v200: HQ-ПРОТОТИПЫ (Sketchfab CC-BY) ----------
+  // elk_hq: Realistic Animated Elk (7.9К трис, 53 АНИМАЦИИ — Walk/
+  // Trot/Gallop/Eating/Death…); boar_hq: Low Poly Wild Boar (2.3К);
+  // hare_hq: Animated Holland Lop (5 анимаций). Прототип грузится
+  // один раз, животные — клоны через SkeletonUtils (кожа/кости не
+  // делятся). До загрузки/при ошибке — прежние процедурные боксы.
+  private hqProto: Partial<Record<AnimalKind, { root: THREE.Group; clips: THREE.AnimationClip[] }>> = {}
+  private hqRequested = false
+  requestHQ() {
+    if (this.hqRequested) return
+    this.hqRequested = true
+    const FILES: [AnimalKind, string][] = [
+      ['deer', '/models/fauna/elk_hq.glb'],
+      ['boar', '/models/fauna/boar_hq.glb'],
+      ['hare', '/models/fauna/hare_hq.glb'],
+    ]
+    for (const [kind, file] of FILES) {
+      getGLTFLoader().load(file, g => {
+        try {
+          const root = g.scene
+          // нормализация: репивот (низ в 0, центр в 0), вперёд +Z
+          const box = new THREE.Box3().setFromObject(root)
+          const size = box.getSize(new THREE.Vector3())
+          const c = box.getCenter(new THREE.Vector3())
+          root.position.set(-c.x, -box.min.y, -c.z)
+          const wrap = new THREE.Group()
+          wrap.add(root)
+          // масштаб к игровой высоте вида: олень ~1.9 м в холке,
+          // кабан ~0.9, заяц ~0.4 (по box.size.y прототипа)
+          const targetH = kind === 'deer' ? 1.9 : kind === 'boar' ? 0.95 : 0.42
+          wrap.scale.setScalar(targetH / Math.max(0.01, size.y))
+          wrap.updateMatrixWorld(true)
+          this.hqProto[kind] = { root: wrap, clips: g.animations }
+          console.log('[fauna] v200 HQ-прототип готов:', kind, '| анимаций:', g.animations.length)
+          // заменить уже заспавненных процедурных на HQ
+          this.retrofitHQ(kind)
+        } catch (e) {
+          console.warn('[fauna] v200 HQ-прототип сломан:', kind, e)
+        }
+      }, undefined, () => { /* сеть/файл — живём с процедурными */ })
+    }
+  }
+  /** пересадить HQ-модель уже существующим процедурным животным */
+  private retrofitHQ(kind: AnimalKind) {
+    let n = 0
+    for (const a of this.animals) {
+      if (a.kind !== kind || !a.alive) continue
+      if (this.attachHQ(a)) n++
+    }
+    if (n) console.log('[fauna] v200 retrofit HQ:', kind, n, 'особей')
+  }
+  /** пересобрать модель животного на HQ-прототип (клоны костей) */
+  private attachHQ(a: Animal): boolean {
+    const proto = this.hqProto[a.kind]
+    if (!proto) return false
+    // выкинуть старую процедурную модель (torso с детьми)
+    for (const child of [...a.group.children]) a.group.remove(child)
+    const inst = skeletonClone(proto.root)
+    inst.traverse(o => {
+      const m = o as THREE.Mesh
+      if ((m as unknown as { isMesh?: boolean }).isMesh) { m.castShadow = true; m.frustumCulled = false }
+    })
+    a.group.add(inst)
+    // ноги процедурной анимации больше не трогаем (клипы внутри)
+    a.legs.length = 0
+    a.neck = null
+    a.headPivot = null
+    a.tail = null
+    a.ears.length = 0
+    // микшер + клипы по именам (частичные совпадения)
+    a.mixer = new THREE.AnimationMixer(inst)
+    a.clips = {}
+    const find = (...needles: string[]) => proto.clips.find(c =>
+      needles.some(nd => (c.name || '').toLowerCase().includes(nd)))
+    const clipMap: [string, string[]][] = [
+      ['eat',   ['eating', 'eat', 'graze', 'grazing']],
+      ['idle',  ['idle', 'standing', 'stand']],
+      ['walk',  ['walk', 'walking']],
+      ['trot',  ['trot', 'run', 'running', 'gallop', 'jump', 'hop']],
+      ['death', ['death', 'dead', 'die', 'lying']],
+    ]
+    for (const [slot, needles] of clipMap) {
+      const c = find(...needles)
+      if (c) {
+        const act = a.mixer.clipAction(c)
+        act.enabled = true
+        a.clips[slot] = act
+      }
+    }
+    a.curClip = ''
+    // начальная поза
+    this.playClip(a, 'eat')
+    return true
+  }
+  /** переключить клип с кроссфейдом 0.25с (одна и та же — ничего) */
+  private playClip(a: Animal, slot: string) {
+    const act = a.clips[slot]
+    if (!act || a.curClip === slot) return
+    const prev = a.clips[a.curClip]
+    act.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(0.25).play()
+    if (prev) prev.fadeOut(0.25)
+    a.curClip = slot
+  }
 
   constructor(scene: THREE.Scene, rand: () => number) {
     this.scene = scene
@@ -424,7 +536,13 @@ export class FaunaSystem {
       zigT: 0,
       zigDir: this.rand() < 0.5 ? -1 : 1,
       legPhase0: this.rand() * Math.PI * 2,
+      mixer: null,
+      clips: {},
+      curClip: '',
     }
+    // v200: HQ-модель если прототип уже готов (иначе процедурная
+    // доедет retrofitHQ-ом после загрузки GLB)
+    this.attachHQ(animal)
     this.animals.push(animal)
     return animal
   }
@@ -516,6 +634,20 @@ export class FaunaSystem {
       // туша: 20 с «свежая» (лут уже выпал), потом истаивает
       if (!a.alive) {
         a.deadT += dt
+        // v200: HQ-труп — клип death (у elk/hare есть) + тик микшера;
+        // без клипа — прежний поворот на бок
+        if (a.mixer) {
+          a.mixer.update(dt)
+          if (a.clips['death']) this.playClip(a, 'death')
+          else {
+            const fall = Math.min(1, a.deadT / 0.45)
+            const ease = 1 - Math.pow(1 - fall, 3)
+            a.group.rotation.z = -Math.PI / 2 * ease
+            a.group.position.y = a.pos.y + 0.15 * ease
+          }
+          if (a.deadT > 20) a.group.visible = a.deadT < 26 ? (Math.floor(a.deadT * 6) % 2 === 0) : false
+          continue
+        }
         const fall = Math.min(1, a.deadT / 0.45)
         // v43: падение с «отскоком» и расслабленными ногами
         const ease = 1 - Math.pow(1 - fall, 3)
@@ -727,6 +859,16 @@ export class FaunaSystem {
 
     const gait = gaitFor(a.kind, a.speed)
     const moving = a.speed > 0.25
+    // v200: HQ-животное — анимации микшером (Walk/Trot/Gallop по
+    // скорости, Eating в пастьбе, Death при гибели); процедурные
+    // ноги/тело пропускаем (клипы двигают всё)
+    if (a.mixer) {
+      a.mixer.update(dt)
+      if (!a.alive) this.playClip(a, a.clips['death'] ? 'death' : 'idle')
+      else if (moving) this.playClip(a, a.speed > (a.kind === 'hare' ? 3.2 : 4.2) ? 'trot' : 'walk')
+      else this.playClip(a, a.state === 'graze' ? (a.clips['eat'] ? 'eat' : 'idle') : 'idle')
+      return
+    }
     // частота шагов растёт со скоростью (база по аллюру + лёгкая
     // зависимость от скорости внутри аллюра)
     const freq = gait.amp > 0.8 ? 0.9 + a.speed * 0.045 : 0.8 + a.speed * 0.28

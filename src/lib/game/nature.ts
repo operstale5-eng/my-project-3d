@@ -34,14 +34,6 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'birch_lod2', file: 'birch_lod2.glb' },         // 1.6К (масса)
   { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
   { key: 'grass_lod', file: 'grass_lod.glb' },           // 775 (трава)
-  // ---- v199 «НЕ БУМАГА»: объёмные кроны Sketchfab CC-BY ----
-  // берёза Proto (1.7К трис, ♥705) — ОБЪЁМНАЯ крона вместо плоских
-  // треугольников birch_lod2; 2048-текстуры. Массовая лиственная.
-  { key: 'birch_sf', file: 'birch_sf.glb' },
-  // дуб Game Ready (12.7К трис) — объёмная крона «гроздьями»
-  { key: 'oak_sf', file: 'oak_sf.glb' },
-  // 3 берёзы паком (13.4К) — вариативность массового лиственного
-  { key: 'birch3_sf', file: 'birch3_sf.glb' },
   // ---- P1: детализация ближней зоны + кусты ----
   { key: 'pine_lod', file: 'pine_scan_lod.glb' },        // 7К (ближняя зона)
   { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К
@@ -105,9 +97,7 @@ const natCbs: (() => void)[] = []
 // первых 10 загруженных срабатывает p0-коллбек: свап происходит
 // за секунды с начала матча, герои продолжают грузиться в фоне.
 const P0_KEYS = new Set(['pine_lod2', 'oak_group_lod2', 'birch_lod2', 'bush_lod3', 'grass_lod',
-  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
-  // v199: SF-лес — массовый ярус, грузится в первом батче
-  'birch_sf', 'oak_sf', 'birch3_sf'])
+  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2'])
 const p0Cbs: (() => void)[] = []
 let p0Fired = false
 export function onNatureP0(cb: () => void): void {
@@ -192,14 +182,15 @@ function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow
 // на каждый спот при hi2) и ГЕРОИ (сканы 792К трис) пакуются в
 // 2048: клетка атласа получает до 1024px исходной текстуры вместо
 // 341-512 — качество как в исходнике модели.
-const ATLAS = 1024
+// v200: масс-лес — тоже 2048 (репорт: «всё ещё не исходное качество»
+// — 1024-атлас резал исходные текстуры массовых деревьев вдвое)
+const ATLAS = 2048
 const ATLAS_HD = 2048
 /** v196: какие ключи грузить с HD-атласом (ближняя зона + герои) */
 const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
   'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
-  // v199: SF-деревья с объёмными кронами — только HD (весь смысл)
-  'birch_sf', 'oak_sf', 'birch3_sf', 'fern_beech', 'fern_polypody', 'fern_grass',
-  'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest'])
+  'fern_beech', 'fern_polypody', 'fern_grass',
+  'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom'])
 /** v193 ДИАГНОСТИКА: причина последнего pack-фейла (для report) */
 let pkNullReason = ''
 /**
@@ -309,7 +300,23 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
   }
   // v197: атлас 2048 по умолчанию — исходники 1024×1024 уезжают
   // целиком (раньше 6 текстур делили 1024-грид на клетки 341px)
-  const useSize = Math.max(atlasSize, texList.length > 2 ? 2048 : atlasSize)
+  // v200 «АДАПТИВНЫЙ АТЛАС»: размер канваса = фактическая площадь
+  // текстур модели (+15% на полки), а не всем по 2048 — массовое
+  // дерево с 2-3 текстурами 1024² получает 2048 без даунскейла,
+  // мелочь (папоротник 1×512) — свои 1024. Память GPU без пустоты.
+  let useSize = Math.max(atlasSize, texList.length > 2 ? 2048 : atlasSize)
+  {
+    let area = 0, maxW = 0, maxH = 0
+    for (const t of texList) {
+      const im = t.image as { width?: number; height?: number } | undefined
+      const w = Math.min(im?.width ?? 256, 2048), h = Math.min(im?.height ?? 256, 2048)
+      area += w * h; maxW = Math.max(maxW, w); maxH = Math.max(maxH, h)
+    }
+    let want = 1024
+    while (want < 4096 && want * want < area * 1.15) want *= 2
+    if (maxW <= 1024 && maxH <= 1024 && area * 1.15 <= 1024 * 1024) want = 1024
+    useSize = Math.min(2048, Math.max(useSize, want))
+  }
   const base = packShelf(texList, useSize, true)
   const rect = base.rect
   const canvas = base.canvas
