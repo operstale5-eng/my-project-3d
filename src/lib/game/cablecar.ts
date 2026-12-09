@@ -82,6 +82,7 @@ function buildCabin(idx: number, hi: boolean): THREE.Group {
 }
 
 // ------------------------------------------------------------
+// v203: кабинка = Rusty Cable Wagon (скрин юзера, CC-BY 24К трис):
 // v201: HQ-кабина (Sketchfab CC-BY, 33.5К трис): грузим GLB
 // один раз, все кабины — клоны с масштабом под станок
 // (W1.9 × H1.9 × D1.6 + подвес 1.15 к канату как у процедурной)
@@ -90,7 +91,7 @@ let hqCabinProto: THREE.Group | null = null
 function requestHQCabins(scene: THREE.Scene, cabins: Cabin[]) {
   if (hqCabinProto !== null) return
   hqCabinProto = null
-  getGLTFLoader().load('/models/props/cablecar_hq.glb', g => {
+  getGLTFLoader().load('/models/props/cablewagon_hq.glb', g => {
     try {
       // нормализация: репивот (низ в 0, центр в 0 по X/Z)
       const box = new THREE.Box3().setFromObject(g.scene)
