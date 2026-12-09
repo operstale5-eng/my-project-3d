@@ -56,6 +56,15 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'stones_lod', file: 'stones_lod.glb' },         // 16К
   { key: 'stump_lod', file: 'stump_lod.glb' },           // 22К
   { key: 'stump2_lod', file: 'stump2_lod.glb' },         // 19К
+  // ---- v198: СВЕЖИЕ 4K-СКАНЫ Sketchfab (базовые CC-BY) ----
+  // папоротники — массив подлеска (лёгкие, cutout-листва)
+  { key: 'fern_beech', file: 'fern_beech.glb' },         // 4К трис, скан
+  { key: 'fern_polypody', file: 'fern_polypody.glb' },   // 1.2К трис
+  { key: 'fern_grass', file: 'fern_grass.glb' },         // 2.1К трис
+  // камни-сканы 4K PBR — «герои» (1-3 на локацию, 55-67К трис)
+  { key: 'rock_sf_mossy', file: 'rock_mossy.glb' },      // 56К, 4K PBR
+  { key: 'rock_sf_park', file: 'rock_park.glb' },        // 67К, 4K PBR
+  { key: 'rock_sf_forest', file: 'rock_forest.glb' },    // 55К, 4K PBR
   { key: 'rock_moss', file: 'rock_moss_set.glb' },       // герой
   { key: 'rock_moss2', file: 'rock_moss_set2.glb' },     // герой
   { key: 'stones', file: 'stones_set.glb' },             // герой

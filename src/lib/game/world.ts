@@ -10511,6 +10511,17 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         }
         const geo = new THREE.BufferGeometry()
         geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3))
+        // v198 БАГФИКС: у CylinderGeometry (ступица) есть uv — merge
+        // требует одинаковый набор атрибутов; лофт-лопасть без uv
+        // роняла merge → new Mesh(null) → КРАХ ДВИЖКА при создании
+        // мира. Добавляем uv (хорда×длина — для будущих текстур).
+        const uvArr: number[] = []
+        for (let s = 0; s <= SEGS; s++) {
+          for (let r = 0; r < RINGS; r++) {
+            uvArr.push(r / (RINGS - 1), s / SEGS)
+          }
+        }
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2))
         geo.setIndex(idx)
         geo.computeVertexNormals()
         return geo
@@ -10594,6 +10605,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           }
           const nacGeo = new THREE.BufferGeometry()
           nacGeo.setAttribute('position', new THREE.Float32BufferAttribute(npos, 3))
+          const nuv: number[] = []
+          for (let s = 0; s <= SEGN; s++) for (let r = 0; r < 12; r++) nuv.push(r / 12, s / SEGN)
+          nacGeo.setAttribute('uv', new THREE.Float32BufferAttribute(nuv, 2))
           nacGeo.setIndex(nidx)
           nacGeo.computeVertexNormals()
           const nac = new THREE.Mesh(nacGeo, whiteMat2)

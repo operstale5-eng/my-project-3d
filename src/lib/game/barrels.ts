@@ -87,7 +87,7 @@ function buildBarrelProto(): THREE.Group {
   }
   for (const key of Object.keys(parts)) {
     if (!parts[key].length) continue
-    const merged = parts[key].length === 1 ? parts[key][0] : mergeGeometries(parts[key], false)!
+    const merged = parts[key].length === 1 ? parts[key][0] : (mergeGeometries(parts[key], false) ?? parts[key][0])
     const m = new THREE.Mesh(merged, mats[key])
     m.castShadow = true
     m.receiveShadow = true

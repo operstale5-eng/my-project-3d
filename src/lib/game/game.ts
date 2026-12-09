@@ -27,6 +27,7 @@ import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
 import { BotManager } from './bots'
 import type { Bot } from './bots'
+import { net } from './net'
 import { loadRealGuns, buildWeaponModel, weaponLength, onRealGunsLoaded, animGunActions, fpsGunProto } from './weapons3d'
 import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, SOLDIER_FIRE_T, type SoldierAnim } from './soldier'
 import { PlayerController } from './player'
@@ -602,8 +603,18 @@ class Plane {
       for (const key of Object.keys(geo.attributes)) {
         if (key !== 'position' && key !== 'normal' && key !== 'color') geo.deleteAttribute(key)
       }
-      geo.clearGroups()
-      geos.push(geo)
+      // v198 БАГФИКС: mergeGeometries требует одинаковый набор
+      // атрибутов И одинаковую индексность. У АН-2-конверта 23 меша
+      // без UV + 2 с TEXCOORD_0, часть indexed/часть нет — merge
+      // падал «same number of attributes» → движок умирал целиком
+      // («morphAttributes of null» — packModel получал null-геометрию).
+      // Лечение: всем toNonIndexed (статике индексы не нужны).
+      if (geo.index) {
+        try { geos.push(geo.toNonIndexed()) } catch { /* морф-меши не конвертятся — пропускаем */ }
+      } else {
+        geos.push(geo)
+      }
+      geo.dispose()
     }
     let merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
     if (!merged) return null
@@ -864,6 +875,81 @@ export class Game {
   loot: LootManager
   zone: ZoneManager
   bots: BotManager
+
+  /**
+   * v198 «МУЛЬТИПЛЕЕР»: сетевой тик. Отправка своей позиции 10 Гц
+   * (когда сетевой слой активен), интерполяция чужих аватаров к
+   * последним пакетам (lerp 12%/кадр — плавно при 10 Гц), спавн/
+   * удаление мешей по составу лобби. Аватар: капсула-«боец»
+   * цвета союзника + ник над головой (canvas-спрайт, виден сквозь
+   * рельеф не далее 120 м).
+   */
+  private updateNet(dt: number): void {
+    if (net.state !== 'hosting' && net.state !== 'connected') return
+    const now = performance.now()
+    // 1) отправка своих данных 10 Гц
+    this.netTimer -= dt
+    if (this.netTimer <= 0) {
+      this.netTimer = 0.1
+      const p = this.player
+      net.sendPos(p.pos.x, p.pos.y, p.pos.z, p.viewYaw(), p.viewPitch(),
+        Math.round(p.hp), p.stats.kills, this.phase === 'playing')
+    }
+    // 2) состав: создать недостающие аватары, удалить ушедших
+    for (const [id, np] of net.players) {
+      if (this.netAvatars.has(id)) continue
+      const g = new THREE.Group()
+      const bodyMat = new THREE.MeshLambertMaterial({ color: 0x3a7bd5 })
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.0, 4, 8), bodyMat)
+      body.position.y = 0.9
+      g.add(body)
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshLambertMaterial({ color: 0xd9b38c }))
+      head.position.y = 1.62
+      g.add(head)
+      // ник над головой
+      const cv = document.createElement('canvas')
+      cv.width = 256; cv.height = 64
+      const cx = cv.getContext('2d')!
+      cx.font = 'bold 34px Geist, Arial'
+      cx.textAlign = 'center'
+      cx.fillStyle = 'rgba(0,0,0,0.55)'
+      cx.fillRect(0, 8, 256, 46)
+      cx.fillStyle = '#ffd479'
+      cx.fillText(np.nick.slice(0, 12), 128, 42)
+      const tex = new THREE.CanvasTexture(cv)
+      tex.colorSpace = THREE.SRGBColorSpace
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }))
+      label.scale.set(2.2, 0.55, 1)
+      label.position.y = 2.15
+      g.add(label)
+      g.position.set(np.x, np.y, np.z)
+      this.scene.add(g)
+      this.netAvatars.set(id, g)
+    }
+    for (const [id, g] of this.netAvatars) {
+      if (!net.players.has(id)) {
+        this.scene.remove(g)
+        g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() })
+        this.netAvatars.delete(id)
+      }
+    }
+    // 3) интерполяция к последним пакетам + таймаут-скрытие
+    for (const [id, np] of net.players) {
+      const g = this.netAvatars.get(id)
+      if (!g) continue
+      const fresh = now - np.lastMs < 5000
+      g.visible = fresh && np.alive && this.phase !== 'plane'
+      if (!g.visible) continue
+      const k = Math.min(1, dt * 9)
+      if (np.tx !== undefined) {
+        g.position.x += (np.tx - g.position.x) * k
+        g.position.y += (np.ty! - g.position.y) * k
+        g.position.z += (np.tz! - g.position.z) * k
+      }
+      if (np.tyaw !== undefined) g.rotation.y += (np.tyaw - g.rotation.y) * k
+    }
+  }
+
   player: PlayerController
   vehicles: VehicleManager
   // v28 «ВЫСОТА»: канатная дорога «ЗАРЯ» (динамика кабин)
@@ -1043,6 +1129,10 @@ export class Game {
   private lootCullTimer = 0
   private frameTimes: number[] = []
 
+  // ---- v198 «МУЛЬТИПЛЕЕР»: P2P-аватары удалённых игроков ----
+  private netTimer = 0
+  private netAvatars = new Map<string, THREE.Group>()
+
   // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
   private weather!: WeatherSystem
   private rainStarted = false
@@ -1204,14 +1294,45 @@ export class Game {
       // ---- 3. КУСТЫ ПО ВСЕМУ ОСТРОВУ (v186: кустов ×3 от v185;
       // масса — bush_lod3 2.3К трис, каждый 12-й детальный bush_lod2
       // 17.6К, каждый ~60-й — полный куст-скан 135К, герой) ----
+      // v198: 30% подлеска — ПАПОРОТНИКИ-СКАНЫ (4K PBR, Sketchfab
+      // CC-BY: beech fern 4К / polypody 1.2К / fern-grass 2.1К трис)
+      // — подлесок перестаёт быть «сферами одного вида»: в лесу
+      // появляется ярус папоротника, как в реальном лесу
       let bushes = 0
       let bushI = 0
+      const FERNS = ['fern_beech', 'fern_polypody', 'fern_grass'] as const
       for (const sp of BUSH_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
         const m = bushI++
+        // v198: каждый 3-й — папоротник (высота 0.6-1.1 м — нижний
+        // ярус), вариация вида детерминирована индексом точки
+        if (m % 3 === 0) {
+          const fk = FERNS[m % FERNS.length]
+          if (placeNatureInstanced(this.scene, fk, sp.x, sp.z, y, 0.6 + rand() * 0.5, 0.05)) { bushes++; continue }
+        }
         const key = m % 60 === 0 ? 'bush' : m % 12 === 0 ? 'bush_lod2' : 'bush_lod3'
         if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
+      }
+      // ---- 3b. v198: КАМНИ-СКАНЫ 4K — герои у лесных троп ----
+      // (rock_sf_mossy/park/forest 55-67К трис: не для массы — по
+      // 2-3 на окрестность, рядом с густым лесом; вращение/масштаб
+      // рандомные, чтобы не читалось «штамповкой»)
+      let sfRocks = 0
+      {
+        const ROCKS = ['rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest'] as const
+        // точки: треть кустовых с густым лесом (s>1 — плотные
+        // заросли), не подряд — каждая 137-я
+        let ri = 0
+        for (const sp of BUSH_SPOTS) {
+          if (sp.s < 1.05) continue
+          if (ri++ % 137 !== 0) continue
+          const rk = ROCKS[ri % ROCKS.length]
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          if (placeNatureInstanced(this.scene, rk, sp.x, sp.z, y, 1.2 + rand() * 1.6, 0.45)) sfRocks++
+          if (sfRocks >= 24) break
+        }
       }
       // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
       // + Node_Art с юзерских скринов — клонами (микшеры)
@@ -1845,6 +1966,19 @@ export class Game {
 
     // ---------- система эффектов (трассеры, декали, взрывы, свет) ----------
     this.effects = new EffectsSystem(this.scene, settings.quality)
+
+    // ---------- v198 «МУЛЬТИПЛЕЕР»: приём сетевых событий ----------
+    // чужой выстрел → трассер у всех; чужой килл → лента событий
+    net.onShot = (x, y, z, dx, dy, dz) => {
+      try {
+        const from = new THREE.Vector3(x, y, z)
+        const to = from.clone().add(new THREE.Vector3(dx, dy, dz).multiplyScalar(60))
+        this.effects.spawnTracer(from, to)
+      } catch { /* эффекты не готовы */ }
+    }
+    net.onKill = (by, victim) => {
+      this.callbacks.onKillFeed?.({ killer: by, victim, weapon: 'СЕТЬ', t: performance.now() })
+    }
 
     // ---------- пост-обработка (только УЛЬТРА): bloom ----------
     if (ultra) {
@@ -2688,6 +2822,8 @@ export class Game {
   private notePlayerKill(victimName: string, headshot: boolean) {
     this.player.stats.kills++
     audio.killBeep()
+    // v198 «МУЛЬТИПЛЕЕР»: своё убийство — в сеть (киллфид у всех)
+    net.sendKill(net.nick, victimName, headshot ? 'В ГОЛОВУ' : 'ОРУЖИЕ')
     this.checkMatchEnd()
     const t = this.matchTime
     if (this.player.stats.kills === 1) {
@@ -2958,6 +3094,9 @@ export class Game {
       // трассер-«штрих» летит от дула + импульсный свет
       const muzzle = origin.clone().addScaledVector(d, 0.9)
       this.effects.spawnTracer(muzzle, waterHitPoint ?? hitPoint)
+      // v198 «МУЛЬТИПЛЕЕР»: свой выстрел — эхо в сеть (без эха
+      // своего пакета: хост-ретрансляция шлёт только ДРУГИМ)
+      if (fromPlayer) net.sendShot(muzzle.x, muzzle.y, muzzle.z, d.x, d.y, d.z, w?.name ?? '?')
       if (fromPlayer) this.effects.muzzleFlash(origin, d)
       if (hitMineIdx >= 0) {
         // пуля прошила диск — детонация на месте (как расстрел мины
@@ -5454,6 +5593,9 @@ export class Game {
       for (const t of this.frameTimes) sum += t
       this.fpsAvg = this.frameTimes.length / sum
     }
+    // v198 «МУЛЬТИПЛЕЕР»: сетевой тик (10 Гц отправка, каждый кадр —
+    // интерполяция аватаров к последним полученным позициям)
+    this.updateNet(dt)
     this.scaleTimer -= dt
     if (this.scaleTimer <= 0 && !this.debugSkipRender) {
       // v195 ОПТИМИЗАЦИЯ «двухступенчатый автокачество»: прежде чем

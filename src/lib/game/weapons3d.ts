@@ -1074,13 +1074,42 @@ function mergeWeaponMeshes(g: THREE.Group) {
   const mats: THREE.Material[] = []
   const geos: THREE.BufferGeometry[] = []
   for (const [mat, list] of byMat) {
-    geos.push(list.length === 1 ? list[0] : mergeGeometries(list, false)!)
+    // v198 БАГФИКС «движок не создался»: у аним-оружия часть мешей
+    // несёт skin/morph-атрибуты, часть нет — mergeGeometries(list)
+    // возвращал null, внешний merge падал «morphAttributes of
+    // null» и УБИВАЛ конструктор Game. Нормализуем набор атрибутов:
+    // у статичного прототипа нужны только position/normal/uv.
+    const norm = list.map(g => {
+      const c = g.clone()
+      for (const key of Object.keys(c.attributes)) {
+        if (key !== 'position' && key !== 'normal' && key !== 'uv') c.deleteAttribute(key)
+      }
+      return c
+    })
+    const m2 = list.length === 1 ? norm[0] : mergeGeometries(norm, false)
+    if (!m2) continue // несовместимые — пропускаем (не роняем движок)
+    geos.push(m2)
     mats.push(mat)
   }
-  const mergedGeo = mergeGeometries(geos, true)!
-  const mesh = new THREE.Mesh(mergedGeo, mats)
-  mesh.name = 'merged'
-  g.add(mesh)
+  if (geos.length === 1) {
+    const mesh = new THREE.Mesh(geos[0], mats[0])
+    mesh.name = 'merged'
+    g.add(mesh)
+  } else if (geos.length > 1) {
+    const mergedGeo = mergeGeometries(geos, true)
+    if (mergedGeo) {
+      const mesh = new THREE.Mesh(mergedGeo, mats)
+      mesh.name = 'merged'
+      g.add(mesh)
+    } else {
+      // крайний случай: не склеилось — по отдельности (не роняем игру)
+      for (let i = 0; i < geos.length; i++) {
+        const mesh = new THREE.Mesh(geos[i], mats[i])
+        mesh.name = 'merged'
+        g.add(mesh)
+      }
+    }
+  }
   for (const m of parts) {
     m.parent?.remove(m)
     m.geometry.dispose()
