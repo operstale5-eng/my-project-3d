@@ -142,6 +142,11 @@ function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow
   im.castShadow = castShadow
   im.receiveShadow = false
   im.frustumCulled = true
+  // v195 ОПТИМИЗАЦИЯ: ячейка стоит на месте — матрица узла не
+  // пересчитывается каждый кадр (сотни ячеек × 60 fps = лишняя
+  // работа CPU в updateMatrixWorld всего дерева сцены)
+  im.matrixAutoUpdate = false
+  im.updateMatrix()
   im.boundingSphere = new THREE.Sphere(cellCenter(cell), CELL_R)
   scene.add(im)
   return im
@@ -163,7 +168,6 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
     if ((m as unknown as { isMesh?: boolean }).isMesh && m.geometry?.attributes?.position) meshes.push(m)
   })
   if (!meshes.length) { pkNullReason = 'нет мешей'; return null }
-
   // карта текстур → клетка атласа (уникальные baseColor-текстуры)
   const texList: THREE.Texture[] = []
   const cellFor = new Map<THREE.Texture, number>()
@@ -192,6 +196,33 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
   const imagesTotal = new Set(meshes.flatMap(m => (Array.isArray(m.material) ? m.material : [m.material]).map(mt => (mt as THREE.MeshStandardMaterial).map).filter(Boolean))).size
   texList.forEach((tex, i) => {
     const cx = (i % grid) * cell, cy = Math.floor(i / grid) * cell
+    // v195 ФИКС «БЕЛЁСЫЕ СОСНЫ/ЕЛИ» (миазма mip-коллапса): хвоя-
+    // лапша — cutout-текстура (81-92% пикселей α=0). В мип-цепочке
+    // атласа прозрачные пиксели схлопываются: на 2-4 мип-уровнях
+    // клетка хвои становится ПОЛУПРОЗРАЧНОЙ кашей → вдали хвоя
+    // либо исчезает, либо сквозь неё просвечивает белый tint.
+    // Лечение: подложить под drawImage НЕПРОЗРАЧНЫЙ «хост» —
+    // средний цвет непрозрачных пикселей текстуры. Тогда мипы
+    // размывают хвою в ЕЁ ЖЕ тёмно-зелёный, а не в пустоту.
+    try {
+      const im = tex.image as { width?: number; height?: number } | undefined
+      if (im && im.width && im.height) {
+        const mc = document.createElement('canvas')
+        mc.width = mc.height = 8
+        const mg = mc.getContext('2d', { willReadFrequently: true })!
+        mg.drawImage(tex.image as CanvasImageSource, 0, 0, 8, 8)
+        const d = mg.getImageData(0, 0, 8, 8).data
+        let r = 0, g = 0, b = 0, w = 0
+        for (let k = 0; k < d.length; k += 4) {
+          const a = d[k + 3] / 255
+          r += d[k] * a; g += d[k + 1] * a; b += d[k + 2] * a; w += a
+        }
+        if (w > 0.5) {
+          ctx.fillStyle = `rgb(${Math.round(r / w)},${Math.round(g / w)},${Math.round(b / w)})`
+          ctx.fillRect(cx, cy, cell, cell)
+        }
+      }
+    } catch { /* средний цвет не достался — клетка остаётся прозрачной */ }
     try { ctx.drawImage(tex.image as CanvasImageSource, cx, cy, cell, cell) } catch (e) { /* v194: битая картинка — белая клетка; ловим причину */ console.warn('[atlas-dbg] drawImage FAIL:', (tex.image as object)?.constructor?.name, (e as Error).message) }
   })
   // v194 ДЕБАГ БЕЛИЗНЫ: что реально нарисовано в атласе + типы image
@@ -351,7 +382,11 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
   return { geo: merged, mat }
 }
 
-/** грузить набор (однократно); false — вне браузера или все битые */
+/** v195 ДИАГНОСТИКА БЕЛЫХ МОДЕЛЕЙ: внешний доступ к packModel
+ *  (debug-страница /debug-atlas рендерит оригинал vs упаковку) */
+export const _debugPack = (o: THREE.Object3D) => { try { return packModel(o, false) } catch { return null } }
+
+/** грузить набор (однократно); false — вне браузера или все загрузились */
 export function loadNatureKit(): Promise<boolean> {
   if (natPromise) return natPromise
   if (typeof window === 'undefined') {
@@ -566,6 +601,9 @@ export function placeNatureInstanced(
     bigger.castShadow = pool.im.castShadow
     bigger.receiveShadow = false
     bigger.frustumCulled = true
+    // v195 ОПТИМИЗАЦИЯ: как и у новой ячейки — статичная матрица
+    bigger.matrixAutoUpdate = false
+    bigger.updateMatrix()
     bigger.boundingSphere = new THREE.Sphere(cellCenter(cell), CELL_R)
     scene.remove(pool.im)
     pool.im.dispose()
