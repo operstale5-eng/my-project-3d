@@ -20,7 +20,7 @@ import { BirdSystem, ButterflySystem, type Bird } from './birds'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul, DAY_LOOP, DAY_FREE_START, dayPhaseLabel, auroraKAt } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData, TurretVisual } from './world'
-import { LootManager, Airdrop, makeLootItem } from './loot'
+import { LootManager, Airdrop, makeLootItem, crateWoodMat } from './loot'
 import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
 import { BotManager } from './bots'
@@ -32,7 +32,7 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
-import { loadNatureKit, buildNatureInstance, tickNature, placeNatureInstanced, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
+import { loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
 import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
@@ -353,8 +353,8 @@ class Plane {
       const leg2 = leg1.clone(); leg2.position.x = 7
       this.mesh.add(leg1, leg2)
     }
-    // пристёгнутый груз у переборки
-    const crateMat = new THREE.MeshLambertMaterial({ color: 0x6a6248 })
+    // пристёгнутый груз у переборки (v193: фото-дерево вместо плоского цвета)
+    const crateMat = crateWoodMat()
     for (const [cx2, cz2] of [[-5.6, -1.1], [-5.6, 0.4], [-5.6, 1.6]] as [number, number][]) {
       const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.0), crateMat)
       crate.position.set(cx2, -1.32, cz2)
@@ -868,71 +868,71 @@ export class Game {
    *  Анимированные деревья (ветер) — геройскими рощами: центр
    *  Лугового + опушки; травы анимированные — у городов/дорог. */
   private initNatureIsland(): void {
-    loadNatureKit().then(ok => {
-      if (!ok || this.disposed) return
-      const rand = this.rand
-      const meshY = this.world.meshHeight
-      const ultra = this.settings.quality === 'ultra'
-      const hi2 = this.settings.quality !== 'low'
-      // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
-      // v188 «ГЛУХОЙ ЛЕС»: v186 давала ~3.4К деревьев — юзер видел
-      // «деревья в прежнем месте» (саванна). world.ts теперь сетка 7 м
-      // + шум плотнее → ~12К точек. Микс третий ступени LOD:
-      //  • МАССА (вся карта): pine_lod2 673 / oak_group_lod2 1.3К /
-      //    birch_lod2 1.6К — сверхлёгкие, видно весь горизонт
-      //  • БЛИЖНЯЯ ЗОНА (в 350 м от спавна, каждый 2-й): pine_lod 7К /
-      //    oak_group_lod 3.9К / birch_scan_lod 5.2К — детализация
-      //  • ГЕРОИ (каждый ~250-й): полные сканы дуба/сосны
-      // Ячеистая видимость (updateNatureCellVisibility) режет
-      // вершинную обработку дальних ячеек: деревья до 700 м,
-      // трава/кусты до 170 м — взгляд ВНИЗ больше не тянет весь остров
-      // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
-      // v192 «МАСС-ЛЕС ГИБРИД»: юзер по скрину: «в центре новые
-      // (герои-сканы), остальные старые» — v191 заменил масс-лес
-      // примитивами. Теперь примитивы (из init, синхронно, без сети)
-      // = страховка ПЕРВОГО кадра, а этот цикл ставит массовый
-      // ГЛБ-лес на ТЕ ЖЕ NATURE_SPOTS — теми же LOD-моделями, что
-      // были «новыми» у героев, — и убирает примитивы (свап):
-      // фото-качество сканов по ВСЕМУ острову, а не только в центре.
-      // Коллайдеры не дублируем: procforest уже поставил их по тем же
-      // точкам (road); ГЛБ встаёт ровно на места примитивов.
-      // Ячеистая видимость (updateNatureCellVisibility) режет
-      // вершинную обработку дальних ячеек: деревья до 700 м,
-      // трава/кусты до 170 м — взгляд ВНИЗ не тянет весь остров.
-      let trees = 0
+    // v193 ФИКС «СВАП ЖДАЛ ВЕСЬ КИТ»: регистрация onNatureP0 была
+    // ВНУТРИ loadNatureKit().then(...) — .then резолвится после ВСЕХ
+    // 37 моделей (герои 792К трис парсятся минутами; на headless до
+    // дедлайна 15 мин), и свап откладывался на всё это время — юзер
+    // видел «старые» примитивы. Регистрируем СНАРУЖИ: P0 готов
+    // (первые 9 моделей кита) → свап немедленно; остальной кит
+    // (герои/декор) грузится в фоне и доезжает позже.
+    const rand = this.rand
+    const meshY = this.world.meshHeight
+    const hi2 = this.settings.quality !== 'low'
+    // v193: счётчик свапнутого леса — общий для onNatureP0-коллбэка
+    // (событийный, до завершения кита) и итогового лога в .then
+    let trees = 0
+    // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
+    // v193 «КАЧЕСТВО ВЕЗДЕ + БЫСТРЫЙ СВАП» (юзер: «ничего не
+    // изменилось, старые нужно заменить, не знаю в чём дело»).
+    // Причин было ТРИ: (1) лайв не обновлялся — стейдж/.next
+    // стёрлись при рецикле сэндбокса, деплой падал (401);
+    // (2) свап v192 ждал ВЕСЬ кит из 37 моделей (герои 792К трис
+    // парсятся минутами) — теперь срабатывает по P0-готовности
+    // (первые 9 моделей кита, секунды после старта);
+    // (3) масс-лес ставился сверхлёгкими lod2 (673-1600 трис,
+    // «конусы») — теперь на hi2/ultra ВЕСЬ масс-лес идёт
+    // ДЕТАЛЬНЫМИ сканами (pine_lod 7К / oak_group_lod 3.9К /
+    // birch_lod 5.2К), lod2 — только fallback; 'low' — прежний
+    // микс (мобильный бюджет вершин). Свап: ГЛБ встал на ≥50%
+    // точек → примитивы procforest убираются; коллайдеры не
+    // дублируем (procforest уже поставил их по тем же точкам,
+    // ГЛБ встаёт ровно на места примитивов). Ячеистая видимость
+    // режет дальние ячейки: деревья до 700 м, трава/кусты 170 м.
+    onNatureP0(() => {
+      if (this.disposed) return
       const spawn = this.player.pos
-      let idx = 0
-      // fallback-цепочки: если P0-модель не загрузилась (слабое
-      // железо/таймаут) — следующая по лёгкости; 0 деревьев = свап
-      // не состоялся, примитивы остаются страховкой навсегда
       for (const sp of NATURE_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
-        idx++
-        // детальные модели — только ближняя к спавну зона: игрок
-        // стартует в Луговом, роща там уже героическая
         const nearSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z) < 350
-        const detail = nearSpawn && (idx % 2 === 0)
+        // v193: hi2 — детальный скан на КАЖДЫЙ спот (качество по
+        // всему горизонту, а не только у спавна); low — v188-микс
         let keys: string[]
-        if (sp.conifer) keys = detail ? ['pine_lod', 'pine_lod2'] : ['pine_lod2']
-        else keys = detail
-          ? (rand() < 0.5 ? ['oak_group_lod', 'oak_group_lod2'] : ['birch_lod', 'birch_lod2'])
-          : (rand() < 0.5 ? ['oak_group_lod2'] : ['birch_lod2'])
+        if (sp.conifer) keys = (hi2 || nearSpawn) ? ['pine_lod', 'pine_lod2'] : ['pine_lod2']
+        else {
+          const broad = rand() < 0.5 ? 'oak_group' : 'birch'
+          keys = (hi2 || nearSpawn) ? [broad + '_lod', broad + '_lod2'] : [broad + '_lod2']
+        }
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         for (const k of keys) {
           if (placeNatureInstanced(this.scene, k, sp.x, sp.z, y, h)) { trees++; break }
         }
       }
-      // v192 СВАП: массовый ГЛБ-лес встал (≥50% точек) → примитивы долой
+      // v193 СВАП: массовый ГЛБ встал (≥50% точек) → примитивы долой
       if (trees >= NATURE_SPOTS.length * 0.5) {
         const insured = procForestStats().placed
         disposeProceduralForest(this.scene)
-        console.log('[forest] v192: ГЛБ-масс', trees, 'из', NATURE_SPOTS.length,
-          'точек | страховка первого кадра была:', insured)
+        console.log('[forest] v193 СВАП (P0):', trees, 'из', NATURE_SPOTS.length,
+          'точек детальными сканами | страховка 1-го кадра была:', insured)
       } else {
-        console.warn('[forest] v192: ГЛБ-масс не доехал (', trees, 'из', NATURE_SPOTS.length,
-          ') — процедурная страховка остается (лес есть, но упрощённый)')
+        console.warn('[forest] v193: ГЛБ-масс не доехал (', trees, 'из', NATURE_SPOTS.length,
+          ') — процедурная страховка остается (лес есть, но упрощённый) | placeStats:',
+          JSON.stringify(placeStats), '| прототипы:', JSON.stringify(natureProtoStatus()))
       }
+    })
+    loadNatureKit().then(ok => {
+      if (!ok || this.disposed) return
+      const ultra = this.settings.quality === 'ultra'
       // ---- 2. ГЕРОЙСКИЕ ДУБЫ: Savernake-скан — редко, крупно ----
       // (792К трис — не для сплошного леса; v186: плотность леса
       // выросла ×25, героев разредили до ~20 на ultra — великанов
@@ -987,6 +987,33 @@ export class Game {
             anim++
           }
         }
+      }
+      // ---- 4b. v193: АНИМ-ДЕРЕВЬЯ У ВСЕХ ПОСЁЛКОВ ----
+      // юзер: «новые очень качественные модели и даже с анимацией
+      // должны быть вместо них». node_* (со скринов юзера, 18-41К
+      // трис, ветер) стояли только у Лугового — теперь по 2
+      // (дуб + дерево) на КАЖДЫЙ посёлок/деревню/ферму/санаторий,
+      // на опушке за краем застройки (1.15-1.35 радиуса: не
+      // задевает дома и дороги), микшеры — по 2 на посёлок
+      // (CPU-бюджет как у Луговского-рощи)
+      {
+        let atowns = 0
+        for (const t of this.world.towns) {
+          if (!['village', 'town', 'farm', 'sanatorium'].includes(t.kind)) continue
+          for (const [key, h0, h1] of [['node_oak_wind', 10, 14], ['node_tree_wind', 9, 13]] as [string, number, number][]) {
+            const a = rand() * Math.PI * 2
+            const rr = t.radius * (1.15 + rand() * 0.2)
+            const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
+            const y = meshY(x, z)
+            if (!isFinite(y) || isWater(x, z)) continue
+            const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
+            if (!g) continue
+            g.position.set(x, y - 0.15, z)
+            this.scene.add(g)
+            atowns++
+          }
+        }
+        if (atowns) console.log('[nature] v193 аним-деревья у посёлков:', atowns)
       }
       // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
       // пучки у жилых кварталов: живая трава видна там, где игрок

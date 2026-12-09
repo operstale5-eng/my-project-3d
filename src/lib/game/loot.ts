@@ -8,6 +8,26 @@ import type { AmmoType, LootTier, LootEntry, AttachId } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel, onRealGunsLoaded } from './weapons3d'
 import { resolveCollisions } from './physics'
+// v193 «ФОТО-ПРЕДМЕТЫ»: ящики лута/смерти/аирдропа были плоским
+// цветом («пиксельные» рядом с ГЛБ-моделями) — множим цвет
+// фото-текстурами (PolyHaven CC0, /assets/v191): дерево/рифлёный
+// металл. Лениво: первый спавн строит материал, дальше шарится.
+import { applyWorldTexture, loadPhotoTexture, makePlankTexture, makeMetalTexture } from './textures'
+
+let woodCrateMat: THREE.Material | null = null
+export function crateWoodMat(): THREE.Material {
+  if (!woodCrateMat) woodCrateMat = applyWorldTexture(
+    new THREE.MeshLambertMaterial({ color: 0x9a7a50 }),
+    loadPhotoTexture('planks_oak_diff.webp', makePlankTexture, 4), 2.2, 0.55)
+  return woodCrateMat
+}
+let dropCrateMat: THREE.Material | null = null
+function crateDropMat(): THREE.Material {
+  if (!dropCrateMat) dropCrateMat = applyWorldTexture(
+    new THREE.MeshLambertMaterial({ color: 0xb03a2e }),
+    loadPhotoTexture('diamond_plate_diff.webp', makeMetalTexture, 4), 2.0, 0.5)
+  return dropCrateMat
+}
 
 export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan'
 
@@ -511,7 +531,7 @@ export class LootManager {
   spawnDeathCrate(x: number, y: number, z: number, contents: LootItem[]) {
     // коричневый ящик + предметы рядом
     const crateGeo = new THREE.BoxGeometry(1.1, 0.8, 0.7)
-    const crateMat = this.mat(0x7a5c38)
+    const crateMat = crateWoodMat() // v193: фото-дерево вместо плоского цвета
     const crate = new THREE.Mesh(crateGeo, crateMat)
     crate.position.set(x, y + 0.4, z)
     crate.rotation.y = this.rand() * Math.PI
@@ -597,7 +617,7 @@ export class Airdrop {
     // v18 «БАРРАЖ»: ящик стартует с высоты пролёта транспортника (240 м)
     this.pos = new THREE.Vector3(x, startY, z)
     const crateGeo = new THREE.BoxGeometry(1.6, 1.3, 1.6)
-    const crateMat = new THREE.MeshLambertMaterial({ color: 0xb03a2e })
+    const crateMat = crateDropMat() // v193: рифлёный металл (фото) вместо плоского красного
     this.crate = new THREE.Mesh(crateGeo, crateMat)
     this.crate.position.copy(this.pos)
     scene.add(this.crate)

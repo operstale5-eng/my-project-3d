@@ -11,6 +11,11 @@ import { dynamicColliders } from './physics'
 import type { Collider } from './physics'
 import { terrainHeight } from './world'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+// v193 «ФОТО-ПРЕДМЕТЫ»: плоские Lambert-цвета бочек выглядели
+// «пиксельными» рядом с ГЛБ-моделями. Множим цвет фото-текстурой
+// металла с краской (PolyHaven CC0, /assets/v191) — зерно краски
+// как у настоящих бочек
+import { applyWorldTexture, loadPhotoTexture, makeMetalTexture } from './textures'
 
 export interface ExplosiveBarrel {
   mesh: THREE.Group
@@ -34,9 +39,15 @@ export interface BarrelHooks {
 // Визуал: красный корпус + жёлтая предупреждающая полоса +
 // горловина + обручи. Все бочки — 2 общих материала (батчинг)
 // ------------------------------------------------------------
-const BARREL_RED = new THREE.MeshLambertMaterial({ color: 0xa83226 })
-const BARREL_STRIPE = new THREE.MeshLambertMaterial({ color: 0xd8b02a })
-const BARREL_DARK = new THREE.MeshLambertMaterial({ color: 0x3a2a24 })
+const BARREL_RED = applyWorldTexture(
+  new THREE.MeshLambertMaterial({ color: 0xa83226 }),
+  loadPhotoTexture('metal_painted_diff.webp', makeMetalTexture, 4), 1.8, 0.5)
+const BARREL_STRIPE = applyWorldTexture(
+  new THREE.MeshLambertMaterial({ color: 0xd8b02a }),
+  loadPhotoTexture('metal_painted_diff.webp', makeMetalTexture, 4), 1.8, 0.5)
+const BARREL_DARK = applyWorldTexture(
+  new THREE.MeshLambertMaterial({ color: 0x3a2a24 }),
+  loadPhotoTexture('metal_painted_diff.webp', makeMetalTexture, 4), 2.2, 0.45)
 
 function buildBarrelMesh(): THREE.Group {
   // v16 ОПТИМИЗАЦИЯ: все части склеиваются по материалу в ОДИН меш

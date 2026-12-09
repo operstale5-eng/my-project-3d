@@ -79,6 +79,30 @@ interface NatureProto {
 const protos = new Map<string, NatureProto>()
 let natPromise: Promise<boolean> | null = null
 const natCbs: (() => void)[] = []
+// v193 «БЫСТРЫЙ СВАП»: кит — очередь, а рассадке масс-леса нужны
+// ПЕРВЫЕ 10 моделей (P0-масс + P1-детализация). Раньше она ждала
+// ВЕСЬ кит (37 моделей, герои 792К трис парсятся минутами) — юзер
+// не дожидался свапа и видел «старые» примитивы. Теперь после
+// первых 10 загруженных срабатывает p0-коллбек: свап происходит
+// за секунды с начала матча, герои продолжают грузиться в фоне.
+const P0_KEYS = new Set(['pine_lod2', 'oak_group_lod2', 'birch_lod2', 'bush_lod3', 'grass_lod',
+  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2'])
+const p0Cbs: (() => void)[] = []
+let p0Fired = false
+export function onNatureP0(cb: () => void): void {
+  if (p0Fired) { cb(); return }
+  p0Cbs.push(cb)
+}
+/** v193: проверка P0-готовности. Вызывается после каждой загрузки/
+ *  падения P0-модели; если все уехали (готовы или упали) — свап
+ *  разрешён. Отдельный тикер не нужен: проверка событийная. */
+function p0Check(): void {
+  if (p0Fired || P0_KEYS.size > 0) return
+  p0Fired = true
+  console.log('[nature] v193 P0-ГОТОВНОСТЬ: свап масс-леса можно')
+  for (const cb of p0Cbs) { try { cb() } catch (e) { console.warn(e) } }
+  p0Cbs.length = 0
+}
 /** живые микшеры анимированной растительности */
 const mixers: THREE.AnimationMixer[] = []
 
@@ -129,6 +153,8 @@ function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow
 // v189-ПАМЯТЬ: атлас 1024 вместо 2048 (35 канвасов × 4МБ → ×1МБ;
 // на деревьях в клетке 128-512px хватает, мипы сглаживают вдали)
 const ATLAS = 1024
+/** v193 ДИАГНОСТИКА: причина последнего pack-фейла (для report) */
+let pkNullReason = ''
 function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
   const meshes: THREE.Mesh[] = []
   root.updateMatrixWorld(true)
@@ -136,7 +162,7 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
     const m = o as THREE.Mesh
     if ((m as unknown as { isMesh?: boolean }).isMesh && m.geometry?.attributes?.position) meshes.push(m)
   })
-  if (!meshes.length) return null
+  if (!meshes.length) { pkNullReason = 'нет мешей'; return null }
 
   // карта текстур → клетка атласа (уникальные baseColor-текстуры)
   const texList: THREE.Texture[] = []
@@ -154,14 +180,31 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = ATLAS
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, ATLAS, ATLAS)
+  // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 2): фон был БЕЛЫМ, а webp
+  // листвы несут АЛЬФУ (alphaMode BLEND/MASK) — canvas блендил
+  // полупрозрачную листву с белым фоном → атлас avg=211,209,200
+  // вместо реальных 91,83,58 → белёсые деревья. Фон прозрачный,
+  // альфа доезжает до атласа, материал режет её alphaTest-cutout.
+  ctx.clearRect(0, 0, ATLAS, ATLAS)
   const grid = Math.ceil(Math.sqrt(Math.max(1, texList.length)))
   const cell = Math.floor(ATLAS / grid)
+  // v194 ДЕБАГ: всего картинок у модели (map + normalMap и пр.)
+  const imagesTotal = new Set(meshes.flatMap(m => (Array.isArray(m.material) ? m.material : [m.material]).map(mt => (mt as THREE.MeshStandardMaterial).map).filter(Boolean))).size
   texList.forEach((tex, i) => {
     const cx = (i % grid) * cell, cy = Math.floor(i / grid) * cell
-    try { ctx.drawImage(tex.image as CanvasImageSource, cx, cy, cell, cell) } catch { /* битая картинка — белая клетка */ }
+    try { ctx.drawImage(tex.image as CanvasImageSource, cx, cy, cell, cell) } catch (e) { /* v194: битая картинка — белая клетка; ловим причину */ console.warn('[atlas-dbg] drawImage FAIL:', (tex.image as object)?.constructor?.name, (e as Error).message) }
   })
+  // v194 ДЕБАГ БЕЛИЗНЫ: что реально нарисовано в атласе + типы image
+  try {
+    const s = document.createElement('canvas'); s.width = s.height = 8
+    const sg = s.getContext('2d')!
+    sg.drawImage(canvas, 0, 0, 8, 8)
+    const d = sg.getImageData(0, 0, 8, 8).data
+    let r = 0, g = 0, b = 0
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2] }
+    const n = d.length / 4
+    console.log('[atlas-dbg] tex=' + texList.length + '/' + imagesTotal + ' img=[' + texList.map(t => `${(t.image as { width?: number })?.width ?? '?'}x${(t.image as { height?: number })?.height ?? '?'}:${t.image?.constructor?.name ?? '?'}`).join(' ') + '] avg=' + Math.round(r / n) + ',' + Math.round(g / n) + ',' + Math.round(b / n))
+  } catch (e) { console.warn('[atlas-dbg] getImageData FAIL', e) }
   // v179: качество атласа — мипмапы обязательны (вдали не рябит)
   // NOTE: anisotropy выставит рендерер при первом рендере
   const atlasTex = new THREE.CanvasTexture(canvas)
@@ -169,6 +212,8 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
 
   // геометрии: bake матрицы + ремап UV в клетку + цвет материала
   const geos: THREE.BufferGeometry[] = []
+  // v194 ДЕБАГ: UV-границы всех мешей (репорт после цикла)
+  const uvMin = [Infinity, Infinity], uvMax = [-Infinity, -Infinity]
   for (const m of meshes) {
     const std = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial
     const geo = m.geometry.clone()
@@ -210,10 +255,25 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
       const k = cellFor.get(std.map!)!
       const cx = (k % grid) * cell, cy = Math.floor(k / grid) * cell
       const u = geo.attributes.uv.array as Float32Array
+      // v194 ДЕБАГ: UV-границы ДО ремапа — tiling (u>1) уводит
+      // семпл в соседние/пустые клетки атласа = белые деревья
       for (let i = 0; i < n; i++) {
-        // CanvasTexture flipY=true (как обычно у glTF) — v инвертируем
-        u[i * 2] = (cx + u[i * 2] * cell) / ATLAS
-        u[i * 2 + 1] = 1 - (cy + (1 - u[i * 2 + 1]) * cell) / ATLAS
+        if (u[i * 2] < uvMin[0]) uvMin[0] = u[i * 2]
+        if (u[i * 2] > uvMax[0]) uvMax[0] = u[i * 2]
+        if (u[i * 2 + 1] < uvMin[1]) uvMin[1] = u[i * 2 + 1]
+        if (u[i * 2 + 1] > uvMax[1]) uvMax[1] = u[i * 2 + 1]
+      }
+      for (let i = 0; i < n; i++) {
+        // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 1): UV сканов ТАЙЛЯТСЯ
+        // (v=[0,10.09], u=[-0.96,2.91] — кора/листва повторяются по
+        // высоте). Без modulo семпл уходит ЗА клетку атласа — в
+        // пустой белый/прозрачный фон → белые стволы/листва.
+        // Modulo заворачивает tiling внутрь клетки; полпикселя inset
+        // (0.5 + frac*(cell-1)) держит мипы от bleeding в соседа.
+        const uu = ((u[i * 2] % 1) + 1) % 1
+        const vv = ((u[i * 2 + 1] % 1) + 1) % 1
+        u[i * 2] = (cx + 0.5 + uu * (cell - 1)) / ATLAS
+        u[i * 2 + 1] = 1 - (cy + 0.5 + (1 - vv) * (cell - 1)) / ATLAS
       }
       geo.attributes.uv.needsUpdate = true
     }
@@ -234,11 +294,37 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
     geos.push(geo)
   }
   const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
-  if (!merged) return null
+  // v194 ДЕБАГ: границы UV — если за [0,1], tiling-текстуры уходят
+  // в белые клетки атласа (нужно modulo при ремапе)
+  if (isFinite(uvMin[0]) && (uvMin[0] < -0.001 || uvMax[0] > 1.001 || uvMin[1] < -0.001 || uvMax[1] > 1.001)) {
+    console.warn('[atlas-dbg] UV ЗА ПРЕДЕЛАМИ [0,1]: u=[' + uvMin[0].toFixed(2) + ',' + uvMax[0].toFixed(2) + '] v=[' + uvMin[1].toFixed(2) + ',' + uvMax[1].toFixed(2) + '] — tiling-текстура без modulo уходит в белые клетки!')
+  }
+  if (!merged) {
+    // v193 ДИАГНОСТИКА: собрать подписи атрибутов — mergeGeometries
+    // возвращает null при НЕСОВПАДЕНИИ наборов; видно какой меш
+    pkNullReason = 'merge null: ' + geos.map(g2 => Object.keys(g2.attributes).sort().join('+')).slice(0, 200)
+    return null
+  }
+  // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 2): листва сканов несёт
+  // альфу (alphaMode BLEND/MASK в GLB — GLTFLoader ставит
+  // transparent/alphaTest) — атлас теперь хранит её (прозрачный
+  // фон). Cutout вместо blend: 11К инстансов без сортировки
+  // прозрачности, дырки листвы честные. DoubleSide — ТОЛЬКО
+  // моделям с листвой (у стволов OPAQUE — лишний ×2 фрагментов)
+  let needsCutout = false
+  for (const m of meshes) {
+    const mats = Array.isArray(m.material) ? m.material : [m.material]
+    for (const mt of mats) {
+      const st = mt as THREE.MeshStandardMaterial
+      if (st.transparent || st.alphaTest > 0) needsCutout = true
+    }
+  }
   const mat = new THREE.MeshStandardMaterial({
     map: texList.length ? atlasTex : null,
     vertexColors: true,
     roughness: 0.9, metalness: 0,
+    alphaTest: needsCutout ? 0.4 : 0,
+    side: needsCutout ? THREE.DoubleSide : THREE.FrontSide,
   })
   // v186 «ГРАСС-ФЕЙД»: дистанционное растворение мелкой растительности
   // (трава/кусты/мелкие камни) — как в AAA: геометрия остаётся в
@@ -339,15 +425,34 @@ export function loadNatureKit(): Promise<boolean> {
                   }
                 }
               })
+            } else {
+              // v193 ДИАГНОСТИКА: «pack done» писалcя безусловно —
+              // pack-фейл был НЕВИДИМ (масс-инстансинг молча не
+              // работал, видны были только аним-клоны у Лугового =
+              // «в центре новые, вокруг старые»). Теперь честно.
+              report('pack NULL: ' + key + ' :: meshes=' + pkNullReason)
+              console.warn('[nature-dbg] pack NULL', key, pkNullReason)
             }
-          } catch { /* pack fail — клон-путь */ }
+          } catch (pe) {
+            report('pack THROW: ' + key + ' :: ' + (pe as Error).message?.slice(0, 120))
+            console.warn('[nature-dbg] pack THROW', key, pe)
+          }
         }
         protos.set(key, p)
         ok++
         console.log('[nature-dbg] pack done', key, ((performance.now() - _s) / 1000).toFixed(1) + 's')
+        // v193: P0-набор готов (первые 9 моделей кита) → можно
+        // свапать масс-лес, не дожидаясь героев и декора.
+        // Упавшая P0-модель вычёркивается из ожидания (свап не
+        // блокируется навсегда — рассадка возьмёт fallback из
+        // цепочки ключей): если упали ВСЕ, свап отменится сам
+        // (0 деревьев < порога 50% — страховка остаётся)
+        if (P0_KEYS.has(key)) { P0_KEYS.delete(key); p0Check() }
       } catch (e) {
         report('load FAIL: ' + key + ' :: ' + (e as Error).message?.slice(0, 100))
         console.warn('[nature] load fail', key, (e as Error).message?.slice(0, 80))
+        // v193: упавшая P0-модель не блокирует свап
+        if (P0_KEYS.has(key)) { P0_KEYS.delete(key); p0Check() }
       }
     }
     for (let i = 0; i < NATURE_FILES.length; i += BATCH) {
@@ -416,12 +521,22 @@ const _v3 = new THREE.Vector3()
  * камни/пни) — нет: раньше каждый пул с castShadow=true отправлял в
  * теневой проход и 12М трис травы, и 27М кустов — половина цены
  * рендера уходила в тень от травинок. Возвращает true если поставлено. */
+/** v193 ДЕБАГ: почему placeNatureInstanced возвращает false */
+export const placeStats = { calls: 0, falseNoProto: 0, falsePoolFull: 0, ok: 0 }
+/** v193 ДЕБАГ: статус прототипов (packed?) для живой консоли */
+export function natureProtoStatus(): Record<string, { packed: boolean; h: number }> {
+  const out: Record<string, { packed: boolean; h: number }> = {}
+  for (const [k, p] of protos) out[k] = { packed: !!p.packedGeo, h: Math.round(p.h) }
+  return out
+}
+
 export function placeNatureInstanced(
   scene: THREE.Scene, key: string,
   x: number, z: number, groundY: number, heightM: number, sink = 0.15,
 ): boolean {
   const p = protos.get(key)
-  if (!p?.packedGeo || !p?.packedMat) return false
+  placeStats.calls++
+  if (!p?.packedGeo || !p?.packedMat) { placeStats.falseNoProto++; return false }
   const cell = cellIndex(x, z)
   let cells = instPools.get(key)
   if (!cells) { cells = new Map(); instPools.set(key, cells) }
@@ -431,12 +546,21 @@ export function placeNatureInstanced(
     pool = { im: mkCellMesh(scene, p, cell, castShadow), n: 0 }
     cells.set(cell, pool)
   }
+  // v193 КОРНЕВОЙ ФИКС «В ЧЁМ ДЕЛО»: пул сравнивал занятость (n) с
+  // im.count — НАРИСОВАННЫМ количеством. Новый пул создаётся с
+  // count=0 (рисовать 0) при ёмкости 256 → первый же place ловил
+  // 0>=0 и блокировался: falsePoolFull=22270, ok=0 — масс-рассадка
+  // сканов ЧЕРЕЗ ИНСТАНСЫ НЕ РАБОТАЛА ВООБЩЕ (герои/лес/кусты
+  // ставились примитивами, а «новые в центре» = аним-клоны у
+  // спавна, им пулы не нужны). Сравнивать надо с ЁМКОСТЬЮ буфера:
+  // instanceMatrix.count — 256 у нового, 512 после роста.
+  const cap = pool.im.instanceMatrix.count
   // v186: рост пула ×2 в пределах ячейки (копируем матрицы).
   // Статическая растительность — БЕЗ DynamicDrawUsage: буферы
   // не меняются после рассадки, GPU держит их в быстрой памяти
   // (best practice: dynamic только для ежекадровых обновлений)
-  if (pool.n >= pool.im.count && pool.n >= 256) {
-    const bigger = new THREE.InstancedMesh(p.packedGeo, p.packedMat, pool.im.count * 2)
+  if (pool.n >= cap) {
+    const bigger = new THREE.InstancedMesh(p.packedGeo, p.packedMat, cap * 2)
     bigger.instanceMatrix.array.set(pool.im.instanceMatrix.array)
     bigger.count = pool.n
     bigger.castShadow = pool.im.castShadow
@@ -448,7 +572,7 @@ export function placeNatureInstanced(
     scene.add(bigger)
     pool.im = bigger
   }
-  if (pool.n >= pool.im.count) return false
+  if (pool.n >= pool.im.instanceMatrix.count) { placeStats.falsePoolFull++; return false }
   const s = heightM / p.h
   _m4.makeRotationY(Math.random() * Math.PI * 2)
   _m4.scale(_v3.set(s, s, s))
@@ -457,6 +581,7 @@ export function placeNatureInstanced(
   pool.n++
   pool.im.count = pool.n
   pool.im.instanceMatrix.needsUpdate = true
+  placeStats.ok++
   return true
 }
 
