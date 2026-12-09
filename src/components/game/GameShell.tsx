@@ -15,6 +15,7 @@ import RadioPanel from './RadioPanel'
 import InventoryUI from './InventoryUI'
 import EndScreen from './EndScreen'
 import MainMenu from './MainMenu'
+import LoadingScreen from './LoadingScreen'
 
 declare global {
   interface Window { __gameRef?: { current: Game | null } }
@@ -78,8 +79,14 @@ export default function GameShell() {
   // ------------------------------------------------------------
   // Запуск матча: игра создаётся в эффекте ниже после монтирования канваса
   // v75 «СВОБОДНЫЙ МИР»: тот же конвейер, но settings.mode='free'
+  // v196 «ЭКРАН ЗАГРУЗКИ»: матч стартует через гейт загрузки
+  // (оружие + масс-лес P0) — как просил юзер: «при старте всё
+  // загрузилось». Кнопка «ИГРАТЬ СЕЙЧАС» пропускает ожидание.
   // ------------------------------------------------------------
-  const startMatch = useCallback((mode?: 'br' | 'free') => {
+  const [loadingGate, setLoadingGate] = useState(false)
+  const pendingModeRef = useRef<'br' | 'free' | null>(null)
+
+  const launchMatch = useCallback((mode: 'br' | 'free') => {
     if (gameRef.current) {
       gameRef.current.dispose()
       gameRef.current = null
@@ -92,7 +99,7 @@ export default function GameShell() {
     // зоны: классический бой выглядел «заменённым». Теперь «НАЧАТЬ МАТЧ»
     // всегда явно ставит 'br' — 30 бойцов, зона, самолёт; «СВОБОДНЫЙ МИР»
     // остаётся ОТДЕЛЬНОЙ кнопкой (записывается при каждом входе).
-    useGameStore.getState().setSettings({ mode: mode ?? 'br' })
+    useGameStore.getState().setSettings({ mode })
     // v15 БАГФИКС «прошлый матч протекает в новый»: HP/патроны/килл-фид
     // и тосты прошлого матча оставались на экране первые секунды нового
     resetTransient()
@@ -104,6 +111,18 @@ export default function GameShell() {
     setGameKey(k => k + 1)
     setScreen('game')
   }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused, resetTransient])
+
+  const beginGame = useCallback(() => {
+    const mode = pendingModeRef.current ?? 'br'
+    pendingModeRef.current = null
+    setLoadingGate(false)
+    launchMatch(mode)
+  }, [launchMatch])
+
+  const startMatch = useCallback((mode?: 'br' | 'free') => {
+    pendingModeRef.current = mode ?? 'br'
+    setLoadingGate(true)
+  }, [])
 
   // ------------------------------------------------------------
   // v177 «МУЗЫКА МЕНЮ»: тёмный военный эмбиент (Arena Breakout-
@@ -552,6 +571,9 @@ export default function GameShell() {
     setInventoryOpen(false)
     setMapOpen(false)
     setScreen('menu')
+    // v196: возврат в меню гасит экран загрузки (если был вызван
+    // выход из паузы при открытом гейте — не показывать его снова)
+    setLoadingGate(false)
     document.exitPointerLock?.()
   }
 
@@ -559,6 +581,7 @@ export default function GameShell() {
   return (
     <div className="fixed inset-0 bg-black">
       {screen === 'menu' && <MainMenu onStart={startMatch} />}
+      {loadingGate && screen === 'menu' && <LoadingScreen onEnter={beginGame} />}
 
       {screen === 'game' && (
         <>

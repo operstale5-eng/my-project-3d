@@ -1,5 +1,6 @@
 'use client'
-// v195 ПРОВЕРКА АН-2: грузим GLB, нормируем как в Plane, рендерим.
+// v196 ПРОВЕРКА АН-2: правильная ориентация (крылья по Z, нос -X),
+// масштаб ×1.7, 1 винт. Рендер в 4 ракурсах для VLM-пруфа.
 declare global { interface Window { __an2?: any } }
 import { useEffect, useRef } from 'react'
 
@@ -17,51 +18,81 @@ export default function An2Page() {
       renderer.setSize(1200, 700)
       const scene = new THREE.Scene()
       scene.background = new THREE.Color(0x87a8c8)
-      const cam = new THREE.PerspectiveCamera(50, 12 / 7, 0.1, 500)
+      const cam = new THREE.PerspectiveCamera(50, 12 / 7, 0.1, 600)
       scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x556644, 1.4))
       const sun = new THREE.DirectionalLight(0xffffff, 2.2)
       sun.position.set(40, 60, 30)
       scene.add(sun)
-      const grid = new THREE.GridHelper(60, 30)
+      const grid = new THREE.GridHelper(80, 40)
       scene.add(grid)
       const res = await fetch('/models/vehicles/an2.glb')
       const buf = await res.arrayBuffer()
       out('glb ' + (buf.byteLength / 1024).toFixed(0) + 'КБ')
-      const g = await new Promise((resolve, reject) => {
-        loader.parse(buf, '', gg => resolve(gg), e => reject(e))
+      const g = await new Promise<{ scene: any }>((resolve, reject) => {
+        loader.parse(buf, '', (gg: any) => resolve(gg), (e: any) => reject(e))
       })
-      // нормировка как в Plane (18.1 м размах, нос -X, центр 0,1.1)
-      const bb = new THREE.Box3().setFromObject(g.scene)
-      const sz = bb.getSize(new THREE.Vector3())
-      const spanZ = Math.max(sz.x, sz.z)
-      const s = 18.1 / spanZ
+      // === v196-ИТОГ: сцена GLB УЖЕ правильно ориентирована ===
+      // (узлы Sketchfab содержат корневую матрицу: фюзеляж по X,
+      // колёса вниз, крылья по Z). Никакого поворота НЕ нужно —
+      // rotation.y в v195 разворачивал борт поперёк курса, а
+      // rotation.x в v196-черновике клал на бок. Только масштаб:
+      const S = 1.7
       const root = new THREE.Group()
       root.add(g.scene)
-      g.scene.rotation.y = -Math.PI / 2
-      g.scene.scale.setScalar(s)
-      const bb2 = new THREE.Box3().setFromObject(root)
-      const c = bb2.getCenter(new THREE.Vector3())
-      g.scene.position.set(-c.x, -c.y + 1.6, -c.z)
+      root.scale.setScalar(S)
+      const bb = new THREE.Box3().setFromObject(root)
+      const c = bb.getCenter(new THREE.Vector3())
+      const sz = bb.getSize(new THREE.Vector3())
+      root.position.set(-c.x, -c.y + 1.15, -c.z)
+      // где нос? ищем винт: подмигиваем — вершины с X у краёв
+      let noseX = 0
+      g.scene.traverse(o => {
+        const m = o as any
+        if (m.isMesh && m.geometry?.attributes?.position && !noseX) {
+          const wp = new THREE.Vector3()
+          const pos = m.geometry.getAttribute('position')
+          // узкий по X + широкий по Y/Z = лопасть винта
+          let mx = -1e9, mn = 1e9, my = 0
+          for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i); if (x > mx) mx = x; if (x < mn) mn = x
+            const yy = Math.abs(pos.getY(i)); if (yy > my) my = yy
+          }
+          if (mx - mn < 1.5 && my > 2.5) { m.getWorldPosition(wp); noseX = wp.x; out(`винт-узел найден, мировой X=${wp.x.toFixed(1)} (нос ${wp.x < 0 ? '−X ✓' : '+X — нужен разворот 180°'})`) }
+        }
+      })
       scene.add(root)
-      window.__an2 = { size: [sz.x, sz.y, sz.z], scale: s }
-      out(`bbox GLB: ${sz.x.toFixed(1)}x${sz.y.toFixed(1)}x${sz.z.toFixed(1)} → scale ${s.toFixed(3)}`)
-      // рендер: три ракурса
+      // винт-диск у носа (как в игре)
+      const prop = new THREE.Group()
+      const dark = new THREE.MeshLambertMaterial({ color: 0x22262c })
+      const hub = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), dark)
+      prop.add(hub)
+      for (let b = 0; b < 4; b++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.85, 0.09), dark)
+        const ang = (b / 4) * Math.PI * 2
+        blade.rotation.x = ang
+        const dir = new THREE.Vector3(0, 1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), ang)
+        blade.position.copy(dir.multiplyScalar(0.95))
+        prop.add(blade)
+      }
+      prop.position.set(-sz.x / 2 - 0.55, 1.15, 0)
+      scene.add(prop)
+      out(`bbox после поворота: ${sz.x.toFixed(1)}(длина) × ${sz.y.toFixed(1)}(высота) × ${sz.z.toFixed(1)}(размах)`)
+      window.__an2 = { size: [sz.x, sz.y, sz.z] }
       const views: [number[], number[], string][] = [
-        [[26, 8, 30], [0, 2, 0], 'сбоку'],
-        [[0, 14, 42], [0, 2, 0], 'спереди-сверху'],
-        [[-34, 10, -6], [0, 2, 0], 'сзади-сбоку'],
+        [[30, 9, 34], [0, 2.5, 0], 'сбоку'],
+        [[0, 20, 52], [0, 2.5, 0], 'спереди-сверху'],
+        [[-40, 12, -10], [0, 2.5, 0], 'сзади-сбоку'],
+        [[38, 26, 2], [0, 2.5, 0], 'сверху'],
       ]
-      let i = 0
       for (const [pos, look, name] of views) {
         cam.position.set(pos[0], pos[1], pos[2])
         cam.lookAt(look[0], look[1], look[2])
         renderer.render(scene, cam)
         await new Promise(r => setTimeout(r, 250))
+        prop.rotation.x += 0.6
         renderer.render(scene, cam)
         out(`кадр ${name} готов`)
-        window.__an2.view = name
-        await new Promise(r => setTimeout(r, 5000))
-        i++
+        await new Promise(r => setTimeout(r, 6000))
       }
       out('КОНЕЦ')
     })()

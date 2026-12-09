@@ -103,6 +103,13 @@ function p0Check(): void {
   for (const cb of p0Cbs) { try { cb() } catch (e) { console.warn(e) } }
   p0Cbs.length = 0
 }
+/** v196 «ЭКРАН ЗАГРУЗКИ»: прогресс P0-набора масс-леса (0..1) для
+ *  индикатора загрузки. 9 моделей: сосна/дуб/берёза (детальная+
+ *  масс), кусты, трава. */
+export function natureP0Progress(): number {
+  const TOTAL = 9
+  return Math.min(1, (TOTAL - P0_KEYS.size) / TOTAL)
+}
 /** живые микшеры анимированной растительности */
 const mixers: THREE.AnimationMixer[] = []
 
@@ -157,10 +164,21 @@ function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow
 // ------------------------------------------------------------
 // v189-ПАМЯТЬ: атлас 1024 вместо 2048 (35 канвасов × 4МБ → ×1МБ;
 // на деревьях в клетке 128-512px хватает, мипы сглаживают вдали)
+// v196 «ПИКСЕЛЬНЫЕ ДЕРЕВЬЯ» (репорт: «почти все не в исходном
+// качестве, пиксельные»): МАССОВЫЙ лес остаётся на 1024 (его в
+// кадре сотни, память/ширина GPU-памяти критична), а БЛИЖНИЕ
+// детальные (pine_lod/oak_group_lod/birch_lod/bush_lod2 — ставятся
+// на каждый спот при hi2) и ГЕРОИ (сканы 792К трис) пакуются в
+// 2048: клетка атласа получает до 1024px исходной текстуры вместо
+// 341-512 — качество как в исходнике модели.
 const ATLAS = 1024
+const ATLAS_HD = 2048
+/** v196: какие ключи грузить с HD-атласом (ближняя зона + герои) */
+const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
+  'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch'])
 /** v193 ДИАГНОСТИКА: причина последнего pack-фейла (для report) */
 let pkNullReason = ''
-function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
+function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
   const meshes: THREE.Mesh[] = []
   root.updateMatrixWorld(true)
   root.traverse(o => {
@@ -182,16 +200,16 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
     }
   }
   const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = ATLAS
+  canvas.width = canvas.height = atlasSize
   const ctx = canvas.getContext('2d')!
   // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 2): фон был БЕЛЫМ, а webp
   // листвы несут АЛЬФУ (alphaMode BLEND/MASK) — canvas блендил
   // полупрозрачную листву с белым фоном → атлас avg=211,209,200
   // вместо реальных 91,83,58 → белёсые деревья. Фон прозрачный,
   // альфа доезжает до атласа, материал режет её alphaTest-cutout.
-  ctx.clearRect(0, 0, ATLAS, ATLAS)
+  ctx.clearRect(0, 0, atlasSize, atlasSize)
   const grid = Math.ceil(Math.sqrt(Math.max(1, texList.length)))
-  const cell = Math.floor(ATLAS / grid)
+  const cell = Math.floor(atlasSize / grid)
   // v194 ДЕБАГ: всего картинок у модели (map + normalMap и пр.)
   const imagesTotal = new Set(meshes.flatMap(m => (Array.isArray(m.material) ? m.material : [m.material]).map(mt => (mt as THREE.MeshStandardMaterial).map).filter(Boolean))).size
   texList.forEach((tex, i) => {
@@ -240,6 +258,10 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
   // NOTE: anisotropy выставит рендерер при первом рендере
   const atlasTex = new THREE.CanvasTexture(canvas)
   atlasTex.colorSpace = THREE.SRGBColorSpace
+  // v196 «ПИКСЕЛЬНЫЕ ДЕРЕВЬЯ»: анизотропная фильтрация — кора/листва
+  // под острым углом (взгляд вдоль ствола) больше не мылится в кашу;
+  // 8× — безопасный уровень для любых GPU (16× бывает с артефактами)
+  atlasTex.anisotropy = 8
 
   // геометрии: bake матрицы + ремап UV в клетку + цвет материала
   const geos: THREE.BufferGeometry[] = []
@@ -303,8 +325,8 @@ function packModel(root: THREE.Object3D, fade = false): { geo: THREE.BufferGeome
         // (0.5 + frac*(cell-1)) держит мипы от bleeding в соседа.
         const uu = ((u[i * 2] % 1) + 1) % 1
         const vv = ((u[i * 2 + 1] % 1) + 1) % 1
-        u[i * 2] = (cx + 0.5 + uu * (cell - 1)) / ATLAS
-        u[i * 2 + 1] = 1 - (cy + 0.5 + (1 - vv) * (cell - 1)) / ATLAS
+        u[i * 2] = (cx + 0.5 + uu * (cell - 1)) / atlasSize
+        u[i * 2 + 1] = 1 - (cy + 0.5 + (1 - vv) * (cell - 1)) / atlasSize
       }
       geo.attributes.uv.needsUpdate = true
     }
@@ -441,7 +463,7 @@ export function loadNatureKit(): Promise<boolean> {
           try {
             // v186: трава/кусты — с дистанционным фейдом (120-150 м)
             const fade = key.startsWith('grass') || key.startsWith('bush')
-            const pk = packModel(g.scene, fade)
+            const pk = packModel(g.scene, fade, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
             if (pk) {
               p.packedGeo = pk.geo; p.packedMat = pk.mat; packed++
               // v189-ПАМЯТЬ: исходник больше не нужен — инстансится
