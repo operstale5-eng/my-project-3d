@@ -100,6 +100,8 @@ export interface HUDState {
   vestLevel: number; helmetLevel: number
   grenades: number
   planePrompt: boolean
+  /** v199: титул интро — «СТАЛЬНОЙ РЕВЕРС» при облёте АН-2 */
+  introTitle: boolean
   altitude: number
   /** v58 «ДЕСАНТ»: панель парашютиста — вертикальная/горизонтальная
    *  скорость (м/с), фаза купола и готовность выравнивания (фларе) */
@@ -1131,6 +1133,13 @@ export class Game {
 
   // ---- v198 «МУЛЬТИПЛЕЕР»: P2P-аватары удалённых игроков ----
   private netTimer = 0
+  /** v199 «ИНТРО»: таймер кинематографичного облёта АН-2 (0-6с) */
+  private introT = 99
+  /** v199: показывать титул «СТАЛЬНОЙ РЕВЕРС» (первые кадры интро) */
+  introTitle = false
+  /** v199: вороны над лесом (кружат, машут крыльями процедурно) */
+  private crows: { g: THREE.Group; cx: number; cz: number; alt: number; r: number; speed: number; phase: number }[] = []
+  private crowPhase = 0
   private netAvatars = new Map<string, THREE.Group>()
 
   // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
@@ -1242,11 +1251,20 @@ export class Game {
         const nearSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z) < 350
         // v193: hi2 — детальный скан на КАЖДЫЙ спот (качество по
         // всему горизонту, а не только у спавна); low — v188-микс
+        // v199 «НЕ БУМАГА»: лиственный ярус — НОВЫЕ SF-деревья с
+        // ОБЪЁМНЫМИ кронами (birch_sf 1.7К Proto ♥705 / birch3_sf
+        // пак 13К / oak_sf 12.7К «гроздья»): плоские треугольники
+        // старых lod2 ушли в fallback. Хвойные — прежние (сосна-
+        // скан и так объёмная).
         let keys: string[]
         if (sp.conifer) keys = (hi2 || nearSpawn) ? ['pine_lod', 'pine_lod2'] : ['pine_lod2']
         else {
-          const broad = rand() < 0.5 ? 'oak_group' : 'birch'
-          keys = (hi2 || nearSpawn) ? [broad + '_lod', broad + '_lod2'] : [broad + '_lod2']
+          const r = rand()
+          // 45% берёза SF (объёмная) / 25% пачка берёз SF / 30% дуб SF
+          const broad = r < 0.45 ? 'birch_sf' : r < 0.70 ? 'birch3_sf' : 'oak_sf'
+          // SF-модель уже HD — старые плоские берёзы только fallback
+          const fallback = r < 0.70 ? ['birch_lod', 'birch_lod2'] : ['oak_group_lod', 'oak_group_lod2']
+          keys = [broad, ...fallback]
         }
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         for (const k of keys) {
@@ -1333,6 +1351,50 @@ export class Game {
           if (placeNatureInstanced(this.scene, rk, sp.x, sp.z, y, 1.2 + rand() * 1.6, 0.45)) sfRocks++
           if (sfRocks >= 24) break
         }
+      }
+      // ---- 3c. v199: ГРИБЫ — лесной ярус у деревьев ----
+      // (mushroom 2K PBR 672 трис: семейки по 2-4 у каждого 23-го
+      // лесного спота — в тени деревьев, читается «старый лес»)
+      let shrooms = 0
+      {
+        let mi = 0
+        for (const sp of NATURE_SPOTS) {
+          if (mi++ % 23 !== 0) continue
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          const family = 2 + Math.floor(rand() * 3)   // 2-4 гриба
+          for (let f = 0; f < family; f++) {
+            const a = rand() * Math.PI * 2, rr = 1.5 + rand() * 3.5
+            const gx = sp.x + Math.cos(a) * rr, gz = sp.z + Math.sin(a) * rr
+            const gy = meshY(gx, gz)
+            if (!isFinite(gy)) continue
+            if (placeNatureInstanced(this.scene, 'mushroom', gx, gz, gy, 0.16 + rand() * 0.22, 0.02)) shrooms++
+          }
+          if (shrooms >= 320) break
+        }
+        console.log('[nature] v199 грибы:', shrooms)
+      }
+      // ---- 3d. v199: ВОРОНЫ — живые птицы над лесом ----
+      // (crow 6.3К трис: 7 птиц кругами над рощами, взмах крыльев
+      // процедурный (наклон/качание меша — GLB без анимации),
+      // дёрганый «вороний» полёт синусами)
+      {
+        this.crows = []
+        // роща Лугового (как блок 4 ниже) + 2 случайных места
+        const ZC0 = -250, ZX0 = -180
+        for (let i = 0; i < 7; i++) {
+          const proto = buildNatureInstance('crow', 0.9 + rand() * 0.3)
+          if (!proto) break
+          const base = i < 5 ? { x: ZX0 + (rand() - 0.5) * 60, z: ZC0 + (rand() - 0.5) * 60 } : { x: (rand() - 0.5) * 600, z: (rand() - 0.5) * 600 }
+          const cx = base.x, cz = base.z
+          const alt = 28 + rand() * 18
+          const r = 24 + rand() * 20
+          const speed = 0.25 + rand() * 0.2
+          const phase = rand() * Math.PI * 2
+          this.scene.add(proto)
+          this.crows.push({ g: proto, cx, cz, alt, r, speed, phase })
+        }
+        console.log('[nature] v199 вороны:', this.crows.length)
       }
       // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
       // + Node_Art с юзерских скринов — клонами (микшеры)
@@ -2568,6 +2630,10 @@ export class Game {
     } else {
       this.plane = new Plane(this.scene, this.rand)
       this.phase = 'plane'
+      // v199 «ИНТРО»: каждый BR-матч открывается кинематографичным
+      // облётом АН-2 (6с) — любой ввод (WASD/огонь/прыжок) пропускает
+      this.introT = 0
+      this.introTitle = false
       // боты сидят/стоят в салоне, пока самолёт летит
       this.bots.inPlanePose = (bot) => this.plane!.seatPose(bot.id)
       // игрок стоит в грузовом отсеке и смотрит в сторону открытой рампы
@@ -5596,6 +5662,22 @@ export class Game {
     // v198 «МУЛЬТИПЛЕЕР»: сетевой тик (10 Гц отправка, каждый кадр —
     // интерполяция аватаров к последним полученным позициям)
     this.updateNet(dt)
+    // v199: вороны — круговой полёт + процедурный взмах крыльев
+    if (this.crows.length) {
+      this.crowPhase += dt
+      for (const c of this.crows) {
+        const a = this.crowPhase * c.speed + c.phase
+        const x = c.cx + Math.cos(a) * c.r
+        const z = c.cz + Math.sin(a) * c.r
+        // вороний полёт: лёгкие качки по высоте + наклон в поворот
+        c.g.position.set(x, c.alt + Math.sin(a * 3) * 1.2, z)
+        c.g.rotation.y = -a + Math.PI / 2
+        c.g.rotation.z = Math.sin(a * 2) * 0.08
+        // взмах: качание корпуса (у GLB нет анимации — «дышащий»
+        // наклон читается как полёт издалека, вблизи не прицениваться)
+        c.g.rotation.x = Math.sin(this.crowPhase * 9 + c.phase) * 0.12
+      }
+    }
     this.scaleTimer -= dt
     if (this.scaleTimer <= 0 && !this.debugSkipRender) {
       // v195 ОПТИМИЗАЦИЯ «двухступенчатый автокачество»: прежде чем
@@ -5650,8 +5732,38 @@ export class Game {
       // v22: обзор по голове (ALT крутит камеру по салону)
       if (this.phase === 'plane' && !this.planeJumped) {
         const anchor = this.plane.camAnchor()
-        this.camera.position.copy(anchor)
-        this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), 0, 'YXZ')
+        // v199 «ИНТРО»: первые 6 секунд — кинематографичный облёт
+        // АН-2 снаружи (камера по дуге от крыла к рампе), затем
+        // плавный влёт в грузовой отсек (easing). Пропуск: ЛЮБОЙ
+        // ввод (движение/огонь/прыжок) или повторный матч
+        if (this.introT < 6) {
+          // пропуск: WASD/огонь/прыжок — нетерпеливые сразу в салон
+          const k = this.player.keys as Record<string, boolean>
+          if (k['KeyW'] || k['KeyA'] || k['KeyS'] || k['KeyD'] || k['Space'] || k['Mouse0']) this.introT = 6
+          this.introT += dt
+          const t = Math.min(1, this.introT / 6)
+          // дуга облёта: начало — за левым крылом выше, конец — у рампы
+          const ang = Math.PI * 0.75 - t * Math.PI * 0.95
+          const dist = 26 - t * 17      // 26 м → 9 м
+          const off = new THREE.Vector3(Math.cos(ang) * dist, 4 + t * 3, Math.sin(ang) * dist)
+          // курсовая позиция самолёта (camAnchor = салон)
+          const pd2 = this.plane.dir()
+          const planePos = anchor.clone().add(new THREE.Vector3(pd2.x * 2, 0, pd2.y * 2))
+          const introPos = planePos.clone().add(off)
+          // взгляд на хвост (где рампа), в конце — в салон
+          const lookAt = anchor.clone().lerp(planePos, t * 0.5)
+          // финал: бленд к якорю салона (последние 15% времени)
+          const blend = t > 0.85 ? (t - 0.85) / 0.15 : 0
+          this.camera.position.copy(introPos.lerp(anchor, blend * blend))
+          _mtC.copy(lookAt).sub(this.camera.position)
+          const iy = Math.atan2(-_mtC.x, -_mtC.z)
+          this.camera.rotation.set(Math.asin(THREE.MathUtils.clamp(_mtC.y / _mtC.length() || 0, -1, 1)), iy, 0, 'YXZ')
+          this.introTitle = t < 0.8 // титул гаснет после начала
+        } else {
+          this.camera.position.copy(anchor)
+          this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), 0, 'YXZ')
+          this.introTitle = false
+        }
       }
       // если самолёт улетел без игрока — форс-джамп
       if (!this.plane.active && !this.planeJumped) this.jumpFromPlane()
@@ -7223,6 +7335,7 @@ export class Game {
       mines: this.player.inv.mines,
       minesActive: this.mines.length,
       planePrompt: this.phase === 'plane' && !this.planeJumped,
+      introTitle: this.introTitle,
       // v58 «ДЕСАНТ»: панель парашютиста — высота над ОПОРОЙ
       // (крыша/палуба/рельеф/вода — floorHeight честнее рельефа),
       // вертикальная и горизонтальная скорость, фаза купола

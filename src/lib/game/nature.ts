@@ -34,6 +34,14 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'birch_lod2', file: 'birch_lod2.glb' },         // 1.6К (масса)
   { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
   { key: 'grass_lod', file: 'grass_lod.glb' },           // 775 (трава)
+  // ---- v199 «НЕ БУМАГА»: объёмные кроны Sketchfab CC-BY ----
+  // берёза Proto (1.7К трис, ♥705) — ОБЪЁМНАЯ крона вместо плоских
+  // треугольников birch_lod2; 2048-текстуры. Массовая лиственная.
+  { key: 'birch_sf', file: 'birch_sf.glb' },
+  // дуб Game Ready (12.7К трис) — объёмная крона «гроздьями»
+  { key: 'oak_sf', file: 'oak_sf.glb' },
+  // 3 берёзы паком (13.4К) — вариативность массового лиственного
+  { key: 'birch3_sf', file: 'birch3_sf.glb' },
   // ---- P1: детализация ближней зоны + кусты ----
   { key: 'pine_lod', file: 'pine_scan_lod.glb' },        // 7К (ближняя зона)
   { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К
@@ -61,6 +69,8 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'fern_beech', file: 'fern_beech.glb' },         // 4К трис, скан
   { key: 'fern_polypody', file: 'fern_polypody.glb' },   // 1.2К трис
   { key: 'fern_grass', file: 'fern_grass.glb' },         // 2.1К трис
+  // грибы 2K PBR — лесной декор (672 трис, группами у деревьев)
+  { key: 'mushroom', file: 'mushroom.glb' },
   // камни-сканы 4K PBR — «герои» (1-3 на локацию, 55-67К трис)
   { key: 'rock_sf_mossy', file: 'rock_mossy.glb' },      // 56К, 4K PBR
   { key: 'rock_sf_park', file: 'rock_park.glb' },        // 67К, 4K PBR
@@ -95,7 +105,9 @@ const natCbs: (() => void)[] = []
 // первых 10 загруженных срабатывает p0-коллбек: свап происходит
 // за секунды с начала матча, герои продолжают грузиться в фоне.
 const P0_KEYS = new Set(['pine_lod2', 'oak_group_lod2', 'birch_lod2', 'bush_lod3', 'grass_lod',
-  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2'])
+  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
+  // v199: SF-лес — массовый ярус, грузится в первом батче
+  'birch_sf', 'oak_sf', 'birch3_sf'])
 const p0Cbs: (() => void)[] = []
 let p0Fired = false
 export function onNatureP0(cb: () => void): void {
@@ -184,7 +196,10 @@ const ATLAS = 1024
 const ATLAS_HD = 2048
 /** v196: какие ключи грузить с HD-атласом (ближняя зона + герои) */
 const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
-  'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch'])
+  'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
+  // v199: SF-деревья с объёмными кронами — только HD (весь смысл)
+  'birch_sf', 'oak_sf', 'birch3_sf', 'fern_beech', 'fern_polypody', 'fern_grass',
+  'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest'])
 /** v193 ДИАГНОСТИКА: причина последнего pack-фейла (для report) */
 let pkNullReason = ''
 /**
