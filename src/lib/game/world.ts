@@ -10467,16 +10467,51 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       const steelGreen = lam(0x3f4f42)
       const rustMat2 = lam(0x7a5340)
 
-      // ---- геометрия лопасти: конусная (пиццерия лопасть ВЭУ) ----
-      // коробка с сужением к комлю→концу: вершины X умножаются
-      // на фактор (wRoot→wTip) вдоль длины
+      // ---- v197 «HD-ВЕТРОГЕНЕРАТОРЫ»: геометрия лопасти — настоящее
+      // аэродинамическое сечение NACA (капля: скруглённая входящая
+      // кромка + острая выходящая), скрутка вдоль длины (профиль
+      // поворачивается от 24° у комля к 4° на кончике — как у
+      // реальных ВЭУ), сужение хорды wRoot→wTip. Сечение строим
+      // полигоном 16 точек, лофт по 12 сегментам длины, кончик —
+      // заострение в 3%. Было: BoxGeometry со сужением (v30) —
+      // «пиццерия», теперь профиль как у скан-моделей.
       function taperedBladeGeo(len: number, wRoot: number, wTip: number, thick: number): THREE.BufferGeometry {
-        const geo = new THREE.BoxGeometry(wRoot, len, thick, 1, 10, 1)
-        const pos = geo.attributes.position as THREE.BufferAttribute
-        for (let i = 0; i < pos.count; i++) {
-          const t = (pos.getY(i) + len / 2) / len
-          pos.setX(i, pos.getX(i) * (wRoot + (wTip - wRoot) * t) / wRoot)
+        const SEGS = 12, RING = 16
+        const posArr: number[] = [], idx: number[] = []
+        // профиль NACA-подобный (X — вдоль хорды, Y — толщина):
+        // половинки верх/низ, входящая кромка круглая, выходящая острая
+        const profile: [number, number][] = []
+        for (let k = 0; k <= 8; k++) {
+          const t = k / 8
+          profile.push([t, 0.30 * Math.sin(Math.PI * Math.pow(t, 0.62))])        // верх
         }
+        for (let k = 7; k >= 0; k--) {
+          const t = k / 8
+          profile.push([t, -0.22 * Math.sin(Math.PI * Math.pow(t, 0.72))])       // низ
+        }
+        const RINGS = profile.length // 17
+        for (let s = 0; s <= SEGS; s++) {
+          const t = s / SEGS
+          const yy = t * len
+          const chord = wRoot + (wTip - wRoot) * t
+          const twist = (0.42 - 0.28 * t) // рад: 24°→8°
+          const cx = Math.cos(twist), sx = Math.sin(twist)
+          for (let r = 0; r < RINGS; r++) {
+            const [px, py] = profile[r]
+            const x = px * chord, y = py * thick
+            // скрутка вокруг оси лопасти (Y)
+            posArr.push(x * cx - y * sx, yy, x * sx + y * cx)
+          }
+        }
+        for (let s = 0; s < SEGS; s++) {
+          for (let r = 0; r < RINGS - 1; r++) {
+            const a = s * RINGS + r, b = a + 1, c = a + RINGS, d = c + 1
+            idx.push(a, c, b, b, c, d)
+          }
+        }
+        const geo = new THREE.BufferGeometry()
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3))
+        geo.setIndex(idx)
         geo.computeVertexNormals()
         return geo
       }
@@ -10488,10 +10523,14 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         hub.rotateX(Math.PI / 2)   // ось вдоль Z (на север)
         hub.translate(0, 0, -0.55)
         rotorGeoParts.push(hub)
+        // носовой обтекатель ступицы (спиннер — вращается с ротором)
+        const spinner = new THREE.SphereGeometry(0.62, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2)
+        spinner.applyMatrix4(new THREE.Matrix4().makeRotationX(Math.PI))
+        spinner.translate(0, 0, -1.05)
+        rotorGeoParts.push(spinner)
         for (let b = 0; b < 3; b++) {
-          const bg = taperedBladeGeo(WINDFARM.bladeLen, 0.62, 0.14, 0.15)
+          const bg = taperedBladeGeo(WINDFARM.bladeLen, 0.72, 0.16, 0.22)
           bg.translate(0, 1.15 + WINDFARM.bladeLen / 2, 0)
-          bg.rotateY(0.16)         // угол установки (шум ветра «вжух»)
           bg.rotateZ(b * Math.PI * 2 / 3)
           rotorGeoParts.push(bg)
         }
@@ -10509,13 +10548,13 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         staticRoot.add(found)
         colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + 0.35, r: 2.3 })
         // башня: конус 30 м, белая, пояса-фланцы
-        const tower = new THREE.Mesh(new THREE.CylinderGeometry(WINDFARM.towerR1, WINDFARM.towerR0, WINDFARM.towerH, 14), whiteMat)
+        const tower = new THREE.Mesh(new THREE.CylinderGeometry(WINDFARM.towerR1, WINDFARM.towerR0, WINDFARM.towerH, 20), whiteMat)
         tower.position.set(tx, gy + WINDFARM.towerH / 2, tz)
         tower.castShadow = hi; tower.receiveShadow = hi
         staticRoot.add(tower)
         colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + WINDFARM.towerH + 2.2, r: 1.5 })
         for (const fy of [10, 20]) {
-          const flange = new THREE.Mesh(new THREE.CylinderGeometry(1.08 - fy * 0.012, 1.08 - fy * 0.012, 0.28, 12), whiteMat2)
+          const flange = new THREE.Mesh(new THREE.CylinderGeometry(1.08 - fy * 0.012, 1.08 - fy * 0.012, 0.28, 16), whiteMat2)
           flange.position.set(tx, gy + fy, tz)
           staticRoot.add(flange)
         }
@@ -10528,14 +10567,40 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // ротора (z=tz−4.9) вынесена ЗА внешний край сервисной
         // площадки флагмана (r=4.0) — иначе лопасть на высоте
         // 39..41 м проходила СКВОЗЬ северный сегмент кольца.
-        // Удлинённая гондола + вал-удлинитель — читается как
-        // «сервисная» компоновка ВЭУ
+        // v197 «HD»: обтекаемая гондола-капля (лофт по 10 сечениям:
+        // круглое с носа → максимум в 1/3 → сужение к хвосту),
+        // а не коробка; высота та же — коллизия не меняется.
         const nacY = gy + WINDFARM.towerH + 0.95
-        const nac = new THREE.Mesh(boxGeo, whiteMat2)
-        nac.scale.set(1.9, 1.9, 4.2)
-        nac.position.set(tx, nacY, tz - 0.9)
-        nac.castShadow = hi
-        staticRoot.add(nac)
+        {
+          const SEGN = 14, LEN = 5.6, MAXW = 1.05, MAXH = 1.1
+          const npos: number[] = [], nidx: number[] = []
+          for (let s = 0; s <= SEGN; s++) {
+            const t = s / SEGN
+            // профиль капли: нос круглый, хвост заострён
+            const w = MAXW * Math.sin(Math.PI * (0.12 + 0.88 * t)) * (1 - 0.25 * t * t)
+            const h = MAXH * Math.sin(Math.PI * (0.12 + 0.88 * t)) * (1 - 0.20 * t * t)
+            const zloc = (t - 0.5) * LEN
+            for (let r = 0; r < 12; r++) {
+              const a = (r / 12) * Math.PI * 2
+              npos.push(Math.cos(a) * w, Math.sin(a) * h, zloc)
+            }
+          }
+          for (let s = 0; s < SEGN; s++) {
+            for (let r = 0; r < 12; r++) {
+              const a = s * 12 + r, b = s * 12 + (r + 1) % 12
+              const c = a + 12, d = s * 12 + (r + 1) % 12 + 12
+              nidx.push(a, c, b, b, c, d)
+            }
+          }
+          const nacGeo = new THREE.BufferGeometry()
+          nacGeo.setAttribute('position', new THREE.Float32BufferAttribute(npos, 3))
+          nacGeo.setIndex(nidx)
+          nacGeo.computeVertexNormals()
+          const nac = new THREE.Mesh(nacGeo, whiteMat2)
+          nac.position.set(tx, nacY, tz - 0.9)
+          nac.castShadow = hi
+          staticRoot.add(nac)
+        }
         // вал-удлинитель к ротору (от носа гондолы до ступицы)
         const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 2.0, 10), whiteMat2)
         shaft.rotation.x = Math.PI / 2

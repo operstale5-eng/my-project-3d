@@ -40,10 +40,77 @@ export default function An2Page() {
       const root = new THREE.Group()
       root.add(g.scene)
       root.scale.setScalar(S)
+      // === v197 ПРОВЕРКА ВЫРЕЗА: как в Plane.bakeExterior — запечь
+      // GLB в один меш с vertexColors и вырезать середину (зона
+      // грузового отсека). Камера ПОСАЖЕНА ВНУТРЬ отсека — кадр
+      // «глазами десантника» (раньше борта GLB закрывали обзор).
+      const { mergeGeometries: mergeG } = await import('three/examples/jsm/utils/BufferGeometryUtils.js')
+      const bake = (src: any): any => {
+        const T = THREE as any
+        const parts: any[] = []
+        src.updateMatrixWorld(true)
+        src.traverse((o: any) => { if (o.isMesh && o.visible !== false && o.geometry?.attributes?.position) parts.push(o) })
+        const geos: any[] = []
+        for (const m of parts) {
+          const std = Array.isArray(m.material) ? m.material[0] : m.material
+          const geo = m.geometry.clone()
+          for (const an of ['position', 'normal']) {
+            const at = geo.attributes[an]
+            if (at && !(at.array instanceof Float32Array)) {
+              const sa = at.array, k = at.normalized ? (sa instanceof Int8Array ? 1 / 127 : sa instanceof Uint8Array ? 1 / 255 : 1 / 32767) : 1
+              const f32 = new Float32Array(at.count * at.itemSize)
+              for (let i = 0; i < f32.length; i++) f32[i] = sa[i] * k
+              geo.setAttribute(an, new T.BufferAttribute(f32, at.itemSize))
+            }
+          }
+          geo.applyMatrix4(m.matrixWorld)
+          const n = geo.attributes.position.count
+          if (!geo.attributes.normal) geo.computeVertexNormals()
+          const col = std.color ?? { r: 0.8, g: 0.8, b: 0.8 }
+          const arr = new Float32Array(n * 3)
+          for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b }
+          geo.setAttribute('color', new T.BufferAttribute(arr, 3))
+          for (const key of Object.keys(geo.attributes)) if (key !== 'position' && key !== 'normal' && key !== 'color') geo.deleteAttribute(key)
+          geo.clearGroups()
+          geos.push(geo)
+        }
+        let merged = geos.length === 1 ? geos[0] : mergeG(geos, false)
+        if (!merged) return null
+        merged = merged.clone()
+        if (merged.index) merged = merged.toNonIndexed()
+        const pos = merged.attributes.position
+        const keep = new Uint8Array(pos.count)
+        const mx = 7.2 / S, my = 1.5 + 1.15 / S, mz = 2.25 / S
+        for (let i = 0; i < pos.count; i++) {
+          keep[i] = (Math.abs(pos.getX(i)) < mx && Math.abs(pos.getY(i)) < my && Math.abs(pos.getZ(i)) < mz) ? 0 : 1
+        }
+        const idx: number[] = []
+        for (let t = 0; t < pos.count; t += 3) if (keep[t] && keep[t + 1] && keep[t + 2]) idx.push(t, t + 1, t + 2)
+        const cut = new T.BufferGeometry()
+        for (const key of ['position', 'normal', 'color'] as const) {
+          const s2 = merged.attributes[key], item = s2.itemSize, sa = s2.array
+          const o2 = new Float32Array(idx.length * item)
+          for (let i = 0; i < idx.length; i++) for (let k = 0; k < item; k++) o2[i * item + k] = sa[idx[i] * item + k]
+          cut.setAttribute(key, new T.BufferAttribute(o2, item))
+        }
+        const mesh = new T.Mesh(cut, new T.MeshLambertMaterial({ vertexColors: true }))
+        return mesh
+      }
       const bb = new THREE.Box3().setFromObject(root)
       const c = bb.getCenter(new THREE.Vector3())
       const sz = bb.getSize(new THREE.Vector3())
       root.position.set(-c.x, -c.y + 1.15, -c.z)
+      // v197: вместо сырой сцены — запечённый меш с вырезом
+      const baked = bake(g.scene)
+      if (baked) { root.remove(g.scene); root.add(baked) }
+      // внутренний борт-цилиндр (как в игре: снаружи цел, изнутри
+      // FrontSide невидим) + кольца отсека для масштаба
+      const hull = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.35, 2.35, 15, 20, 1, true),
+        new THREE.MeshLambertMaterial({ color: 0x9aa0a8, side: THREE.FrontSide }))
+      hull.rotation.z = Math.PI / 2
+      hull.position.set(-0.4, 1.15, 0)
+      root.add(hull)
       // где нос? ищем винт: подмигиваем — вершины с X у краёв
       let noseX = 0
       g.scene.traverse(o => {
@@ -79,6 +146,7 @@ export default function An2Page() {
       out(`bbox после поворота: ${sz.x.toFixed(1)}(длина) × ${sz.y.toFixed(1)}(высота) × ${sz.z.toFixed(1)}(размах)`)
       window.__an2 = { size: [sz.x, sz.y, sz.z] }
       const views: [number[], number[], string][] = [
+        [[2.2, 0.9, 0], [8, 1.15, 0], 'ИЗНУТРИ-отсека (глаза десантника)'],
         [[30, 9, 34], [0, 2.5, 0], 'сбоку'],
         [[0, 20, 52], [0, 2.5, 0], 'спереди-сверху'],
         [[-40, 12, -10], [0, 2.5, 0], 'сзади-сбоку'],
@@ -92,7 +160,7 @@ export default function An2Page() {
         prop.rotation.x += 0.6
         renderer.render(scene, cam)
         out(`кадр ${name} готов`)
-        await new Promise(r => setTimeout(r, 6000))
+        await new Promise(r => setTimeout(r, name.startsWith('ИЗНУТРИ') ? 25000 : 6000))
       }
       out('КОНЕЦ')
     })()

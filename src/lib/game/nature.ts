@@ -178,17 +178,95 @@ const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
   'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch'])
 /** v193 ДИАГНОСТИКА: причина последнего pack-фейла (для report) */
 let pkNullReason = ''
-function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
-  const meshes: THREE.Mesh[] = []
+/**
+ * v197 «ИСХОДНОЕ КАЧЕСТВО ЛЕСА»: shelf-упаковка атласа — каждая
+ * текстура занимает прямоугольник СВОЕГО исходного размера (1024×1024
+ * так и остаётся 1024×1024), никакого деления на клетки-«мыло».
+ * Старый грид (341-512px на текстуру при 6 текстурах) резал исходник
+ * в 2-3 раза — юзер видел «пиксельные деревья». Алгоритм: полки
+ * сверху вниз (классический shelf next-fit, как в бинарных пacker-ах);
+ * текстуры шире атласа ужимаются с сохранением пропорций.
+ * Возвращает и UV-трансформ для ремапа.
+ */
+function packShelf(
+  texList: THREE.Texture[],
+  atlasSize: number,
+  bgHost: boolean,
+): { canvas: HTMLCanvasElement; rect: { x: number; y: number; w: number; h: number }[] } {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = atlasSize
+  const ctx = canvas.getContext('2d', { willReadFrequently: bgHost })!
+  ctx.clearRect(0, 0, atlasSize, atlasSize)
+  // подготовка: реальные размеры + сортировка по высоте (полки ровнее)
+  const items = texList.map((tex, i) => {
+    const im = tex.image as { width?: number; height?: number } | undefined
+    let w = im?.width ?? 256, h = im?.height ?? 256
+    // v197: квадратные рабочие размеры (1024×6991 — это обёртка
+    // webp-спрайта; PIL-проверка показала реальные 256×1024/1024×1024)
+    w = Math.min(w, atlasSize); h = Math.min(h, atlasSize)
+    return { tex, i, w, h }
+  }).sort((a, b) => b.h - a.h)
+  const rect: { x: number; y: number; w: number; h: number }[] = []
+  let x = 0, y = 0, shelfH = 0, mx = 0
+  for (const it of items) {
+    // не влезает в строку → новая полка
+    if (x + it.w > atlasSize) { x = 0; y += shelfH; shelfH = 0 }
+    // не влезает по высоте → даунскейл с сохранением пропорций
+    let w = it.w, h = it.h
+    if (y + h > atlasSize) {
+      const k = (atlasSize - y) / h
+      h = atlasSize - y; w = Math.max(8, Math.round(w * k))
+      if (x + w > atlasSize) { w = atlasSize - x; h = Math.max(8, Math.round(h * (atlasSize - x) / w)) }
+    }
+    if (w < 8 || h < 8) { w = 8; h = 8 } // последний угол — хоть что-то
+    rect[it.i] = { x, y, w, h }
+    if (bgHost) {
+      // v195 «хост-цвет» под cutout-текстурами (мип-коллапс альфы):
+      // средний цвет непрозрачных пикселей — мипы размывают хвою
+      // в её же тёмно-зелёный, а не в пустоту
+      try {
+        const im = it.tex.image as { width?: number } | undefined
+        if (im && im.width) {
+          const mc = document.createElement('canvas')
+          mc.width = mc.height = 8
+          const mg = mc.getContext('2d', { willReadFrequently: true })!
+          mg.drawImage(it.tex.image as CanvasImageSource, 0, 0, 8, 8)
+          const d = mg.getImageData(0, 0, 8, 8).data
+          let r = 0, g = 0, b = 0, w2 = 0
+          for (let k = 0; k < d.length; k += 4) {
+            const a = d[k + 3] / 255
+            r += d[k] * a; g += d[k + 1] * a; b += d[k + 2] * a; w2 += a
+          }
+          if (w2 > 0.5) {
+            ctx.fillStyle = `rgb(${Math.round(r / w2)},${Math.round(g / w2)},${Math.round(b / w2)})`
+            ctx.fillRect(x, y, w, h)
+          }
+        }
+      } catch { /* хост не достался — прямоугольник прозрачный */ }
+    }
+    try { ctx.drawImage(it.tex.image as CanvasImageSource, x, y, w, h) } catch { /* битая картинка */ }
+    x += w; mx = Math.max(mx, x); if (h > shelfH) shelfH = h
+  }
+  return { canvas, rect }
+}
+
+/** v197: пара normalMap→baseColor из тех же материалов (GLTF-сканы
+ *  несут их парами в одном материале) — чтобы рисовать нормали в
+ *  прямоугольники их baseColor-текстур */
+const nrmPairs = new Map<THREE.Texture, THREE.Texture>()
+function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {  const meshes: THREE.Mesh[] = []
   root.updateMatrixWorld(true)
   root.traverse(o => {
     const m = o as THREE.Mesh
     if ((m as unknown as { isMesh?: boolean }).isMesh && m.geometry?.attributes?.position) meshes.push(m)
   })
   if (!meshes.length) { pkNullReason = 'нет мешей'; return null }
-  // карта текстур → клетка атласа (уникальные baseColor-текстуры)
+  // v197: собираем и baseColor, и NORMAL-карты (раньше выбрасывали —
+  // «плоские мыльные» деревья без рельефа коры/листвы)
   const texList: THREE.Texture[] = []
   const cellFor = new Map<THREE.Texture, number>()
+  const normalList: THREE.Texture[] = []
+  const normalFor = new Map<THREE.Texture, number>()
   for (const m of meshes) {
     const mats = Array.isArray(m.material) ? m.material : [m.material]
     for (const mat of mats) {
@@ -197,63 +275,20 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
         cellFor.set(std.map, texList.length)
         texList.push(std.map)
       }
+      if (std.normalMap && !normalFor.has(std.normalMap)) {
+        normalFor.set(std.normalMap, normalList.length)
+        normalList.push(std.normalMap)
+        // v197: запомнить пару normal↔base (для прямоугольника)
+        if (std.map) nrmPairs.set(std.normalMap, std.map)
+      }
     }
   }
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = atlasSize
-  const ctx = canvas.getContext('2d')!
-  // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 2): фон был БЕЛЫМ, а webp
-  // листвы несут АЛЬФУ (alphaMode BLEND/MASK) — canvas блендил
-  // полупрозрачную листву с белым фоном → атлас avg=211,209,200
-  // вместо реальных 91,83,58 → белёсые деревья. Фон прозрачный,
-  // альфа доезжает до атласа, материал режет её alphaTest-cutout.
-  ctx.clearRect(0, 0, atlasSize, atlasSize)
-  const grid = Math.ceil(Math.sqrt(Math.max(1, texList.length)))
-  const cell = Math.floor(atlasSize / grid)
-  // v194 ДЕБАГ: всего картинок у модели (map + normalMap и пр.)
-  const imagesTotal = new Set(meshes.flatMap(m => (Array.isArray(m.material) ? m.material : [m.material]).map(mt => (mt as THREE.MeshStandardMaterial).map).filter(Boolean))).size
-  texList.forEach((tex, i) => {
-    const cx = (i % grid) * cell, cy = Math.floor(i / grid) * cell
-    // v195 ФИКС «БЕЛЁСЫЕ СОСНЫ/ЕЛИ» (миазма mip-коллапса): хвоя-
-    // лапша — cutout-текстура (81-92% пикселей α=0). В мип-цепочке
-    // атласа прозрачные пиксели схлопываются: на 2-4 мип-уровнях
-    // клетка хвои становится ПОЛУПРОЗРАЧНОЙ кашей → вдали хвоя
-    // либо исчезает, либо сквозь неё просвечивает белый tint.
-    // Лечение: подложить под drawImage НЕПРОЗРАЧНЫЙ «хост» —
-    // средний цвет непрозрачных пикселей текстуры. Тогда мипы
-    // размывают хвою в ЕЁ ЖЕ тёмно-зелёный, а не в пустоту.
-    try {
-      const im = tex.image as { width?: number; height?: number } | undefined
-      if (im && im.width && im.height) {
-        const mc = document.createElement('canvas')
-        mc.width = mc.height = 8
-        const mg = mc.getContext('2d', { willReadFrequently: true })!
-        mg.drawImage(tex.image as CanvasImageSource, 0, 0, 8, 8)
-        const d = mg.getImageData(0, 0, 8, 8).data
-        let r = 0, g = 0, b = 0, w = 0
-        for (let k = 0; k < d.length; k += 4) {
-          const a = d[k + 3] / 255
-          r += d[k] * a; g += d[k + 1] * a; b += d[k + 2] * a; w += a
-        }
-        if (w > 0.5) {
-          ctx.fillStyle = `rgb(${Math.round(r / w)},${Math.round(g / w)},${Math.round(b / w)})`
-          ctx.fillRect(cx, cy, cell, cell)
-        }
-      }
-    } catch { /* средний цвет не достался — клетка остаётся прозрачной */ }
-    try { ctx.drawImage(tex.image as CanvasImageSource, cx, cy, cell, cell) } catch (e) { /* v194: битая картинка — белая клетка; ловим причину */ console.warn('[atlas-dbg] drawImage FAIL:', (tex.image as object)?.constructor?.name, (e as Error).message) }
-  })
-  // v194 ДЕБАГ БЕЛИЗНЫ: что реально нарисовано в атласе + типы image
-  try {
-    const s = document.createElement('canvas'); s.width = s.height = 8
-    const sg = s.getContext('2d')!
-    sg.drawImage(canvas, 0, 0, 8, 8)
-    const d = sg.getImageData(0, 0, 8, 8).data
-    let r = 0, g = 0, b = 0
-    for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2] }
-    const n = d.length / 4
-    console.log('[atlas-dbg] tex=' + texList.length + '/' + imagesTotal + ' img=[' + texList.map(t => `${(t.image as { width?: number })?.width ?? '?'}x${(t.image as { height?: number })?.height ?? '?'}:${t.image?.constructor?.name ?? '?'}`).join(' ') + '] avg=' + Math.round(r / n) + ',' + Math.round(g / n) + ',' + Math.round(b / n))
-  } catch (e) { console.warn('[atlas-dbg] getImageData FAIL', e) }
+  // v197: атлас 2048 по умолчанию — исходники 1024×1024 уезжают
+  // целиком (раньше 6 текстур делили 1024-грид на клетки 341px)
+  const useSize = Math.max(atlasSize, texList.length > 2 ? 2048 : atlasSize)
+  const base = packShelf(texList, useSize, true)
+  const rect = base.rect
+  const canvas = base.canvas
   // v179: качество атласа — мипмапы обязательны (вдали не рябит)
   // NOTE: anisotropy выставит рендерер при первом рендере
   const atlasTex = new THREE.CanvasTexture(canvas)
@@ -306,7 +341,7 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
     const hasMap = !!std.map && texList.length > 0
     if (hasMap) {
       const k = cellFor.get(std.map!)!
-      const cx = (k % grid) * cell, cy = Math.floor(k / grid) * cell
+      const rc = rect[k]
       const u = geo.attributes.uv.array as Float32Array
       // v194 ДЕБАГ: UV-границы ДО ремапа — tiling (u>1) уводит
       // семпл в соседние/пустые клетки атласа = белые деревья
@@ -319,14 +354,12 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
       for (let i = 0; i < n; i++) {
         // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 1): UV сканов ТАЙЛЯТСЯ
         // (v=[0,10.09], u=[-0.96,2.91] — кора/листва повторяются по
-        // высоте). Без modulo семпл уходит ЗА клетку атласа — в
-        // пустой белый/прозрачный фон → белые стволы/листва.
-        // Modulo заворачивает tiling внутрь клетки; полпикселя inset
-        // (0.5 + frac*(cell-1)) держит мипы от bleeding в соседа.
+        // высоте). Modulo заворачивает tiling внутрь прямоугольника;
+        // полпикселя inset держит мипы от bleeding в соседа.
         const uu = ((u[i * 2] % 1) + 1) % 1
         const vv = ((u[i * 2 + 1] % 1) + 1) % 1
-        u[i * 2] = (cx + 0.5 + uu * (cell - 1)) / atlasSize
-        u[i * 2 + 1] = 1 - (cy + 0.5 + (1 - vv) * (cell - 1)) / atlasSize
+        u[i * 2] = (rc.x + 0.5 + uu * (rc.w - 1)) / useSize
+        u[i * 2 + 1] = 1 - (rc.y + 0.5 + (1 - vv) * (rc.h - 1)) / useSize
       }
       geo.attributes.uv.needsUpdate = true
     }
@@ -379,6 +412,34 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
     alphaTest: needsCutout ? 0.4 : 0,
     side: needsCutout ? THREE.DoubleSide : THREE.FrontSide,
   })
+  // v197 «ИСХОДНОЕ КАЧЕСТВО»: нормал-атлас. Каждая normal-карта
+  // рисуется в ПРЯМОУГОЛЬНИК СВОЕЙ baseColor-текстуры (соответствие
+  // material.map ↔ material.normalMap 1:1 у всех сканов — GLTF
+  // материалы несут пару). UV один на обе карты — шейдер three.js
+  // семплит normalMap той же uv1, ничего пересобирать не надо.
+  if (normalList.length) {
+    const nCanvas = document.createElement('canvas')
+    nCanvas.width = nCanvas.height = useSize
+    const nctx = nCanvas.getContext('2d')!
+    nctx.fillStyle = 'rgb(128,128,255)' // нейтральная нормаль
+    nctx.fillRect(0, 0, useSize, useSize)
+    let drawn = 0
+    for (const nrmTex of normalList) {
+      const pairBase = nrmPairs.get(nrmTex)
+      if (!pairBase) continue
+      const k = cellFor.get(pairBase)
+      if (k === undefined) continue
+      const rc = rect[k] // прямоугольник ПАРНОЙ baseColor
+      try { nctx.drawImage(nrmTex.image as CanvasImageSource, rc.x, rc.y, rc.w, rc.h); drawn++ } catch { /* битая — нейтральная */ }
+    }
+    if (drawn > 0) {
+      const nrmTex2 = new THREE.CanvasTexture(nCanvas)
+      nrmTex2.colorSpace = THREE.NoColorSpace
+      nrmTex2.anisotropy = 8
+      mat.normalMap = nrmTex2
+      mat.normalScale = new THREE.Vector2(1, 1)
+    }
+  }
   // v186 «ГРАСС-ФЕЙД»: дистанционное растворение мелкой растительности
   // (трава/кусты/мелкие камни) — как в AAA: геометрия остаётся в
   // ячейках (фрустум каллит), но на 120-150 м от камеры фрагменты
