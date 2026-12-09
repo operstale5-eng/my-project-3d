@@ -35,6 +35,7 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
+import { ForestGodrays } from './godrays'
 import { loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
 import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
 import { bridgeDeckY } from './bridges'
@@ -1140,6 +1141,8 @@ export class Game {
   /** v199: вороны над лесом (кружат, машут крыльями процедурно) */
   private crows: { g: THREE.Group; cx: number; cz: number; alt: number; r: number; speed: number; phase: number }[] = []
   private crowPhase = 0
+  /** v200: световые шахты в лесу (лучи сквозь крону) */
+  private godrays = new ForestGodrays()
   private netAvatars = new Map<string, THREE.Group>()
 
   // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
@@ -1251,20 +1254,14 @@ export class Game {
         const nearSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z) < 350
         // v193: hi2 — детальный скан на КАЖДЫЙ спот (качество по
         // всему горизонту, а не только у спавна); low — v188-микс
-        // v199 «НЕ БУМАГА»: лиственный ярус — НОВЫЕ SF-деревья с
-        // ОБЪЁМНЫМИ кронами (birch_sf 1.7К Proto ♥705 / birch3_sf
-        // пак 13К / oak_sf 12.7К «гроздья»): плоские треугольники
-        // старых lod2 ушли в fallback. Хвойные — прежние (сосна-
-        // скан и так объёмная).
+        // v193 (возвращено v200 по репорту юзера: новые деревья не
+        // нужны — исходные фиксятся, а не заменяются): hi2 —
+        // детальный скан на каждый спот, low — микс
         let keys: string[]
         if (sp.conifer) keys = (hi2 || nearSpawn) ? ['pine_lod', 'pine_lod2'] : ['pine_lod2']
         else {
-          const r = rand()
-          // 45% берёза SF (объёмная) / 25% пачка берёз SF / 30% дуб SF
-          const broad = r < 0.45 ? 'birch_sf' : r < 0.70 ? 'birch3_sf' : 'oak_sf'
-          // SF-модель уже HD — старые плоские берёзы только fallback
-          const fallback = r < 0.70 ? ['birch_lod', 'birch_lod2'] : ['oak_group_lod', 'oak_group_lod2']
-          keys = [broad, ...fallback]
+          const broad = rand() < 0.5 ? 'oak_group' : 'birch'
+          keys = (hi2 || nearSpawn) ? [broad + '_lod', broad + '_lod2'] : [broad + '_lod2']
         }
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         for (const k of keys) {
@@ -1281,6 +1278,18 @@ export class Game {
         console.warn('[forest] v193: ГЛБ-масс не доехал (', trees, 'из', NATURE_SPOTS.length,
           ') — процедурная страховка остается (лес есть, но упрощённый) | placeStats:',
           JSON.stringify(placeStats), '| прототипы:', JSON.stringify(natureProtoStatus()))
+      }
+      // ---- v200 «ЛУЧИ СКВОЗЬ КРОНУ»: световые шахты ----
+      // строятся по NATURE_SPOTS (данные мира, не кит!) — не ждут
+      // догрузки остальных моделей: конусы AdditiveBlending в
+      // густых ячейках, видны при взгляде к солнцу днём
+      {
+        const gr = this.godrays.build(NATURE_SPOTS, { quality: this.settings.quality })
+        if (gr) {
+          this.scene.add(gr.group)
+          console.log('[godrays] v200 шахты в лесу: построены | ячеек:',
+            NATURE_SPOTS.length)
+        }
       }
     })
     loadNatureKit().then(ok => {
@@ -2069,6 +2078,9 @@ export class Game {
     // v42 «ФАУНА»: олени (3 стада) + кабаны (5 одиночек); таран
     // кабана бьёт игрока и отбрасывает (как выстрел в спину)
     this.fauna = new FaunaSystem(this.scene, this.rand)
+    // v200 «HQ-ФАУНА»: олень-elk (53 анимации), кабан, заяц — GLB
+    // CC-BY вместо процедурных боксов; до загрузки — процедурные
+    this.fauna.requestHQ()
     // v47 «СТАЯ»: 16 птиц (2 стаи чаек над бухтами + 2 стаи ворон
     // над лесами) + 10 бабочек на лугах; птицы отстреливаются
     this.birds = new BirdSystem(this.scene, this.rand)
@@ -5677,6 +5689,14 @@ export class Game {
         // наклон читается как полёт издалека, вблизи не прицениваться)
         c.g.rotation.x = Math.sin(this.crowPhase * 9 + c.phase) * 0.12
       }
+    }
+    // v200 «ЛУЧИ СКВОЗЬ КРОНУ»: шахты видны при взгляде к солнцу
+    // днём; солнце ниже 0.12 (закат/ночь) — гаснут, погода душит
+    {
+      const day = this._dayState
+      const night = day.sunDir.y < 0.12
+      this.camera.getWorldDirection(this._tpFwd)
+      this.godrays.update(dt, this.camera.position, this._tpFwd, night)
     }
     this.scaleTimer -= dt
     if (this.scaleTimer <= 0 && !this.debugSkipRender) {
