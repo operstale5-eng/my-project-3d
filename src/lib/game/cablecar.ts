@@ -13,6 +13,7 @@
 // ============================================================
 
 import * as THREE from 'three'
+import { getGLTFLoader } from './gltfLoaders'
 import { dynamicColliders, type Collider } from './physics'
 import type { PlayerController } from './player'
 import { CABLECAR, CABLE_LEN, cableRopeY, cabinFloorAt, terrainHeight } from './world'
@@ -81,6 +82,59 @@ function buildCabin(idx: number, hi: boolean): THREE.Group {
 }
 
 // ------------------------------------------------------------
+// v201: HQ-кабина (Sketchfab CC-BY, 33.5К трис): грузим GLB
+// один раз, все кабины — клоны с масштабом под станок
+// (W1.9 × H1.9 × D1.6 + подвес 1.15 к канату как у процедурной)
+// ------------------------------------------------------------
+let hqCabinProto: THREE.Group | null = null
+function requestHQCabins(scene: THREE.Scene, cabins: Cabin[]) {
+  if (hqCabinProto !== null) return
+  hqCabinProto = null
+  getGLTFLoader().load('/models/props/cablecar_hq.glb', g => {
+    try {
+      // нормализация: репивот (низ в 0, центр в 0 по X/Z)
+      const box = new THREE.Box3().setFromObject(g.scene)
+      const size = box.getSize(new THREE.Vector3())
+      const c = box.getCenter(new THREE.Vector3())
+      g.scene.position.set(-c.x, -box.min.y, -c.z)
+      const wrap = new THREE.Group()
+      wrap.add(g.scene)
+      // масштаб: по Х — к 1.9 (станок), выравнивание осями: у модели
+      // кабина «вдоль» по Z? габарит 0.4×1.2×1.3 — узкая по X.
+      // Проверим ориентацию: если size.x < size.z — разворот не нужен
+      if (size.x > size.z) wrap.rotation.y = Math.PI / 2
+      wrap.updateMatrixWorld(true)
+      const b2 = new THREE.Box3().setFromObject(wrap)
+      const s2 = b2.getSize(new THREE.Vector3())
+      const k = Math.max(1.9 / s2.x, 1.9 / s2.y, 1.6 / s2.z)
+      wrap.scale.multiplyScalar(k)
+      wrap.updateMatrixWorld(true)
+      // ещё раз репивот после масштаба (низ в 0)
+      const b3 = new THREE.Box3().setFromObject(wrap)
+      const c3 = b3.getCenter(new THREE.Vector3())
+      const inner = wrap.children[0]
+      inner.position.y -= b3.min.y
+      inner.position.x -= c3.x
+      inner.position.z -= c3.z
+      wrap.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false } })
+      hqCabinProto = wrap
+      console.log('[cablecar] v201 HQ-кабины: прототип готов')
+      // переодеть существующие кабины
+      for (const cab of cabins) {
+        const old = cab.mesh
+        const inst = hqCabinProto!.clone(true)
+        inst.rotation.copy(old.rotation)
+        inst.position.copy(old.position)
+        scene.add(inst)
+        // сохранить d/side в новом меше не нужно — они в Cabin
+        cab.mesh = inst
+        scene.remove(old)
+      }
+    } catch (e) { console.warn('[cablecar] v201 HQ сломан:', e) }
+  }, undefined, () => { /* остаёмся на процедурных */ })
+}
+
+// ------------------------------------------------------------
 // Система кабин
 // ------------------------------------------------------------
 interface Cabin {
@@ -112,6 +166,8 @@ export class CableCarSystem {
       this.cabins.push({ mesh, d, side, dir: side, collider, playerIn: false })
       this.placeCabin(this.cabins[i])
     }
+    // v201: HQ-кабины — асинхронно подменяют процедурные
+    requestHQCabins(scene, this.cabins)
   }
 
   /** применить позицию кабины (меш + коллайдер) */

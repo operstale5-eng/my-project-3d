@@ -36,6 +36,7 @@ import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
 import { ForestGodrays } from './godrays'
+import { WindfarmHQ } from './windfarmhq'
 import { loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
 import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
 import { bridgeDeckY } from './bridges'
@@ -1143,6 +1144,8 @@ export class Game {
   private crowPhase = 0
   /** v200: световые шахты в лесу (лучи сквозь крону) */
   private godrays = new ForestGodrays()
+  /** v201: HQ-ветропарк (модель турбин с анимацией лопастей) */
+  private windfarmHQ: WindfarmHQ | null = null
   private netAvatars = new Map<string, THREE.Group>()
 
   // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
@@ -1405,12 +1408,16 @@ export class Game {
         }
         console.log('[nature] v199 вороны:', this.crows.length)
       }
-      // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
-      // + Node_Art с юзерских скринов — клонами (микшеры)
+      // ---- 4. РОЩА У ЛУГОВОГО (v201: КАК СКРИН 1) ----
+      // репорт юзера: на 2-м скрине (роща у Лугового) видны
+      // «бумажные лопухи» — это аним-деревья oak_wind/blossom_wind
+      // (качающиеся листы-карты, v178). По репорту заменены на
+      // НАШИ СКАНЫ исходного качества (как на 1-м скрине):
+      // oak_group_lod (группа дубов, объёмные кроны) + birch_lod
       let anim = 0
       {
         const ZC = -250, ZX = -180, R = 26
-        for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
+        for (const [key, h0, h1] of [['oak_group_lod', 12, 16], ['birch_lod', 10, 14]] as [string, number, number][]) {
           for (let i = 0; i < 2; i++) {
             const a = rand() * Math.PI * 2
             const rr = 2 + rand() * (R * 0.35)
@@ -1425,19 +1432,14 @@ export class Game {
           }
         }
       }
-      // ---- 4b. v193: АНИМ-ДЕРЕВЬЯ У ВСЕХ ПОСЁЛКОВ ----
-      // юзер: «новые очень качественные модели и даже с анимацией
-      // должны быть вместо них». node_* (со скринов юзера, 18-41К
-      // трис, ветер) стояли только у Лугового — теперь по 2
-      // (дуб + дерево) на КАЖДЫЙ посёлок/деревню/ферму/санаторий,
-      // на опушке за краем застройки (1.15-1.35 радиуса: не
-      // задевает дома и дороги), микшеры — по 2 на посёлок
-      // (CPU-бюджет как у Луговского-рощи)
+      // ---- 4b. v201: ДЕРЕВЬЯ У ПОСЁЛКОВ — НАШИ СКАНЫ ----
+      // (были node_oak_wind/node_tree_wind — «бумажные лопухи»
+      // с 2-го скрина юзера; заменены на сканы исходного качества)
       {
         let atowns = 0
         for (const t of this.world.towns) {
           if (!['village', 'town', 'farm', 'sanatorium'].includes(t.kind)) continue
-          for (const [key, h0, h1] of [['node_oak_wind', 10, 14], ['node_tree_wind', 9, 13]] as [string, number, number][]) {
+          for (const [key, h0, h1] of [['oak_group_lod', 11, 15], ['birch_lod', 9, 13]] as [string, number, number][]) {
             const a = rand() * Math.PI * 2
             const rr = t.radius * (1.15 + rand() * 0.2)
             const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
@@ -1450,7 +1452,7 @@ export class Game {
             atowns++
           }
         }
-        if (atowns) console.log('[nature] v193 аним-деревья у посёлков:', atowns)
+        if (atowns) console.log('[nature] v201 деревья-сканы у посёлков:', atowns)
       }
       // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
       // пучки у жилых кварталов: живая трава видна там, где игрок
@@ -1576,7 +1578,7 @@ export class Game {
    *  HQ-спин в parkAnim.wheel (вращение v44 работает), HQ-опоры
    *  ровно на землю (hubLift — по геометрии модели), коллайдеры
    *  под ноги опор; gondolas-схема v45 сохранена (посадка F);
-   *  2) Node_Art деревья (со скринов игрока) в рощу Лугового;
+   *  2) v201: деревья у Лугового/посёлков — СКАНЫ (anim-«лопухи» убраны);
    *  3) деревянные окна (Colin.Greenall, CC-BY) на фронтоны жилых
    *  домов — фронтоны пустуют (addWindow ставит на фасады N/S/E/W),
    *  а фронтонное окно — классика жилой архитектуры */
@@ -1627,27 +1629,6 @@ export class Game {
           console.warn('[props] колесо «Припять» НЕ собрано (кабинок 0) — остаётся процедурное')
         }
       }
-      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу (со скринов игрока) ----
-      // ВАЖНО: ключи node_* грузит loadNatureKit — он мог ещё не
-      // закончиться (гонка параллельных промисов). Ждём ЕГО.
-      loadNatureKit().then(natOk => {
-        if (!natOk || this.disposed) return
-        const ZC = -250, ZX = -180
-        let n = 0
-        for (const [key, cnt, h0, h1] of [['node_oak_wind', 3, 10, 14], ['node_tree_wind', 3, 9, 13]] as [string, number, number, number][]) {
-          for (let i = 0; i < cnt; i++) {
-            const a = this.rand() * Math.PI * 2
-            const rr = 4 + this.rand() * 18
-            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-            const g = buildNatureInstance(key, h0 + this.rand() * (h1 - h0))
-            if (!g) continue
-            g.position.set(x, terrainHeight(x, z) - 0.15, z)
-            this.scene.add(g)
-            n++
-          }
-        }
-        console.log('[props] Node_Art деревья в рощу:', n)
-      }).catch(() => { })
       // ---- 3. HQ ОКНА на фронтонах жилых домов ----
       // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М ОТ ЗДАНИЙ»: окна ставились
       // по terrainHeight + смещение GLB-origin (до 3-4 м в
@@ -2342,8 +2323,8 @@ export class Game {
             resolveCollisions(a.pos, 0.4, 1.0, a.pos.y)
             if (byPlayer) this.player.stats.damage += res.actual
             if (res.killed) {
-              const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-              const n = a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
+              const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
+              const n = a.kind === 'deer' ? 3 : a.kind === 'fox' ? 1 : 1
               for (let i = 0; i < n; i++) {
                 const ang = this.rand() * Math.PI * 2
                 this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -2368,8 +2349,13 @@ export class Game {
     // деревья стоят с ПЕРВОГО кадра матча; GLB-кит лишь украшает сверху
     buildProceduralForest(this.scene, this.world.meshHeight, this.rand)
     this.initNatureIsland()
+    // v201 «HQ-ВЕТРОГЕНЕРАТОР»: HQ-турбины на все 5 башен; процедурные
+    // роторы (this.world.turbines) глохнут — их вращает модель (микшер
+    // BladesAction). До загрузки/при ошибке — прежние роторы крутятся
+    this.windfarmHQ = new WindfarmHQ()
+    this.windfarmHQ.apply(this.scene, this.world.turbines)
     // v175 «ИСХОДНОЕ КАЧЕСТВО»: HQ-колесо обозрения «Припять» +
-    // деревянные окна на домах + Node_Art-деревья в рощу
+    // деревянные окна на домах (деревья-сканы — в initNatureIsland)
     this.initHQProps()
     this.player.sensitivity = settings.sensitivity
     this.player.fovBase = settings.fov
@@ -3220,8 +3206,8 @@ export class Game {
         this.spawnParticles(hitPoint, 0x8a2020, 5, 0.7)
         if (res.killed) {
           // v43: лейбл и дичь по виду зверя (заяц — 1 кусок)
-          const label = hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : hitAnimal.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-          const n = hitAnimal.kind === 'deer' ? 3 : hitAnimal.kind === 'boar' ? 2 : 1
+          const label = hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : hitAnimal.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
+          const n = hitAnimal.kind === 'deer' ? 3 : hitAnimal.kind === 'fox' ? 1 : 1
           for (let i = 0; i < n; i++) {
             const ang = this.rand() * Math.PI * 2
             this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -3314,7 +3300,7 @@ export class Game {
     for (const a of this.fauna.animals) {
       if (!a.alive) continue
       // v43: центр корпуса по виду (заяц приземистый)
-      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'boar' ? 0.55 * a.scale : 0.3 * a.scale
+      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'fox' ? 0.5 * a.scale : 0.3 * a.scale
       const d = a.pos.clone().add(new THREE.Vector3(0, bodyY, 0)).sub(origin)
       const dist = d.length()
       if (dist < w.range + 0.4) {
@@ -3371,8 +3357,8 @@ export class Game {
       this.hitKillFlag = res.killed
       this.hitSeqVal++
       if (res.killed) {
-        const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-        const n = a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
+        const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
+        const n = a.kind === 'deer' ? 3 : a.kind === 'fox' ? 1 : 1
         for (let i = 0; i < n; i++) {
           const ang2 = this.rand() * Math.PI * 2
           this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -3747,8 +3733,8 @@ export class Game {
           this.hitSeqVal++
           this.spawnParticles(hitP, 0x8a2020, 5, 0.7)
           if (res.killed) {
-            const label = fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : fa.animal.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-            const n = fa.animal.kind === 'deer' ? 3 : fa.animal.kind === 'boar' ? 2 : 1
+            const label = fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : fa.animal.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
+            const n = fa.animal.kind === 'deer' ? 3 : fa.animal.kind === 'fox' ? 1 : 1
             for (let k = 0; k < n; k++) {
               const ang = this.rand() * Math.PI * 2
               this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -6838,6 +6824,13 @@ export class Game {
     // v30 «ВЕТЕР»: роторы ВЭУ крутятся (у каждой свой темп/фаза;
     // тени от лопастей поворачиваются вместе с солнцем v29)
     for (const tb of this.world.turbines) tb.rotation.z += (tb.userData as { spin: number }).spin * dt
+    // v201: HQ-турбины — микшеры лопастей (BladesAction), скорость
+    // по ветру; при непрогрузке — процедурные роторы выше
+    if (this.windfarmHQ) {
+      // ветер как у анемометра v76 (дождь/гроза 0..1)
+      const windy = Math.min(1, this.weather.rainK * 0.8 + this.weather.stormK)
+      this.windfarmHQ.update(dt, windy)
+    }
     // v44 «ЛУЧ»: аттракционы парка вращаются РАНЬШЕ в кадре
     // (блок перенесён к player.update — v45 «ПРОКАТ»: пассажир
     // синхронизируется до камеры, без отставания на кадр)
