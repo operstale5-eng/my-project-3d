@@ -1408,16 +1408,13 @@ export class Game {
         }
         console.log('[nature] v199 вороны:', this.crows.length)
       }
-      // ---- 4. РОЩА У ЛУГОВОГО (v201: КАК СКРИН 1) ----
-      // репорт юзера: на 2-м скрине (роща у Лугового) видны
-      // «бумажные лопухи» — это аним-деревья oak_wind/blossom_wind
-      // (качающиеся листы-карты, v178). По репорту заменены на
-      // НАШИ СКАНЫ исходного качества (как на 1-м скрине):
-      // oak_group_lod (группа дубов, объёмные кроны) + birch_lod
+      // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
+      // v202 ВОЗВРАТ (репорт юзера: «удалил мои лучшие деревья») —
+      // как было в v200 до v201
       let anim = 0
       {
         const ZC = -250, ZX = -180, R = 26
-        for (const [key, h0, h1] of [['oak_group_lod', 12, 16], ['birch_lod', 10, 14]] as [string, number, number][]) {
+        for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
           for (let i = 0; i < 2; i++) {
             const a = rand() * Math.PI * 2
             const rr = 2 + rand() * (R * 0.35)
@@ -1432,14 +1429,13 @@ export class Game {
           }
         }
       }
-      // ---- 4b. v201: ДЕРЕВЬЯ У ПОСЁЛКОВ — НАШИ СКАНЫ ----
-      // (были node_oak_wind/node_tree_wind — «бумажные лопухи»
-      // с 2-го скрина юзера; заменены на сканы исходного качества)
+      // ---- 4b. v193: АНИМ-ДЕРЕВЬЯ У ВСЕХ ПОСЁЛКОВ ----
+      // v202 ВОЗВРАТ как в v200 (node_* — «лучшие деревья» юзера)
       {
         let atowns = 0
         for (const t of this.world.towns) {
           if (!['village', 'town', 'farm', 'sanatorium'].includes(t.kind)) continue
-          for (const [key, h0, h1] of [['oak_group_lod', 11, 15], ['birch_lod', 9, 13]] as [string, number, number][]) {
+          for (const [key, h0, h1] of [['node_oak_wind', 10, 14], ['node_tree_wind', 9, 13]] as [string, number, number][]) {
             const a = rand() * Math.PI * 2
             const rr = t.radius * (1.15 + rand() * 0.2)
             const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
@@ -1452,7 +1448,7 @@ export class Game {
             atowns++
           }
         }
-        if (atowns) console.log('[nature] v201 деревья-сканы у посёлков:', atowns)
+        if (atowns) console.log('[nature] v193 аним-деревья у посёлков:', atowns)
       }
       // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
       // пучки у жилых кварталов: живая трава видна там, где игрок
@@ -1578,7 +1574,7 @@ export class Game {
    *  HQ-спин в parkAnim.wheel (вращение v44 работает), HQ-опоры
    *  ровно на землю (hubLift — по геометрии модели), коллайдеры
    *  под ноги опор; gondolas-схема v45 сохранена (посадка F);
-   *  2) v201: деревья у Лугового/посёлков — СКАНЫ (anim-«лопухи» убраны);
+   *  2) Node_Art деревья (со скринов игрока) в рощу Лугового;
    *  3) деревянные окна (Colin.Greenall, CC-BY) на фронтоны жилых
    *  домов — фронтоны пустуют (addWindow ставит на фасады N/S/E/W),
    *  а фронтонное окно — классика жилой архитектуры */
@@ -1629,6 +1625,28 @@ export class Game {
           console.warn('[props] колесо «Припять» НЕ собрано (кабинок 0) — остаётся процедурное')
         }
       }
+      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу (со скринов игрока) ----
+      // v202 ВОЗВРАТ (репорт юзера: «лучшие деревья» — как в v200)
+      // ВАЖНО: ключи node_* грузит loadNatureKit — он мог ещё не
+      // закончиться (гонка параллельных промисов). Ждём ЕГО.
+      loadNatureKit().then(natOk => {
+        if (!natOk || this.disposed) return
+        const ZC = -250, ZX = -180
+        let n = 0
+        for (const [key, cnt, h0, h1] of [['node_oak_wind', 3, 10, 14], ['node_tree_wind', 3, 9, 13]] as [string, number, number, number][]) {
+          for (let i = 0; i < cnt; i++) {
+            const a = this.rand() * Math.PI * 2
+            const rr = 4 + this.rand() * 18
+            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+            const g = buildNatureInstance(key, h0 + this.rand() * (h1 - h0))
+            if (!g) continue
+            g.position.set(x, terrainHeight(x, z) - 0.15, z)
+            this.scene.add(g)
+            n++
+          }
+        }
+        console.log('[props] Node_Art деревья в рощу:', n)
+      }).catch(() => { })
       // ---- 3. HQ ОКНА на фронтонах жилых домов ----
       // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М ОТ ЗДАНИЙ»: окна ставились
       // по terrainHeight + смещение GLB-origin (до 3-4 м в
@@ -2355,7 +2373,7 @@ export class Game {
     this.windfarmHQ = new WindfarmHQ()
     this.windfarmHQ.apply(this.scene, this.world.turbines)
     // v175 «ИСХОДНОЕ КАЧЕСТВО»: HQ-колесо обозрения «Припять» +
-    // деревянные окна на домах (деревья-сканы — в initNatureIsland)
+    // деревянные окна на домах + Node_Art-деревья в рощу
     this.initHQProps()
     this.player.sensitivity = settings.sensitivity
     this.player.fovBase = settings.fov
