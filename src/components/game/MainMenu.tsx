@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { useGameStore } from '@/store/gameStore'
 import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor } from '@/lib/game/constants'
+import CoopTab from './CoopTab'
 
 export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') => void }) {
   const stats = useGameStore(s => s.stats)
@@ -18,7 +19,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
     } catch { /* noop */ }
     return 'ИГРОК'
   })
-  const [tab, setTab] = useState<'main' | 'controls' | 'settings' | 'online'>('main')
+  const [tab, setTab] = useState<'main' | 'controls' | 'settings' | 'online' | 'coop'>('main')
 
   useEffect(() => {
     try { window.localStorage.setItem('br_nick', nickname) } catch { /* noop */ }
@@ -152,7 +153,10 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
                   <button onClick={() => setTab('settings')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-white/15 text-white/70 hover:border-white/40 transition-colors">
                     НАСТРОЙКИ
                   </button>
-                  <button onClick={() => setTab('online')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-amber-500/40 text-amber-200/90 hover:border-amber-400/70 transition-colors">
+                  <button onClick={() => setTab('coop')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-green-500/40 text-green-200/90 hover:border-green-400/70 transition-colors">
+                  КООП (P2P)
+                </button>
+                <button onClick={() => setTab('online')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-amber-500/40 text-amber-200/90 hover:border-amber-400/70 transition-colors">
                     ОНЛАЙН
                   </button>
                 </div>
@@ -204,6 +208,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
             )}
 
             {tab === 'online' && <OnlineTab onBack={() => setTab('main')} />}
+            {tab === 'coop' && <CoopTab onBack={() => setTab('main')} nick={nickname} />}
           </div>
 
           {/* Правая колонка — звание, статистика и арсенал */}

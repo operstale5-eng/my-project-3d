@@ -15,6 +15,12 @@ const MODELS = [
   { key: 'birch_lod', file: 'birch_scan_lod.glb' },
   { key: 'bush_lod3', file: 'bush_lod3.glb' },
   { key: 'grass_lod', file: 'grass_lod.glb' },
+  { key: 'fern_beech', file: 'fern_beech.glb' },
+  { key: 'fern_polypody', file: 'fern_polypody.glb' },
+  { key: 'fern_grass', file: 'fern_grass.glb' },
+  { key: 'rock_sf_mossy', file: 'rock_mossy.glb' },
+  { key: 'rock_sf_park', file: 'rock_park.glb' },
+  { key: 'rock_sf_forest', file: 'rock_forest.glb' },
 ]
 
 export default function DebugAtlasPage() {

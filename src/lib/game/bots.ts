@@ -183,7 +183,9 @@ const pCyl = (r: number, len: number, color: number, x = 0, y = 0, z = 0, axis: 
 }
 
 function mergedMesh(geos: THREE.BufferGeometry[]): THREE.Mesh {
-  const g = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)!
+  // v198: null-защита merge (крайний случай несовместимых атрибутов)
+  let g: THREE.BufferGeometry | null = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
+  if (!g) g = geos[0]
   const mesh = new THREE.Mesh(g, BOT_BODY_MAT)
   mesh.castShadow = true
   return mesh
