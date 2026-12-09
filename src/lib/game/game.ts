@@ -3,6 +3,7 @@
 // трассеры, частицы, гранаты, бомбардировка
 // ============================================================
 
+import { detectGPU } from "./gpudetect"
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul, MAP_SIZE } from './constants'
@@ -1784,6 +1785,9 @@ export class Game {
     // ---------- рендерер (УЛЬТРА: ACES-тонмаппинг, мягкие тени, bloom) ----------
     const ultra = settings.quality === 'ultra'
     const hiQ = settings.quality !== 'low'
+    // v203 GPU-детект: если хром ушёл в SwiftShader — предупредить
+    // юзера (игра будет «на CPU»); см. gpudetect.ts
+    detectGPU()
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ, powerPreference: 'high-performance' })
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     // v84 «РЕНДЕР ПАДАЕТ»: retina (dpr 2) = ×4 пикселей к замыву —
