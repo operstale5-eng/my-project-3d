@@ -19,8 +19,10 @@ import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.j
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 /** v179: кит моделей. СТАТИЧЕСКИЕ (без анимации) упаковываются в
- *  атлас + InstancedMesh. АНИМИРОВАННЫЕ (oak_wind/blossom_wind/
- *  grass_anim/grass_yard/node_*) остаются клонами. */
+ *  атлас + InstancedMesh. АНИМИРОВАННАЯ ТРАВА (grass_anim/
+ *  grass_yard) остаётся клонами. v201: аним-деревья (oak_wind/
+ *  blossom_wind/node_*) убраны — «бумажные лопухи» со скрина 2
+ * *  юзера; вместо них сканы исходного качества. */
 // v190 «ПРИОРИТЕТ КИТА»: порядок = порядок батчей загрузки. Раньше
 // первыми грузились герои-сканы (oak/pine 5-8МБ) — массовый лес
 // (лёгкие LOD) ждал в хвосте, и на слабом железе кит не доезжал
@@ -44,12 +46,8 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (герой)
   { key: 'bush', file: 'bush_scan.glb' },        // куст-скан (герой зарослей)
   // ---- P2: АНИМИРОВАННЫЕ (клоны, не инстансы) ----
-  { key: 'oak_wind', file: 'oak_wind.glb' },     // АНИМ: качается
-  { key: 'blossom_wind', file: 'blossom_wind.glb' }, // АНИМ: цветущее
   { key: 'grass_anim', file: 'grass_anim.glb' },  // АНИМ трава
   { key: 'grass_yard', file: 'grass_yard.glb' },  // АНИМ дворовая
-  { key: 'node_oak_wind', file: 'node_oak_wind.glb' },   // АНИМ (морф)
-  { key: 'node_tree_wind', file: 'node_tree_wind.glb' }, // АНИМ (скелет)
   // ---- P2: ДЕКОР (камни/пни/ветки) ----
   { key: 'rock_moss_lod', file: 'rock_moss_lod.glb' },   // 23К
   { key: 'rock_moss2_lod', file: 'rock_moss2_lod.glb' }, // 15К
