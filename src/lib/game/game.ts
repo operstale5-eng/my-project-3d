@@ -413,17 +413,19 @@ class Plane {
     this.from.set(cx - dx * 1100, cz - dz * 1100)
     this.to.set(cx + dx * 1100, cz + dz * 1100)
     scene.add(this.mesh)
-    // v195 «НАСТОЯЩИЙ АН-2»: наружный корпус заменяется GLB-сканом
-    // (AN-2, 32.6К трис, CC-BY из Objaverse): фюзеляж/крылья/оперение/
-    // шасси/винт — настоящее; ИНТЕРЬЕР (лавки, рёбра, рампа, свет)
-    // остаётся процедурным — десантный отсек как в реальном АН-2.
-    // TS-ноу-хау: у класса strictPropertyInitialization строгий
-    // порядок — в замыкании берём локальную ссылку на mesh.
+    // v196 «БОЛЬШОЙ АН-2 + БОКОВОЙ БАГ»: GLB модели лежит
+    // «на боку» — фюзеляж по X (12.5 ед), РАЗМАХ КРЫЛЬЕВ по Y (17.9),
+    // высота по Z (6.0), винт у X=0. Поворот вокруг Y в v195 оставлял
+    // крылья вертикально (самолёт «боком»). Правильная матрица
+    // поворота: (x, y, z) → (x, z, −y) — фюзеляж остаётся по X
+    // (нос −X), крылья ложатся по Z, высота поднимается по Y.
+    // МАСШТАБ ×1.7 (юзер: «нужен большой самолёт»): фюзеляж ⌀2.6→4.5 м
+    // — процедурный интерьер (лавки на ±1.62 м, отсек ⌀4.6) влезает
+    // внутрь, размах 12.5→21 м. Винт: 4 мотогондолы снимаются (АН-2
+    // ОДНОМОТОРНЫЙ), GLB-винт прячем, ставим один вращающийся у носа.
     const planeMesh = this.mesh
     const planeExterior = this.exterior
-    // Размеры GLB в САНТИМЕТРАХ (bbox 12.5×6×18 «м» → реальные
-    // 12.5/6/18 МЕТРА при scale 0.01·k). Нос АН-2 в GLB смотрит
-    // в -Z? — выравниваем в -X (наш нос), подъём до оси отсека.
+    const planeProps = this.propellers
     void (async () => {
       try {
         const loader = getGLTFLoader()
@@ -434,22 +436,21 @@ class Plane {
           const tm = setTimeout(() => reject(new Error('parse timeout')), 30_000)
           loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
         })
-        // корневая нормировка: bbox → реальный АН-2 (размах 18.1 м,
-        // длина 12.4 м, высота 4.2 м; наш отсек — ось X, нос -X)
-        const bb = new THREE.Box3().setFromObject(g.scene)
-        const sz = bb.getSize(new THREE.Vector3())
-        const spanZ = Math.max(sz.x, sz.z)         // размах крыла в модели
-        const s = 18.1 / spanZ                     // к реальному размаху
-        // нос в -X: если у GLB нос в +Z (Sketchfab 3DS-конверт),
-        // поворачиваем +Z → -X (rotation.y = -90°)
+        const S = 1.7 // большой борт
         const root = new THREE.Group()
         root.add(g.scene)
-        g.scene.rotation.y = -Math.PI / 2
-        g.scene.scale.setScalar(s)
-        // после нормировки — центрируем: центр bbox в (0, 1.1, 0)
-        const bb2 = new THREE.Box3().setFromObject(root)
-        const c = bb2.getCenter(new THREE.Vector3())
-        g.scene.position.set(-c.x, -c.y + 1.1, -c.z)
+        // v196-ИТОГ: сцена GLB УЖЕ правильно ориентирована (корневая
+        // матрица узлов Sketchfab: фюзеляж по X, колёса вниз, крылья
+        // по Z). Повороты v195/v196-черновиков сами клали борт боком
+        // и поперёк — здесь НЕ вращаем вовсе. Пруф /debug-an2:
+        // bbox 21.2(длина)×10.1(высота)×30.5(размах), VLM «большой
+        // биплан на колёсах, крылья горизонтально».
+        root.scale.setScalar(S)
+        // центрируем: центр bbox → (0, 1.15, 0) — ось нашего отсека
+        const bb = new THREE.Box3().setFromObject(root)
+        const c = bb.getCenter(new THREE.Vector3())
+        const sz = bb.getSize(new THREE.Vector3())
+        root.position.set(-c.x, -c.y + 1.15, -c.z)
         // материалы: сглаживаем (у 3DS-конверта все rough=0.6/met=0)
         root.traverse(o => {
           const m = o as THREE.Mesh
@@ -462,16 +463,53 @@ class Plane {
             }
           }
         })
-        // снять ПРОЦЕДУРНЫЙ наружный корпус: fuselage/nose/stripe/
-        // tailV/tailH/wing/nacelle+hub/blade (винт оставляем свой —
-        // GLB-винт статичен, наш крутится; стекло кабины тоже наше)
+        // статичный GLB-винт (лопасти у носа: узкие по X, широкие
+        // по Y/Z): прячем ТОЛЬКО их — вместо статичных лопастей
+        // крутится наш винт-диск у носа. Фюзеляж/крылья не трогаем
+        // (v196-баг: propHidden-флаг прятал ВСЕ узлы после винта)
+        g.scene.traverse(o => {
+          const m = o as THREE.Mesh
+          if (m.isMesh && m.geometry?.attributes?.position) {
+            const pos = m.geometry.getAttribute('position')
+            let maxX = -Infinity, minX = Infinity, maxY = -Infinity
+            for (let i = 0; i < pos.count; i++) {
+              const x = pos.getX(i)
+              if (x > maxX) maxX = x; if (x < minX) minX = x
+              const y = pos.getY(i); if (y > maxY) maxY = y
+            }
+            // лопасть: живёт у носа (X 0..1.1) и широкая (Y > 2.2)
+            if (maxX < 1.1 && maxY > 2.2) {
+              m.visible = false
+              m.traverse(ch => { ch.visible = false })
+            }
+          }
+        })
+        // снять процедурный корпус (весь exterior: гондолы тоже —
+        // АН-2 одномоторный) и все 4 старых винта
         for (const part of planeExterior) planeMesh.remove(part)
+        for (const pr of planeProps) { planeMesh.remove(pr); pr.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.() }) }
+        planeProps.length = 0
+        // ОДИН вращающийся винт у носа (−X): 4 лопасти АВ-2 ⌀3.6 м
+        const prop = new THREE.Group()
+        const dark = new THREE.MeshLambertMaterial({ color: 0x22262c })
+        const hub = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), dark)
+        prop.add(hub)
+        for (let b = 0; b < 4; b++) {
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.85, 0.09), dark)
+          const ang = (b / 4) * Math.PI * 2
+          blade.rotation.x = ang
+          const dir = new THREE.Vector3(0, 1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), ang)
+          blade.position.copy(dir.multiplyScalar(0.95))
+          prop.add(blade)
+        }
+        prop.position.set(-sz.x / 2 - 0.55, 1.15, 0)
+        planeMesh.add(prop)
+        planeProps.push(prop)
         planeMesh.add(root)
-        // GLB-винт скрываем (если отдельным узлом) — крутится наш
-        console.log('[plane] v195 АН-2 GLB установлен:', (sz.x).toFixed(1) + '×' + (sz.z).toFixed(1),
-          'см-модель →', (18.1).toFixed(1), 'м размах')
+        console.log('[plane] v196 АН-2: фюзеляж', (sz.x).toFixed(1) + '×⌀' + (sz.z).toFixed(1),
+          'м, размах', (sz.z > 1 ? 'крылья по Z' : '?'), '| винт 1 у носа')
       } catch (e) {
-        console.warn('[plane] v195 АН-2 GLB не встал (остался процедурный):', (e as Error).message?.slice(0, 90))
+        console.warn('[plane] v196 АН-2 GLB не встал (остался процедурный):', (e as Error).message?.slice(0, 90))
       }
     })()
   }
