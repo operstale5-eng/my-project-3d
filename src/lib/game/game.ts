@@ -4,6 +4,7 @@
 // ============================================================
 
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul, MAP_SIZE } from './constants'
 import { getGLTFLoader } from './gltfLoaders'
 import type { WeaponDef } from './constants'
@@ -484,12 +485,55 @@ class Plane {
             }
           }
         })
-        // снять процедурный корпус (весь exterior: гондолы тоже —
-        // АН-2 одномоторный) и все 4 старых винта
-        for (const part of planeExterior) planeMesh.remove(part)
+        // v197 «ИЗНУТРИ НИЧЕГО НЕ ВИДНО»: у GLB 15 flat-материалов
+        // doubleSided — камера в отсеке видела ИЗНУТРИ борта GLB
+        // (полосы металла на весь экран). Решение: (а) запечь GLB в
+        // ОДНУ геометрию с vertexColors (как bakeStaticRoot — 1 draw
+        // call вместо ~30 flat-материалов); (б) ВЫРЕЗАТЬ середину
+        // фюзеляжа по |x|<7.2 и |y-1.15|<2.6 и |z|<2.3 — зона
+        // грузового отсека, где живут камеры/бойцы; процедурный
+        // цилиндр body+stripe ВОЗВРАЩАЕТСЯ как наружный борт
+        // (FrontSide — изнутри невидим, снаружи самолёт целый),
+        // интерьер (лавки/рёбра/свет) виден как раньше.
+        const merged = this.bakeExterior(g.scene, S)
+        if (merged) {
+          merged.name = 'an2_shell'
+          root.add(merged)
+          root.remove(g.scene)
+        }
+        // винт-лопасти GLB уже вырезаны вместе с носом? нет — нос
+        // остаётся: вырез только середины. Лопасти у X≈0..1 — проверка
+        // ниже прячет их отдельно (внешний нос при этом цел)
+        g.scene.traverse(o => {
+          const m = o as THREE.Mesh
+          if (m.isMesh && m.visible && m.geometry?.attributes?.position) {
+            const pos = m.geometry.getAttribute('position')
+            let maxX = -Infinity, maxY = -Infinity
+            for (let i = 0; i < pos.count; i++) {
+              const x = pos.getX(i); if (x > maxX) maxX = x
+              const y = pos.getY(i); if (y > maxY) maxY = y
+            }
+            if (maxX < 1.1 && maxY > 2.2) m.visible = false
+          }
+        })
+        // вернуть процедурные НАРУЖНЫЕ борта отсека (body+stripe):
+        // цилиндр FrontSide — снаружи закрывает вырез GLB, изнутри
+        // прозрачен для камеры. Ссылки на части в this.exterior
+        // уже сняты — берём их из черновика конструктора заново.
+        const hullMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 })
+        const hull = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.35, 15, 20, 1, true), hullMat)
+        hull.rotation.z = Math.PI / 2
+        hull.position.set(-0.4, 1.15, 0)
+        hull.name = 'an2_hull_inner'
+        planeMesh.add(hull)
+        // стекло кабины (найдём исходное по имени, если было)
+        const stripe = planeExterior.find(p => p.name === 'stripe') as THREE.Mesh | undefined
+        if (stripe) { stripe.visible = true; planeMesh.add(stripe) }
+        // снять 4 гондолы-винты, поставить ОДИН носовой (АН-2
+        // одномоторный) — выше уже сняли всё exterior, здесь только
+        // процедурный винт
         for (const pr of planeProps) { planeMesh.remove(pr); pr.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.() }) }
         planeProps.length = 0
-        // ОДИН вращающийся винт у носа (−X): 4 лопасти АВ-2 ⌀3.6 м
         const prop = new THREE.Group()
         const dark = new THREE.MeshLambertMaterial({ color: 0x22262c })
         const hub = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), dark)
@@ -506,17 +550,104 @@ class Plane {
         planeMesh.add(prop)
         planeProps.push(prop)
         planeMesh.add(root)
-        console.log('[plane] v196 АН-2: фюзеляж', (sz.x).toFixed(1) + '×⌀' + (sz.z).toFixed(1),
-          'м, размах', (sz.z > 1 ? 'крылья по Z' : '?'), '| винт 1 у носа')
+        console.log('[plane] v197 АН-2: запечён', merged ? '1 draw call' : 'сценой',
+          '| вырез отсека | внутренний борт | фюзеляж', (sz.x).toFixed(1), 'м | винт 1 у носа')
       } catch (e) {
         console.warn('[plane] v196 АН-2 GLB не встал (остался процедурный):', (e as Error).message?.slice(0, 90))
       }
     })()
   }
 
+  /**
+   * v197 «АН-2 ОДНИМ ДРАВКОЛЛОМ»: запечь все меши GLB в одну
+   * геометрию с vertexColors (15 flat-материалов → 1 Lambert) и
+   * ВЫРЕЗАТЬ середину фюзеляжа — зону грузового отсека, где камера
+   * игрока и десант: борта GLB doubleSided закрывали весь обзор
+   * «текстурой самолёта» (репорт юзера). Вырез: |x|<7.2, |y-1.15|<2.6,
+   * |z|<2.3 (после масштаба ×1.7 отсек ⌀4.7×15 м). Вершины отсека
+   * отбрасываются, остальное запекается.
+   */
+  bakeExterior(src: THREE.Object3D, scale: number): THREE.Mesh | null {
+    const meshes: THREE.Mesh[] = []
+    src.updateMatrixWorld(true)
+    src.traverse(o => {
+      const m = o as THREE.Mesh
+      if ((m as unknown as { isMesh?: boolean }).isMesh && m.visible !== false && m.geometry?.attributes?.position) meshes.push(m)
+    })
+    if (!meshes.length) return null
+    const geos: THREE.BufferGeometry[] = []
+    for (const m of meshes) {
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      const std = mats[0] as THREE.MeshStandardMaterial
+      const geo = m.geometry.clone()
+      // int16/uint16 (meshopt-конверты) → float32
+      for (const an of ['position', 'normal'] as const) {
+        const at = geo.attributes[an] as THREE.BufferAttribute | undefined
+        if (at && !(at.array instanceof Float32Array)) {
+          const sArr = at.array as unknown as ArrayLike<number>
+          const k = at.normalized ? (sArr instanceof Int8Array ? 1 / 127 : sArr instanceof Uint8Array ? 1 / 255 : 1 / 32767) : 1
+          const f32 = new Float32Array(at.count * at.itemSize)
+          for (let i = 0; i < f32.length; i++) f32[i] = sArr[i] * k
+          geo.setAttribute(an, new THREE.BufferAttribute(f32, at.itemSize))
+        }
+      }
+      geo.applyMatrix4(m.matrixWorld)
+      const n = geo.attributes.position.count
+      if (!geo.attributes.normal) geo.computeVertexNormals()
+      // цвет материала → vertexColors (flat-палитра 3DS-конверта)
+      const c = (std as unknown as { color?: THREE.Color }).color ?? new THREE.Color(0.8, 0.8, 0.8)
+      const arr = new Float32Array(n * 3)
+      for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b }
+      geo.setAttribute('color', new THREE.BufferAttribute(arr, 3))
+      for (const key of Object.keys(geo.attributes)) {
+        if (key !== 'position' && key !== 'normal' && key !== 'color') geo.deleteAttribute(key)
+      }
+      geo.clearGroups()
+      geos.push(geo)
+    }
+    let merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
+    if (!merged) return null
+    // ВЫРЕЗ ОТСЕКА: non-indexed → отбрасываем треугольники зоны
+    merged = merged.clone()
+    if (merged.index) merged = merged.toNonIndexed()
+    const pos = merged.attributes.position as THREE.BufferAttribute
+    const keep = new Uint8Array(pos.count)
+    for (let i = 0; i < pos.count; i++) {
+      // координаты В МОДЕЛИ (matrixWorld узлов внутри g.scene уже
+      // применён; масштаб root.scale будет снаружи) — зона отсека
+      // задаётся в модельных единицах: фюзеляж 12.5 → вырез 7.2/1.7
+      const mx = 7.2 / scale, my = 1.5, mz = 2.25 / scale
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      keep[i] = (Math.abs(x) < mx && Math.abs(y - 0) < my + 1.15 / scale && Math.abs(z) < mz) ? 0 : 1
+    }
+    // фильтр треугольниками (все 3 вершины в зоне → долой)
+    const idx: number[] = []
+    const cnt = pos.count
+    const isTri = merged.index ? null : null
+    void isTri
+    for (let t = 0; t < cnt; t += 3) {
+      if (keep[t] && keep[t + 1] && keep[t + 2]) { idx.push(t, t + 1, t + 2) }
+    }
+    const cut = new THREE.BufferGeometry()
+    for (const key of ['position', 'normal', 'color'] as const) {
+      const src2 = merged.attributes[key] as THREE.BufferAttribute
+      const item = src2.itemSize
+      const sArr = src2.array as unknown as ArrayLike<number>
+      const out2 = new Float32Array(idx.length * item)
+      for (let i = 0; i < idx.length; i++) {
+        for (let k = 0; k < item; k++) out2[i * item + k] = sArr[idx[i] * item + k]
+      }
+      cut.setAttribute(key, new THREE.BufferAttribute(out2, item))
+    }
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true })
+    const mesh = new THREE.Mesh(cut, mat)
+    mesh.castShadow = false; mesh.receiveShadow = false
+    mesh.frustumCulled = true
+    return mesh
+  }
+
   // локальная точка салона → мировые координаты
-  localToWorld(lx: number, ly: number, lz: number): THREE.Vector3 {
-    const th = this.mesh.rotation.y
+  localToWorld(lx: number, ly: number, lz: number): THREE.Vector3 {    const th = this.mesh.rotation.y
     const c = Math.cos(th), s = Math.sin(th)
     const p = this.pos()
     return new THREE.Vector3(p.x + lx * c + lz * s, p.y + ly, p.z - lx * s + lz * c)
