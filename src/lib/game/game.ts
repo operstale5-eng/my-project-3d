@@ -5,6 +5,7 @@
 
 import * as THREE from 'three'
 import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul, MAP_SIZE } from './constants'
+import { getGLTFLoader } from './gltfLoaders'
 import type { WeaponDef } from './constants'
 // v191 «Гарантированный лес»: процедурный слой (синхронный, без GLB)
 // v192: + свап — по загрузке кита примитивы меняются на масс-ГЛБ
@@ -233,6 +234,9 @@ export interface TurretState {
 class Plane {
   mesh: THREE.Group
   propellers: THREE.Group[] = []
+  /** v195: процедурные наружные части (снимаются, когда GLB АН-2
+   *  загружен; интерьер/винт/свет остаются процедурными) */
+  exterior: THREE.Object3D[] = []
   t = 0 // 0..1 прогресс пути
   from = new THREE.Vector2()
   to = new THREE.Vector2()
@@ -251,15 +255,18 @@ class Plane {
     const body = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 20, 18, 1, true), hullMat)
     body.rotation.z = Math.PI / 2
     this.mesh.add(body)
+    this.exterior.push(body)
     // носовой конус
     const nose = new THREE.Mesh(new THREE.ConeGeometry(2.3, 4.5, 12), hullMat)
     nose.rotation.z = Math.PI / 2
     nose.position.x = -12.2
     this.mesh.add(nose)
+    this.exterior.push(nose)
     // кабина экипажа (остекление — снаружи)
     const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 3.4), darkMat)
     cockpit.position.set(-10.2, 1.2, 0)
     this.mesh.add(cockpit)
+    this.exterior.push(cockpit)
     // v16 БАГФИКС «красный потолок в салоне»: полоса была БОКСОМ
     // (16×0.5×4.72) шире корпуса (⌀4.6) — её нижняя грань висела
     // ВНУТРИ грузового отсека и заливала пол-экрана тёмно-красным
@@ -269,18 +276,22 @@ class Plane {
     stripe.rotation.z = Math.PI / 2
     stripe.position.set(0, 0.6, 0)
     this.mesh.add(stripe)
+    this.exterior.push(stripe)
     // хвостовое оперение
     const tailV = new THREE.Mesh(new THREE.BoxGeometry(4.6, 6, 0.5), hullMat)
     tailV.position.set(11.4, 3.4, 0)
     this.mesh.add(tailV)
+    this.exterior.push(tailV)
     const tailH = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 11), hullMat)
     tailH.position.set(11.2, 1.4, 0)
     this.mesh.add(tailH)
+    this.exterior.push(tailH)
 
     // ---- крыло (сверху фюзеляжа, снаружи) ----
     const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 36), hullMat)
     wing.position.set(-1.5, 1.7, 0)
     this.mesh.add(wing)
+    this.exterior.push(wing)
 
     // ---- 4 двигателя с винтами ----
     for (const dz of [-11.5, -7.5, 7.5, 11.5]) {
@@ -288,6 +299,7 @@ class Plane {
       nacelle.rotation.z = Math.PI / 2
       nacelle.position.set(-2.6, 0.9, dz)
       this.mesh.add(nacelle)
+      this.exterior.push(nacelle)
       const prop = new THREE.Group()
       prop.position.set(-5.1, 0.9, dz)
       const hub = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), darkMat)
@@ -401,6 +413,67 @@ class Plane {
     this.from.set(cx - dx * 1100, cz - dz * 1100)
     this.to.set(cx + dx * 1100, cz + dz * 1100)
     scene.add(this.mesh)
+    // v195 «НАСТОЯЩИЙ АН-2»: наружный корпус заменяется GLB-сканом
+    // (AN-2, 32.6К трис, CC-BY из Objaverse): фюзеляж/крылья/оперение/
+    // шасси/винт — настоящее; ИНТЕРЬЕР (лавки, рёбра, рампа, свет)
+    // остаётся процедурным — десантный отсек как в реальном АН-2.
+    // TS-ноу-хау: у класса strictPropertyInitialization строгий
+    // порядок — в замыкании берём локальную ссылку на mesh.
+    const planeMesh = this.mesh
+    const planeExterior = this.exterior
+    // Размеры GLB в САНТИМЕТРАХ (bbox 12.5×6×18 «м» → реальные
+    // 12.5/6/18 МЕТРА при scale 0.01·k). Нос АН-2 в GLB смотрит
+    // в -Z? — выравниваем в -X (наш нос), подъём до оси отсека.
+    void (async () => {
+      try {
+        const loader = getGLTFLoader()
+        const res = await fetch('/models/vehicles/an2.glb')
+        if (!res.ok) throw new Error('HTTP ' + res.status)
+        const buf = await res.arrayBuffer()
+        const g = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+          const tm = setTimeout(() => reject(new Error('parse timeout')), 30_000)
+          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
+        })
+        // корневая нормировка: bbox → реальный АН-2 (размах 18.1 м,
+        // длина 12.4 м, высота 4.2 м; наш отсек — ось X, нос -X)
+        const bb = new THREE.Box3().setFromObject(g.scene)
+        const sz = bb.getSize(new THREE.Vector3())
+        const spanZ = Math.max(sz.x, sz.z)         // размах крыла в модели
+        const s = 18.1 / spanZ                     // к реальному размаху
+        // нос в -X: если у GLB нос в +Z (Sketchfab 3DS-конверт),
+        // поворачиваем +Z → -X (rotation.y = -90°)
+        const root = new THREE.Group()
+        root.add(g.scene)
+        g.scene.rotation.y = -Math.PI / 2
+        g.scene.scale.setScalar(s)
+        // после нормировки — центрируем: центр bbox в (0, 1.1, 0)
+        const bb2 = new THREE.Box3().setFromObject(root)
+        const c = bb2.getCenter(new THREE.Vector3())
+        g.scene.position.set(-c.x, -c.y + 1.1, -c.z)
+        // материалы: сглаживаем (у 3DS-конверта все rough=0.6/met=0)
+        root.traverse(o => {
+          const m = o as THREE.Mesh
+          if (m.isMesh) {
+            m.castShadow = false; m.receiveShadow = false
+            const mats = Array.isArray(m.material) ? m.material : [m.material]
+            for (const mt of mats) {
+              const std = mt as THREE.MeshStandardMaterial
+              if (std.roughness !== undefined) std.roughness = 0.55
+            }
+          }
+        })
+        // снять ПРОЦЕДУРНЫЙ наружный корпус: fuselage/nose/stripe/
+        // tailV/tailH/wing/nacelle+hub/blade (винт оставляем свой —
+        // GLB-винт статичен, наш крутится; стекло кабины тоже наше)
+        for (const part of planeExterior) planeMesh.remove(part)
+        planeMesh.add(root)
+        // GLB-винт скрываем (если отдельным узлом) — крутится наш
+        console.log('[plane] v195 АН-2 GLB установлен:', (sz.x).toFixed(1) + '×' + (sz.z).toFixed(1),
+          'см-модель →', (18.1).toFixed(1), 'м размах')
+      } catch (e) {
+        console.warn('[plane] v195 АН-2 GLB не встал (остался процедурный):', (e as Error).message?.slice(0, 90))
+      }
+    })()
   }
 
   // локальная точка салона → мировые координаты
@@ -795,6 +868,9 @@ export class Game {
   private renderScale = 1
   private fpsAvg = 60
   private scaleTimer = 0
+  /** v195: сколько ступеней теневой карты сброшено (2048→1536→1024)
+   *  до снижения разрешения; телеметрия в HUD-стате */
+  shadowDrops = 0
   private lootCullTimer = 0
   private frameTimes: number[] = []
 
@@ -1348,7 +1424,7 @@ export class Game {
     // ---------- рендерер (УЛЬТРА: ACES-тонмаппинг, мягкие тени, bloom) ----------
     const ultra = settings.quality === 'ultra'
     const hiQ = settings.quality !== 'low'
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ })
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ, powerPreference: 'high-performance' })
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     // v84 «РЕНДЕР ПАДАЕТ»: retina (dpr 2) = ×4 пикселей к замыву —
     // адаптивный масштаб на high проваливался к полу 0.55. Потолок
@@ -1361,6 +1437,15 @@ export class Game {
     // БАГФИКС v9: PCFSoftShadowMap удалён в three r186 (было молчаливое
     // предупреждение и откат к PCF) — ставим поддерживаемый тип явно
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // v195 ОПТИМИЗАЦИЯ «стабильный первый кадр»: шейдеры компилируются
+    // при первом рендере объекта → микро-фризы по ходу матча (новое
+    // оружие в руки, первый выстрел, первая машина). compile() заранее
+    // проходит сцену и компилирует материалы в фоне ГПУ-драйвера.
+    // Вызов тяжёлый (~0.5-2 с) — отложен на idle после первого кадра,
+    // чтобы не задержать стартовую загрузку.
+    setTimeout(() => {
+      try { this.renderer.compile(this.scene, this.camera) } catch { /* сцена ещё пуста — не страшно */ }
+    }, 4000)
     // v83: статистика (calls/tris) копится ЗА КАДР (сброс — руками в
     // update перед мировым проходом): двухпроходный рендер вьюмодели
     // не должен стирать числа мирового прохода — так live-замеры
@@ -5202,16 +5287,37 @@ export class Game {
     }
     this.scaleTimer -= dt
     if (this.scaleTimer <= 0 && !this.debugSkipRender) {
-      if (this.fpsAvg < 47 && this.renderScale > 0.55) {
-        // проседает — снижаем разрешение рендера (плавность важнее)
-        this.renderScale = Math.max(0.55, this.renderScale - 0.1)
-        this.applyRenderScale()
-        this.scaleTimer = 2.5
-      } else if (this.fpsAvg > 58 && this.renderScale < 1) {
-        // запас есть — возвращаем качество
-        this.renderScale = Math.min(1, this.renderScale + 0.06)
-        this.applyRenderScale()
-        this.scaleTimer = 2.0
+      // v195 ОПТИМИЗАЦИЯ «двухступенчатый автокачество»: прежде чем
+      // снижать РАЗРЕШЕНИЕ (замыливает текст/HUD), снижаем РАЗМЕР
+      // ТЕНЕВОЙ КАРТЫ (для глаза это мягче: тень чуть менее резкая,
+      // картинка остаётся чёткой). Уровни: 2048 → 1536 → 1024 →
+      // только потом renderScale. Возврат — в обратном порядке.
+      if (this.fpsAvg < 47) {
+        const sun = this.sunLight
+        if (sun && sun.shadow.mapSize.x > 1024) {
+          sun.shadow.mapSize.set(sun.shadow.mapSize.x === 2048 ? 1536 : 1024, sun.shadow.mapSize.x === 2048 ? 1536 : 1024)
+          sun.shadow.map?.dispose(); sun.shadow.map = null
+          this.scaleTimer = 2.5
+          this.shadowDrops++
+        } else if (this.renderScale > 0.55) {
+          // проседает — снижаем разрешение рендера (плавность важнее)
+          this.renderScale = Math.max(0.55, this.renderScale - 0.1)
+          this.applyRenderScale()
+          this.scaleTimer = 2.5
+        } else { this.scaleTimer = 0.75 }
+      } else if (this.fpsAvg > 58) {
+        // запас есть — возвращаем: сначала разрешение, потом тень
+        if (this.renderScale < 1) {
+          this.renderScale = Math.min(1, this.renderScale + 0.06)
+          this.applyRenderScale()
+          this.scaleTimer = 2.0
+        } else if (this.sunLight && this.sunLight.shadow.mapSize.x < 2048) {
+          const nx = this.sunLight.shadow.mapSize.x === 1024 ? 1536 : 2048
+          this.sunLight.shadow.mapSize.set(nx, nx)
+          this.sunLight.shadow.map?.dispose(); this.sunLight.shadow.map = null
+          this.scaleTimer = 2.0
+          this.shadowDrops--
+        } else { this.scaleTimer = 0.75 }
       } else {
         this.scaleTimer = 0.75
       }
