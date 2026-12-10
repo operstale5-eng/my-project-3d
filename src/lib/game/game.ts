@@ -710,6 +710,11 @@ class Plane {
   }
 
   update(dt: number): boolean {
+    // v208 «ТЕЛЕМЕТРИЯ»: честные цифры кадра для живой консоли и
+    // смоук-прогонов — где время (CPU update) и где GPU (render).
+    // Без этого «низкий фпс» лечится вслепую.
+    const __t0 = performance.now()
+    let __renderSpan = 0
     this.t += dt / this.dur
     const p = this.pos()
     this.mesh.position.copy(p)
@@ -1008,6 +1013,9 @@ export class Game {
   result: MatchResult = null
   playerKiller = ''
   hudTimer = 0
+  /** v208 телеметрия: длительность логики и рендера прошлого кадра */
+  __lastUpdateMs = 0
+  __lastRenderMs = 0
   hitMarkerT = 0
   hitDmgVal = 0
   hitKillFlag = false
@@ -1275,30 +1283,17 @@ export class Game {
             ? ['pine_lod', 'pine_lod2']
             : ['pine_lod2']
         } else {
-          const broad = rand() < 0.5 ? 'oak_group' : 'birch'
-          if (hi2 || nearSpawn) {
-            // v205-ребаланс: ПОЛНЫЙ tree-scan 369К трис — НЕ для массы
-            // (750 инстансов × 369К = 276М трис задушило бы GPU) — он
-            // герой в блоке 2b; масса: берёза 20% + Savernake 12% +
-            // twist 10%, остальное — прежние scan_lod (4-5К)
-            // v207 «НЕ ПОМОГЛО» (репорт юзера с живыми скринами): v205
-            // поставил в массу ПОЛНЫЕ сканы (берёза 13К, Savernake в
-            // декимации 21К, twist 13К × 10849 точек) — декимация
-            // рвёт листовые плоскости скана в «стеклянное нагромождение»
-            // (скрин юзера), а суммарная геометрия массы задушила GPU:
-            // 290→218 Вт на 1080 Ti (карта юзера холодная — 40-45° в
-            // v204 было на лёгких scan_lod 4-5К). ПО ЛИТЕРАЛЬНОЙ
-            // просьбе «удали эти деревья»: v205-полные сканы СНЯТЫ
-            // из массы полностью — вся масса как в v204: только
-            // проверенные scan_lod (birch_scan_lod 5К / oak_group_lod
-            // 3.9К) + lod2. Полные сканы остаются ТОЛЬКО героями
-            // (блок ниже, ~20 на остров) — там они видны крупно
-            // и наряжены текстурой целиком.
-            const mass = [broad + '_lod', broad + '_lod2']
-            keys = mass
-          } else {
-            keys = [broad + '_lod2']
-          }
+          // v208 «УДАЛИ ЭТИ ДЕРЕВЬЯ» (репорт со скринами): из лиственной
+          // массы СНЯТЫ oak_group («дуб» из плоских листьев-осколков —
+          // зелёная гряда лоскутов на скрине) и birch_lod (декимированный
+          // скан берёзы — выцветшие рваные куски). Масса теперь ТОЛЬКО
+          // целостная birch_lod2 (1.6К, без декимации); nearSpawn-зона
+          // (двор у спавна) — герой-сканами дуба/сосны, как и было.
+          // v208-ИТОГ: вся лиственная масса (ближняя зона и даль) —
+          // ЦЕЛОСТНАЯ birch_lod2; рваных/deкимированных моделей
+          // (birch_lod) и плосколистных «дубов» (oak_group*) в массе
+          // больше нет вообще. Крупные одиночные — героями ниже.
+          keys = ['birch_lod2']
         }
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         for (const k of keys) {
@@ -5677,6 +5672,11 @@ export class Game {
   // Главный цикл
   // ------------------------------------------------------------
   update(): boolean {
+    // v208 «ТЕЛЕМЕТРИЯ»: честные цифры кадра для живой консоли и
+    // смоук-прогонов — где CPU (логика/физика/боты), где GPU (рендер).
+    // Без этого «низкий фпс» лечится вслепую.
+    const __t0 = performance.now()
+    let __renderSpan = 0
     if (this.disposed) return false
     const rawDt = this.clock.getDelta()
     const dt = Math.min(0.05, rawDt)
@@ -7232,6 +7232,16 @@ export class Game {
     this.hudTimer -= dt
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.1
+      // v208: телеметрия — берем прошлый кадр (рендер уже был):
+      // updateMs = чистая логика/физика, renderMs = GPU-проходы
+      const w = (window as unknown as { __perf?: Record<string, number> })
+      const r = this.renderer.info.render
+      w.__perf = {
+        updateMs: Math.round(this.__lastUpdateMs),
+        renderMs: Math.round(this.__lastRenderMs),
+        drawCalls: r.calls,
+        tris: r.triangles,
+      }
       this.callbacks.onHUD?.(this.hudState())
       this.callbacks.onLootPrompt?.(this.interactLabel())
     }
@@ -7273,8 +7283,10 @@ export class Game {
       // автотестам на слабых машинах: без рендера тики ускоряются
       // в разы. Снимки делаются до включения / после выключения.
       if (!this.renderOff) {
+        const __r0 = performance.now()
         if (this.composer) this.composer.render(dt)
         else this.renderer.render(this.scene, this.camera)
+        __renderSpan = performance.now() - __r0
       }
       if (vmWas) {
         vm.visible = true
@@ -7322,6 +7334,11 @@ export class Game {
         this.renderer.autoClearDepth = acd
         this.renderer.shadowMap.autoUpdate = shadowAutoWas
       }
+      // v208: конец кадра — фиксируем длительности логики и рендера
+      // прошлого кадра: updateMs тратится в CPU (JS-нить), renderMs —
+      // в GPU-проходах (включая теневые и вьюмодель)
+      this.__lastUpdateMs = Math.max(0, performance.now() - __t0 - __renderSpan)
+      this.__lastRenderMs = __renderSpan
     }
     return true
   }
