@@ -5,3 +5,7 @@ node_modules
 sf_raw/
 .ghtoken
 .ghtoken-cred
+.backup_models/
+desktop-web/
+download/*.zip
+dev.log
