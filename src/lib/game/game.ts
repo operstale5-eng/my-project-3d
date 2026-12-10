@@ -1105,6 +1105,9 @@ export class Game {
   shakeCount = 0 // для тестов: сколько взрывов трясли камеру
   /** v58 «ДЕСАНТ»: таймер 4 р/с обновления громкости ветра */
   private windTickT = 0
+  /** v206: тик и флаг узла листвы (звук леса) */
+  private leafTickT = 0
+  private leafOn = false
   /** v59: узел ветра запущен (wind() наслаивает петли — гейт) */
   private windOn = false
   // v49 «ВЕЕР»: «направление ветра» для флюгера метеостанции —
@@ -6115,6 +6118,32 @@ export class Game {
         this.windTickT = 0.25
         const vs = Math.abs(this.player.vspeed())
         audio.windSet(Math.max(0.08, Math.min(1, vs / 60)))
+      }
+    }
+
+    // v206 «ЗВУК ЛЕСА» (идея из отчёта v205, юзеру понравились):
+    // шелест листвы по плотности леса вокруг игрока. Считаем по
+    // NATURE_SPOTS (11К точек): сколько деревьев в радиусе 26 м —
+    // 0-1 = поляна, 3-5 = опушка, 8+ = чаща. Тик 4 р/с (вслед
+    // ветровому), узел стартует с первым кадром матча — на земле
+    // в лесу слышен шелест, на поляне тихо, в прыжке над кронами —
+    // и ветер падения, и листва внизу.
+    {
+      this.leafTickT -= dt
+      if (this.leafTickT <= 0) {
+        this.leafTickT = 0.25
+        const p = this.player.pos
+        if (p.y < terrainHeight(p.x, p.z) + 40) {   // только у земли/невысоко
+          let near = 0
+          for (const sp of NATURE_SPOTS) {
+            const dx = sp.x - p.x, dz = sp.z - p.z
+            if (dx * dx + dz * dz < 676) near++      // 26²=676
+          }
+          if (near > 0 && !this.leafOn) { this.leafOn = true; audio.leaves() }
+          if (this.leafOn) audio.leavesSet(Math.min(1, near / 8))
+        } else if (this.leafOn) {
+          audio.leavesSet(0)
+        }
       }
     }
 
