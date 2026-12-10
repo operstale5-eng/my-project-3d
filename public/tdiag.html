@@ -1,0 +1,7 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script type="module">
+const res = await fetch('/v204/three.mjs');
+const txt = await res.text();
+document.body.textContent = 'len=' + txt.length + ' head=' + txt.slice(0,40);
+try { const m = await import('/v204/three.mjs'); document.body.textContent += ' IMPORT-OK'; }
+catch (e) { document.body.textContent += ' FAIL: ' + e.message.slice(0,120); }
+</script></body></html>
