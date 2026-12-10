@@ -30,14 +30,23 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 const NATURE_FILES: { key: string; file: string }[] = [
   // ---- P0: МАССОВЫЙ ЛЕС (критично: без них «деревьев нет») ----
   { key: 'pine_lod2', file: 'pine_lod2.glb' },           // 673 трис (массовый хвойный)
-  { key: 'oak_group_lod2', file: 'oak_group_lod2.glb' }, // 1.3К (масса)
-  { key: 'birch_lod2', file: 'birch_lod2.glb' },         // 1.6К (масса)
+  // v208: oak_group_lod2 СНЯТ — «дуб» из ПЛОСКИХ листьев-осколков
+  // (та самая зелёная «гряда лоскутов» и выцветшая крона на скрине);
+  // лиственная масса — целостная birch_lod2 ниже
+  { key: 'birch_lod2', file: 'birch_lod2.glb' },         // 1.6К (масса, не декимирована)
   { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
   { key: 'grass_lod', file: 'grass_lod.glb' },           // 775 (трава)
   // ---- P1: детализация ближней зоны + кусты ----
   { key: 'pine_lod', file: 'pine_scan_lod.glb' },        // 7К (ближняя зона)
-  { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К
-  { key: 'birch_lod', file: 'birch_scan_lod.glb' },      // 5.2К
+  // v208 «УДАЛИ ЭТИ ДЕРЕВЬЯ» (репорт со скринами: «удали эти
+  // деревья я сказал про эти удали их»): oak_group — «дуб» из
+  // ПЛОСКИХ листьев-осколков (зелёная «гряда лоскутов» вдоль
+  // дороги на скрине), birch_lod — декимированный скан берёзы
+  // (выцветшие рваные куски справа/сверху). Оба СНЯТЫ из кита
+  // совсем: не грузятся, не пакуются, не занимают атлас/VRAM.
+  // Лиственная масса теперь ЦЕЛОСТНАЯ birch_lod2 (1.6К, без
+  // декимации) — та, что на скрине выглядит нормальными
+  // молодыми берёзками; дальний план — сосной-сканом.
   { key: 'bush_lod2', file: 'bush_lod2.glb' },           // 17.6К
   // ---- v207: v205-полные сканы СНЯТЫ из кита по репорту юзера
   // («не помогло... удали эти деревья буквально»): в массе они
@@ -108,12 +117,12 @@ const natCbs: (() => void)[] = []
 // v205: +4 ПОЛНЫХ скана из ссылок v178 — они нужны САМОЙ рассадке
 // леса, значит должны быть в P0 (рассадка ждёт готовности P0).
 // Упавшие (60с таймаут) вычёркиваются — свап не блокируется.
-const P0_KEYS = new Set(['pine_lod2', 'oak_group_lod2', 'birch_lod2', 'bush_lod3', 'grass_lod',
-  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2'])
+const P0_KEYS = new Set(['pine_lod2', 'birch_lod2', 'bush_lod3', 'grass_lod',
+  'pine_lod', 'bush_lod2'])
 /** v205: эти ключи — ПОЛНЫЕ сканы из v178-ссылок: атлас 2048 им
  *  положен обязательно (их ставим «как в исходнике»); и при
  *  упаковке им нужны нормали (полные сканы несут normalMap) */
-const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
+const HD_KEYS = new Set(['pine_lod', 'bush_lod2',
   'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
   'fern_beech', 'fern_polypody', 'fern_grass',
   'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom'])

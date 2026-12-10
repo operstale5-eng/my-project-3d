@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Пруф v204</title>
+<style>html,body{margin:0;background:#202530}#c{width:100vw;height:100vh;display:block}
+#log{position:fixed;left:8px;top:8px;z-index:9;background:#000a;color:#eee;padding:6px 10px;border-radius:6px;font:12px monospace;max-width:52ch}</style></head>
+<body><div id="log">загрузка…</div><canvas id="c"></canvas>
+<script type="importmap">{"imports":{"/v204/three.mjs":"/v204/three.mjs","/v204/gltf.mjs":"/v204/gltf.mjs","/v204/mo.mjs":"/v204/mo.mjs"}}</script>
+<script type="module" id="main">
+import * as THREE from '/v204/three.mjs'
+import { GLTFLoader } from '/v204/gltf.mjs'
+import { MeshoptDecoder } from '/v204/mo.mjs'
+const log=t=>document.getElementById('log').textContent=t
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true})
+renderer.setSize(innerWidth,innerHeight)
+renderer.outputColorSpace=THREE.SRGBColorSpace
+const scene=new THREE.Scene()
+scene.background=new THREE.Color(0x8fb7e8)
+scene.add(new THREE.HemisphereLight(0xcfe8ff,0x445533,1.1))
+const sun=new THREE.DirectionalLight(0xfff3d6,2.0); sun.position.set(30,60,20); scene.add(sun)
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,600)
+camera.position.set(16,9,18)
+const loader=new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder)
+const NAMES=['node_oak_wind','node_tree_wind','oak_wind','blossom_wind','grass_anim','grass_yard']
+const models=[]
+for(const n of NAMES){
+  await new Promise(res=>loader.load('/models/nature/'+n+'.glb',g=>{
+    const box=new THREE.Box3().setFromObject(g.scene)
+    const k=8/Math.max(box.getSize(new THREE.Vector3()).y,0.001)
+    g.scene.scale.setScalar(k)
+    const b2=new THREE.Box3().setFromObject(g.scene)
+    const c2=b2.getCenter(new THREE.Vector3())
+    g.scene.position.x+= -c2.x+(models.length*10-25)
+    g.scene.position.z+= -c2.z
+    g.scene.position.y-= b2.min.y
+    scene.add(g.scene); models.push(g)
+    let good=0,bad=0
+    g.scene.traverse(o=>{ if(o.isMesh){ const ms=Array.isArray(o.material)?o.material:[o.material]; for(const m of ms) m.map?good++:bad++ }})
+    console.log('[proof]',n,': текстура='+good+' без='+bad+' аним='+g.animations.length)
+    res()
+  },undefined,e=>{console.log('[proof]',n,'FAIL',e.message);res()}))
+}
+log('загружено '+models.length+'/6')
+let t0=0
+requestAnimationFrame(function loop(t){
+  const dt=Math.min((t-t0)/1000,0.05); t0=t
+  for(const g of models){ if(!g._m) g._m=g.animations.length?new THREE.AnimationMixer(g.scene):null; if(g._m&&!g._a){g._a=1;g._m.clipAction(g.animations[0]).play()} g._m&&g._m.update(dt) }
+  renderer.render(scene,camera); requestAnimationFrame(loop)
+})
+</script></body></html>
