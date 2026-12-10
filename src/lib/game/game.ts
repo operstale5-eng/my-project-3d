@@ -36,7 +36,6 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
-import { ForestGodrays } from './godrays'
 import { WindfarmHQ } from './windfarmhq'
 import { loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
 import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
@@ -1144,7 +1143,6 @@ export class Game {
   private crows: { g: THREE.Group; cx: number; cz: number; alt: number; r: number; speed: number; phase: number }[] = []
   private crowPhase = 0
   /** v200: световые шахты в лесу (лучи сквозь крону) */
-  private godrays = new ForestGodrays()
   /** v201: HQ-ветропарк (модель турбин с анимацией лопастей) */
   private windfarmHQ: WindfarmHQ | null = null
   private netAvatars = new Map<string, THREE.Group>()
@@ -1285,16 +1283,9 @@ export class Game {
       }
       // ---- v200 «ЛУЧИ СКВОЗЬ КРОНУ»: световые шахты ----
       // строятся по NATURE_SPOTS (данные мира, не кит!) — не ждут
-      // догрузки остальных моделей: конусы AdditiveBlending в
-      // густых ячейках, видны при взгляде к солнцу днём
-      {
-        const gr = this.godrays.build(NATURE_SPOTS, { quality: this.settings.quality })
-        if (gr) {
-          this.scene.add(gr.group)
-          console.log('[godrays] v200 шахты в лесу: построены | ячеек:',
-            NATURE_SPOTS.length)
-        }
-      }
+      // v204: godrays (лучи сквозь крону) УДАЛЕНЫ по репорту
+      // «удали оно не нужно». Для возврата: godrays.ts + import
+      // ForestGodrays + этот блок — как в v200.
     })
     loadNatureKit().then(ok => {
       if (!ok || this.disposed) return
@@ -5698,14 +5689,8 @@ export class Game {
         c.g.rotation.x = Math.sin(this.crowPhase * 9 + c.phase) * 0.12
       }
     }
-    // v200 «ЛУЧИ СКВОЗЬ КРОНУ»: шахты видны при взгляде к солнцу
-    // днём; солнце ниже 0.12 (закат/ночь) — гаснут, погода душит
-    {
-      const day = this._dayState
-      const night = day.sunDir.y < 0.12
-      this.camera.getWorldDirection(this._tpFwd)
-      this.godrays.update(dt, this.camera.position, this._tpFwd, night)
-    }
+    // v204: блок godrays («лучи сквозь крону») удалён по репорту —
+    // пользователю не нужны (см. godrays.ts для истории)
     this.scaleTimer -= dt
     if (this.scaleTimer <= 0 && !this.debugSkipRender) {
       // v195 ОПТИМИЗАЦИЯ «двухступенчатый автокачество»: прежде чем
