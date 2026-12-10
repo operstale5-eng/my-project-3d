@@ -163,27 +163,38 @@ const mixers: THREE.AnimationMixer[] = []
 // никогда. Тени: только ячейки в ~260 м от игрока — теневой фрустум
 // 300×300 м и так не видит дальше, а обрабатывать 40К деревьев в
 // теневом проходе дважды в кадр нельзя.
+// v209 «ФПС-ПЛАН v208.1 ШАГ 1»: возврат к 400 м (4×4 = 16 ячеек).
+// Замеры v208 (зонд __perf, SwiftShader): CPU-конвейер 11-13 мс/кадр
+// при 929-1125 draw calls — узкое место ЧИСЛО МЕШЕЙ, а не их размер:
+// 64 ячейки × ~7 видов = сотни мешей в прогоне матриц; при 16 ячейках
+// мешей вдвое меньше при ТОМ ЖЕ фрустуме (крупная клетка куллится
+// целиком, но их просто меньше). Пулы: старт 512 (было 256) —
+// меньше реаллокаций роста ×2 с копированием матриц.
 // ------------------------------------------------------------
-const CELL = 200
-const CELL_R = 165          // полудиагональ 141 + высоты деревьев
+const CELL = 400
+const CELL_R = 320          // полудиагональ 283 + высоты деревьев
 /** радиус от ИГРОКА, ближе которого ячейка кастует тень */
 export let SHADOW_CELL_DIST = 260
 export function setShadowCellDist(d: number): void { SHADOW_CELL_DIST = d }
 const instPools = new Map<string, Map<number, { im: THREE.InstancedMesh; n: number; wasShadow?: boolean }>>()
 
 function cellIndex(x: number, z: number): number {
-  const cx = Math.min(7, Math.max(0, Math.floor((x + 800) / CELL)))
-  const cz = Math.min(7, Math.max(0, Math.floor((z + 800) / CELL)))
-  return cz * 8 + cx
+  // v209: карта 1600×1600 при CELL=400 → 4×4 = 16 ячеек (было 8×8=64)
+  const cx = Math.min(3, Math.max(0, Math.floor((x + 800) / CELL)))
+  const cz = Math.min(3, Math.max(0, Math.floor((z + 800) / CELL)))
+  return cz * 4 + cx
 }
 function cellCenter(cell: number): THREE.Vector3 {
-  const cx = cell % 8, cz = Math.floor(cell / 8)
-  return new THREE.Vector3(cx * CELL - 700, 12, cz * CELL - 700)
+  const cx = cell % 4, cz = Math.floor(cell / 4)
+  // v209: центры по формуле карты: -800..800 → 4 ячейки по 400
+  return new THREE.Vector3(cx * CELL - 600, 12, cz * CELL - 600)
 }
 
 /** v186: создать меш-ячейку вида с фиксированной сферой каллинга */
 function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow: boolean): THREE.InstancedMesh {
-  const im = new THREE.InstancedMesh(p.packedGeo!, p.packedMat!, 256)
+  // v209: старт пула 512 (было 256) — ячейка 400 м вмещает ~4× больше
+  // инстансов, реаллокаций роста ×2 с копированием матриц меньше
+  const im = new THREE.InstancedMesh(p.packedGeo!, p.packedMat!, 512)
   im.count = 0
   im.castShadow = castShadow
   im.receiveShadow = false
@@ -397,14 +408,12 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
       const k = cellFor.get(std.map!)!
       const rc = rect[k]
       const u = geo.attributes.uv.array as Float32Array
-      // v194 ДЕБАГ: UV-границы ДО ремапа — tiling (u>1) уводит
-      // семпл в соседние/пустые клетки атласа = белые деревья
-      for (let i = 0; i < n; i++) {
-        if (u[i * 2] < uvMin[0]) uvMin[0] = u[i * 2]
-        if (u[i * 2] > uvMax[0]) uvMax[0] = u[i * 2]
-        if (u[i * 2 + 1] < uvMin[1]) uvMin[1] = u[i * 2 + 1]
-        if (u[i * 2 + 1] > uvMax[1]) uvMax[1] = u[i * 2 + 1]
-      }
+      // v209 ФИКС ЛОЖНОГО ДЕТЕКТОРА: uvMin/uvMax раньше мерились на
+      // СЫРЫХ UV (до modulo-ремапа ниже) — честный tiling (u=[-1,58]
+      // у кустов-сканов) давал варнинг «УХОДИТ В БЕЛЫЕ КЛЕТКИ» хотя
+      // ремап строками ниже ЗАВОРАЧИВАЕТ его в клетку атласа. Теперь
+      // границы меряются ПОСЛЕ ремапа (общий цикл у needsUpdate):
+      // варнинг срабатывает только на РЕАЛЬНО ушедшие UV.
       // v206 ФИКС «ВЗОРВАННЫЙ ЛЕС» (репорт юзера: «остальные 80% не
       // выглядят как деревья» + скрин: рваные серо-белые осколки,
       // зелёные кисти в воздухе). ЖИВОЙ UV-инспектор (proof-uv)
@@ -452,6 +461,10 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
           const vv = (pz * 0.57 + py * 0.43 + px * 0.07) % 1
           u[i * 2] = (rc.x + 0.5 + (((uu % 1) + 1) % 1) * (rc.w - 1)) / useSize
           u[i * 2 + 1] = 1 - (rc.y + 0.5 + (1 - (((vv % 1) + 1) % 1)) * (rc.h - 1)) / useSize
+          if (u[i * 2] < uvMin[0]) uvMin[0] = u[i * 2]
+          if (u[i * 2] > uvMax[0]) uvMax[0] = u[i * 2]
+          if (u[i * 2 + 1] < uvMin[1]) uvMin[1] = u[i * 2 + 1]
+          if (u[i * 2 + 1] > uvMax[1]) uvMax[1] = u[i * 2 + 1]
         }
       } else {
         // v206-ПРОМЕЖУТОЧНЫЙ случай: широкие UV (шкала 65535), но
@@ -466,6 +479,11 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
           const vv = (((u[i * 2 + 1] * uScale) % 1) + 1) % 1
           u[i * 2] = (rc.x + 0.5 + uu * (rc.w - 1)) / useSize
           u[i * 2 + 1] = 1 - (rc.y + 0.5 + (1 - vv) * (rc.h - 1)) / useSize
+          // v209: границы ПОСЛЕ ремапа — детектор белых клеток честный
+          if (u[i * 2] < uvMin[0]) uvMin[0] = u[i * 2]
+          if (u[i * 2] > uvMax[0]) uvMax[0] = u[i * 2]
+          if (u[i * 2 + 1] < uvMin[1]) uvMin[1] = u[i * 2 + 1]
+          if (u[i * 2 + 1] > uvMax[1]) uvMax[1] = u[i * 2 + 1]
         }
       }
       geo.attributes.uv.needsUpdate = true
@@ -487,10 +505,11 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
     geos.push(geo)
   }
   const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
-  // v194 ДЕБАГ: границы UV — если за [0,1], tiling-текстуры уходят
-  // в белые клетки атласа (нужно modulo при ремапе)
+  // v194 ДЕБАГ → v209 ЧЕСТНЫЙ ДЕТЕКТОР: границы меряются ПОСЛЕ
+  // modulo-ремапа (в циклах выше) — срабатывание = РЕАЛЬНО ушедшие
+  // в белые клетки атласа UV, а не честный tiling сырой модели
   if (isFinite(uvMin[0]) && (uvMin[0] < -0.001 || uvMax[0] > 1.001 || uvMin[1] < -0.001 || uvMax[1] > 1.001)) {
-    console.warn('[atlas-dbg] UV ЗА ПРЕДЕЛАМИ [0,1]: u=[' + uvMin[0].toFixed(2) + ',' + uvMax[0].toFixed(2) + '] v=[' + uvMin[1].toFixed(2) + ',' + uvMax[1].toFixed(2) + '] — tiling-текстура без modulo уходит в белые клетки!')
+    console.warn('[atlas-dbg] UV ЗА ПРЕДЕЛАМИ [0,1] ПОСЛЕ РЕМАПА (реальные белые клетки): u=[' + uvMin[0].toFixed(2) + ',' + uvMax[0].toFixed(2) + '] v=[' + uvMin[1].toFixed(2) + ',' + uvMax[1].toFixed(2) + '] — модель уходит в чужие/пустые клетки атласа!')
   }
   if (!merged) {
     // v193 ДИАГНОСТИКА: собрать подписи атрибутов — mergeGeometries
