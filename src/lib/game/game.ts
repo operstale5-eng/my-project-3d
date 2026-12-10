@@ -1259,11 +1259,33 @@ export class Game {
         // v193 (возвращено v200 по репорту юзера: новые деревья не
         // нужны — исходные фиксятся, а не заменяются): hi2 —
         // детальный скан на каждый спот, low — микс
+        // v205 «ЛЕС КАК В v178-ССЫЛКАХ» (репорт: «деревья по всей
+        // карте должны быть как в ссылки v178 — буквально»): масса
+        // лиственных — теперь ПОЛНЫЕ сканы тех же моделей (берёза-
+        // скан 13К целиком, Savernake-дуб в честной декимации 21К,
+        // twist-берёза 13К, редкий tree-scan 369К). Полный Savernake
+        // 792К — только героями (блок ниже). Прежние oak_group
+        // (не скан!) и lod2 — только fallback/low.
         let keys: string[]
-        if (sp.conifer) keys = (hi2 || nearSpawn) ? ['pine_lod', 'pine_lod2'] : ['pine_lod2']
-        else {
+        if (sp.conifer) {
+          keys = (hi2 || nearSpawn)
+            ? ['pine_lod', 'pine_lod2']
+            : ['pine_lod2']
+        } else {
           const broad = rand() < 0.5 ? 'oak_group' : 'birch'
-          keys = (hi2 || nearSpawn) ? [broad + '_lod', broad + '_lod2'] : [broad + '_lod2']
+          if (hi2 || nearSpawn) {
+            // v205-ребаланс: ПОЛНЫЙ tree-scan 369К трис — НЕ для массы
+            // (750 инстансов × 369К = 276М трис задушило бы GPU) — он
+            // герой в блоке 2b; масса: берёза 20% + Savernake 12% +
+            // twist 10%, остальное — прежние scan_lod (4-5К)
+            const full = rand()
+            if (full < 0.20) keys = ['birch_full', broad + '_lod']
+            else if (full < 0.32) keys = ['oak_savlod', broad + '_lod']
+            else if (full < 0.42) keys = ['twist_lod', broad + '_lod']
+            else keys = [broad + '_lod', broad + '_lod2']
+          } else {
+            keys = [broad + '_lod2']
+          }
         }
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         for (const k of keys) {
@@ -1423,24 +1445,30 @@ export class Game {
       }
       // ---- 4b. v193: АНИМ-ДЕРЕВЬЯ У ВСЕХ ПОСЁЛКОВ ----
       // v202 ВОЗВРАТ как в v200 (node_* — «лучшие деревья» юзера)
+      // v205 «ГУЩЕ»: было 2 дерева/посёлок (по 1 на вид) — теперь
+      // рощица 4-6 (2-3 на вид) вокруг жилых: деревья у домов
+      // «как в ссылки v178» и заметны в каждом посёлке
       {
         let atowns = 0
         for (const t of this.world.towns) {
           if (!['village', 'town', 'farm', 'sanatorium'].includes(t.kind)) continue
           for (const [key, h0, h1] of [['node_oak_wind', 10, 14], ['node_tree_wind', 9, 13]] as [string, number, number][]) {
-            const a = rand() * Math.PI * 2
-            const rr = t.radius * (1.15 + rand() * 0.2)
-            const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
-            const y = meshY(x, z)
-            if (!isFinite(y) || isWater(x, z)) continue
-            const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-            if (!g) continue
-            g.position.set(x, y - 0.15, z)
-            this.scene.add(g)
-            atowns++
+            const per = 2 + Math.floor(rand() * 2)   // v205: 2-3 на вид
+            for (let q = 0; q < per; q++) {
+              const a = rand() * Math.PI * 2
+              const rr = t.radius * (1.15 + rand() * 0.2)
+              const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
+              const y = meshY(x, z)
+              if (!isFinite(y) || isWater(x, z)) continue
+              const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
+              if (!g) continue
+              g.position.set(x, y - 0.15, z)
+              this.scene.add(g)
+              atowns++
+            }
           }
         }
-        if (atowns) console.log('[nature] v193 аним-деревья у посёлков:', atowns)
+        if (atowns) console.log('[nature] v205 аним-деревья у посёлков:', atowns)
       }
       // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
       // пучки у жилых кварталов: живая трава видна там, где игрок
