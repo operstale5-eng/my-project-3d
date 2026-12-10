@@ -39,15 +39,13 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К
   { key: 'birch_lod', file: 'birch_scan_lod.glb' },      // 5.2К
   { key: 'bush_lod2', file: 'bush_lod2.glb' },           // 17.6К
-  // ---- v205 «ЛЕС КАК В v178-ССЫЛКАХ»: ПОЛНЫЕ сканы из ссылок —
-  // в ките ПЕРВЫМИ после P0-масса (v205: до героев! на медленном
-  // железе герои 792К парсются минутами, а эти ключи нужны
-  // рассадке леса — ставим их раньше дуба-героя);
-  // масса: берёза-скан 13К целиком + Savernake 792→21К + tree-scan 369К
-  { key: 'birch_full', file: 'birch_scan.glb' },     // берёза-скан ПОЛНЫЙ 13К (ссылка v178)
-  { key: 'oak_savlod', file: 'oak_scan_lod.glb' },   // Savernake-дуб: 792К → 21К (ссылка v178)
-  { key: 'tree_full', file: 'tree_scan.glb' },       // tree-scan ПОЛНЫЙ 369К (ссылка v178), редко
-  { key: 'twist_lod', file: 'birch_twist_lod.glb' }, // twist-берёза 13К (ссылка v178)
+  // ---- v207: v205-полные сканы СНЯТЫ из кита по репорту юзера
+  // («не помогло... удали эти деревья буквально»): в массе они
+  // давали «стеклянное нагромождение» (декимация рвёт листовые
+  // плоскости) и 290→218 Вт на 1080 Ti. Герои (oak 792К / pine)
+  // остаются; полный Savernake-LOD/twist/tree-scan/берёза-полная
+  // больше нигде не используются — не грузим вовсе (−2.5 МБ,
+  // −4 атласа 2048 в VRAM).
   // ---- P2: ГЕРОИ (сканы) — одиночные экземпляры ----
   { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (герой)
   { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (герой)
@@ -111,16 +109,14 @@ const natCbs: (() => void)[] = []
 // леса, значит должны быть в P0 (рассадка ждёт готовности P0).
 // Упавшие (60с таймаут) вычёркиваются — свап не блокируется.
 const P0_KEYS = new Set(['pine_lod2', 'oak_group_lod2', 'birch_lod2', 'bush_lod3', 'grass_lod',
-  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
-  'birch_full', 'oak_savlod', 'tree_full', 'twist_lod'])
+  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2'])
 /** v205: эти ключи — ПОЛНЫЕ сканы из v178-ссылок: атлас 2048 им
  *  положен обязательно (их ставим «как в исходнике»); и при
  *  упаковке им нужны нормали (полные сканы несут normalMap) */
 const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
   'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
   'fern_beech', 'fern_polypody', 'fern_grass',
-  'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom',
-  'birch_full', 'tree_full', 'twist_lod', 'oak_savlod'])
+  'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom'])
 const p0Cbs: (() => void)[] = []
 let p0Fired = false
 export function onNatureP0(cb: () => void): void {
