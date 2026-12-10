@@ -120,7 +120,7 @@ const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
   'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
   'fern_beech', 'fern_polypody', 'fern_grass',
   'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom',
-  'oak_full', 'birch_full', 'tree_full', 'twist_lod', 'oak_savlod'])
+  'birch_full', 'tree_full', 'twist_lod', 'oak_savlod'])
 const p0Cbs: (() => void)[] = []
 let p0Fired = false
 export function onNatureP0(cb: () => void): void {
@@ -400,15 +400,68 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
         if (u[i * 2 + 1] < uvMin[1]) uvMin[1] = u[i * 2 + 1]
         if (u[i * 2 + 1] > uvMax[1]) uvMax[1] = u[i * 2 + 1]
       }
+      // v206 ФИКС «ВЗОРВАННЫЙ ЛЕС» (репорт юзера: «остальные 80% не
+      // выглядят как деревья» + скрин: рваные серо-белые осколки,
+      // зелёные кисти в воздухе). ЖИВОЙ UV-инспектор (proof-uv)
+      // нашёл корень: у части Sketchfab-сканов UV хранятся в
+      // 16-битной шкале 0..65535 (баг авторского экспорта из
+      // 3ds Max: FLOAT-аксессор, значения до 65535 — листья
+      // берёз-сканов, oak_savlod Object_2..12, twist_lod).
+      // Раньше модуль %-1 давал по ТАКИМ значениям псевдослучайный
+      // шум → листва рвалась в белые осколки, кроны «взрывались».
+      // ГИСТОГРАММА (proof-ab) УТОЧНИЛА: у этих мешей UV — ЦЕЛЫЕ
+      // ЧИСЛА (15784/15784 целых у twist, 1365/1365 у oak_savlod,
+      // 2600/2600 у листьев берёз): дробная часть утеряна при
+      // экспорте — развёртка НЕВОССТАНОВИМА (u%1≡0 → вся листва
+      // сэмплится в ОДНУ точку текстуры). Лечение: таким мешам UV
+      // ГЕНЕРИРУЕТСЯ по мировой позиции вершины (планарная XZ+Y
+      // раскладка с шумом) — листва/кора получают равномерное
+      // покрытие текстурой вместо точечного сэмпла.
+      let lMaxU = -Infinity, lMaxV = -Infinity, lMinU = Infinity, lMinV = Infinity
+      let intU = 0, intV = 0
       for (let i = 0; i < n; i++) {
-        // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 1): UV сканов ТАЙЛЯТСЯ
-        // (v=[0,10.09], u=[-0.96,2.91] — кора/листва повторяются по
-        // высоте). Modulo заворачивает tiling внутрь прямоугольника;
-        // полпикселя inset держит мипы от bleeding в соседа.
-        const uu = ((u[i * 2] % 1) + 1) % 1
-        const vv = ((u[i * 2 + 1] % 1) + 1) % 1
-        u[i * 2] = (rc.x + 0.5 + uu * (rc.w - 1)) / useSize
-        u[i * 2 + 1] = 1 - (rc.y + 0.5 + (1 - vv) * (rc.h - 1)) / useSize
+        if (u[i * 2] > lMaxU) lMaxU = u[i * 2]
+        if (u[i * 2] < lMinU) lMinU = u[i * 2]
+        if (u[i * 2 + 1] > lMaxV) lMaxV = u[i * 2 + 1]
+        if (u[i * 2 + 1] < lMinV) lMinV = u[i * 2 + 1]
+      }
+      for (let i = 0; i < n; i++) {
+        if (Math.abs(u[i * 2] - Math.round(u[i * 2])) < 0.005) intU++
+        if (Math.abs(u[i * 2 + 1] - Math.round(u[i * 2 + 1])) < 0.005) intV++
+      }
+      // «битая развёртка»: ≥90% целых И диапазон широкий (>50) —
+      // это утерянная дробная часть, а не честный тайлинг [0,1]
+      const brokenUV = n > 20 && intU >= n * 0.9 && intV >= n * 0.9
+        && (lMaxU - lMinU > 50 || lMaxV - lMinV > 50)
+      if (brokenUV) {
+        // процедурная UV: планарная раскладка по миру (XZ для
+        // «лежащих» поверхностей + Y в микс) с крупным шумом —
+        // каждый лист/кусок коры берёт СВОЙ участок текстуры.
+        // Позиции ещё ЛОКАЛЬНЫЕ (applyMatrix4 ниже) — берём их.
+        const p = geo.attributes.position.array as Float32Array
+        for (let i = 0; i < n; i++) {
+          const px = p[i * 3], py = p[i * 3 + 1], pz = p[i * 3 + 2]
+          // два «проецирования» в миксе: сверху (XZ) и сбоку (YZ) —
+          // крона объёмная, чистая планарность дала бы полосы
+          const uu = (px * 0.73 + pz * 0.31 + py * 0.11) % 1
+          const vv = (pz * 0.57 + py * 0.43 + px * 0.07) % 1
+          u[i * 2] = (rc.x + 0.5 + (((uu % 1) + 1) % 1) * (rc.w - 1)) / useSize
+          u[i * 2 + 1] = 1 - (rc.y + 0.5 + (1 - (((vv % 1) + 1) % 1)) * (rc.h - 1)) / useSize
+        }
+      } else {
+        // v206-ПРОМЕЖУТОЧНЫЙ случай: широкие UV (шкала 65535), но
+        // дробные (развёртка жива) — нормировка шкалы к [0,1]
+        const uScale = (lMaxU > 1000 || lMaxV > 1000 || lMinU < -1000 || lMinV < -1000) ? 1 / 65535 : 1
+        for (let i = 0; i < n; i++) {
+          // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 1): UV сканов ТАЙЛЯТСЯ
+          // (v=[0,10.09], u=[-0.96,2.91] — кора/листва повторяются по
+          // высоте). Modulo заворачивает tiling внутрь прямоугольника;
+          // полпикселя inset держит мипы от bleeding в соседа.
+          const uu = (((u[i * 2] * uScale) % 1) + 1) % 1
+          const vv = (((u[i * 2 + 1] * uScale) % 1) + 1) % 1
+          u[i * 2] = (rc.x + 0.5 + uu * (rc.w - 1)) / useSize
+          u[i * 2 + 1] = 1 - (rc.y + 0.5 + (1 - vv) * (rc.h - 1)) / useSize
+        }
       }
       geo.attributes.uv.needsUpdate = true
     }

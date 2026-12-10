@@ -1244,6 +1244,40 @@ export class GameAudio {
     } catch { /* контекст закрыт */ }
   }
 
+  /** v206 «ЗВУК ЛЕСА» (запрос юзера: «идеи очень нравятся, но почему
+   *  бы и нет»): шелест листвы, когда игрок в лесу. Ветер — это
+   *  низкий гул (lowpass 700 Гц); листва в кронах — ВЫСОКИЙ шелест
+   *  (bandpass ~2.5 кГц, как настоящие листья на ветру). Громкость
+   *  плавно (0.4 с) следует за плотностью леса вокруг игрока —
+   *  чаща гудит, поляна замолкает. Отдельный узел от ветра падения:
+   *  прыжок с парашютом над лесом слышит и то, и другое. */
+  private leavesGain: GainNode | null = null
+  leaves() {
+    if (!this.ctx || !this.master || this.leavesGain) return
+    const ctx = this.ctx
+    const src = ctx.createBufferSource()
+    src.buffer = this.noiseBuffer(3)
+    if (!src.buffer) return
+    src.loop = true
+    const bp = ctx.createBiquadFilter()
+    bp.type = 'bandpass'; bp.frequency.value = 2500; bp.Q.value = 0.7
+    const g = ctx.createGain()
+    g.gain.value = 0.0
+    src.connect(bp); bp.connect(g); g.connect(this.master)
+    src.start()
+    this.leavesGain = g
+    this.ambientNodes.push(src, g)
+  }
+  /** громкость листвы по плотности леса 0..1 (вызов ~4 р/с из game) */
+  leavesSet(k: number) {
+    if (!this.ctx || !this.leavesGain) return
+    // медленное дыхание громкости (0.4 с) — вход/выход из чащи
+    const v = Math.max(0, Math.min(1, k)) * 0.30
+    try {
+      this.leavesGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.4)
+    } catch { /* контекст закрыт */ }
+  }
+
   stopAmbient() {
     this.ambientNodes.forEach(n => {
       try { (n as OscillatorNode).stop?.() } catch { /* noop */ }
@@ -1251,6 +1285,7 @@ export class GameAudio {
     })
     this.ambientNodes = []
     this.windGain = null
+    this.leavesGain = null
   }
 
   win() {
