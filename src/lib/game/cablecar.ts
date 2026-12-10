@@ -145,11 +145,18 @@ interface Cabin {
   dir: number        // знак движения по d (= side)
   collider: Collider // динамический коллайдер кабины
   playerIn: boolean
+  /** v205: маятник подвеса (угол, рад) + его скорость */
+  sw?: number
+  swv?: number
+  /** v205: прошлая скорость (для силы разгона у станций) */
+  pv?: number
 }
 
 export class CableCarSystem {
   cabins: Cabin[] = []
   private scene: THREE.Scene
+  /** v205: общее время системы (для фаз порывов) */
+  private tS = 0
 
   constructor(scene: THREE.Scene, hi: boolean) {
     this.scene = scene
@@ -182,7 +189,32 @@ export class CableCarSystem {
     c.collider.y1 = p.y + 2.05
   }
 
+  /** v205 «ЖИВАЯ КАНАТКА»: покачивание кабин на подвесе —
+   *  маятник от ветра в пролётах + рывок разгона у станций.
+   *  Амплитуда ≤0.05 рад (≈3°): коллайдер/посадка не страдают,
+   *  кабины перестают быть «прибитыми к канату» */
+  private swingCabin(c: Cabin, dt: number) {
+    const near = Math.min(Math.abs(c.d), Math.abs(CABLE_LEN - c.d))
+    const v = speedAt(c.d) * c.dir
+    if (c.sw === undefined) { c.sw = 0; c.swv = 0; c.pv = v }
+    // «порыв ветра» вдоль трассы: две синусоиды — медленная + быстрая
+    const gust = Math.sin(c.d * 0.61 + this.tS * 1.7) * 0.5
+      + Math.sin(c.d * 0.23 - this.tS * 0.9) * 0.5
+    // сила: ветер + ускорение (станции: разгон/торможение)
+    const drive = (gust * 0.030 + (v - (c.pv ?? v)) * 0.026) * 60 * dt
+    c.swv = (c.swv ?? 0) + drive
+    c.swv *= Math.pow(0.30, dt)      // демпфер: качание гасится за ~1-2 с
+    c.sw = (c.sw ?? 0) + (c.swv ?? 0) * 60 * dt
+    c.sw = Math.max(-0.05, Math.min(0.05, c.sw))
+    c.pv = v
+    // у станций амплитуда вдвое меньше (кабины ползут — качать нечего)
+    const k = near < 24 ? 0.5 : 1
+    c.mesh.rotation.z = (c.sw ?? 0) * k
+    c.mesh.rotation.x = (c.sw ?? 0) * 0.35 * Math.cos(this.tS * 0.8 + c.d)
+  }
+
   update(dt: number, player: PlayerController) {
+    this.tS += dt
     for (const c of this.cabins) {
       // движение: на канате side=+1 едем A→B (d растёт), side=−1 — обратно
       const v = speedAt(c.d) * c.dir
@@ -191,6 +223,7 @@ export class CableCarSystem {
       if (c.d >= CABLE_LEN) { c.d = CABLE_LEN; c.side = -1; c.dir = -1 }
       if (c.d <= 0) { c.d = 0; c.side = 1; c.dir = 1 }
       this.placeCabin(c)
+      this.swingCabin(c, dt)
       // пассажир едет вместе с кабиной
       if (c.playerIn) {
         const p = cabinFloorAt(c.d, c.side)

@@ -39,6 +39,15 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'oak_group_lod', file: 'oak_group_lod.glb' },   // 3.9К
   { key: 'birch_lod', file: 'birch_scan_lod.glb' },      // 5.2К
   { key: 'bush_lod2', file: 'bush_lod2.glb' },           // 17.6К
+  // ---- v205 «ЛЕС КАК В v178-ССЫЛКАХ»: ПОЛНЫЕ сканы из ссылок —
+  // в ките ПЕРВЫМИ после P0-масса (v205: до героев! на медленном
+  // железе герои 792К парсются минутами, а эти ключи нужны
+  // рассадке леса — ставим их раньше дуба-героя);
+  // масса: берёза-скан 13К целиком + Savernake 792→21К + tree-scan 369К
+  { key: 'birch_full', file: 'birch_scan.glb' },     // берёза-скан ПОЛНЫЙ 13К (ссылка v178)
+  { key: 'oak_savlod', file: 'oak_scan_lod.glb' },   // Savernake-дуб: 792К → 21К (ссылка v178)
+  { key: 'tree_full', file: 'tree_scan.glb' },       // tree-scan ПОЛНЫЙ 369К (ссылка v178), редко
+  { key: 'twist_lod', file: 'birch_twist_lod.glb' }, // twist-берёза 13К (ссылка v178)
   // ---- P2: ГЕРОИ (сканы) — одиночные экземпляры ----
   { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (герой)
   { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (герой)
@@ -98,8 +107,20 @@ const natCbs: (() => void)[] = []
 // не дожидался свапа и видел «старые» примитивы. Теперь после
 // первых 10 загруженных срабатывает p0-коллбек: свап происходит
 // за секунды с начала матча, герои продолжают грузиться в фоне.
+// v205: +4 ПОЛНЫХ скана из ссылок v178 — они нужны САМОЙ рассадке
+// леса, значит должны быть в P0 (рассадка ждёт готовности P0).
+// Упавшие (60с таймаут) вычёркиваются — свап не блокируется.
 const P0_KEYS = new Set(['pine_lod2', 'oak_group_lod2', 'birch_lod2', 'bush_lod3', 'grass_lod',
-  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2'])
+  'pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
+  'birch_full', 'oak_savlod', 'tree_full', 'twist_lod'])
+/** v205: эти ключи — ПОЛНЫЕ сканы из v178-ссылок: атлас 2048 им
+ *  положен обязательно (их ставим «как в исходнике»); и при
+ *  упаковке им нужны нормали (полные сканы несут normalMap) */
+const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
+  'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
+  'fern_beech', 'fern_polypody', 'fern_grass',
+  'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom',
+  'oak_full', 'birch_full', 'tree_full', 'twist_lod', 'oak_savlod'])
 const p0Cbs: (() => void)[] = []
 let p0Fired = false
 export function onNatureP0(cb: () => void): void {
@@ -120,7 +141,7 @@ function p0Check(): void {
  *  индикатора загрузки. 9 моделей: сосна/дуб/берёза (детальная+
  *  масс), кусты, трава. */
 export function natureP0Progress(): number {
-  const TOTAL = 9
+  const TOTAL = 13
   return Math.min(1, (TOTAL - P0_KEYS.size) / TOTAL)
 }
 /** живые микшеры анимированной растительности */
@@ -188,11 +209,6 @@ function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow
 // — 1024-атлас резал исходные текстуры массовых деревьев вдвое)
 const ATLAS = 2048
 const ATLAS_HD = 2048
-/** v196: какие ключи грузить с HD-атласом (ближняя зона + герои) */
-const HD_KEYS = new Set(['pine_lod', 'oak_group_lod', 'birch_lod', 'bush_lod2',
-  'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
-  'fern_beech', 'fern_polypody', 'fern_grass',
-  'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom'])
 /** v193 ДИАГНОСТИКА: причина последнего pack-фейла (для report) */
 let pkNullReason = ''
 /**
