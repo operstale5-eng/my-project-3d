@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react'
 import { useGameStore } from '@/store/gameStore'
-import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor } from '@/lib/game/constants'
+import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor, GAME_VERSION } from '@/lib/game/constants'
 import CoopTab from './CoopTab'
 
 export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') => void }) {
@@ -52,7 +52,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
 
       {/* верхняя полоса */}
       <header className="relative z-10 flex items-center justify-between px-6 py-3 border-b border-white/10">
-        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v16.0 «ЗАПРАВКА»</div>
+        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · {GAME_VERSION}</div>
         <div className="text-xs text-white/50">
           <span className="text-green-400">●</span> ЛОКАЛЬНЫЙ РЕЖИМ · БЕЗ СЕТИ
         </div>
