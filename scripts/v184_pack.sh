@@ -32,7 +32,11 @@ print('[cfg] cli-секция добавлена')
 PY
 
 cd desktop-app
-rm -rf .tmp
+# v213-ФИКС УПАКОВКИ: neu build падал на .tmp/файлах (500/ENOENT).
+# .tmp — рабочая копия neu CLI (конфиг/бинники), обновляется при
+# neu update. ЛЕЧЕНИЕ: перед build СИНХРОНИЗИРУЕМ конфиг в .tmp
+# (если .tmp нет — neu создаст сам) и НЕ удаляем его целиком.
+if [ -d .tmp ]; then cp -f neutralino.config.json .tmp/neutralino.config.json; fi
 echo "=== neu build (упаковка resources.neu) ==="
 "$NEU" build --release 2>&1 | tail -15
 
