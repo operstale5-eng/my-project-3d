@@ -9,3 +9,11 @@ sf_raw/
 desktop-web/
 download/*.zip
 dev.log
+# v209.2: артефакты десктоп-сборки и входы песочницы — в git не идут
+# (exceeds GitHub 100MB: resources.neu, зипы; кеш нейтрало воспроизводим)
+desktop-app/
+cache/
+upload/
+download/
+!download/README.md
+
