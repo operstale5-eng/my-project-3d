@@ -534,7 +534,11 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
   // modulo-ремапа (в циклах выше) — срабатывание = РЕАЛЬНО ушедшие
   // в белые клетки атласа UV, а не честный tiling сырой модели
   if (isFinite(uvMin[0]) && (uvMin[0] < -0.001 || uvMax[0] > 1.001 || uvMin[1] < -0.001 || uvMax[1] > 1.001)) {
-    console.warn('[atlas-dbg] UV ЗА ПРЕДЕЛАМИ [0,1] ПОСЛЕ РЕМАПА (реальные белые клетки): u=[' + uvMin[0].toFixed(2) + ',' + uvMax[0].toFixed(2) + '] v=[' + uvMin[1].toFixed(2) + ',' + uvMax[1].toFixed(2) + '] — модель уходит в чужие/пустые клетки атласа!')
+    // v211: имя модели в варнинге (охота на «бумажные» деревья —
+    // какой именно прототип уходит в белые клетки атласа)
+    let nm = ''
+    root.traverse(o => { if (!nm && (o as THREE.Mesh).isMesh) nm = o.name || (root.name || '') })
+    console.warn('[atlas-dbg] UV ЗА ПРЕДЕЛАМИ [0,1] ПОСЛЕ РЕМАПА (реальные белые клетки): u=[' + uvMin[0].toFixed(2) + ',' + uvMax[0].toFixed(2) + '] v=[' + uvMin[1].toFixed(2) + ',' + uvMax[1].toFixed(2) + '] — модель уходит в чужие/пустые клетки атласа! [' + (root.name || nm) + ']')
   }
   if (!merged) {
     // v193 ДИАГНОСТИКА: собрать подписи атрибутов — mergeGeometries
