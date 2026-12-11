@@ -32,6 +32,7 @@ print('[cfg] cli-секция добавлена')
 PY
 
 cd desktop-app
+rm -rf .tmp
 echo "=== neu build (упаковка resources.neu) ==="
 "$NEU" build --release 2>&1 | tail -15
 
