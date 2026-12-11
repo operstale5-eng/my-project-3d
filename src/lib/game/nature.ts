@@ -40,12 +40,37 @@ const NATURE_FILES: { key: string; file: string }[] = [
   // — birch_scan_lod (5.2К, тот же скан). birch_lod2 больше НЕ
   // грузится вовсе (−152КБ, −клетка атласа). Высоты идентичны
   // (15.2-15.3 м) — swap безопасен, рассадка не менялась.
-  { key: 'birch_scan', file: 'birch_scan.glb' },         // v210+v211 МАССА: густой скан берёзы (8/10); birch_lod2 снят (4/10 «бумага»),
-  // v211 «ОПЯТЬ БУМАГА»: birch_scan_lod (LOD-даунскейл того же
-  // скана) на живом пайплайне выглядел ПЛОСКИМ (VLM: белая изнанка,
-  // нет ствола — совпадает со скрином юзера «полоса вдоль дороги»).
-  // LOD-вариант УДАЛЁН: дальняя зона теперь получает ПОЛНЫЙ скан
-  // birch_scan (13К трис — терпимо; атлас один, VRAM не растёт).
+  // v213 «УДАЛИ БУМАГУ — ФИНАЛ»: birch_scan СНЯТ из кита. Это была
+  // МАССОВАЯ берёза (лиственная масса 3990/11077 деревьев) — и она
+  // давала «бумагу» на скринах юзера: белёсые «лопухи» листвы за
+  // дорогой у Лугового (VLM-вердикт по живому скрину: «плоские
+  // белые полупрозрачные лопухи, редкие зелёные фрагменты»).
+  // Причина: leaves-материал у неё BLEND (полупрозрачное облако
+  // скана) — при упаковке в атлас + alphaTest 0.4 на дальних мипах
+  // альфа размывается → листва рвётся в белёсые плоскости.
+  // В изолированном рендере (v210-пруф) она была 8/10 — но в игре
+  // шла через packModel/атлас. Юзер 25+ сессий просил «просто
+  // удали» — удалена полностью: не грузится, не занимает атлас/VRAM.
+  // Лиственная масса теперь отсутствует; лес = хвойные сканы
+  // (pine_lod2, зелёные — ок по скринам) + дубы/сосны-герои.
+  // Это же −35% инстансов = разгрузка GPU (58М трис/кадр → меньше).
+  // ------------------------------------------------------------
+  // v214 «ВЕРНУТЬ ДЕРЕВЬЯ»: юзер прислал скрины v213 — «бумаги» нет,
+  // но деревни стоят среди ГОЛЫХ полей (4002/11194 спотов пустые
+  // после снятия массы берёз). Возврат — НОВОЙ массой с A/B-выбором
+  // (зонд v214_ab_trees, изоляция 880×500 + VLM):
+  //   birch3_sf 8/10 — победитель: сквозные ветви, глубина кроны,
+  //     берёзовая кора; 13.4К трис (в 2.4× легче берёз-скана 32К),
+  //     4 текстуры. BLEND-листва — теперь БЕЗОПАСНА: v214-фикс
+  //     атласа квантует её альфу (α<0.5→0, ≥0.5→255) — мипы больше
+  //     не рвут крону в «лопухи» (корень всей 25-сессийной истории).
+  //   oak_sf 6/10 — геройской рощей (объёмная крона, OPQ-листва).
+  //   Провалились: birch_sf 1/10 (красные подушки), twist_lod 2/10
+  //   (пень без кроны), oak_group_lod 3/10 (лоскуты), tree_scan_lod
+  //   (битый GLB: Malformed buffer data).
+  // Бюджет массы: birch3_sf 13.4К трис ≈ на спот — как хвойная зона;
+  // общий трис/кадр держим ≤ уровня v213-пруфа (никаких 58М).
+  { key: 'birch3_sf', file: 'birch3_sf.glb' },         // v214 МАССА лиственных (8/10, 13.4К трис)
   { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
   { key: 'grass_lod', file: 'grass_lod.glb' },           // 775 (трава)
   // ---- P1: детализация ближней зоны + кусты ----
@@ -86,6 +111,7 @@ const NATURE_FILES: { key: string; file: string }[] = [
   // −4 атласа 2048 в VRAM).
   // ---- P2: ГЕРОИ (сканы) — одиночные экземпляры ----
   { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (герой)
+  { key: 'oak_sf', file: 'oak_sf.glb' },        // v214 герой-дуб 2-го сорта (A/B 6/10, OPQ-листва; каждый 2-й герой)
   { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (герой)
   { key: 'bush', file: 'bush_scan.glb' },        // куст-скан (герой зарослей)
   // ---- P2: АНИМИРОВАННЫЕ (клоны, не инстансы) ----
@@ -145,12 +171,15 @@ const natCbs: (() => void)[] = []
 // v205: +4 ПОЛНЫХ скана из ссылок v178 — они нужны САМОЙ рассадке
 // леса, значит должны быть в P0 (рассадка ждёт готовности P0).
 // Упавшие (60с таймаут) вычёркиваются — свап не блокируется.
-const P0_KEYS = new Set(['pine_lod2', 'birch_scan', 'bush_lod3', 'grass_lod',
-  'pine_lod', 'bush_lod2'])
+// v214: birch3_sf в P0 — рассадка массы лиственных ждёт ЕЁ готовности
+const P0_KEYS = new Set(['pine_lod2', 'bush_lod3', 'grass_lod',
+  'pine_lod', 'bush_lod2', 'birch3_sf'])
 /** v205: эти ключи — ПОЛНЫЕ сканы из v178-ссылок: атлас 2048 им
  *  положен обязательно (их ставим «как в исходнике»); и при
- *  упаковке им нужны нормали (полные сканы несут normalMap) */
-const HD_KEYS = new Set(['pine_lod', 'bush_lod2',
+ *  упаковке им нужны нормали (полные сканы несут normalMap)
+ *  v214: birch3_sf — та же лига (4 текстуры 4K + BLEND-листва:
+ *  атлас 2048 обязателен, иначе мип-квантование съест листву) */
+const HD_KEYS = new Set(['pine_lod', 'bush_lod2', 'birch3_sf', 'oak_sf',
   'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
   'fern_beech', 'fern_polypody', 'fern_grass',
   'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom'])
@@ -269,6 +298,7 @@ function packShelf(
   texList: THREE.Texture[],
   atlasSize: number,
   bgHost: boolean,
+  blendSet?: Set<THREE.Texture>,
 ): { canvas: HTMLCanvasElement; rect: { x: number; y: number; w: number; h: number }[] } {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = atlasSize
@@ -322,6 +352,26 @@ function packShelf(
       } catch { /* хост не достался — прямоугольник прозрачный */ }
     }
     try { ctx.drawImage(it.tex.image as CanvasImageSource, x, y, w, h) } catch { /* битая картинка */ }
+    // v214 «НЕ БУМАГА В АТЛАСЕ»: квантование альфы полупрозрачных
+    // (BLEND) лиственных текстур при упаковке в атлас. Корень «бумаги»
+    // всех сессий: у BLEND-листвы альфа ~0.3-0.7 — мипы атласа
+    // усредняют её с фоном → на mipmap-уровнях альфа падает ниже
+    // alphaTest 0.4 ВЕЗДЕ → крона исчезает, остаются белёсые плоскости
+    // («лопухи»). Квантование (α<0.5→0, α≥0.5→255) делает кромку
+    // листа резкой на всех мипах: alphaTest честно пропускает лист
+    // и режет пустоту. Прозрачные (0.3) текстуры больше не рвутся.
+    if (blendSet?.has(it.tex)) {
+      try {
+        const d = ctx.getImageData(x, y, w, h)
+        const a = d.data
+        let hits = 0
+        for (let k = 3; k < a.length; k += 4) {
+          if (a[k] < 128) { if (a[k] !== 0) { a[k] = 0; hits++ } }
+          else if (a[k] !== 255) { a[k] = 255; hits++ }
+        }
+        if (hits > 0) { d.data.set(a); ctx.putImageData(d, x, y) }
+      } catch { /* прямоугольник не прочитался — оставляем как есть */ }
+    }
     x += w; mx = Math.max(mx, x); if (h > shelfH) shelfH = h
   }
   return { canvas, rect }
@@ -344,6 +394,9 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
   const cellFor = new Map<THREE.Texture, number>()
   const normalList: THREE.Texture[] = []
   const normalFor = new Map<THREE.Texture, number>()
+  // v214: текстуры ПОЛУПРОЗРАЧНЫХ материалов (BLEND-листва) — их
+  // альфа квантуется при упаковке (фикс «бумаги», см. packShelf)
+  const blendSet = new Set<THREE.Texture>()
   for (const m of meshes) {
     const mats = Array.isArray(m.material) ? m.material : [m.material]
     for (const mat of mats) {
@@ -351,6 +404,7 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
       if (std.map && !cellFor.has(std.map)) {
         cellFor.set(std.map, texList.length)
         texList.push(std.map)
+        if (std.transparent) blendSet.add(std.map)
       }
       if (std.normalMap && !normalFor.has(std.normalMap)) {
         normalFor.set(std.normalMap, normalList.length)
@@ -379,7 +433,7 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
     if (maxW <= 1024 && maxH <= 1024 && area * 1.15 <= 1024 * 1024) want = 1024
     useSize = Math.min(2048, Math.max(useSize, want))
   }
-  const base = packShelf(texList, useSize, true)
+  const base = packShelf(texList, useSize, true, blendSet)
   const rect = base.rect
   const canvas = base.canvas
   // v179: качество атласа — мипмапы обязательны (вдали не рябит)
@@ -932,7 +986,16 @@ export function updateNatureShadowCulling(playerX: number, playerZ: number): voi
 //  • деревья — 700 м (дальше их прячет туман 950-1150 м).
 // Итерации: ~9 видов × ≤64 ячейки — копейки на фоне кадра.
 // ------------------------------------------------------------
-const CELL_VIS_TREES = 700
+// v213 «FPS»: деревья — 500 м вместо 700 (дальше туман high 950
+// всё равно съедает детали, а вершинная нагрузка инстансов —
+// главная статья кадра: 58М трис при взгляде с высоты). −30%
+// дистанции ≈ −51% площади ≈ вдвое меньше деревьев в кадре.
+// v214 «ВЕРНУТЬ ДЕРЕВЬЯ БЕЗ ПОТЕРИ FPS»: возврат массы лиственных
+// (+3948 спотов × 13.4К трис) поднял кадр до 44.6М трис (пруф-зонд
+// v214_proof2). Бюджет — уровень v213-пруфа (15-23М): дальняя зона
+// в тумане 950 м не читается → 500 → 250 м (−75% видимой площади от v213).
+// Спавн-зона 250 м выглядит полной чащей, горизонт закрывает туман (low 620).
+const CELL_VIS_TREES = 250
 const CELL_VIS_SMALL = 170
 const CELL_VIS_DECOR = 300
 export function updateNatureCellVisibility(playerX: number, playerZ: number): void {
