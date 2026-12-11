@@ -3,10 +3,10 @@
 // Оригинальная игра в жанре battle royale (офлайн, с ботами)
 // ============================================================
 
-/** v209.1: единый источник версии игры. Меняется ЗДЕСЬ, виден в
+/** v210: единый источник версии игры. Меняется ЗДЕСЬ, виден в
  * меню (MainMenu) и паспорте релиза. До этого в MainMenu был
  * жёсткий «v16.0 ЗАПРАВКА», протухший после ~200 релизов. */
-export const GAME_VERSION = 'v209.1 «ОСТРОВ ГРОЗЫ»'
+export const GAME_VERSION = 'v210 «НЕ БУМАЖНЫЙ ЛЕС»'
 
 export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket' | 'bolt' | 'flare'
 export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular' | 'crossbow' | 'flare'

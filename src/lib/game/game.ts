@@ -1264,7 +1264,11 @@ export class Game {
       for (const sp of NATURE_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
-        const nearSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z) < 350
+        const dSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z)
+        const nearSpawn = dSpawn < 350
+        // v210: дальняя зона (>140 м от спавна) — birch_scan_lod,
+        // ближняя — полный birch_scan (густой, «не бумажный»)
+        const far = dSpawn > 140
         // v193: hi2 — детальный скан на КАЖДЫЙ спот (качество по
         // всему горизонту, а не только у спавна); low — v188-микс
         // v193 (возвращено v200 по репорту юзера: новые деревья не
@@ -1279,21 +1283,20 @@ export class Game {
         // (не скан!) и lod2 — только fallback/low.
         let keys: string[]
         if (sp.conifer) {
+          // v210: nearSpawn-зона — детальный скан + герой-пихта PH
           keys = (hi2 || nearSpawn)
-            ? ['pine_lod', 'pine_lod2']
+            ? ['pine_lod', 'pine_lod2', 'fir_tree']
             : ['pine_lod2']
         } else {
-          // v208 «УДАЛИ ЭТИ ДЕРЕВЬЯ» (репорт со скринами): из лиственной
-          // массы СНЯТЫ oak_group («дуб» из плоских листьев-осколков —
-          // зелёная гряда лоскутов на скрине) и birch_lod (декимированный
-          // скан берёзы — выцветшие рваные куски). Масса теперь ТОЛЬКО
-          // целостная birch_lod2 (1.6К, без декимации); nearSpawn-зона
-          // (двор у спавна) — герой-сканами дуба/сосны, как и было.
-          // v208-ИТОГ: вся лиственная масса (ближняя зона и даль) —
-          // ЦЕЛОСТНАЯ birch_lod2; рваных/deкимированных моделей
-          // (birch_lod) и плосколистных «дубов» (oak_group*) в массе
-          // больше нет вообще. Крупные одиночные — героями ниже.
-          keys = ['birch_lod2']
+          // v208 «УДАЛИ ЭТИ ДЕРЕВЬЯ»: oak_group/birch_lod сняты.
+          // v210 «НЕ БУМАЖНЫЕ» (репорт: «зеленые как бумага —
+          // удали их»): масса была birch_lod2 (плоские треугольные
+          // кроны-«бумага» на скрине юзера). Теперь масса —
+          // birch_scan (густой объёмный скан, 8/10), дальняя зона —
+          // birch_scan_lod; nearSpawn — как у хвойных, героями.
+          keys = (hi2 || nearSpawn)
+            ? ['birch_scan', 'birch_scan_lod']
+            : (far ? ['birch_scan_lod'] : ['birch_scan', 'birch_scan_lod'])
         }
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         for (const k of keys) {
