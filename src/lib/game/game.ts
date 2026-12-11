@@ -131,6 +131,12 @@ export interface HUDState {
   vehicleSpot: boolean
   fps: number
   renderPct: number
+  /** v212: имя GPU (UNMASKED_RENDERER_WEBGL) для HUD */
+  gpuInfo: string
+  /** v212: «CPU+GPUмс» раскладка кадра — пруф для юзера/отчёта */
+  frameMs: string
+  drawCalls: number
+  tris: number
   smokes: number          // дымовые гранаты в запасе
   molotovs: number        // коктейли Молотова
   flashes: number         // v13: светошумовые «ЗАРЯ»
@@ -1136,8 +1142,14 @@ export class Game {
   // ---- АДАПТИВНОЕ РАЗРЕШЕНИЕ: стабильный ФПС ----
   private basePixelRatio = 1
   private renderScale = 1
+  /** v212: имя GPU из UNMASKED_RENDERER_WEBGL — для HUD */
+  private gpuInfo = ''
   private fpsAvg = 60
   private scaleTimer = 0
+  /** v212: анти-пинг-понг — метка последней смены качества (мс) */
+  private lastScaleChange = 0
+  /** v212: копим доказательства устойчивого запаса FPS перед подъёмом */
+  private upsReadyMs = 0
   /** v195: сколько ступеней теневой карты сброшено (2048→1536→1024)
    *  до снижения разрешения; телеметрия в HUD-стате */
   shadowDrops = 0
@@ -1433,54 +1445,19 @@ export class Game {
         }
         console.log('[nature] v199 вороны:', this.crows.length)
       }
-      // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
-      // v202 ВОЗВРАТ (репорт юзера: «удалил мои лучшие деревья») —
-      // как было в v200 до v201
+      // ---- 4. РОЩА У ЛУГОВОГО: УДАЛЕНО v212 ----
+      // Юзер 25 сессий просил убрать «бумажные/висящие в воздухе»
+      // деревья (скрины: белые кроны без стволов у спавна). VLM-разбор
+      // по пайплайн-рендеру: аним-деревья (oak_wind/blossom_wind/
+      // node_*) издают «плоскую белёсую изнанку». Киты v178 несут их
+      // как клоны (не InstancedMesh) — убраны ВСЕ аним-деревья
+      // (роща Лугового + посёлки). Лес остаётся сканами берёз/сосен
+      // (полные, объёмные). blossom_wind (розовое цветение) издалека
+      // читался как «белая бумажная крона» — главный виновник у спавна.
       let anim = 0
-      {
-        const ZC = -250, ZX = -180, R = 26
-        for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
-          for (let i = 0; i < 2; i++) {
-            const a = rand() * Math.PI * 2
-            const rr = 2 + rand() * (R * 0.35)
-            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-            const y = meshY(x, z)
-            if (!isFinite(y)) continue
-            const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-            if (!g) continue
-            g.position.set(x, y - 0.15, z)
-            this.scene.add(g)
-            anim++
-          }
-        }
-      }
-      // ---- 4b. v193: АНИМ-ДЕРЕВЬЯ У ВСЕХ ПОСЁЛКОВ ----
-      // v202 ВОЗВРАТ как в v200 (node_* — «лучшие деревья» юзера)
-      // v205 «ГУЩЕ»: было 2 дерева/посёлок (по 1 на вид) — теперь
-      // рощица 4-6 (2-3 на вид) вокруг жилых: деревья у домов
-      // «как в ссылки v178» и заметны в каждом посёлке
-      {
-        let atowns = 0
-        for (const t of this.world.towns) {
-          if (!['village', 'town', 'farm', 'sanatorium'].includes(t.kind)) continue
-          for (const [key, h0, h1] of [['node_oak_wind', 10, 14], ['node_tree_wind', 9, 13]] as [string, number, number][]) {
-            const per = 2 + Math.floor(rand() * 2)   // v205: 2-3 на вид
-            for (let q = 0; q < per; q++) {
-              const a = rand() * Math.PI * 2
-              const rr = t.radius * (1.15 + rand() * 0.2)
-              const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
-              const y = meshY(x, z)
-              if (!isFinite(y) || isWater(x, z)) continue
-              const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-              if (!g) continue
-              g.position.set(x, y - 0.15, z)
-              this.scene.add(g)
-              atowns++
-            }
-          }
-        }
-        if (atowns) console.log('[nature] v205 аним-деревья у посёлков:', atowns)
-      }
+      // ---- 4b. АНИМ-ДЕРЕВЬЯ У ПОСЁЛКОВ: УДАЛЕНО v212 (см. 4) ----
+      // Та же причина: «белёсая изнанка» аним-деревьев = «бумажные»
+      // кроны на скринах юзера. Лес вокруг посёлков остаётся сканами.
       // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
       // пучки у жилых кварталов: живая трава видна там, где игрок
       // ходит чаще всего; 12 микшеров на город — по бюджету CPU
@@ -1593,8 +1570,8 @@ export class Game {
       // v191: коллайдеры стволов у дорог ставит процедурный слой
       // (buildProceduralForest → addCollidersToGrid внутри procforest.ts)
       // — всегда ровно под поставленным деревом, «капсул Unity» нет
-      console.log('[nature] v185 ПОЛНАЯ ИНТЕГРАЦИЯ НА ВСЮ КАРТУ:', trees, 'деревьев,', oaks, 'дубов-великанов,',
-        bushes, 'кустов,', anim, 'аним-деревьев,', grass, 'трав | пулы:', JSON.stringify(natureInstCounts()),
+      console.log('[nature] v212 ЛЕС (аним-деревья удалены):', trees, 'деревьев,', oaks, 'дубов-великанов,',
+        bushes, 'кустов,', grass, 'аним-трав | пулы:', JSON.stringify(natureInstCounts()),
         '| ячеек-мешей:', natureCellMeshes(), '(фрустум-каллинг вкл, тени только у деревьев)')
     }).catch(() => { /* природа необязательна */ })
   }
@@ -1656,28 +1633,10 @@ export class Game {
           console.warn('[props] колесо «Припять» НЕ собрано (кабинок 0) — остаётся процедурное')
         }
       }
-      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу (со скринов игрока) ----
-      // v202 ВОЗВРАТ (репорт юзера: «лучшие деревья» — как в v200)
-      // ВАЖНО: ключи node_* грузит loadNatureKit — он мог ещё не
-      // закончиться (гонка параллельных промисов). Ждём ЕГО.
-      loadNatureKit().then(natOk => {
-        if (!natOk || this.disposed) return
-        const ZC = -250, ZX = -180
-        let n = 0
-        for (const [key, cnt, h0, h1] of [['node_oak_wind', 3, 10, 14], ['node_tree_wind', 3, 9, 13]] as [string, number, number, number][]) {
-          for (let i = 0; i < cnt; i++) {
-            const a = this.rand() * Math.PI * 2
-            const rr = 4 + this.rand() * 18
-            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-            const g = buildNatureInstance(key, h0 + this.rand() * (h1 - h0))
-            if (!g) continue
-            g.position.set(x, terrainHeight(x, z) - 0.15, z)
-            this.scene.add(g)
-            n++
-          }
-        }
-        console.log('[props] Node_Art деревья в рощу:', n)
-      }).catch(() => { })
+      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу: УДАЛЕНО v212 ----
+      // Та же причина «бумажных» крон (белёсая изнанка аним-деревьев,
+      // скрины юзера: «деревья висят в воздухе» у Лугового).
+      // Кит не ждём — экономия загрузки.
       // ---- 3. HQ ОКНА на фронтонах жилых домов ----
       // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М ОТ ЗДАНИЙ»: окна ставились
       // по terrainHeight + смещение GLB-origin (до 3-4 м в
@@ -1819,6 +1778,21 @@ export class Game {
     // юзера (игра будет «на CPU»); см. gpudetect.ts
     detectGPU()
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ, powerPreference: 'high-performance' })
+    // v212 «КАРТА РАБОТАЕТ?»: имя GPU из WebGL-расширения
+    // UNMASKED_RENDERER_WEBGL (политика Chrome: расширение доступно
+    // только СОБСТВЕННОМУ контексту — снимаем СРАЗУ после создания
+    // рендерера, до возможной потери контекста). Показывается в HUD
+    // рядом с FPS: юзер ВИДИТ, чем рендерится игра (его вопрос
+    // «работает ли моя видеокарта» — теперь ответ на экране).
+    // Резерв: RENDERER WebGL1 (маскируется в «WebKit WebGL»), WebGL2
+    // UNMASKED_VENDOR_WEBGL; пустая строка = браузер скрыл.
+    try {
+      const gl = this.renderer.getContext()
+      const ext = gl.getExtension('WEBGL_debug_renderer_info')
+      this.gpuInfo = ext
+        ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '')
+        : String(gl.getParameter(gl.RENDERER) || '')
+    } catch { this.gpuInfo = '' }
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     // v84 «РЕНДЕР ПАДАЕТ»: retina (dpr 2) = ×4 пикселей к замыву —
     // адаптивный масштаб на high проваливался к полу 0.55. Потолок
@@ -5742,34 +5716,51 @@ export class Game {
       // ТЕНЕВОЙ КАРТЫ (для глаза это мягче: тень чуть менее резкая,
       // картинка остаётся чёткой). Уровни: 2048 → 1536 → 1024 →
       // только потом renderScale. Возврат — в обратном порядке.
-      if (this.fpsAvg < 47) {
+      // v212 «ЗАВИСАЕТ КАЖДЫЕ 2 СЕКУНДЫ» (репорт юзера, 9-й день):
+      // контроллер дёргал тень/масштаб
+      // КАЖДЫЕ 2-2.5с: dispose+null теневой карты = РЕАЛЛОКАЦИЯ
+      // 2048²×4Б и перекомпиляция шейдеров = МИКРОФРИЗ. Плюс сам
+      // пинг-понг 55%→70%→55% выглядел «расслабленным» рендером.
+      // ЛЕЧЕНИЕ: гистерезис с двойным порогом — вниз только при
+      // ДЕЙСТВИТЕЛЬНО низком (<45) и мгновенно, вверх — только после
+      // 4с УСТОЙЧИВОГО запаса (>62), и НЕ ЧАЩЕ раза в 12с на смену;
+      // тень реаллоцируется максимум 1 раз в 30с. Никаких дёрганий.
+      const now = performance.now()
+      const sinceLast = (now - this.lastScaleChange) / 1000
+      if (this.fpsAvg < 45) {
         const sun = this.sunLight
-        if (sun && sun.shadow.mapSize.x > 1024) {
+        if (sun && sun.shadow.mapSize.x > 1024 && sinceLast > 30) {
+          // тень: одна ступень вниз, не чаще 30с (реаллокация дорога)
           sun.shadow.mapSize.set(sun.shadow.mapSize.x === 2048 ? 1536 : 1024, sun.shadow.mapSize.x === 2048 ? 1536 : 1024)
           sun.shadow.map?.dispose(); sun.shadow.map = null
-          this.scaleTimer = 2.5
+          this.scaleTimer = 12; this.lastScaleChange = now
           this.shadowDrops++
-        } else if (this.renderScale > 0.55) {
+        } else if (this.renderScale > 0.55 && sinceLast > 12) {
           // проседает — снижаем разрешение рендера (плавность важнее)
           this.renderScale = Math.max(0.55, this.renderScale - 0.1)
           this.applyRenderScale()
-          this.scaleTimer = 2.5
-        } else { this.scaleTimer = 0.75 }
-      } else if (this.fpsAvg > 58) {
-        // запас есть — возвращаем: сначала разрешение, потом тень
-        if (this.renderScale < 1) {
-          this.renderScale = Math.min(1, this.renderScale + 0.06)
+          this.scaleTimer = 12; this.lastScaleChange = now
+        } else { this.scaleTimer = 3 }
+      } else if (this.fpsAvg > 62) {
+        // запас: копим доказательства 4с, потом ОДНА ступень вверх
+        this.upsReadyMs += this.scaleTimer * 1000 + dt * 1000
+        if (this.upsReadyMs < 4000) { this.scaleTimer = 1.5; }
+        else if (this.renderScale < 1 && sinceLast > 12) {
+          this.renderScale = Math.min(1, this.renderScale + 0.1)
           this.applyRenderScale()
-          this.scaleTimer = 2.0
-        } else if (this.sunLight && this.sunLight.shadow.mapSize.x < 2048) {
+          this.upsReadyMs = 0; this.scaleTimer = 12; this.lastScaleChange = now
+        } else if (this.sunLight && this.sunLight.shadow.mapSize.x < 2048 && sinceLast > 30) {
           const nx = this.sunLight.shadow.mapSize.x === 1024 ? 1536 : 2048
           this.sunLight.shadow.mapSize.set(nx, nx)
           this.sunLight.shadow.map?.dispose(); this.sunLight.shadow.map = null
-          this.scaleTimer = 2.0
+          this.upsReadyMs = 0; this.scaleTimer = 30; this.lastScaleChange = now
           this.shadowDrops--
-        } else { this.scaleTimer = 0.75 }
+        } else { this.upsReadyMs = 0; this.scaleTimer = 3 }
       } else {
-        this.scaleTimer = 0.75
+        // 45-62: зона покоя — ничего не трогаем (раньше здесь был
+        // пинг-понг 47↔58). Плавность без дёрганий.
+        this.upsReadyMs = 0
+        this.scaleTimer = 3
       }
     }
 
@@ -7479,6 +7470,13 @@ export class Game {
       vehicleSpot: this.spotSearchOn,
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),
+      gpuInfo: this.gpuInfo,
+      /** v212 «ОТЧЁТ-ПРУФ»: ms-раскладка кадра для HUD (title):
+       *  updateMs=CPU-логика + renderMs=GPU-проход. Юзер шлёт скрин —
+       *  видно, КУДА уходят 90мс при 10 FPS */
+      frameMs: `${Math.round(this.__lastUpdateMs)}+${Math.round(this.__lastRenderMs)}мс`,
+      drawCalls: this.renderer.info.render.calls,
+      tris: this.renderer.info.render.triangles,
       smokes: this.player.inv.smokes,
       molotovs: this.player.inv.molotovs,
       flashes: this.player.inv.flashes,
