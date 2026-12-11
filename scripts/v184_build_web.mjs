@@ -144,6 +144,15 @@ cpSync(
   path.join(OUT, 'assets/v187/textures'),
   { recursive: true },
 )
+// v191 «ФОТО 3.0» (210-фикс десктопа): все 33 фото-текстуры зданий —
+// текстуры.ts resolvePhotoUrl маппит v187→v191; без каталога v191
+// десктоп-бандл тихо падал на canvas-fallback (смок-лог 404)
+mkdirSync(path.join(OUT, 'assets/v191/textures'), { recursive: true })
+cpSync(
+  path.join(ROOT, 'public/assets/v191/textures'),
+  path.join(OUT, 'assets/v191/textures'),
+  { recursive: true },
+)
 
 // ---------- 6. финальный CSS ----------
 writeFileSync(path.join(OUT, 'app.css'), varsCss + fontCss + outCss)
