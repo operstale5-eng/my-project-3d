@@ -104,6 +104,19 @@ async function buildPacked(file) {
     const std = (Array.isArray(m.material) ? m.material[0] : m.material)
     if (std.transparent || std.alphaTest > 0) anyCutout = true
     const geo = m.geometry.clone()
+    // v215: конверсия Int16/quantized → Float32 (как packModel) —
+    // иначе mergeGeometries даёт null на meshopt-GLB
+    for (const an of ['position', 'normal', 'uv']) {
+      const at = geo.attributes[an]
+      if (at && !(at.array instanceof Float32Array)) {
+        const src = at.array
+        const scale = (src instanceof Int8Array) ? 1/127 : (src instanceof Uint8Array) ? 1/255 : (src instanceof Uint16Array) ? 1/65535 : 1/32767
+        const k = at.normalized ? scale : 1
+        const f32 = new Float32Array(at.count * at.itemSize)
+        for (let i = 0; i < f32.length; i++) f32[i] = src[i] * k
+        geo.setAttribute(an, new THREE.BufferAttribute(f32, at.itemSize))
+      }
+    }
     geo.applyMatrix4(m.matrixWorld)
     const n = geo.attributes.position.count
     if (!geo.index) geo.setIndex(Array.from({length:n},(_,i)=>i))
@@ -112,7 +125,34 @@ async function buildPacked(file) {
     const rc = rect_for(cellFor.get(std.map))
     function rect_for(k) { return base.rect[k] }
     const u = geo.attributes.uv.array
+    // v215: v206-фикс битой развёртки (как packModel nature.ts):
+    // у birch_scan-листьев UV — целые 0..65535 (утеряна дробная
+    // часть при экспорте) → листва сэмплится в ОДНУ точку (кора).
+    // Детектор: ≥90% целых И широкий диапазон → генерируем
+    // процедурную планарную UV по позиции (XZ+Y микс с шумом).
+    let lMaxU=-Infinity,lMaxV=-Infinity,lMinU=Infinity,lMinV=Infinity,intU=0,intV=0
     for (let i = 0; i < n; i++) {
+      if (u[i*2] > lMaxU) lMaxU = u[i*2]
+      if (u[i*2] < lMinU) lMinU = u[i*2]
+      if (u[i*2+1] > lMaxV) lMaxV = u[i*2+1]
+      if (u[i*2+1] < lMinV) lMinV = u[i*2+1]
+    }
+    for (let i = 0; i < n; i++) {
+      if (Math.abs(u[i*2] - Math.round(u[i*2])) < 0.005) intU++
+      if (Math.abs(u[i*2+1] - Math.round(u[i*2+1])) < 0.005) intV++
+    }
+    const brokenUV = n > 20 && intU >= n*0.9 && intV >= n*0.9 && (lMaxU-lMinU > 50 || lMaxV-lMinV > 50)
+    if (brokenUV) {
+      const pp = geo.attributes.position.array
+      for (let i = 0; i < n; i++) {
+        const px = pp[i*3], py = pp[i*3+1], pz = pp[i*3+2]
+        const top = Math.abs(py) / (Math.abs(px)+Math.abs(py)+Math.abs(pz)+1e-6)
+        const uu = top > 0.5 ? (px*0.31 + pz*0.23 + py*0.02) : (pz*0.29 + py*0.11)
+        const vv = top > 0.5 ? (py*0.27 + pz*0.05) : (px*0.33 + py*0.07)
+        u[i*2] = (rc.x + 0.5 + (uu - Math.floor(uu)) * (rc.w - 1)) / useSize
+        u[i*2+1] = 1 - (rc.y + 0.5 + (1 - (vv - Math.floor(vv))) * (rc.h - 1)) / useSize
+      }
+    } else for (let i = 0; i < n; i++) {
       let uu = u[i*2] % 1; if (uu < 0) uu += 1
       let vv = u[i*2+1] % 1; if (vv < 0) vv += 1
       u[i*2] = (rc.x + 0.5 + uu * (rc.w - 1)) / useSize
@@ -152,7 +192,7 @@ async function buildPacked(file) {
 
 // лес-прогулка: 90 деревьев (60% сосна, 40% берёза), 8-16 м, случайно
 const pine = await buildPacked('pine_lod2.glb')
-const birch = await buildPacked('birch3_sf.glb')
+const birch = await buildPacked('birch_scan.glb')
 const spots = []
 let seed = 42
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
