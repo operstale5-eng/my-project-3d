@@ -17,3 +17,7 @@ upload/
 download/
 !download/README.md
 
+
+# краш-мусор ffmpeg (155М ELF-дамп)
+core
+*.core

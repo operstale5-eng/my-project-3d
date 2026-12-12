@@ -1,9 +1,31 @@
 // ============================================================
 // Процедурный звук (WebAudio) — выстрелы, шаги, зона, эмбиент
-// Все звуки синтезируются на лету, внешних ассетов нет
+// v216 «РЕАЛИСТИЧНЫЕ ЗВУКИ ПРЯМ ВСЕ»: базовый слой — реальные
+// сэмплы из открытых источников (OpenGameArt CC0/BY, конверт OGG
+// mono 32k, public/sounds/*.ogg). Синтез остаётся ФОЛЛБЭКОМ:
+// пока сэмпл не загружен/не декодировался — играется синтез, как
+// раньше. Слой sfx: fetch + decodeAudioData + кеш AudioBuffer,
+// воспроизведение через BufferSource с rate/pitch-вариацией.
 // ============================================================
 
 type Vec3ish = { x: number; y: number; z: number }
+
+// v216: карта доступных сэмплов (ключ файла без расширения);
+// заполняется v216_sounds_manifest после загрузки — пустой
+// файл означает «синтез-фоллбэк»
+const SFX_KEYS = [
+  'rifle_shot', 'pistol_shot', 'shotgun_shot', 'suppressed',
+  'bodyhit', 'hitmarker', 'click',
+  'footstep_grass', 'footstep_gravel', 'hard_landing', 'elevator_run', 'door',
+  'thunder', 'rain', 'wind', 'waterfall', 'leaves',
+  'engine_start', 'engine_loop', 'crash', 'metal_hit', 'plane',
+  'explosion', 'shell_whistle', 'flashbang',
+  'siren', 'zone_warning',
+  'fire_crackle', 'smoke_hiss',
+  'reload', 'rocket_launch', 'parachute', 'molo_break',
+  'eat', 'pickup', 'fishing_cast', 'win', 'death',
+] as const
+type SfxKey = typeof SFX_KEYS[number]
 
 export class GameAudio {
   ctx: AudioContext | null = null
@@ -22,9 +44,100 @@ export class GameAudio {
   /** v14: поколение матча — отложенные setTimeout-звуки не играют
    * в меню после выхода из матча (guard по generation) */
   private matchGen = 0
+  // ---- v216: слой реальных сэмплов ----
+  /** декодированные буферы: ключ → AudioBuffer */
+  private sfxBufs = new Map<SfxKey, AudioBuffer>()
+  /** флаги неудачной загрузки (не ретраим каждую пулю) */
+  private sfxFailed = new Set<SfxKey>()
+  /** загрузка запущена (один раз на матч) */
+  private sfxLoadStarted = false
 
-  /** v14: матч закрыт — «хвосты» (победа/смерть/перезарядка/двери)
-   * больше не звучат в меню */
+  /** v216: загрузка ВСЕХ сэмплов одним батчем (по завершении
+   *  весь звук игры переходит на реальные записи; до этого —
+   *  синтез-фоллбэк, как раньше). Прогресс — в консоль. */
+  loadSfx() {
+    if (!this.ctx || this.sfxLoadStarted) return
+    this.sfxLoadStarted = true
+    let done = 0, okN = 0
+    const fin = () => {
+      done++
+      if (done === SFX_KEYS.length) {
+        console.log(`[audio] v216 сэмплы: ${okN}/${SFX_KEYS.length} загружено (остальное — синтез-фоллбэк)`)
+      }
+    }
+    for (const k of SFX_KEYS) {
+      const url = `/sounds/${k}.ogg`
+      fetch(url).then(r => {
+        if (!r.ok) throw new Error('HTTP ' + r.status)
+        return r.arrayBuffer()
+      }).then(ab => {
+        if (!this.ctx) throw new Error('no ctx')
+        return this.ctx.decodeAudioData(ab)
+      }).then(buf => {
+        this.sfxBufs.set(k, buf)
+        okN++
+        fin()
+      }).catch(() => {
+        this.sfxFailed.add(k)
+        fin()
+      })
+    }
+  }
+
+  /** v216: сыграть сэмпл; false — нет сэмпла (фоллбэк на синтез).
+   *  variation: 0.92..1.08 — лёгкий pitch-разброс, чтобы очередь
+   *  одинаковых выстрелов не звучала «заводской станок». */
+  private sfx(k: SfxKey, gain = 1, pan = 0, variation = true): boolean {
+    const buf = this.sfxBufs.get(k)
+    if (!buf || !this.ctx || !this.master) return false
+    try {
+      const src = this.ctx.createBufferSource()
+      src.buffer = buf
+      if (variation) src.playbackRate.value = 0.92 + Math.random() * 0.16
+      const g = this.ctx.createGain()
+      const v = Number.isFinite(gain) ? Math.max(0, Math.min(2, gain)) : 1
+      g.gain.value = v
+      let tail: AudioNode = g
+      if (pan !== 0 && Number.isFinite(pan)) {
+        const p = this.ctx.createStereoPanner()
+        p.pan.value = Math.max(-1, Math.min(1, pan))
+        g.connect(p); tail = p
+      }
+      src.connect(g)
+      tail.connect(this.master)
+      src.start()
+      src.onended = () => { try { src.disconnect(); g.disconnect(); tail.disconnect() } catch { /* already */ } }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** v216: петля (rain/wind/waterfall/leaves/engine/plane/fire) —
+   *  возвращает {src,gain,stop()} или null, если сэмпла нет. */
+  private sfxLoop(k: SfxKey, gain = 0.5): { stop(): void; gain: GainNode; src: { stop(): void; disconnect(): void } } | null {
+    const buf = this.sfxBufs.get(k)
+    if (!buf || !this.ctx || !this.master) return null
+    try {
+      const src = this.ctx.createBufferSource()
+      src.buffer = buf
+      src.loop = true
+      const g = this.ctx.createGain()
+      g.gain.value = gain
+      src.connect(g); g.connect(this.master)
+      src.start()
+      // v216: src-подобный объект {stop(), disconnect()} — совместим
+      // с полями-петлями (rainNodes и т.д.), которые зовут их напрямую
+      const srcLike = {
+        stop: () => { try { src.stop() } catch { /* already */ } },
+        disconnect: () => { try { src.disconnect(); g.disconnect() } catch { /* already */ } },
+      }
+      return { gain: g, stop: () => srcLike.stop(), src: srcLike }
+    } catch {
+      return null
+    }
+  }
+
   stopMatchSounds() {
     this.matchGen++
     // v65: лебёдка подъёмника не должна гудеть в меню после конца матча
@@ -45,6 +158,9 @@ export class GameAudio {
       this.master.gain.value = this.volume
       this.master.connect(this.ctx.destination)
       this.initialized = true
+      // v216: с первым стартом аудио качаем сэмплы (браузер уже
+      // разблокировал контекст — fetch пойдёт в фоне матча)
+      this.loadSfx()
     } catch {
       // аудио недоступно — играем без звука
     }
@@ -96,6 +212,19 @@ export class GameAudio {
   // ---------------- Выстрелы ----------------
   gunshot(cls: string, dist = 0, dir = 0, suppressed = false) {
     if (!this.ctx || !this.master) return
+    // v216 «РЕАЛИСТИЧНЫЕ ЗВУКИ»: реальный сэмпл в приоритете — класс
+    // → файл; дистанция гасит громкость (как у синтеза), глушитель
+    // берёт отдельный сэмпл. Нет сэмпла — синтез-фоллбэк ниже.
+    {
+      const { pan, gain } = this.panFromDir(dir, dist)
+      let k: SfxKey | null = null
+      if (suppressed) k = 'suppressed'
+      else if (cls === 'pistol' || cls === 'smg') k = 'pistol_shot'
+      else if (cls === 'shotgun') k = 'shotgun_shot'
+      else if (cls === 'crossbow') k = null // тетива — только синтез
+      else k = 'rifle_shot'
+      if (k && this.sfx(k, Math.min(1.15, 0.95 * gain + 0.25 * (1 - Math.min(1, dist / 300))), pan * 0.8)) return
+    }
     const ctx = this.ctx
     const t = ctx.currentTime
     const { pan, gain } = this.panFromDir(dir, dist)
@@ -230,6 +359,7 @@ export class GameAudio {
 
   /** перегрев: шипение пара из-под ствола (bandpass 2600→700, 1.6 с) */
   turretOverheat() {
+    if (this.sfx('eat', 0.6)) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const src = ctx.createBufferSource()
@@ -250,6 +380,7 @@ export class GameAudio {
 
   // ---------------- Попадания ----------------
   hitmarker() {
+    if (this.sfx('hitmarker', 0.7)) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const osc = ctx.createOscillator()
@@ -265,6 +396,7 @@ export class GameAudio {
   }
 
   bodyHit() {
+    if (this.sfx('bodyhit', 0.8)) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const src = ctx.createBufferSource()
@@ -287,6 +419,7 @@ export class GameAudio {
    *  мотор 58 Гц + шнек-скрежет 118 Гц с тремоло (зерно в ковшах),
    *  лязг пуска вверх; к хвосту — спад и стук выбега */
   elevatorRun() {
+    if (this.sfx('elevator_run', 0.65)) return   // v216: рёв нории (runT=4с, одноразовый)
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const osc = ctx.createOscillator()
@@ -353,6 +486,7 @@ export class GameAudio {
   /** v23 «ГОРН»: запуск РПГ-7 — глубокий «бах» раструба + нисходящий
    *  вой реактивной струи (шум с падающим фильтром) */
   rocketLaunch() {
+    if (this.sfx('rocket_launch', 0.7)) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     // удар запуска (низкий, с телом)
@@ -434,6 +568,7 @@ export class GameAudio {
   }
 
   reload() {
+    if (this.sfx('reload', 0.7)) return
     this.tone(500, 0.05, 0.15, 'square')
     this.later(140, () => this.tone(350, 0.06, 0.15, 'square'))
     this.later(320, () => this.tone(650, 0.05, 0.18, 'square'))
@@ -442,6 +577,7 @@ export class GameAudio {
   /** v46 «РЫБАЛКА»: cast — свист-заброс; bite — бульк-поклёвка;
    *  catch — всплеск с уловом; miss — тихий плеск («сошла») */
   fishing(kind: 'cast' | 'bite' | 'catch' | 'miss') {
+    if (kind === 'cast' && this.sfx('fishing_cast', 0.5)) return
     if (kind === 'cast') {
       this.tone(620, 0.22, 0.08, 'sine')
       this.later(180, () => this.tone(310, 0.16, 0.10, 'sine'))
@@ -461,6 +597,7 @@ export class GameAudio {
   }
 
   pickup() {
+    if (this.sfx('pickup', 0.6)) return
     this.tone(880, 0.05, 0.15, 'sine')
     this.later(60, () => this.tone(1320, 0.07, 0.12, 'sine'))
   }
@@ -483,6 +620,7 @@ export class GameAudio {
   }
 
   footstep(sprint: boolean) {
+    if (this.sfx('footstep_grass', sprint ? 0.5 : 0.34)) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const src = ctx.createBufferSource()
@@ -500,7 +638,9 @@ export class GameAudio {
 
   // чужие шаги — с панорамой и затуханием от дистанции
   footstepFar(dist: number, dir: number) {
-    if (!this.ctx || !this.master || dist > 32) return
+    if (dist > 32) return
+    { const { pan, gain } = this.panFromDir(dir, dist); if (this.sfx('footstep_gravel', gain * 0.9, pan)) return }
+    if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const src = ctx.createBufferSource()
     src.buffer = this.noiseBuffer(0.07)
@@ -521,6 +661,7 @@ export class GameAudio {
 
   // шипение дымовой гранаты
   smokeHiss() {
+    if (this.sfx('smoke_hiss', 0.5)) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const src = ctx.createBufferSource()
@@ -539,10 +680,13 @@ export class GameAudio {
   }
 
   // ---------------- Дождь и гром ----------------
-  private rainNodes: { src: AudioBufferSourceNode; gain: GainNode } | null = null
+  private rainNodes: { src: { stop(): void; disconnect(): void }; gain: GainNode } | null = null
 
   startRain() {
     if (!this.ctx || !this.master || this.rainNodes) return
+    // v216: реальная запись дождя (петля); нет — синтез-шум ниже
+    { const l = this.sfxLoop('rain', 0.0)
+      if (l) { l.gain.gain.setTargetAtTime(0.085, this.ctx.currentTime, 0.9); this.rainNodes = l; return } }
     const ctx = this.ctx
     const src = ctx.createBufferSource()
     src.buffer = this.noiseBuffer(3)
@@ -581,7 +725,7 @@ export class GameAudio {
   // непрерывный шум потока: то же шумовое зерно, что дождь, но
   // «тяжелее» (полоса 110..1100 Гц) и громкость — от дистанции
   // до плотины (управляет game.ts каждый кадр; 0 = выкл/выгрузка)
-  private fallNodes: { src: AudioBufferSourceNode; gain: GainNode } | null = null
+  private fallNodes: { src: { stop(): void; disconnect(): void }; gain: GainNode } | null = null
 
   waterfallLevel(v: number) {
     if (!this.ctx || !this.master) return
@@ -595,25 +739,31 @@ export class GameAudio {
       return
     }
     if (!this.fallNodes) {
-      const ctx = this.ctx
-      const src = ctx.createBufferSource()
-      src.buffer = this.noiseBuffer(3)
-      if (!src.buffer) return
-      src.loop = true
-      const hp = ctx.createBiquadFilter()
-      hp.type = 'highpass'; hp.frequency.value = 110
-      const lp = ctx.createBiquadFilter()
-      lp.type = 'lowpass'; lp.frequency.value = 1100
-      const g = ctx.createGain()
-      g.gain.value = 0
-      src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(this.master)
-      src.start()
-      this.fallNodes = { src, gain: g }
+      // v216: реальная запись водопада (петля); фоллбэк — синтез ниже
+      const l = this.sfxLoop('waterfall', 0.0)
+      if (l) { this.fallNodes = l }
+      else {
+        const ctx = this.ctx
+        const src = ctx.createBufferSource()
+        src.buffer = this.noiseBuffer(3)
+        if (!src.buffer) return
+        src.loop = true
+        const hp = ctx.createBiquadFilter()
+        hp.type = 'highpass'; hp.frequency.value = 110
+        const lp = ctx.createBiquadFilter()
+        lp.type = 'lowpass'; lp.frequency.value = 1100
+        const g = ctx.createGain()
+        g.gain.value = 0
+        src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(this.master)
+        src.start()
+        this.fallNodes = { src, gain: g }
+      }
     }
     this.fallNodes.gain.gain.setTargetAtTime(Math.min(0.4, v), this.ctx.currentTime, 0.4)
   }
 
   thunder(dist = 0) {
+    { const gain = 1 / (1 + (Number.isFinite(dist) ? dist : 60) * 0.012); if (this.sfx('thunder', Math.min(1, 0.35 + gain * 0.75))) return }
     if (!this.ctx || !this.master) return
     // v71: тот же NaN-класс, что в panFromDir — гром с не-числовой
     // дистанцией ронял бы кадр на exponentialRamp(vol=NaN)
@@ -646,6 +796,7 @@ export class GameAudio {
   // v18 «БАРРАЖ»: сирена красной зоны — три нарастающих воя
   // (600→900 Гц), как воздушная тревога на объекте
   siren() {
+    if (this.sfx('siren', 0.75)) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx
     for (let i = 0; i < 3; i++) {
@@ -669,6 +820,7 @@ export class GameAudio {
   // v18 «БАРРАЖ»: свист падающего снаряда за ~0.9 с до разрыва —
   // нисходящий тон 1500→480 Гц, громкость по дистанции
   shellWhistle(dist = 0) {
+    { const vol = 0.3 / (1 + dist * 0.006); if (this.sfx('shell_whistle', Math.min(1, vol * 2))) return }
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const vol = 0.3 / (1 + dist * 0.006)
@@ -689,6 +841,7 @@ export class GameAudio {
   // v49: + dir — стерео-панорама (взрыв слева гремит слева, а не «в центре черепа»);
   // формула угла та же, что у выстрелов ботов (game.sndDirAt)
   explosion(dist = 0, dir = 0) {
+    { const { pan, gain } = this.panFromDir(dir, dist); if (this.sfx('explosion', Math.min(1.2, 0.4 + gain * 0.8), pan)) return }
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const { pan, gain } = this.panFromDir(dir, dist)
@@ -723,6 +876,7 @@ export class GameAudio {
   }
 
   parachute() {
+    if (this.sfx('parachute', 0.6)) return
     // v58 «ДЕСАНТ»: раскрытие — «ХЛОПОК» ткани (шумовой burst
     // с бандпасом) + низкий рывок-подхват строп; следом — шелест
     // наполнения ячеек. Раньше: одинокий пилообразный писк 240 Гц
@@ -759,6 +913,7 @@ export class GameAudio {
 
   /** v58 «ДЕСАНТ»: жёсткая посадка — глухой удар обо что-то твёрдое */
   hardLanding() {
+    if (this.sfx('hard_landing', 0.8)) return
     this.tone(62, 0.22, 0.42, 'sine')
     this.later(35, () => this.tone(44, 0.3, 0.3, 'sine'))
   }
@@ -766,6 +921,7 @@ export class GameAudio {
   // ---------------- v13 «ЗАРЯ»: светошумовая ----------------
   // резкий хлопок + высокий звенящий «звук в ушах», глохнущий по дистанции
   flashBang(dist = 0) {
+    if (this.sfx('flashbang', Math.max(0.2, 1 - dist / 40))) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const near = Math.max(0, 1 - dist / 22)
@@ -866,6 +1022,7 @@ export class GameAudio {
 
   // разбитие бутылки + вспышка огня; v49: + dir — стерео-направление
   molotovBreak(dist = 0, dir = 0) {
+    { const { pan, gain } = this.panFromDir(dir, dist); if (this.sfx('molo_break', gain, pan)) return }
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const { pan, gain } = this.panFromDir(dir, dist)
@@ -927,6 +1084,9 @@ export class GameAudio {
   // ---------------- Двигатель машины ----------------
   engineStart() {
     if (!this.ctx || !this.master || this.engineNodes) return
+    // v216: реальный старт двигателя (запуск стартером) — синтез-
+    // петля ниже по-прежнему ведёт обороты (rpm-динамика)
+    this.sfx('engine_start', 0.8)
     const ctx = this.ctx
     const osc = ctx.createOscillator()
     osc.type = 'sawtooth'
@@ -1081,6 +1241,7 @@ export class GameAudio {
 
   // ---------------- Двери / металл / аварии ----------------
   door() {
+    if (this.sfx('door', 0.55)) return
     this.tone(150, 0.26, 0.09, 'sawtooth')
     this.later(130, () => this.tone(98, 0.2, 0.07, 'sawtooth'))
   }
@@ -1150,6 +1311,7 @@ export class GameAudio {
   }
 
   metalHit() {
+    if (this.sfx('metal_hit', 0.75)) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx
     const t = ctx.currentTime
@@ -1168,6 +1330,7 @@ export class GameAudio {
   }
 
   crash(intensity: number) {
+    if (this.sfx('crash', Math.min(1, 0.4 + intensity * 0.6))) return
     if (!this.ctx || !this.master) return
     const ctx = this.ctx
     const t = ctx.currentTime
@@ -1189,6 +1352,9 @@ export class GameAudio {
 
   planeHum() {
     if (!this.ctx || !this.master) return
+    // v216: реальный гул самолёта (петля); фоллбэк — синт-детюн ниже
+    { const l = this.sfxLoop('plane', 0.12)
+      if (l) { this.ambientNodes.push(l as unknown as AudioNode); return } }
     const ctx = this.ctx
     const osc = ctx.createOscillator()
     osc.type = 'sawtooth'
@@ -1215,6 +1381,10 @@ export class GameAudio {
   }
 
   wind() {
+    if (!this.ctx || !this.master || this.windGain) return
+    // v216: реальная запись воя ветра (петля); фоллбэк — синтез ниже
+    { const l = this.sfxLoop('wind', 0.0)
+      if (l) { l.gain.gain.linearRampToValueAtTime(0.35, this.ctx.currentTime + 0.5); this.windGain = l.gain; this.ambientNodes.push(l as unknown as AudioNode); return } }
     if (!this.ctx || !this.master) return
     const ctx = this.ctx
     const src = ctx.createBufferSource()
@@ -1254,6 +1424,9 @@ export class GameAudio {
   private leavesGain: GainNode | null = null
   leaves() {
     if (!this.ctx || !this.master || this.leavesGain) return
+    // v216: реальный шелест листвы (петля); фоллбэк — синтез-шум ниже
+    { const l = this.sfxLoop('leaves', 0.0)
+      if (l) { l.gain.gain.value = 0.0; this.leavesGain = l.gain; this.ambientNodes.push(l as unknown as AudioNode); return } }
     const ctx = this.ctx
     const src = ctx.createBufferSource()
     src.buffer = this.noiseBuffer(3)
@@ -1289,11 +1462,13 @@ export class GameAudio {
   }
 
   win() {
+    if (this.sfx('win', 0.8)) return
     const notes = [523, 659, 784, 1047]
     notes.forEach((f, i) => this.later(i * 220, () => this.tone(f, 0.3, 0.25, 'triangle')))
   }
 
   death() {
+    if (this.sfx('death', 0.8)) return
     const notes = [392, 330, 262, 196]
     notes.forEach((f, i) => this.later(i * 260, () => this.tone(f, 0.4, 0.25, 'triangle')))
   }

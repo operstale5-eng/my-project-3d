@@ -14,6 +14,13 @@ CSS_URL = ('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;
 UA = 'Mozilla/4.0'  # старый UA → Google отдаёт ttf, не woff2
 
 req = urllib.request.Request(CSS_URL, headers={'User-Agent': UA})
+# v217: если 7 шрифтов уже скачаны в /tmp/geist (сеть песочницы
+# отваливается) — пропускаем загрузку, выходим сразу OK
+import glob as _g
+_have = len(_g.glob(os.path.join(OUT, '*.ttf')))
+if _have >= 7:
+    print(f'OK: {_have}/7 шрифтов уже в {OUT} (сеть не нужна)')
+    sys.exit(0)
 css = urllib.request.urlopen(req, timeout=60).read().decode('utf-8')
 
 # парс @font-face блоков

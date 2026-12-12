@@ -4499,12 +4499,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // v74 «КЕРАМИКА»: коньковая черепица — чуть светлее ската (контур
   // гребня читается отдельным элементом, VLM-урок: «простая грань»)
   const ridgeTileMat = new THREE.MeshLambertMaterial({ color: 0x7d6a53 })
-  // v176 «ПРОЗРАЧНЫЕ ОКНА»: юзер просил видеть сквозь окна зданий
-  // и домов — стекло стало ПОЛУПРОЗРАЧНЫМ (opacity 0.42, лёгкий
-  // голубой оттенок). Часть окон светится ночью (winMatLit) —
-  // сохраняем и прозрачность, и тёплую подсветку интерьера
-  const winMat = new THREE.MeshLambertMaterial({ color: 0x9fb6c2, transparent: true, opacity: 0.42 })
-  const winMatLit = new THREE.MeshLambertMaterial({ color: 0xbcccd6, transparent: true, opacity: 0.42, emissive: 0x1a2733 })
+  // v218 «ПРОЗРАЧНЫЕ ОКНА»: юзер: «окно удали из сооружений и
+  // добавь прозрачные, чтобы видеть комнаты». Стекло теперь почти
+  // чистое (opacity 0.3) — сквозь окно виден ИНТЕРЬЕР (мебель
+  // v159: кровать/шкаф/стол). Ночь-подсветка winMatLit сохранена.
+  const winMat = new THREE.MeshLambertMaterial({ color: 0xbcd8e4, transparent: true, opacity: 0.3, depthWrite: false })
+  const winMatLit = new THREE.MeshLambertMaterial({ color: 0xcfe0ea, transparent: true, opacity: 0.3, emissive: 0x2a3844, depthWrite: false })
   const frameMat = new THREE.MeshLambertMaterial({ color: 0xd8d2c2 })
   const foundationMat = new THREE.MeshLambertMaterial({ color: 0x8a8578 })
   // v74 «КЕРАМИКА»: кирпичный цоколь (twostory/townhouse) и печная
@@ -5549,8 +5549,20 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // машина-развалина (низкополи, с лутом; общие материалы — батчится)
+  // v218 «СЛОМАННЫЕ КАК ПОСЛЕ АВАРИИ/ВЗРЫВА» (репорт: «фоновые
+  // машины, в которых нельзя ехать, замени на сломанные — как при
+  // аварии или взрыве»): 2 варианта — (а) обгорелая после пожара:
+  // угольно-чёрный кузов, закопчённые стёкла, сиденье выгорело,
+  // капот/крышка багажника ПРИОТКРЫТЫ (вверх под углом — рваные
+  // петли после взрыва), кузов перекошен (поворот вокруг X),
+  // передок смят (короче/ниже); (б) битая: вмятина-скос, но родной
+  // цвет. Оба стоят с наклоном на обочине (крен ~4°, одно колесо
+  // спущено — ниже). Колёса у обгорелой — на дисках (резина сгорела).
   const carPaintMats = [0x6a4a3a, 0x565a5e, 0x6a6a4c, 0x4a5a62, 0x7a5a40].map(c => lam(c))
+  const carBurntMat = lam(0x17181a)       // уголь после пожара
+  const carBurntMat2 = lam(0x232528)      // лёгкий прогар
   const carGlassMat = lam(0x22303c)
+  const carGlassBurntMat = lam(0x0a0c10)  // закопчённое
   const carWheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 10)
   const carWheelMat = lam(0x1d1d1d)
   function addCarWreck(x: number, z: number, rotY: number) {
@@ -5559,31 +5571,65 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const y = terrainHeight(x, z)
     if (y < 1.8) return
     const g = new THREE.Group()
-    const paintMat = carPaintMats[Math.floor(Math.random() * carPaintMats.length)]
+    const burnt = Math.random() < 0.45   // 45% — сгоревшие
+    const paintMat = burnt ? carBurntMat : carPaintMats[Math.floor(Math.random() * carPaintMats.length)]
+    const glassMat = burnt ? carGlassBurntMat : carGlassMat
+    // кузов: при аварии ПЕРЕДОК смят — короче и ниже носом
     const body = new THREE.Mesh(boxGeo, paintMat)
     body.scale.set(4.1, 0.85, 1.85)
-    body.position.set(0, 0.62, 0)
+    body.position.set(burnt ? 0.15 : 0, 0.62, 0)
+    body.rotation.z = burnt ? 0.035 : 0        // перекос капота
     body.castShadow = hi
     g.add(body)
+    // кабина: у битой — ВСЁ целое; у обгорелой крыша «просела»
     const cabin = new THREE.Mesh(boxGeo, paintMat)
-    cabin.scale.set(2.05, 0.75, 1.7)
-    cabin.position.set(-0.25, 1.4, 0)
+    cabin.scale.set(2.05, burnt ? 0.55 : 0.75, 1.7)
+    cabin.position.set(-0.25, burnt ? 1.28 : 1.4, 0)
+    cabin.rotation.z = burnt ? -0.06 : 0
     cabin.castShadow = hi
     g.add(cabin)
-    const wsF = new THREE.Mesh(boxGeo, carGlassMat)
+    // капот ПРИОТКРЫТ (взрыв сорвал петли): панель вверх под 50°
+    if (burnt) {
+      const hood = new THREE.Mesh(boxGeo, carBurntMat2)
+      hood.scale.set(1.35, 0.07, 1.5)
+      hood.position.set(1.7, 1.35, 0)
+      hood.rotation.z = 0.85
+      hood.castShadow = hi
+      g.add(hood)
+      // крышка багажника тоже
+      const trunk = new THREE.Mesh(boxGeo, carBurntMat2)
+      trunk.scale.set(1.1, 0.06, 1.5)
+      trunk.position.set(-1.85, 1.25, 0)
+      trunk.rotation.z = -0.7
+      g.add(trunk)
+    } else {
+      // вмятина на крыле (боковой удар)
+      const dent = new THREE.Mesh(boxGeo, paintMat)
+      dent.scale.set(0.5, 0.45, 0.1)
+      dent.position.set(1.3, 0.55, 0.96)
+      g.add(dent)
+    }
+    const wsF = new THREE.Mesh(boxGeo, glassMat)
     wsF.scale.set(0.1, 0.55, 1.5); wsF.position.set(0.78, 1.42, 0); wsF.rotation.z = 0.35; g.add(wsF)
-    const wsB = new THREE.Mesh(boxGeo, carGlassMat)
+    const wsB = new THREE.Mesh(boxGeo, glassMat)
     wsB.scale.set(0.1, 0.5, 1.5); wsB.position.set(-1.28, 1.4, 0); wsB.rotation.z = -0.3; g.add(wsB)
     for (const sz of [-0.86, 0.86]) {
-      const sw = new THREE.Mesh(boxGeo, carGlassMat)
+      const sw = new THREE.Mesh(boxGeo, glassMat)
       sw.scale.set(1.7, 0.5, 0.06); sw.position.set(-0.25, 1.42, sz); g.add(sw)
     }
-    for (const [wx, wz] of [[-1.35, -0.95], [1.35, -0.95], [-1.35, 0.95], [1.35, 0.95]] as [number, number][]) {
+    const flat = Math.floor(Math.random() * 4)   // одно колесо спущено (после аварии)
+    const WHEEL_POS: [number, number][] = [[-1.35, -0.95], [1.35, -0.95], [-1.35, 0.95], [1.35, 0.95]]
+    for (let wi = 0; wi < 4; wi++) {
+      const [wx, wz] = WHEEL_POS[wi]
       const w = new THREE.Mesh(carWheelGeo, carWheelMat)
       w.rotation.x = Math.PI / 2
-      w.position.set(wx, 0.42, wz)
+      const sink = wi === flat ? 0.16 : 0        // спущенное — ниже
+      w.scale.setScalar(burnt ? 0.88 : 1)       // у обгорелой резина сгорела — диск меньше
+      w.position.set(wx, 0.42 - sink, wz)
       g.add(w)
     }
+    // крен на обочину (авария: съехала с дороги)
+    g.rotation.z = (Math.random() - 0.5) * 0.12
     g.position.set(x, y, z)
     g.rotation.y = rotY
     staticRoot.add(g)
@@ -18594,13 +18640,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // держат бюджет ~3М трис (sweet spot по three.js forum).
   const coniferCount = ultra ? 1150 : hi ? 950 : 520
   const decidCount = ultra ? 560 : hi ? 460 : 240
-  const trunkGeo = new THREE.CylinderGeometry(0.28, 0.4, 4.2, 5)
-  const crownGeo = new THREE.ConeGeometry(2.4, 6, 6)
-  const trunkGeo2 = new THREE.CylinderGeometry(0.3, 0.42, 3.6, 5)
-  const crownGeo2 = new THREE.SphereGeometry(2.5, 7, 6)
-  const trunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2f })
-  const crownMat = new THREE.MeshLambertMaterial({ color: 0x3d5c2e })
-  const crownMat2 = new THREE.MeshLambertMaterial({ color: 0x4e6b34 })
+  // v217 «УДАЛИ ВСЕ ДЕРЕВЬЯ БУКВАЛЬНО»: примитивы ели/берёзы
+  // (ствол-цилиндр + крона-конус/сфера) и материалы v10 — СНЯТЫ.
+  // placeTrees ниже — только ГЕНЕРАТОР ТОЧЕК NATURE_SPOTS (по нему
+  // game.ts сажал GLB-деревья; рассадка v217 удалена). Геометрий
+  // деревьев больше не существует ни в одной ветке кода.
   const m4 = new THREE.Matrix4()
 
   function onRoadOrTown(x: number, z: number, pad: number): boolean {
@@ -18756,14 +18800,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     void _h; void _s
     return onRoadOrTown(x, z, 6)
   }
-  function placeTrees(count: number, trunkG: THREE.BufferGeometry, crownG: THREE.BufferGeometry, crownM: THREE.Material, trunkH: number, crownLift: number) {
+  function placeTrees(count: number) {   // v217: гео/мат-параметры сняты — примитивов деревьев нет
     // v179 «ПОЛНАЯ ИНТЕГРАЦИЯ ПРИРОДЫ»: процедурные ели/берёзы
     // (конус на цилиндре) УБРАНЫ — точки рассадки копятся в
     // NATURE_SPOTS (экспорт), по ним game.ts рассаживает GLB-модели
     // деревьев (InstancedMesh, 1 draw call на вид).
-    // trunkG/crownG/trunkM больше не используются — параметры
-    // сохранены сигнатурой (вызовы не трогаем)
-    void trunkG; void crownG; void crownM; void trunkH; void crownLift
+    // v217: сигнатура сокращена — примитивов деревьев больше нет
     // v186 «ЛЕС»: ДЖИТТЕР-СЕТКА вместо чистого рандома: сетка 12 м
     // (против кластеризации «два ствола вплотную, потом 60 м
     // пусто»), джиттер ±4 м, вероятность посадки — fDensity(x,z)
@@ -18857,14 +18899,16 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // v186: count-параметры больше не лимитируют (сетка решает сама),
   // волны делят узлы по чётности — хвойных ~55%, лиственных ~45%
   placeTreesConifer = true
-  placeTrees(coniferCount, trunkGeo, crownGeo, crownMat, 4.2, 1.6)
+  placeTrees(coniferCount)
   placeTreesConifer = false
-  placeTrees(decidCount, trunkGeo2, crownGeo2, crownMat2, 3.6, 1.4)
-  console.log('[forest] v188 джиттер-сетка 7м + шум полян:', placed186, 'деревьев (',
-    NATURE_SPOTS.length, 'точек; коллайдеры — у дорог/городов; воронка: высота −', dbg186.h,
-    'вода −', dbg186.water, 'площадки −', dbg186.site, 'дороги/города −', dbg186.road,
-    '[воен/пром −', dbg186.townMil, 'жилые −', dbg186.townRes, 'коридоры −', dbg186.roadCor,
-    '] хуторы −', dbg186.hamlet, 'шум −', dbg186.density, ')')
+  placeTrees(decidCount)   // v217: вторая волна внутри сразу return
+  // v217: лог переименован — это ТОЧКИ рельефа для кустов/грибов,
+  // НИ ОДНОГО дерева по ним не ставится (рассадка деревьев удалена)
+  console.log('[forest] v217 точек рельефа:', NATURE_SPOTS.length, '(деревьев НЕТ —',
+    'все сняты; точки кормят кусты/грибы; воронка фильтра: высота −', dbg186.h,
+    'вода −', dbg186.water, 'площадки −', dbg186.site, 'дороги −', dbg186.road,
+    'воен/пром −', dbg186.townMil, 'жилые −', dbg186.townRes, 'коридоры −', dbg186.roadCor,
+    'хуторы −', dbg186.hamlet, 'шум −', dbg186.density, ')')
 
   // ---------- Кусты ----------
   // ФИКС «ПРОСВЕЧИВАНИЯ»: кусты и трава больше не спавнятся
