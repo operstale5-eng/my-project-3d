@@ -1300,13 +1300,12 @@ export class Game {
             ? ['pine_lod', 'pine_lod2', 'fir_tree']
             : ['pine_lod2']
         } else {
-          // v214 «ВЕРНУТЬ ДЕРЕВЬЯ»: масса лиственных ВОЗВРАЩЕНА —
-          // birch3_sf (A/B-зонд 8/10: сквозные ветви, глубина кроны;
-          // 13.4К трис — легче снятой берёзы в 2.4×). Её BLEND-листва
-          // больше не «бумажит»: v214-фикс атласа квантует альфу
-          // (α<0.5→0, ≥0.5→255) — мипы не съедают крону.
-          // Бюджет: ~13К трис/дерево ≈ зона хвойных — 58М не вернём.
-          keys = ['birch3_sf']
+          // v215 «ЭТИ УДАЛИ, ОСТАЛЬНЫХ ВЕРНИ»: масса лиственных —
+          // birch_scan из v178-файла юзера («все кроме этих»). Её
+          // BLEND-листва больше не «бумажит» в атласе: v214-фикс
+          // квантует альфу (α<0.5→0, ≥0.5→255) — тот самый берёза-
+          // скан с 25 сессий теперь безопасен (A/B-зонд v215_ab).
+          keys = ['birch_scan']
         }
         const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
         for (const k of keys) {
@@ -1358,6 +1357,44 @@ export class Game {
           if (!isFinite(y)) continue
           if (placeNatureInstanced(this.scene, 'pine', sp.x, sp.z, y, 12 + rand() * 4, 0.3)) pines++
         }
+      }
+      // ---- 2c. v215 «ОСТАЛЬНЫЕ ИЗ v178-ФАЙЛА»: рощи/великаны/акценты ----
+      // oak_group (группа дубов, MASK-cutout): рощами на лиственных
+      // зонах — как «дубрава» из файла юзера; tree_scan («универсаль-
+      // ное дерево» 369К) — великанами-героями редко; birch_twist
+      // (изогнутая берёза 104К, OPQ) — акцентами у дорог/опушек.
+      {
+        let groves = 0
+        // oak_group-рощи: каждый ~90-й лиственный спот, группой 1 инстанс
+        // (модель сама = несколько стволов = читается рощицей)
+        for (let i = 7; i < NATURE_SPOTS.length; i += 90) {
+          const sp = NATURE_SPOTS[i]
+          if (sp.conifer) continue
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          if (placeNatureInstanced(this.scene, 'oak_group', sp.x, sp.z, y, 10 + rand() * 4, 0.25)) groves++
+        }
+        let giants = 0
+        // tree_scan-великаны: редко, крупно (14-18 м) — как в v178
+        // «универсальное дерево-скан»; на видных опушках
+        for (let i = 11; i < NATURE_SPOTS.length && giants < 6; i += Math.max(233, Math.floor(NATURE_SPOTS.length / 6))) {
+          const sp = NATURE_SPOTS[i]
+          if (sp.conifer) continue
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          if (placeNatureInstanced(this.scene, 'tree_scan', sp.x, sp.z, y, 14 + rand() * 4, 0.3)) giants++
+        }
+        let twists = 0
+        // birch_twist-акценты: каждый ~50-й лиственный, одиночно у
+        // дорог — изогнутый силуэт «ветер у поля» из файла юзера
+        for (let i = 5; i < NATURE_SPOTS.length; i += 50) {
+          const sp = NATURE_SPOTS[i]
+          if (sp.conifer) continue
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          if (placeNatureInstanced(this.scene, 'birch_twist', sp.x, sp.z, y, 11 + rand() * 4, 0.25)) twists++
+        }
+        console.log('[nature] v215 из v178-файла: рощи=' + groves + ' великаны=' + giants + ' изгибы=' + twists)
       }
       // ---- 3. КУСТЫ ПО ВСЕМУ ОСТРОВУ (v186: кустов ×3 от v185;
       // масса — bush_lod3 2.3К трис, каждый 12-й детальный bush_lod2
@@ -1446,19 +1483,56 @@ export class Game {
         }
         console.log('[nature] v199 вороны:', this.crows.length)
       }
-      // ---- 4. РОЩА У ЛУГОВОГО: УДАЛЕНО v212 ----
-      // Юзер 25 сессий просил убрать «бумажные/висящие в воздухе»
-      // деревья (скрины: белые кроны без стволов у спавна). VLM-разбор
-      // по пайплайн-рендеру: аним-деревья (oak_wind/blossom_wind/
-      // node_*) издают «плоскую белёсую изнанку». Киты v178 несут их
-      // как клоны (не InstancedMesh) — убраны ВСЕ аним-деревья
-      // (роща Лугового + посёлки). Лес остаётся сканами берёз/сосен
-      // (полные, объёмные). blossom_wind (розовое цветение) издалека
-      // читался как «белая бумажная крона» — главный виновник у спавна.
+      // ---- 4. РОЩА У ЛУГОВОГО: ВОЗВРАЩЕНА v215 ----
+      // Юзер попросил «вернуть все деревья из моего файла кроме
+      // этих» — oak_wind/blossom_wind (аним-дуб/цветущее) идут
+      // КЛОНАМИ с оригинальными материалами и клипом ветра
+      // (не атлас — «белёсая изнанка» была свойством атлас-пути,
+      // клон-путь её не создаёт; v212 снял наспех, возвращаем).
+      // Зона как до v212: центр (-180,-250), R=26.
       let anim = 0
-      // ---- 4b. АНИМ-ДЕРЕВЬЯ У ПОСЁЛКОВ: УДАЛЕНО v212 (см. 4) ----
-      // Та же причина: «белёсая изнанка» аним-деревьев = «бумажные»
-      // кроны на скринах юзера. Лес вокруг посёлков остаётся сканами.
+      {
+        const ZC = -250, ZX = -180, R = 26
+        for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
+          for (let i = 0; i < 2; i++) {
+            const a = rand() * Math.PI * 2
+            const rr = 2 + rand() * (R * 0.35)
+            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+            const y = meshY(x, z)
+            if (!isFinite(y)) continue
+            const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
+            if (!g) continue
+            g.position.set(x, y - 0.15, z)
+            this.scene.add(g)
+            anim++
+          }
+        }
+      }
+      // ---- 4b. АНИМ-ДЕРЕВЬЯ У ПОСЁЛКОВ: ВОЗВРАЩЕНЫ v215 ----
+      // node_oak_wind/node_tree_wind (Node_Art, «лучшие деревья»
+      // юзера со скринов v178): 2-3 на вид вокруг жилых — как до v212.
+      {
+        let atowns = 0
+        for (const t of this.world.towns) {
+          if (!['village', 'town', 'farm', 'sanatorium'].includes(t.kind)) continue
+          for (const [key, h0, h1] of [['node_oak_wind', 10, 14], ['node_tree_wind', 9, 13]] as [string, number, number][]) {
+            const per = 2 + Math.floor(rand() * 2)
+            for (let q = 0; q < per; q++) {
+              const a = rand() * Math.PI * 2
+              const rr = t.radius * (1.15 + rand() * 0.2)
+              const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
+              const y = meshY(x, z)
+              if (!isFinite(y) || isWater(x, z)) continue
+              const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
+              if (!g) continue
+              g.position.set(x, y - 0.15, z)
+              this.scene.add(g)
+              atowns++
+            }
+          }
+        }
+        console.log('[nature] v215 аним-роща Лугового=' + anim + ', посёлки=' + atowns)
+      }
       // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
       // пучки у жилых кварталов: живая трава видна там, где игрок
       // ходит чаще всего; 12 микшеров на город — по бюджету CPU
@@ -1634,10 +1708,28 @@ export class Game {
           console.warn('[props] колесо «Припять» НЕ собрано (кабинок 0) — остаётся процедурное')
         }
       }
-      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу: УДАЛЕНО v212 ----
-      // Та же причина «бумажных» крон (белёсая изнанка аним-деревьев,
-      // скрины юзера: «деревья висят в воздухе» у Лугового).
-      // Кит не ждём — экономия загрузки.
+      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу: ВОЗВРАЩЕНО v215 ----
+      // Из v178-файла юзера («лучшие деревья» node_oak_wind/
+      // node_tree_wind с его скринов). Ждём кит: их ключи в
+      // loadNatureKit, гонка промисов (как до v212).
+      loadNatureKit().then(natOk => {
+        if (!natOk || this.disposed) return
+        const ZC = -250, ZX = -180
+        let n = 0
+        for (const [key, cnt, h0, h1] of [['node_oak_wind', 3, 10, 14], ['node_tree_wind', 3, 9, 13]] as [string, number, number, number][]) {
+          for (let i = 0; i < cnt; i++) {
+            const a = this.rand() * Math.PI * 2
+            const rr = 4 + this.rand() * 18
+            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
+            const g = buildNatureInstance(key, h0 + this.rand() * (h1 - h0))
+            if (!g) continue
+            g.position.set(x, terrainHeight(x, z) - 0.15, z)
+            this.scene.add(g)
+            n++
+          }
+        }
+        console.log('[props] v215 Node_Art деревья в рощу:', n)
+      }).catch(() => { })
       // ---- 3. HQ ОКНА на фронтонах жилых домов ----
       // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М ОТ ЗДАНИЙ»: окна ставились
       // по terrainHeight + смещение GLB-origin (до 3-4 м в
