@@ -24,6 +24,11 @@ const SFX_KEYS = [
   'fire_crackle', 'smoke_hiss',
   'reload', 'rocket_launch', 'parachute', 'molo_break',
   'eat', 'pickup', 'fishing_cast', 'win', 'death',
+  // v219 «АРЕНА»: шаги по материалам, категории оружия, взрыв машины, амбиент
+  'footstep_metal', 'footstep_wood', 'footstep_dirt', 'footstep_concrete', 'footstep_water',
+  'smg_shot', 'sniper_shot', 'lmg_shot',
+  'car_explosion',
+  'birds', 'insects', 'hum', 'water_lap',
 ] as const
 type SfxKey = typeof SFX_KEYS[number]
 
@@ -49,8 +54,48 @@ export class GameAudio {
   private sfxBufs = new Map<SfxKey, AudioBuffer>()
   /** флаги неудачной загрузки (не ретраим каждую пулю) */
   private sfxFailed = new Set<SfxKey>()
+  // ---- v219 «АРЕНА»: амбиент-зоны (петли: птицы/комары/гул/вода) ----
+  private ambLoops: { key: SfxKey; src: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }[] = []
+  private ambZone = ''
   /** загрузка запущена (один раз на матч) */
   private sfxLoadStarted = false
+
+  // ---------------- v219 «АРЕНА»: амбиент-зоны ----------------
+  /** Зоны: '' (выкл) | 'forest' | 'town' | 'industry' | 'water'
+   *  Переключение плавное: старые петли гаснут за 1.5с и снимаются */
+  setAmbientZone(zone: '' | 'forest' | 'town' | 'industry' | 'water', gainMul = 1) {
+    if (zone === this.ambZone && this.ambLoops.length) { this.ambLoops.forEach(l => { if (l.gain.gain) l.gain.gain.value = 0.5 * gainMul }); return }
+    this.ambZone = zone
+    // погасить старые
+    for (const l of this.ambLoops) {
+      try {
+        const t = this.ctx!.currentTime
+        l.gain.gain.setTargetAtTime(0, t, 0.4)
+        l.src.stop(t + 1.6)
+      } catch { /* уже мёртв */ }
+    }
+    this.ambLoops = []
+    if (!zone || !this.ctx || !this.master) return
+    const startLoop = (key: SfxKey, g0: number) => {
+      const buf = this.sfxBufs.get(key)
+      if (!buf) return
+      try {
+        const src = this.ctx!.createBufferSource()
+        src.buffer = buf; src.loop = true
+        const gain = this.ctx!.createGain()
+        gain.gain.value = 0
+        gain.gain.setTargetAtTime(g0 * gainMul, this.ctx!.currentTime, 0.6)
+        const pan = this.ctx!.createStereoPanner(); pan.pan.value = (Math.random() - 0.5) * 0.3
+        src.connect(gain); gain.connect(pan); pan.connect(this.master!)
+        src.start(0, Math.random() * buf.duration * 0.8)
+        this.ambLoops.push({ key, src, gain, pan })
+      } catch { /* нет буфера — тихо пропускаем */ }
+    }
+    if (zone === 'forest') { startLoop('birds', 0.5); startLoop('leaves', 0.22) }
+    else if (zone === 'town') { startLoop('hum', 0.10); startLoop('birds', 0.25) }
+    else if (zone === 'industry') { startLoop('hum', 0.34); startLoop('metal_hit', 0) /* референс тихо */ }
+    else if (zone === 'water') { startLoop('water_lap', 0.5); startLoop('insects', 0.18) }
+  }
 
   /** v216: загрузка ВСЕХ сэмплов одним батчем (по завершении
    *  весь звук игры переходит на реальные записи; до этого —
@@ -217,10 +262,15 @@ export class GameAudio {
     // берёт отдельный сэмпл. Нет сэмпла — синтез-фоллбэк ниже.
     {
       const { pan, gain } = this.panFromDir(dir, dist)
+      // v219 «АРЕНА»: каждая категория — свой сэмпл (пистолет 0.35с,
+      // смг 0.22с, винтовка 0.39с, снайпер 0.55с с басом, лмг — двойной)
       let k: SfxKey | null = null
       if (suppressed) k = 'suppressed'
-      else if (cls === 'pistol' || cls === 'smg') k = 'pistol_shot'
+      else if (cls === 'pistol') k = 'pistol_shot'
+      else if (cls === 'smg') k = 'smg_shot'
       else if (cls === 'shotgun') k = 'shotgun_shot'
+      else if (cls === 'sniper') k = 'sniper_shot'
+      else if (cls === 'lmg') k = 'lmg_shot'
       else if (cls === 'crossbow') k = null // тетива — только синтез
       else k = 'rifle_shot'
       if (k && this.sfx(k, Math.min(1.15, 0.95 * gain + 0.25 * (1 - Math.min(1, dist / 300))), pan * 0.8)) return
@@ -619,8 +669,16 @@ export class GameAudio {
     }
   }
 
-  footstep(sprint: boolean) {
-    if (this.sfx('footstep_grass', sprint ? 0.5 : 0.34)) return
+  footstep(sprint: boolean, surface?: 'grass' | 'metal' | 'wood' | 'dirt' | 'gravel' | 'concrete' | 'water') {
+    // v219 «АРЕНА»: шаги по МАТЕРИАЛУ поверхности (метал/дерево/земля/бетон/вода);
+    // нет сэмпла или поверхности — трава, как раньше
+    if (surface && surface !== 'grass') {
+      const key: SfxKey = surface === 'gravel' ? 'footstep_gravel' : ('footstep_' + surface) as SfxKey
+      if (this.sfx(key, sprint ? 0.5 : 0.34)) return
+    }
+    if (!surface || surface === 'grass') {
+      if (this.sfx('footstep_grass', sprint ? 0.5 : 0.34)) return
+    }
     if (!this.ctx || !this.master) return
     const ctx = this.ctx, t = ctx.currentTime
     const src = ctx.createBufferSource()
@@ -840,6 +898,13 @@ export class GameAudio {
 
   // v49: + dir — стерео-панорама (взрыв слева гремит слева, а не «в центре черепа»);
   // формула угла та же, что у выстрелов ботов (game.sndDirAt)
+  /** v219 «АРЕНА»: взрыв МАШИНЫ — хлопок газобака + металл + треск,
+   *  НЕ «арт-бомба» (у бомбы саб-50Гц качает воздух на 3 секунды) */
+  carExplosion(dist = 0, dir = 0) {
+    { const { pan, gain } = this.panFromDir(dir, dist); if (this.sfx('car_explosion', Math.min(1.1, 0.35 + gain * 0.75), pan)) return }
+    this.explosion(dist, dir) // фолбэк
+  }
+
   explosion(dist = 0, dir = 0) {
     { const { pan, gain } = this.panFromDir(dir, dist); if (this.sfx('explosion', Math.min(1.2, 0.4 + gain * 0.8), pan)) return }
     if (!this.ctx || !this.master) return

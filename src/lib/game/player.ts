@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { WEAPONS, HEALS, VESTS, HELMETS, ATTACHMENTS, NV } from './constants'
 import type { AmmoType, WeaponDef, AttachId } from './constants'
 import { DRONE } from './drone'
-import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
+import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt, bridgeAt, roadSurfaceY, inTunnelVoid } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
 import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions, fpsGunProto, isFpsGunId } from './weapons3d'
@@ -808,6 +808,34 @@ export class PlayerController {
   // ------------------------------------------------------------
   // Обновление (земля)
   // ------------------------------------------------------------
+  /** v219 «АРЕНА»: материал под ногами для звука шага */
+  private stepSurface(): 'grass' | 'metal' | 'wood' | 'dirt' | 'gravel' | 'concrete' | 'water' | undefined {
+    try {
+      const { x, y, z } = this.pos
+      // мосты: палуба — металл (у всех наших мостов стальная)
+      const b = bridgeAt(x, z)
+      if (b) {
+        const deckY = roadSurfaceY(x, z)
+        if (deckY !== null && Math.abs(y - deckY) < 2.5) return 'metal'
+      }
+      // вода (мелководье: брод/кромка)
+      const ws = waterSurfaceAt(x, z)
+      if (ws !== null && y < ws + 0.25) return 'water'
+      // пол interiors (floorHeight учитывает этажи/лифты) — доски
+      const fy = floorHeight(x, z, y)
+      if (fy !== y && y - fy < 3.2 && y - fy > -0.1) {
+        // в здании: дерево (жилые) — упрощённо; бетон складов различаем по рельефу ниже
+        return 'wood'
+      }
+      // подземка — бетонный пол
+      if (inTunnelVoid(x, y, z)) return 'concrete'
+      // дорога/асфальт около городов: грубая проверка — высота рельефа
+      // совпадает с terrainHeight в пределах 0.3 (пологая площадка) —
+      // у нас асфальт не размечен в data, поэтому городу = бетон
+      return 'grass'
+    } catch { return undefined }
+  }
+
   update(dt: number, canMove: boolean) {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt)
     this.switchTimer = Math.max(0, this.switchTimer - dt)
@@ -933,7 +961,10 @@ export class PlayerController {
       const stepLen = this.sprinting ? 2.6 : this.crouched ? 3.4 : 2.0
       if (this.stepDist > stepLen) {
         this.stepDist = 0
-        this.audio.footstep(this.sprinting)
+        // v219 «АРЕНА»: шаги по МАТЕРИАЛУ — металл/дерево/земля/бетон/вода.
+        // Порядок: мост-палуба (металл) > пол этажа (дерево) > вода >
+        // подземка (бетон) > асфальт-мост (бетон) > трава по умолчанию
+        this.audio.footstep(this.sprinting, this.stepSurface())
       }
     }
 

@@ -8,6 +8,7 @@
 import * as THREE from 'three'
 import { createNoise2D } from 'simplex-noise'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { buildVehicleModel } from './vehicles3d'
 import { MAP_SIZE, ISLAND_RADIUS, type LootTier } from './constants'
 import {
   makeBrickTexture, makePlankTexture, makePlasterTexture, makeMetalTexture,
@@ -2856,6 +2857,65 @@ function bakeStaticRoot(root: THREE.Group, scene: THREE.Scene, noMerge: Set<THRE
   return out
 }
 
+/** v219: точки развалин последнего buildWorld (для отложенной отстройки) */
+interface WreckSpot { x: number; z: number; rotY: number; burnt: boolean }
+export const WRECK_SPOTS: WreckSpot[] = []
+
+/** v219 «АРЕНА»: GLB-прототипы машин для обгорелых/битых фоновых —
+ *  game.ts после loadVehicles поднимает флаг; до этого addCarWreck
+ *  честно работает геометрическим фолбэком v218 */
+let WRECKS_3D_READY = false
+export function setWreckVehiclesReady(v: boolean) { WRECKS_3D_READY = v }
+
+/** v219: пересобрать развалины GLB-моделями (после loadVehicles).
+ *  Старые геометрические группы помечены __wreck и удаляются,
+ *  новые кладутся в scene напрямую (статичны, склейка не нужна). */
+export function upgradeWrecksToGLB(scene: THREE.Scene): number {
+  if (!WRECKS_3D_READY) return 0
+  let upgraded = 0
+  const doomed: THREE.Object3D[] = []
+  scene.traverse(o => { if ((o as unknown as { __wreck?: boolean }).__wreck) doomed.push(o) })
+  for (const d of doomed) { try { d.removeFromParent() } catch { /* noop */ } }
+  for (const w of WRECK_SPOTS) {
+    try {
+      const built = buildVehicleModel(Math.random() < 0.6 ? 'jeep' : 'pickup')
+      if (!built) continue
+      const g = built.group
+      const coal = new THREE.MeshLambertMaterial({ color: 0x1a1b1e })
+      g.traverse(o => {
+        const m = o as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[]; castShadow?: boolean }
+        if (!m.isMesh || !m.material) return
+        m.material = w.burnt ? coal : m.material
+        m.castShadow = true
+      })
+      if (w.burnt) {
+        g.scale.y *= 0.88
+        g.rotation.z = (Math.random() - 0.5) * 0.1
+        // самый передний bodyTex-меш: капот после взрыва (петли сорваны)
+        let fz = -Infinity
+        const frontArr: THREE.Object3D[] = []
+        g.traverse(o => {
+          const m = o as unknown as { isMesh?: boolean; name?: string }
+          if (!m.isMesh || m.name !== 'bodyTex') return
+          o.updateMatrixWorld(true)
+          const bb = new THREE.Box3().setFromObject(o)
+          if (bb.max.z > fz) { fz = bb.max.z; frontArr[0] = o }
+        })
+        const fr = frontArr[0]
+        if (fr) { fr.rotation.x = -0.5; fr.position.y += 0.35 }
+      }
+      const wl = built.wheels[Math.floor(Math.random() * built.wheels.length)]
+      if (wl) { wl.scale.y *= 0.72; wl.position.y -= 0.08 }
+      g.position.set(w.x, terrainHeight(w.x, w.z), w.z)
+      g.rotation.y = w.rotY
+      ;(g as unknown as { __wreck?: boolean }).__wreck = true
+      scene.add(g)
+      upgraded++
+    } catch { /* нет прототипа: точка пропускается */ }
+  }
+  return upgraded
+}
+
 export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData {
   const colliders: Collider[] = []
   const lootSpots: LootSpot[] = []
@@ -4635,11 +4695,66 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       }
       // восток/запад
       if (b.d > 5) {
-        for (const dx of [-b.w / 2 - 0.19, b.w / 2 + 0.19]) {
+        for (const dx of [-b.w / 2 - 0.19, b.w / 2 - 0.19]) {
           addWindow(b.cx + dx, y, b.cz - offZ, false, mullions)
           addWindow(b.cx + dx, y, b.cz + offZ, false, mullions)
         }
       }
+    }
+  }
+
+  /** v219 «АРЕНА»: НАСТОЯЩИЕ окна — ПРОЁМ в стене (дырка насквозь),
+   *  стекло в проёме. До этого: стекло висело НАКЛАДНЫМ на сплошную
+   *  стену (внутрь дом не видно — репорт «не вижу прозрачные окна»).
+   *  Стена теперь кладётся СЕГМЕНТАМИ вокруг проёма (как дверная),
+   *  под/над проёмом — перемычки. Вызывается из buildHouse для
+   *  НЕ-дверных стен вместо addWall-сплошной. */
+  function wallWithWindowOpenings(
+    wx: number, wz: number, horiz: boolean, wallLen: number, h: number, y0: number,
+    rot: number, mat: THREE.Material,
+    winAt: number[],   // центры окон по оси стены (вдоль wallLen), м от края
+    winW = 1.24, winH = 1.04, winY0 = 2.0,
+  ) {
+    const T = 0.35
+    // сортировка и отсечение за пределы
+    const wins = winAt.map(c => c).filter(c => c > winW / 2 + 0.4 && c < wallLen - winW / 2 - 0.4).sort((a, b2) => a - b2)
+    if (!wins.length) { addWall(wx, y0 + h / 2, wz, horiz ? wallLen : T, h, horiz ? T : wallLen, rot, mat); return }
+    // сегменты между окнами + края
+    const edges: number[] = [0]
+    for (const c of wins) { edges.push(c - winW / 2, c + winW / 2) }
+    edges.push(wallLen)
+    for (let e = 0; e < edges.length - 1; e += 2) {
+      const a = edges[e], b2 = edges[e + 1]
+      const len = b2 - a
+      if (len < 0.05) continue
+      const mid = (a + b2) / 2
+      if (horiz) addWall(wx - wallLen / 2 + mid, y0 + h / 2, wz, len, h, T, rot, mat)
+      else addWall(wx, y0 + h / 2, wz - wallLen / 2 + mid, T, h, len, rot, mat)
+    }
+    // подоконная часть (низ) и перемычка (верх) в каждом проёме
+    for (const c of wins) {
+      const lo = winY0, hiY = winY0 + winH
+      // низ: от y0 до lo
+      const hh0 = lo - 0
+      if (horiz) {
+        addWall(wx - wallLen / 2 + c, y0 + hh0 / 2, wz, winW, hh0, T, rot, mat)
+        const hh1 = h - hiY
+        if (hh1 > 0.05) addWall(wx - wallLen / 2 + c, y0 + hiY + hh1 / 2, wz, winW, hh1, T, rot, mat)
+      } else {
+        addWall(wx, y0 + hh0 / 2, wz - wallLen / 2 + c, T, hh0, winW, rot, mat)
+        const hh1 = h - hiY
+        if (hh1 > 0.05) addWall(wx, y0 + hiY + hh1 / 2, wz - wallLen / 2 + c, T, hh1, winW, rot, mat)
+      }
+      // стекло + рама В ПРОЁМЕ
+      const mid = winY0 + winH / 2
+      const m = new THREE.Mesh(boxGeo, (wx + wz + c) % 3 < 1 ? winMatLit : winMat)
+      m.scale.set(horiz ? winW - 0.12 : 0.09, winH - 0.12, horiz ? 0.09 : winW - 0.12)
+      m.position.set(horiz ? wx - wallLen / 2 + c : wx, y0 + mid, horiz ? wz : wz - wallLen / 2 + c)
+      staticRoot.add(m)
+      const frame = new THREE.Mesh(boxGeo, frameMat)
+      frame.scale.set(horiz ? winW + 0.12 : 0.2, winH + 0.16, horiz ? 0.2 : winW + 0.12)
+      frame.position.copy(m.position)
+      staticRoot.add(frame)
     }
   }
 
@@ -5086,7 +5201,24 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           }
         }
       } else {
-        addWall(wx, y0 + h / 2, wz, sd.sx, h, sd.sz, rot, mat)
+        // v219 «АРЕНА»: ПРОЁМЫ ОКОН В СТЕНЕ (см. wallWithWindowOpenings):
+        // до этого стена была сплошной, стекло — накладное снаружи
+        // (внутрь ничего не видно). Теперь: сегменты + подоконник +
+        // перемычка + стекло В ПРОЁМЕ. Окна 2 этажа у двухэтажек —
+        // на высоте 5.2 (как фрамуги v64, тем же шагом ряда)
+        const horiz = sd.sx > sd.sz
+        const wallLen = horiz ? sd.sx : sd.sz
+        const nWin = Math.max(0, Math.floor(wallLen / 2.7) - 1)
+        const winAt: number[] = []
+        for (let wi = 1; wi <= nWin; wi++) winAt.push(wallLen * wi / (nWin + 1))
+        const winY0 = h > 5.4 ? 5.2 - 1.04 / 2 : 2.0
+        const winH = 1.04
+        // склад/амбар — окна повыше/поменьце; жилые — стандарт
+        if (nWin === 0) {
+          addWall(wx, y0 + h / 2, wz, sd.sx, h, sd.sz, rot, mat)
+        } else {
+          wallWithWindowOpenings(wx, wz, horiz, wallLen, h, y0, rot, mat, winAt, 1.24, winH, winY0)
+        }
       }
     })
 
@@ -5160,7 +5292,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
 
     // окна
-    if (type !== 'barn') addWindows(b, baseY)
+    // v219 «АРЕНА»: окна домов/складов ТЕПЕРЬ В ПРОЁМАХ СТЕН
+    // (wallWithWindowOpenings). Накладные addWindows (стекло поверх
+    // сплошной стены) убраны — вызовов здесь больше нет; addWindow
+    // остаётся для фрамуг над входом (выше в этой функции).
 
     // ставни у жилых домов (общий материал)
     // v64 «ФАСАД»: вынесены ЗА габарит окна (были ±0.76 — наезжали
@@ -5565,13 +5700,75 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const carGlassBurntMat = lam(0x0a0c10)  // закопчённое
   const carWheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 10)
   const carWheelMat = lam(0x1d1d1d)
+
+  // ---- v219 «АРЕНА»: обгорелая/битая машина из GLB-прототипа ----
+  // (флаг готовности и setWreckVehiclesReady — на уровне модуля ниже)
+  function buildWreckFromGLB(kind: 'jeep' | 'pickup', burnt: boolean): THREE.Group | null {
+    if (!WRECKS_3D_READY) return null
+    const built = buildVehicleModel(kind)
+    if (!built) return null
+    const g = built.group
+    const coal = lam(0x1a1b1e)      // уголь после пожара
+    const coal2 = lam(0x24262a)     // лёгкий прогар
+    const rngW = Math.random
+    // обгорелая: весь кузов уголь + стекло закопчено
+    g.traverse(o => {
+      if (!(o as THREE.Mesh).isMesh) return
+      const m = o as THREE.Mesh
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      m.material = mats.map(() => burnt ? coal : m.material) as unknown as THREE.Material[]
+      if (!burnt) { /* битая — родная краска GLB */ }
+      m.castShadow = hi
+    })
+    // геометрическая «послеаварийная» деформация (GLB статичен —
+    // деформируем bbox-масштабами нод, не вершины)
+    if (burnt) {
+      g.scale.y *= 0.88                    // крыша просела
+      g.rotation.z = (rngW() - 0.5) * 0.1  // крен
+      // капот: ищем самый передний bodyTex-меш и задираем
+      let front: THREE.Object3D | null = null; let fz = -Infinity
+      g.traverse(o => {
+        if ((o as THREE.Mesh).isMesh && o.name === 'bodyTex') {
+          o.updateMatrixWorld(true)
+          const bb = new THREE.Box3().setFromObject(o)
+          if (bb.max.z > fz) { fz = bb.max.z; front = o }
+        }
+      })
+      if (front) { (front as THREE.Object3D).rotation.x = -0.5; (front as THREE.Object3D).position.y += 0.35 }
+    } else {
+      g.rotation.z = (rngW() - 0.5) * 0.05 // лёгкий крен битой
+    }
+    // колесо спущено (нижний scale.y у одного колеса)
+    const w = built.wheels[Math.floor(rngW() * built.wheels.length)]
+    if (w) { w.scale.y *= 0.72; w.position.y -= 0.08 }
+    void coal2
+    return g
+  }
+
   function addCarWreck(x: number, z: number, rotY: number) {
     // v42: развалина не на полотне (жёсткий предохранитель)
     if (onAnyRoad(x, z, 5.5)) return
     const y = terrainHeight(x, z)
     if (y < 1.8) return
-    const g = new THREE.Group()
     const burnt = Math.random() < 0.45   // 45% — сгоревшие
+    // ---- v219 «АРЕНА»: обгорелые машины из НАШИХ GLB-моделей
+    // (репорт: «фоновые машины должны быть как наши модели»).
+    // Клон jeep/pickup GLB; у обгорелой: угольный материал,
+    // крыша просела (scale.y кабины), капот сорван вверх,
+    // одно колесо спущено. Фолбэк — прежняя геометрия v218.
+    const glbKind = Math.random() < 0.6 ? 'jeep' : 'pickup'
+    const glb = buildWreckFromGLB(glbKind, burnt)
+    if (glb) {
+      glb.position.set(x, y, z)
+      glb.rotation.y = rotY
+      glb.rotation.z = (Math.random() - 0.5) * 0.12
+      staticRoot.add(glb)
+      const swap = Math.abs(Math.sin(rotY)) > 0.5
+      colliders.push({ kind: 'box', cx: x, cz: z, y0: y, y1: y + 1.9, hx: swap ? 0.95 : 2.1, hz: swap ? 2.1 : 0.95 })
+      if (Math.random() < 0.55) lootSpots.push({ x: x + 2.6, z: z + 0.6, y: y + 0.25, tier: 'mid', inside: false })
+      return
+    }
+    const g = new THREE.Group()
     const paintMat = burnt ? carBurntMat : carPaintMats[Math.floor(Math.random() * carPaintMats.length)]
     const glassMat = burnt ? carGlassBurntMat : carGlassMat
     // кузов: при аварии ПЕРЕДОК смят — короче и ниже носом
@@ -5632,6 +5829,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     g.rotation.z = (Math.random() - 0.5) * 0.12
     g.position.set(x, y, z)
     g.rotation.y = rotY
+    ;(g as unknown as { __wreck?: boolean }).__wreck = true   // v219: метка для upgradeWrecksToGLB
     staticRoot.add(g)
     const swap = Math.abs(Math.sin(rotY)) > 0.5
     colliders.push({ kind: 'box', cx: x, cz: z, y0: y, y1: y + 1.75, hx: swap ? 0.95 : 2.1, hz: swap ? 2.1 : 0.95 })
@@ -6056,6 +6254,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       if (onRunwayPad(px, pz)) continue   // v17: машины не на ВПП
       if (onAirstripKeepOut(px, pz)) continue
       if (onAnyRoad(px, pz, 6.5)) continue // v39: развалины не на полотне
+      WRECK_SPOTS.push({ x: px, z: pz, rotY: Math.floor(rand2() * 2) * Math.PI / 2 + (rand2() - 0.5) * 0.4, burnt: Math.random() < 0.45 })
       addCarWreck(px, pz, Math.floor(rand2() * 2) * Math.PI / 2 + (rand2() - 0.5) * 0.4)
     }
     if (t.kind === 'village' || t.kind === 'farm') {
