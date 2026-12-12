@@ -21,3 +21,6 @@ download/
 # краш-мусор ffmpeg (155М ELF-дамп)
 core
 *.core
+
+# секреты — НИКОГДА в git
+.ghtokenc
