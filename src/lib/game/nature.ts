@@ -29,61 +29,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 // Волны помечены приоритетом P0/P1/P2.
 const NATURE_FILES: { key: string; file: string }[] = [
   // ---- P0: МАССОВЫЙ ЛЕС (критично: без них «деревьев нет») ----
-  { key: 'pine_lod2', file: 'pine_lod2.glb' },           // 673 трис (массовый хвойный)
-  // v208: oak_group_lod2 СНЯТ — «дуб» из ПЛОСКИХ листьев-осколков
-  // (та самая зелёная «гряда лоскутов» и выцветшая крона на скрине);
-  // v210 «НЕ БУМАЖНЫЕ» (репорт: «что это за зеленые как бумага
-  // деревья на скриншоте — удали их»): масса лиственных переведена
-  // с birch_lod2 (кроны из 2-3 плоских треугольных листьев,
-  // VLM-вердикт 4/10 «голые стволы, картон») на birch_scan (9.3К
-  // вершин, 8/10 «самые густые естественные кроны»); дальняя зона
-  // — birch_scan_lod (5.2К, тот же скан). birch_lod2 больше НЕ
-  // грузится вовсе (−152КБ, −клетка атласа). Высоты идентичны
-  // (15.2-15.3 м) — swap безопасен, рассадка не менялась.
-  // v213 «УДАЛИ БУМАГУ — ФИНАЛ»: birch_scan СНЯТ из кита. Это была
-  // МАССОВАЯ берёза (лиственная масса 3990/11077 деревьев) — и она
-  // давала «бумагу» на скринах юзера: белёсые «лопухи» листвы за
-  // дорогой у Лугового (VLM-вердикт по живому скрину: «плоские
-  // белые полупрозрачные лопухи, редкие зелёные фрагменты»).
-  // Причина: leaves-материал у неё BLEND (полупрозрачное облако
-  // скана) — при упаковке в атлас + alphaTest 0.4 на дальних мипах
-  // альфа размывается → листва рвётся в белёсые плоскости.
-  // В изолированном рендере (v210-пруф) она была 8/10 — но в игре
-  // шла через packModel/атлас. Юзер 25+ сессий просил «просто
-  // удали» — удалена полностью: не грузится, не занимает атлас/VRAM.
-  // Лиственная масса теперь отсутствует; лес = хвойные сканы
-  // (pine_lod2, зелёные — ок по скринам) + дубы/сосны-герои.
-  // Это же −35% инстансов = разгрузка GPU (58М трис/кадр → меньше).
-  // ------------------------------------------------------------
-  // v215 «ЭТИ УДАЛИ, ОСТАЛЬНЫХ ВЕРНИ»: юзер прислал скрин v214 —
-  // «я как раз эти деревья сказал тебе удалить». «Эти» = берёзы
-  // birch3_sf (VLM: low-poly, кроны «гранёные, как скомканная
-  // бумага», Луговое). Из кита СНЯТЫ: не грузится, не занимает
-  // атлас/VRAM. Взамен — ВСЕ деревья из его v178-файла (инвентарь
-  // растительности): сканы берёзы/дубов/изогнутой берёзы/дерева +
-  // аним-деревья с ветром (сняты v212 как «белёсые» — возврат по
-  // A/B-зонду v215_ab). oak_scan/pine_scan уже в ките (герои).
-  { key: 'birch_scan', file: 'birch_scan.glb' },   // v178-скан берёзы: масса (через v214-фикс атласа)
-  { key: 'oak_group', file: 'oak_group.glb' },     // v178 группа дубов: рощи
-  { key: 'tree_scan', file: 'tree_scan.glb' },     // v178 «универсальное дерево»: герой-великан
-  { key: 'birch_twist', file: 'birch_twist.glb' }, // v178 изогнутая берёза: акценты
-  { key: 'oak_wind', file: 'oak_wind.glb' },       // v178 аним-дуб (ветер): роща Лугового
-  { key: 'blossom_wind', file: 'blossom_wind.glb' }, // v178 аним-цветущее
-  { key: 'node_oak_wind', file: 'node_oak_wind.glb' }, // v178 аним Node_Art дуб
-  { key: 'node_tree_wind', file: 'node_tree_wind.glb' }, // v178 аним Node_Art дерево
   { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
   { key: 'grass_lod', file: 'grass_lod.glb' },           // 775 (трава)
   // ---- P1: детализация ближней зоны + кусты ----
-  { key: 'pine_lod', file: 'pine_scan_lod.glb' },        // 7К (ближняя зона)
-  // v208 «УДАЛИ ЭТИ ДЕРЕВЬЯ» (репорт со скринами: «удали эти
-  // деревья я сказал про эти удали их»): oak_group — «дуб» из
-  // ПЛОСКИХ листьев-осколков (зелёная «гряда лоскутов» вдоль
-  // дороги на скрине), birch_lod — декимированный скан берёзы
-  // (выцветшие рваные куски справа/сверху). Оба СНЯТЫ из кита
-  // совсем: не грузятся, не пакуются, не занимают атлас/VRAM.
-  // Лиственная масса теперь ЦЕЛОСТНАЯ birch_lod2 (1.6К, без
-  // декимации) — та, что на скрине выглядит нормальными
-  // молодыми берёзками; дальний план — сосной-сканом.
   { key: 'bush_lod2', file: 'bush_lod2.glb' },           // 17.6К
   // ---- v210 «ВЫСОКОКАЧЕСТВЕННЫЕ КАК НАШИ» (репорт: «скачай всё
   // что нужно для нашего проекта»): хвойные PolyHaven CC0
@@ -92,14 +40,10 @@ const NATURE_FILES: { key: string; file: string }[] = [
   // simplify 3% → 7.9МБ. pine_ph (959М raw) не упростился в 4ГБ
   // песочнице (OOM на weld) — задел в public/assets/v210/;
   // хвойный герой теперь fir_tree (наш pine_scan остаётся).
-  { key: 'fir_tree', file: 'fir_tree_lod.glb' },         // v210 герой-пихта PH (7.9МБ)
-  { key: 'fir_sapling', file: 'fir_sapling.glb' },       // v210 саженец пихты (подлесок)
-  { key: 'fir_sapling_m', file: 'fir_sapling_m.glb' },   // v210 саженец средний
-  { key: 'pine_sapling_s', file: 'pine_sapling_s.glb' }, // v210 саженец сосны малый
-  { key: 'pine_roots', file: 'pine_roots.glb' },         // v210 корни — валежник
+  // v217: pine_roots СНЯТ — валежник-корни читались как «остатки деревьев»
   { key: 'fern_ph', file: 'fern_ph.glb' },               // v210 папоротник PH (подлесок)
   { key: 'moss_ph', file: 'moss_ph.glb' },               // v210 мох (наземка)
-  { key: 'dead_trunk_ph', file: 'dead_trunk_ph.glb' },   // v210 сухое бревно
+  // v217: dead_trunk_ph СНЯТ — бревно = ствол дерева без кроны
   { key: 'dry_branch_ph', file: 'dry_branch_ph.glb' },   // v210 сухие ветки
   { key: 'grass_ph', file: 'grass_ph.glb' },             // v210 трава PH
   // ---- v207: v205-полные сканы СНЯТЫ из кита по репорту юзера
@@ -110,9 +54,6 @@ const NATURE_FILES: { key: string; file: string }[] = [
   // больше нигде не используются — не грузим вовсе (−2.5 МБ,
   // −4 атласа 2048 в VRAM).
   // ---- P2: ГЕРОИ (сканы) — одиночные экземпляры ----
-  { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (герой)
-  { key: 'oak_sf', file: 'oak_sf.glb' },        // v214 герой-дуб 2-го сорта (A/B 6/10, OPQ-листва; каждый 2-й герой)
-  { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан (герой)
   { key: 'bush', file: 'bush_scan.glb' },        // куст-скан (герой зарослей)
   // ---- P2: АНИМИРОВАННЫЕ (клоны, не инстансы) ----
   { key: 'grass_anim', file: 'grass_anim.glb' },  // АНИМ трава
@@ -126,8 +67,7 @@ const NATURE_FILES: { key: string; file: string }[] = [
   { key: 'rock_moss_lod', file: 'rock_moss_lod.glb' },   // 23К
   { key: 'rock_moss2_lod', file: 'rock_moss2_lod.glb' }, // 15К
   { key: 'stones_lod', file: 'stones_lod.glb' },         // 16К
-  { key: 'stump_lod', file: 'stump_lod.glb' },           // 22К
-  { key: 'stump2_lod', file: 'stump2_lod.glb' },         // 19К
+  // v217: пни (stump_lod/stump2_lod) СНЯТЫ — остатки деревьев
   // ---- v198: СВЕЖИЕ 4K-СКАНЫ Sketchfab (базовые CC-BY) ----
   // папоротники — массив подлеска (лёгкие, cutout-листва)
   { key: 'fern_beech', file: 'fern_beech.glb' },         // 4К трис, скан
@@ -138,12 +78,12 @@ const NATURE_FILES: { key: string; file: string }[] = [
   // камни-сканы 4K PBR — «герои» (1-3 на локацию, 55-67К трис)
   { key: 'rock_sf_mossy', file: 'rock_mossy.glb' },      // 56К, 4K PBR
   { key: 'rock_sf_park', file: 'rock_park.glb' },        // 67К, 4K PBR
-  { key: 'rock_sf_forest', file: 'rock_forest.glb' },    // 55К, 4K PBR
+  // v217: rock_sf_forest СНЯТ — «лесных» камней без леса не нужно
   { key: 'rock_moss', file: 'rock_moss_set.glb' },       // герой
   { key: 'rock_moss2', file: 'rock_moss_set2.glb' },     // герой
   { key: 'stones', file: 'stones_set.glb' },             // герой
-  { key: 'stump', file: 'tree_stump.glb' },              // герой
-  { key: 'stump2', file: 'tree_stump2.glb' },            // герой
+  // v217: пни-герои (stump/stump2) СНЯТЫ — «дерево без кроны,
+  // срубленное дерево»: без леса не имеет смысла (репорт v217)
   { key: 'dead_branch', file: 'dead_branch.glb' },       // герой
 ]
 
@@ -176,8 +116,7 @@ const natCbs: (() => void)[] = []
 // — она больше не «бумажит» в атласе (пруф: v215_ab, контроль vs фикс).
 // Аним-деревья в P0 НЕ нужны: они ставятся клонами после всего кита
 // (buildNatureInstance), свап масс-леса их не ждёт.
-const P0_KEYS = new Set(['pine_lod2', 'bush_lod3', 'grass_lod',
-  'pine_lod', 'bush_lod2', 'birch_scan'])
+const P0_KEYS = new Set(['bush_lod3', 'grass_lod', 'bush_lod2'])
 /** v205: эти ключи — ПОЛНЫЕ сканы из v178-ссылок: атлас 2048 им
  *  положен обязательно (их ставим «как в исходнике»); и при
  *  упаковке им нужны нормали (полные сканы несут normalMap).
@@ -186,10 +125,11 @@ const P0_KEYS = new Set(['pine_lod2', 'bush_lod3', 'grass_lod',
  *  v215: birch3_sf снят («эти»); новая лига v178-сканов: birch_scan
  *  (BLEND, атлас 2048 обязателен), oak_group, tree_scan, birch_twist;
  *  аним-деревья НЕ пакуются в атлас (клон-путь) — HD им не нужен. */
-const HD_KEYS = new Set(['pine_lod', 'bush_lod2', 'birch_scan', 'oak_group', 'tree_scan', 'birch_twist', 'oak_sf',
-  'oak', 'pine', 'bush', 'rock_moss', 'rock_moss2', 'stones', 'stump', 'stump2', 'dead_branch',
+// v217: stump/stump2/rock_sf_forest сняты из HD (деревьев/леса нет)
+const HD_KEYS = new Set(['bush_lod2', 'bush',
+  'rock_moss', 'rock_moss2', 'stones', 'dead_branch',
   'fern_beech', 'fern_polypody', 'fern_grass',
-  'rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest', 'mushroom'])
+  'rock_sf_mossy', 'rock_sf_park', 'mushroom'])
 const p0Cbs: (() => void)[] = []
 let p0Fired = false
 export function onNatureP0(cb: () => void): void {

@@ -1,0 +1,387 @@
+[
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "waterfall loop",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "water flowing",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "river",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "stream",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "white noise water",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "wood crash",
+  "note": "авария"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "smash",
+  "note": "авария"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "break",
+  "note": "авария"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "car crash metal",
+  "note": "авария"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "destruction sounds",
+  "note": "авария"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "metal impact",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "metal clang",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "anvil",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "pipe hit",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "metal sounds",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "explosion pack",
+  "note": "взрыв"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "explosions",
+  "note": "взрыв"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "boom",
+  "note": "взрыв"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "blast",
+  "note": "взрыв"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "c4",
+  "note": "взрыв"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "dynamite",
+  "note": "взрыв"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "bomb whistle",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "falling bomb",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "artillery",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "mortar",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "incoming",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "flashbang",
+  "method": "flashBang",
+  "wm": "flashbang",
+  "oga": "stun grenade",
+  "note": "светошумовая"
+ },
+ {
+  "key": "flashbang",
+  "method": "flashBang",
+  "wm": "flashbang",
+  "oga": "flash bang",
+  "note": "светошумовая"
+ },
+ {
+  "key": "flashbang",
+  "method": "flashBang",
+  "wm": "flashbang",
+  "oga": "grenade explosion",
+  "note": "светошумовая"
+ },
+ {
+  "key": "flashbang",
+  "method": "flashBang",
+  "wm": "flashbang",
+  "oga": "grenade",
+  "note": "светошумовая"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "gas leak",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "steam",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "spray",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "aerosol",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "psst",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "cloth",
+  "note": "парашют"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "fabric flap",
+  "note": "парашют"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "nylon",
+  "note": "парашют"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "canvas",
+  "note": "парашют"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "whoosh",
+  "note": "парашют"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "item pickup",
+  "note": "подбор"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "coin",
+  "note": "подбор"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "collect",
+  "note": "подбор"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "blip",
+  "note": "подбор"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "beep",
+  "note": "подбор"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "orchestra hit",
+  "note": "победа"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "triumph",
+  "note": "победа"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "orchestral",
+  "note": "победа"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "hero",
+  "note": "победа"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "success",
+  "note": "победа"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "failure",
+  "note": "смерть"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "wrong",
+  "note": "смерть"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "buzzer",
+  "note": "смерть"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "dissonant",
+  "note": "смерть"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "dark",
+  "note": "смерть"
+ }
+]

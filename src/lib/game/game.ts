@@ -11,7 +11,6 @@ import { getGLTFLoader } from './gltfLoaders'
 import type { WeaponDef } from './constants'
 // v191 «Гарантированный лес»: процедурный слой (синхронный, без GLB)
 // v192: + свап — по загрузке кита примитивы меняются на масс-ГЛБ
-import { buildProceduralForest, procForestStats, disposeProceduralForest } from './procforest'
 import { buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
@@ -512,6 +511,57 @@ class Plane {
           root.add(merged)
           root.remove(g.scene)
         }
+        // v217 «НАЛОЖЕНИЕ САМОЛЁТОВ» (репорт: «новый самолёт наложен
+        // на старый, а должна была остаться та часть, с которой
+        // прыгаем»): v195-обещание «exterior снимается, когда GLB
+        // загружен» НИКОГДА не выполнялось — цикла снятия не было.
+        // Процедурный v16-борт (цилиндр-фюзеляж ⌀4.6, хвост 4.6×6,
+        // крыло 36 м, 4 гондолы, полоса 16 м) оставался в сцене и
+        // торчал ИЗ GLB АН-2 — двойные крылья/хвосты на скрине.
+        // СНИМАЕМ ВЕСЬ exterior полностью (интерьер/рампа/свет —
+        // остаются: это «та часть, с которой прыгаем»):
+        for (const e of planeExterior) { planeMesh.remove(e) }
+        // v217: КОРМА GLB закрыта (у АН-2-конверта корма — сплошной
+        // металл), рампа v16 спрятана под ней. ВЫРЕЗАЕМ ПРОЁМ рампы
+        // в bake-геометрии — УЗКОЕ окно у самой кормы (как у АН-2:
+        // проём рампы ~3×2.4 м в хвосте), а НЕ полфюзеляжа:
+        // v217-условие «x>3.85 && y<1.45» срезало 2/3 нижней
+        // обшивки (репорт «часть текстуры самолёта убрал»).
+        // Координаты — baked, в системе planeMesh (нос −10.6,
+        // хвост +10.6, ось отсека y=1.15): корма x>7.6,
+        // по высоте окно y −0.9..1.3, по ширине |z|<1.15.
+        const shell = root.getObjectByName('an2_shell')
+        if (shell && (shell as THREE.Mesh).geometry) {
+          const geo = (shell as THREE.Mesh).geometry
+          const sh = geo.attributes.position as THREE.BufferAttribute
+          const cnt2 = sh.count
+          const cutTail = new Uint8Array(cnt2)
+          for (let i = 0; i < cnt2; i++) {
+            const rx = sh.getX(i), ry = sh.getY(i), rz = sh.getZ(i)
+            // проём рампы: корма (x>7.6), ниже киля (y<1.3),
+            // центральная ширина |z|<1.15 — скос к низу шире
+            const inW = Math.abs(rz) < 1.15 + Math.max(0, (1.3 - ry)) * 0.35
+            cutTail[i] = (rx > 7.6 && ry < 1.3 && inW) ? 0 : 1
+          }
+          const pos2 = geo.attributes.position as THREE.BufferAttribute
+          const idx2: number[] = []
+          for (let t = 0; t < cnt2; t += 3) {
+            if (cutTail[t] && cutTail[t + 1] && cutTail[t + 2]) idx2.push(t, t + 1, t + 2)
+          }
+          const cutGeo = new THREE.BufferGeometry()
+          for (const key of ['position', 'normal', 'color'] as const) {
+            const src2 = geo.attributes[key] as THREE.BufferAttribute
+            const item = src2.itemSize
+            const sArr = src2.array as unknown as ArrayLike<number>
+            const out2 = new Float32Array(idx2.length * item)
+            for (let i = 0; i < idx2.length; i++) {
+              for (let k = 0; k < item; k++) out2[i * item + k] = sArr[idx2[i] * item + k]
+            }
+            cutGeo.setAttribute(key, new THREE.BufferAttribute(out2, item))
+          }
+          geo.dispose()
+          ;(shell as THREE.Mesh).geometry = cutGeo
+        }
         // винт-лопасти GLB уже вырезаны вместе с носом? нет — нос
         // остаётся: вырез только середины. Лопасти у X≈0..1 — проверка
         // ниже прячет их отдельно (внешний нос при этом цел)
@@ -527,19 +577,12 @@ class Plane {
             if (maxX < 1.1 && maxY > 2.2) m.visible = false
           }
         })
-        // вернуть процедурные НАРУЖНЫЕ борта отсека (body+stripe):
-        // цилиндр FrontSide — снаружи закрывает вырез GLB, изнутри
-        // прозрачен для камеры. Ссылки на части в this.exterior
-        // уже сняты — берём их из черновика конструктора заново.
-        const hullMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 })
-        const hull = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.35, 15, 20, 1, true), hullMat)
-        hull.rotation.z = Math.PI / 2
-        hull.position.set(-0.4, 1.15, 0)
-        hull.name = 'an2_hull_inner'
-        planeMesh.add(hull)
-        // стекло кабины (найдём исходное по имени, если было)
-        const stripe = planeExterior.find(p => p.name === 'stripe') as THREE.Mesh | undefined
-        if (stripe) { stripe.visible = true; planeMesh.add(stripe) }
+        // v217: an2_hull_inner УДАЛЁН — это был второй дублирующий
+        // фюзеляж (v197 ставил его, чтобы закрыть вырез отсека с
+        //наружи). Теперь GLB-оболочка сама закрывает вырез (baked в
+        // an2_shell с вырезом отсека изнутри, окном рампы в корме),
+        // процедурный цилиндр не нужен: убран вместе с exterior.
+        // stripe-возврат также убран (полоса — часть exterior v16).
         // снять 4 гондолы-винты, поставить ОДИН носовой (АН-2
         // одномоторный) — выше уже сняли всё exterior, здесь только
         // процедурный винт
@@ -605,6 +648,57 @@ class Plane {
       geo.applyMatrix4(m.matrixWorld)
       const n = geo.attributes.position.count
       if (!geo.attributes.normal) geo.computeVertexNormals()
+      // v218 ФИКС «ЧАСТЬ ТЕКСТУРЫ САМОЛЁТА УБРАНА»: у АН-2-конверта
+      // 8 главных поверхностей (фюзеляж Object_30, носовой кок Object_31,
+      // верхнее крыло 24/26, шасси 27, хвост 28…) — ВЫВЕРНУТЫЙ winding
+      // (отрицательный signed volume). С FrontSide они невидимы снаружи
+      // = «дырки в обшивке». Лечение: объём<0 → разворот треугольников
+      // (для indexed: i0,i2,i1) + нормали ×(−1).
+      {
+        const pos = geo.attributes.position as THREE.BufferAttribute
+        const nor = geo.attributes.normal as THREE.BufferAttribute | undefined
+        const idx = geo.index
+        const cnt = pos.count
+        const lim = Math.min(cnt, 30000)
+        let vol = 0
+        const v = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+        const tri = idx ? idx.count : cnt
+        for (let t = 0; t < Math.min(tri, lim * 3 / 3 * 3); t += 3) {
+          for (let k = 0; k < 3; k++) {
+            const vi = idx ? idx.getX(t + k) : t + k
+            v[k][0] = pos.getX(vi); v[k][1] = pos.getY(vi); v[k][2] = pos.getZ(vi)
+          }
+          vol += (v[0][0] * (v[1][1] * v[2][2] - v[2][1] * v[1][2])
+            - v[0][1] * (v[1][0] * v[2][2] - v[2][0] * v[1][2])
+            + v[0][2] * (v[1][0] * v[2][1] - v[2][0] * v[1][1])) / 6
+        }
+        if (vol < 0) {
+          if (idx) {
+            const ia = idx.array as unknown as ArrayLike<number>
+            const flip = new Uint32Array(idx.count)
+            for (let t = 0; t < idx.count; t += 3) {
+              flip[t] = ia[t]; flip[t + 1] = ia[t + 2]; flip[t + 2] = ia[t + 1]
+            }
+            geo.setIndex(new THREE.BufferAttribute(flip, 1))
+          } else {
+            const pa = pos.array as unknown as Float32Array
+            for (let t = 0; t < cnt; t += 3) {
+              for (let k = 0; k < 3; k++) {
+                const a = t * 3 + k * 3, b = t * 3 + ((k + 1) % 3) * 3
+                const tx = pa[a], ty = pa[a + 1], tz = pa[a + 2]
+                pa[a] = pa[b]; pa[a + 1] = pa[b + 1]; pa[a + 2] = pa[b + 2]
+                pa[b] = tx; pa[b + 1] = ty; pa[b + 2] = tz
+              }
+            }
+            pos.needsUpdate = true
+          }
+          if (nor) {
+            const na = nor.array as unknown as Float32Array
+            for (let i = 0; i < na.length; i++) na[i] = -na[i]
+            nor.needsUpdate = true
+          }
+        }
+      }
       // цвет материала → vertexColors (flat-палитра 3DS-конверта)
       const c = (std as unknown as { color?: THREE.Color }).color ?? new THREE.Color(0.8, 0.8, 0.8)
       const arr = new Float32Array(n * 3)
@@ -626,42 +720,15 @@ class Plane {
       }
       geo.dispose()
     }
-    let merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
     if (!merged) return null
-    // ВЫРЕЗ ОТСЕКА: non-indexed → отбрасываем треугольники зоны
-    merged = merged.clone()
-    if (merged.index) merged = merged.toNonIndexed()
-    const pos = merged.attributes.position as THREE.BufferAttribute
-    const keep = new Uint8Array(pos.count)
-    for (let i = 0; i < pos.count; i++) {
-      // координаты В МОДЕЛИ (matrixWorld узлов внутри g.scene уже
-      // применён; масштаб root.scale будет снаружи) — зона отсека
-      // задаётся в модельных единицах: фюзеляж 12.5 → вырез 7.2/1.7
-      const mx = 7.2 / scale, my = 1.5, mz = 2.25 / scale
-      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
-      keep[i] = (Math.abs(x) < mx && Math.abs(y - 0) < my + 1.15 / scale && Math.abs(z) < mz) ? 0 : 1
-    }
-    // фильтр треугольниками (все 3 вершины в зоне → долой)
-    const idx: number[] = []
-    const cnt = pos.count
-    const isTri = merged.index ? null : null
-    void isTri
-    for (let t = 0; t < cnt; t += 3) {
-      if (keep[t] && keep[t + 1] && keep[t + 2]) { idx.push(t, t + 1, t + 2) }
-    }
-    const cut = new THREE.BufferGeometry()
-    for (const key of ['position', 'normal', 'color'] as const) {
-      const src2 = merged.attributes[key] as THREE.BufferAttribute
-      const item = src2.itemSize
-      const sArr = src2.array as unknown as ArrayLike<number>
-      const out2 = new Float32Array(idx.length * item)
-      for (let i = 0; i < idx.length; i++) {
-        for (let k = 0; k < item; k++) out2[i * item + k] = sArr[idx[i] * item + k]
-      }
-      cut.setAttribute(key, new THREE.BufferAttribute(out2, item))
-    }
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true })
-    const mesh = new THREE.Mesh(cut, mat)
+    // v218: вырез «отсека» УДАЛЁН: зона была задана в НЕВЕРНЫХ
+    // координатах (|x|<4.24 в плоскости носа — срезала нос/брюхо —
+    // «дырки в обшивке»). Обшивка теперь ЦЕЛАЯ с обеих сторон:
+    // DoubleSide — изнутри видна внутренняя поверхность борта
+    // (металлическая стенка кабины), снаружи — полный борт.
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+    const mesh = new THREE.Mesh(merged, mat)
     mesh.castShadow = false; mesh.receiveShadow = false
     mesh.frustumCulled = true
     return mesh
@@ -1250,9 +1317,6 @@ export class Game {
     const rand = this.rand
     const meshY = this.world.meshHeight
     const hi2 = this.settings.quality !== 'low'
-    // v193: счётчик свапнутого леса — общий для onNatureP0-коллбэка
-    // (событийный, до завершения кита) и итогового лога в .then
-    let trees = 0
     // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
     // v193 «КАЧЕСТВО ВЕЗДЕ + БЫСТРЫЙ СВАП» (юзер: «ничего не
     // изменилось, старые нужно заменить, не знаю в чём дело»).
@@ -1270,132 +1334,18 @@ export class Game {
     // дублируем (procforest уже поставил их по тем же точкам,
     // ГЛБ встаёт ровно на места примитивов). Ячеистая видимость
     // режет дальние ячейки: деревья до 700 м, трава/кусты 170 м.
-    onNatureP0(() => {
-      if (this.disposed) return
-      const spawn = this.player.pos
-      for (const sp of NATURE_SPOTS) {
-        const y = meshY(sp.x, sp.z)
-        if (!isFinite(y)) continue
-        const dSpawn = Math.hypot(sp.x - spawn.x, sp.z - spawn.z)
-        const nearSpawn = dSpawn < 350
-        // v210: дальняя зона (>140 м от спавна) — birch_scan_lod,
-        // ближняя — полный birch_scan (густой, «не бумажный»)
-        const far = dSpawn > 140
-        // v193: hi2 — детальный скан на КАЖДЫЙ спот (качество по
-        // всему горизонту, а не только у спавна); low — v188-микс
-        // v193 (возвращено v200 по репорту юзера: новые деревья не
-        // нужны — исходные фиксятся, а не заменяются): hi2 —
-        // детальный скан на каждый спот, low — микс
-        // v205 «ЛЕС КАК В v178-ССЫЛКАХ» (репорт: «деревья по всей
-        // карте должны быть как в ссылки v178 — буквально»): масса
-        // лиственных — теперь ПОЛНЫЕ сканы тех же моделей (берёза-
-        // скан 13К целиком, Savernake-дуб в честной декимации 21К,
-        // twist-берёза 13К, редкий tree-scan 369К). Полный Savernake
-        // 792К — только героями (блок ниже). Прежние oak_group
-        // (не скан!) и lod2 — только fallback/low.
-        let keys: string[]
-        if (sp.conifer) {
-          // v210: nearSpawn-зона — детальный скан + герой-пихта PH
-          keys = (hi2 || nearSpawn)
-            ? ['pine_lod', 'pine_lod2', 'fir_tree']
-            : ['pine_lod2']
-        } else {
-          // v215 «ЭТИ УДАЛИ, ОСТАЛЬНЫХ ВЕРНИ»: масса лиственных —
-          // birch_scan из v178-файла юзера («все кроме этих»). Её
-          // BLEND-листва больше не «бумажит» в атласе: v214-фикс
-          // квантует альфу (α<0.5→0, ≥0.5→255) — тот самый берёза-
-          // скан с 25 сессий теперь безопасен (A/B-зонд v215_ab).
-          keys = ['birch_scan']
-        }
-        const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
-        for (const k of keys) {
-          if (placeNatureInstanced(this.scene, k, sp.x, sp.z, y, h)) { trees++; break }
-        }
-      }
-      // v193 СВАП: массовый ГЛБ встал (≥50% точек) → примитивы долой
-      if (trees >= NATURE_SPOTS.length * 0.5) {
-        const insured = procForestStats().placed
-        disposeProceduralForest(this.scene)
-        console.log('[forest] v193 СВАП (P0):', trees, 'из', NATURE_SPOTS.length,
-          'точек детальными сканами | страховка 1-го кадра была:', insured)
-      } else {
-        console.warn('[forest] v193: ГЛБ-масс не доехал (', trees, 'из', NATURE_SPOTS.length,
-          ') — процедурная страховка остается (лес есть, но упрощённый) | placeStats:',
-          JSON.stringify(placeStats), '| прототипы:', JSON.stringify(natureProtoStatus()))
-      }
-      // ---- v200 «ЛУЧИ СКВОЗЬ КРОНУ»: световые шахты ----
-      // строятся по NATURE_SPOTS (данные мира, не кит!) — не ждут
-      // v204: godrays (лучи сквозь крону) УДАЛЕНЫ по репорту
-      // «удали оно не нужно». Для возврата: godrays.ts + import
-      // ForestGodrays + этот блок — как в v200.
-    })
+    // v217 «УДАЛИ ВСЕ ДЕРЕВЬЯ БУКВАЛЬНО» (репорт: «удали все
+    // деревья с игры буквально я не знаю что это и почему у нас
+    // каждый раз выходит ошибка с деревьями, но эти ошибки стоили
+    // нам много времени»): масс-лес (свап v193/v205) — УДАЛЁН
+    // ПОЛНОСТЬЮ: ни одной посадки деревьев не выполняется, свап
+    // примитивов не нужен (их больше нет), onNatureP0-хук пуст.
+    // Кусты/трава/папоротники/камни/грибы — остаются (не деревья).
     loadNatureKit().then(ok => {
       if (!ok || this.disposed) return
       const ultra = this.settings.quality === 'ultra'
-      // ---- 2. ГЕРОЙСКИЕ ДУБЫ: Savernake-скан — редко, крупно ----
-      // (792К трис — не для сплошного леса; v186: плотность леса
-      // выросла ×25, героев разредили до ~20 на ultra — великанов
-      // видно на опушках, а чаща из массовых LOD)
-      let oaks = 0
-      const oakEvery = Math.max(60, Math.round(NATURE_SPOTS.length / (ultra ? 20 : hi2 ? 14 : 9)))
-      for (let i = 0; i < NATURE_SPOTS.length; i += oakEvery) {
-        const sp = NATURE_SPOTS[i]
-        const y = meshY(sp.x, sp.z)
-        if (!isFinite(y)) continue
-        // v214: каждый 2-й герой-дуб — oak_sf (A/B 6/10, OPQ-листва):
-        // разнообразие героев; Savernake (792К трис) остаётся флагманом
-        const key = (oaks % 2 === 1) ? 'oak_sf' : 'oak'
-        if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, 14 + rand() * 5, 0.3)) oaks++
-      }
-      // ---- 2b. v183: ГЕРОЙЧЕСКИЕ СОСНЫ (полный скан 477К) — на
-      // видных местах берегов: опушки/мысы, по 5 на весь остров ----
-      {
-        let pines = 0
-        for (let i = 3; i < NATURE_SPOTS.length && pines < 5; i += Math.max(37, Math.floor(NATURE_SPOTS.length / 5))) {
-          const sp = NATURE_SPOTS[i]
-          const y = meshY(sp.x, sp.z)
-          if (!isFinite(y)) continue
-          if (placeNatureInstanced(this.scene, 'pine', sp.x, sp.z, y, 12 + rand() * 4, 0.3)) pines++
-        }
-      }
-      // ---- 2c. v215 «ОСТАЛЬНЫЕ ИЗ v178-ФАЙЛА»: рощи/великаны/акценты ----
-      // oak_group (группа дубов, MASK-cutout): рощами на лиственных
-      // зонах — как «дубрава» из файла юзера; tree_scan («универсаль-
-      // ное дерево» 369К) — великанами-героями редко; birch_twist
-      // (изогнутая берёза 104К, OPQ) — акцентами у дорог/опушек.
-      {
-        let groves = 0
-        // oak_group-рощи: каждый ~90-й лиственный спот, группой 1 инстанс
-        // (модель сама = несколько стволов = читается рощицей)
-        for (let i = 7; i < NATURE_SPOTS.length; i += 90) {
-          const sp = NATURE_SPOTS[i]
-          if (sp.conifer) continue
-          const y = meshY(sp.x, sp.z)
-          if (!isFinite(y)) continue
-          if (placeNatureInstanced(this.scene, 'oak_group', sp.x, sp.z, y, 10 + rand() * 4, 0.25)) groves++
-        }
-        let giants = 0
-        // tree_scan-великаны: редко, крупно (14-18 м) — как в v178
-        // «универсальное дерево-скан»; на видных опушках
-        for (let i = 11; i < NATURE_SPOTS.length && giants < 6; i += Math.max(233, Math.floor(NATURE_SPOTS.length / 6))) {
-          const sp = NATURE_SPOTS[i]
-          if (sp.conifer) continue
-          const y = meshY(sp.x, sp.z)
-          if (!isFinite(y)) continue
-          if (placeNatureInstanced(this.scene, 'tree_scan', sp.x, sp.z, y, 14 + rand() * 4, 0.3)) giants++
-        }
-        let twists = 0
-        // birch_twist-акценты: каждый ~50-й лиственный, одиночно у
-        // дорог — изогнутый силуэт «ветер у поля» из файла юзера
-        for (let i = 5; i < NATURE_SPOTS.length; i += 50) {
-          const sp = NATURE_SPOTS[i]
-          if (sp.conifer) continue
-          const y = meshY(sp.x, sp.z)
-          if (!isFinite(y)) continue
-          if (placeNatureInstanced(this.scene, 'birch_twist', sp.x, sp.z, y, 11 + rand() * 4, 0.25)) twists++
-        }
-        console.log('[nature] v215 из v178-файла: рощи=' + groves + ' великаны=' + giants + ' изгибы=' + twists)
-      }
+      // v217: деревья-ГЕРОИ (дубы/сосны/рощи/великаны/изгибы) —
+      // УДАЛЕНЫ вместе с масс-лесом: ни одного дерева на острове.
       // ---- 3. КУСТЫ ПО ВСЕМУ ОСТРОВУ (v186: кустов ×3 от v185;
       // масса — bush_lod3 2.3К трис, каждый 12-й детальный bush_lod2
       // 17.6К, каждый ~60-й — полный куст-скан 135К, герой) ----
@@ -1425,7 +1375,7 @@ export class Game {
       // рандомные, чтобы не читалось «штамповкой»)
       let sfRocks = 0
       {
-        const ROCKS = ['rock_sf_mossy', 'rock_sf_park', 'rock_sf_forest'] as const
+        const ROCKS = ['rock_sf_mossy', 'rock_sf_park'] as const  // v217: rock_sf_forest снят — «лесных» камней без леса нет
         // точки: треть кустовых с густым лесом (s>1 — плотные
         // заросли), не подряд — каждая 137-я
         let ri = 0
@@ -1483,56 +1433,14 @@ export class Game {
         }
         console.log('[nature] v199 вороны:', this.crows.length)
       }
-      // ---- 4. РОЩА У ЛУГОВОГО: ВОЗВРАЩЕНА v215 ----
-      // Юзер попросил «вернуть все деревья из моего файла кроме
-      // этих» — oak_wind/blossom_wind (аним-дуб/цветущее) идут
-      // КЛОНАМИ с оригинальными материалами и клипом ветра
-      // (не атлас — «белёсая изнанка» была свойством атлас-пути,
-      // клон-путь её не создаёт; v212 снял наспех, возвращаем).
-      // Зона как до v212: центр (-180,-250), R=26.
-      let anim = 0
-      {
-        const ZC = -250, ZX = -180, R = 26
-        for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
-          for (let i = 0; i < 2; i++) {
-            const a = rand() * Math.PI * 2
-            const rr = 2 + rand() * (R * 0.35)
-            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-            const y = meshY(x, z)
-            if (!isFinite(y)) continue
-            const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-            if (!g) continue
-            g.position.set(x, y - 0.15, z)
-            this.scene.add(g)
-            anim++
-          }
-        }
-      }
-      // ---- 4b. АНИМ-ДЕРЕВЬЯ У ПОСЁЛКОВ: ВОЗВРАЩЕНЫ v215 ----
-      // node_oak_wind/node_tree_wind (Node_Art, «лучшие деревья»
-      // юзера со скринов v178): 2-3 на вид вокруг жилых — как до v212.
-      {
-        let atowns = 0
-        for (const t of this.world.towns) {
-          if (!['village', 'town', 'farm', 'sanatorium'].includes(t.kind)) continue
-          for (const [key, h0, h1] of [['node_oak_wind', 10, 14], ['node_tree_wind', 9, 13]] as [string, number, number][]) {
-            const per = 2 + Math.floor(rand() * 2)
-            for (let q = 0; q < per; q++) {
-              const a = rand() * Math.PI * 2
-              const rr = t.radius * (1.15 + rand() * 0.2)
-              const x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr
-              const y = meshY(x, z)
-              if (!isFinite(y) || isWater(x, z)) continue
-              const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-              if (!g) continue
-              g.position.set(x, y - 0.15, z)
-              this.scene.add(g)
-              atowns++
-            }
-          }
-        }
-        console.log('[nature] v215 аним-роща Лугового=' + anim + ', посёлки=' + atowns)
-      }
+      // ---- 4/4b. АНИМ-ДЕРЕВЬЯ: УДАЛЕНЫ ОКОНЧАТЕЛЬНО v216 ----
+      // Репорт+скрин: «и снова эти летающие объекты или бумаги
+      // удали их». VLM-разбор скрина (гроза, Луговое): кроны
+      // аним-деревьев «срывает бурей» — рваные серо-зелёные лоскуты
+      // в 1-3 м от камеры, 25-30% кадра, изнанка листьев белёсая
+      // («бумажная» сторона). Это ровно тот дефект, по которому их
+      // удалял v212; возврат v215 по «скачай все» оказался ошибкой.
+      // Сняты из кита (не грузятся) и из рассадки (здесь).
       // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
       // пучки у жилых кварталов: живая трава видна там, где игрок
       // ходит чаще всего; 12 микшеров на город — по бюджету CPU
@@ -1566,22 +1474,8 @@ export class Game {
         }
         grass += staticGrass
       }
-      // ---- 5c. v183: ШХЕРА «БЕЛЯК» — процедурные ёлки (конус на
-      // цилиндре) заменены сосной-сканом pine_lod; точки совпадают
-      // с прежними декорациями (+/-6.5..7.5 м от центра шхеры)
-      {
-        const isl = ISLETS[0]
-        if (isl) {
-          let planted = 0
-          for (const [ox, oz] of [[-6.5, 4.5], [7.5, -3.5]] as [number, number][]) {
-            const x = isl.x + ox, z = isl.z + oz
-            const y = meshY(x, z)
-            if (!isFinite(y) || isWater(x, z)) continue
-            if (placeNatureInstanced(this.scene, 'pine_lod', x, z, y, 7 + rand() * 2, 0.25)) planted++
-          }
-          if (planted) console.log('[nature] шхера «Беляк»: сосны-скан x', planted)
-        }
-      }
+      // ---- 5c. v217: шхера «Беляк» — сосны УДАЛЕНЫ (репорт
+      // «удали все деревья буквально»): на шхере только камни
       // ---- 6. v180 «РЕАЛИЗМ»: камни/пни/ветки (Poly Haven CC0) ----
       // валуны — у БЕРЕГА и на СКЛОНАХ (там им место в природе),
       // пни — в лесу (у NATURE_SPOTS, как остатки деревьев),
@@ -1625,29 +1519,19 @@ export class Game {
         placed6 += tryPlace('stones', 2.5, 26, 0.55, 1.3, ultra ? 8 : hi2 ? 5 : 3)
         // пни — у деревьев (лес): берём случайные NATURE_SPOTS и
         // отступаем 2-4 м, чтобы не совпадать со стволом;
-        // v185: ~120 пней на ultra (масса — лёгкие stump_lod)
-        let stumps = 0
-        const stumpEvery = Math.max(4, Math.floor(NATURE_SPOTS.length / (ultra ? 120 : hi2 ? 80 : 40)))
-        for (let i = 0; i < NATURE_SPOTS.length; i += stumpEvery) {
-          const sp = NATURE_SPOTS[i]
-          const a = rand() * Math.PI * 2
-          const x = sp.x + Math.cos(a) * (2 + rand() * 2)
-          const z = sp.z + Math.sin(a) * (2 + rand() * 2)
-          const y = meshY(x, z)
-          if (!isFinite(y) || isWater(x, z)) continue
-          const key = (i % 9 === 0) ? (rand() < 0.5 ? 'stump' : 'stump2') : (rand() < 0.5 ? 'stump_lod' : 'stump2_lod')
-          if (placeNatureInstanced(this.scene, key, x, z, y - 0.06, 0.6 + rand() * 0.5, 0.04)) stumps++
-        }
-        // сухие ветки — по всему острову, у земли
+        // v217: ПНЕЙ НЕТ — пни были «остатками деревьев леса»
+        // (репорт: «удали все деревья буквально»); леса нет —
+        // пни не оставляем, чтобы не напоминали о деревьях.
+        // Сухие ветки — по всему острову, у земли (не деревья)
         const branches = tryPlace('dead_branch', 2.5, 24, 0.8, 1.6, ultra ? 28 : hi2 ? 18 : 10)
-        console.log('[nature] v185 рельеф-декор:', placed6, 'валунов/камней,', stumps, 'пней,', branches, 'веток')
+        console.log('[nature] v185 рельеф-декор:', placed6, 'валунов/камней,', branches, 'веток (пней нет: v217)')
       }
       // v191: коллайдеры стволов у дорог ставит процедурный слой
       // (buildProceduralForest → addCollidersToGrid внутри procforest.ts)
       // — всегда ровно под поставленным деревом, «капсул Unity» нет
-      console.log('[nature] v212 ЛЕС (аним-деревья удалены):', trees, 'деревьев,', oaks, 'дубов-великанов,',
-        bushes, 'кустов,', grass, 'аним-трав | пулы:', JSON.stringify(natureInstCounts()),
-        '| ячеек-мешей:', natureCellMeshes(), '(фрустум-каллинг вкл, тени только у деревьев)')
+      console.log('[nature] v217 ДЕРЕВЬЕВ НЕТ (все удалены):', bushes, 'кустов,', grass, 'аним-трав |',
+        'пулы:', JSON.stringify(natureInstCounts()),
+        '| ячеек-мешей:', natureCellMeshes(), '(кусты/трава без деревьев)')
     }).catch(() => { /* природа необязательна */ })
   }
 
@@ -1708,28 +1592,11 @@ export class Game {
           console.warn('[props] колесо «Припять» НЕ собрано (кабинок 0) — остаётся процедурное')
         }
       }
-      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу: ВОЗВРАЩЕНО v215 ----
-      // Из v178-файла юзера («лучшие деревья» node_oak_wind/
-      // node_tree_wind с его скринов). Ждём кит: их ключи в
-      // loadNatureKit, гонка промисов (как до v212).
-      loadNatureKit().then(natOk => {
-        if (!natOk || this.disposed) return
-        const ZC = -250, ZX = -180
-        let n = 0
-        for (const [key, cnt, h0, h1] of [['node_oak_wind', 3, 10, 14], ['node_tree_wind', 3, 9, 13]] as [string, number, number, number][]) {
-          for (let i = 0; i < cnt; i++) {
-            const a = this.rand() * Math.PI * 2
-            const rr = 4 + this.rand() * 18
-            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-            const g = buildNatureInstance(key, h0 + this.rand() * (h1 - h0))
-            if (!g) continue
-            g.position.set(x, terrainHeight(x, z) - 0.15, z)
-            this.scene.add(g)
-            n++
-          }
-        }
-        console.log('[props] v215 Node_Art деревья в рощу:', n)
-      }).catch(() => { })
+      // ---- 2. NODE_ART ДЕРЕВЬЯ: УДАЛЕНЫ ОКОНЧАТЕЛЬНО v216 ----
+      // Причина та же, что у блоков 4/4b («летающие бумаги»):
+      // кроны node_* в грозу рвёт на белёсые лоскуты (VLM по
+      // скрину юзера). v212 удалял — v215 вернул по «скачай все»
+      // — юзер увидел их как летающие объекты. Больше не вернём.
       // ---- 3. HQ ОКНА на фронтонах жилых домов ----
       // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М ОТ ЗДАНИЙ»: окна ставились
       // по terrainHeight + смещение GLB-origin (до 3-4 м в
@@ -2464,9 +2331,9 @@ export class Game {
     // v171 «KENNEY-ПРИРОДА»: тест-зона — деревья/кусты/трава/цветы
     // из Nature Kit (CC0, стиль = парк машин); поляна за ЛУГОВЫМ,
     // решение «оставить по всей карте» — за игроком
-    // v191 «ГАРАНТИРОВАННЫЙ ЛЕС» прежде всего: синхронно, без сети —
-    // деревья стоят с ПЕРВОГО кадра матча; GLB-кит лишь украшает сверху
-    buildProceduralForest(this.scene, this.world.meshHeight, this.rand)
+    // v217 «УДАЛИ ВСЕ ДЕРЕВЬЯ БУКВАЛЬНО»: процедурная страховка-лес
+    // (конусы v191) — НЕ вызывается: деревьев нет с первого кадра.
+    // procforest.ts остаётся в дереве (не импортируется здесь).
     this.initNatureIsland()
     // v201 «HQ-ВЕТРОГЕНЕРАТОР»: HQ-турбины на все 5 башен; процедурные
     // роторы (this.world.turbines) глохнут — их вращает модель (микшер
@@ -6218,31 +6085,10 @@ export class Game {
       }
     }
 
-    // v206 «ЗВУК ЛЕСА» (идея из отчёта v205, юзеру понравились):
-    // шелест листвы по плотности леса вокруг игрока. Считаем по
-    // NATURE_SPOTS (11К точек): сколько деревьев в радиусе 26 м —
-    // 0-1 = поляна, 3-5 = опушка, 8+ = чаща. Тик 4 р/с (вслед
-    // ветровому), узел стартует с первым кадром матча — на земле
-    // в лесу слышен шелест, на поляне тихо, в прыжке над кронами —
-    // и ветер падения, и листва внизу.
-    {
-      this.leafTickT -= dt
-      if (this.leafTickT <= 0) {
-        this.leafTickT = 0.25
-        const p = this.player.pos
-        if (p.y < terrainHeight(p.x, p.z) + 40) {   // только у земли/невысоко
-          let near = 0
-          for (const sp of NATURE_SPOTS) {
-            const dx = sp.x - p.x, dz = sp.z - p.z
-            if (dx * dx + dz * dz < 676) near++      // 26²=676
-          }
-          if (near > 0 && !this.leafOn) { this.leafOn = true; audio.leaves() }
-          if (this.leafOn) audio.leavesSet(Math.min(1, near / 8))
-        } else if (this.leafOn) {
-          audio.leavesSet(0)
-        }
-      }
-    }
+    // v206 «ЗВУК ЛЕСА» → v217 СНЯТ: шелест листвы считался по
+    // NATURE_SPOTS (плотность леса вокруг игрока) — деревьев на
+    // острове больше нет (репорт «удали все деревья буквально»),
+    // шелест над не-существующим лесом убран целиком вместе с тиком.
 
     // камера игрока
     // v63 «ФИЛИН»: FPV-камера борта — чуть перед корпусом (винты
