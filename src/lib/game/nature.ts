@@ -955,60 +955,13 @@ const CELL_VIS_DECOR = 300
 // тся к камере (billboard), туман их растворяет к 1200 м.
 // Каждая заглушка — по силуэту прототипа: цвет кроны вида.
 // ------------------------------------------------------------
-let impostorMesh: THREE.InstancedMesh | null = null
-const IMPOSTOR_MAX = 2048
-const _impDummy = new THREE.Object3D()
-
-/** снять все заглушки (выход из матча) */
-export function disposeNatureImpostors(): void {
-  if (impostorMesh) { try { impostorMesh.removeFromParent(); impostorMesh.geometry.dispose(); (impostorMesh.material as THREE.Material).dispose() } catch { /* noop */ } impostorMesh = null }
-}
-
-function rebuildImpostors(scene: THREE.Scene | null, spots: { x: number; z: number; h: number; conifer: boolean }[], px: number, pz: number): void {
-  if (!scene) return
-  if (!impostorMesh) {
-    const geo = new THREE.PlaneGeometry(1, 1)
-    geo.translate(0, 0.5, 0) // низ на земле
-    const mat = new THREE.MeshBasicMaterial({ color: 0x3f5a34, fog: true, transparent: true, opacity: 0.96, depthWrite: true })
-    impostorMesh = new THREE.InstancedMesh(geo, mat, IMPOSTOR_MAX)
-    impostorMesh.frustumCulled = false // кольцо вокруг игрока — фрустумом не режем
-    impostorMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    scene.add(impostorMesh)
-  }
-  const cam = scene.userData.__camPos as { x: number; z: number } | undefined
-  let n = 0
-  for (const sp of spots) {
-    const dx = sp.x - px, dz = sp.z - pz
-    const d2 = dx * dx + dz * dz
-    if (d2 < 250 * 250 || d2 > 1200 * 1200) continue   // только дальнее кольцо
-    if (n >= IMPOSTOR_MAX) break
-    _impDummy.position.set(sp.x, sp.h, sp.z)
-    _impDummy.rotation.set(0, cam ? Math.atan2(cam.x - sp.x, cam.z - sp.z) : 0, 0)
-    const w = sp.conifer ? 5.5 : 7.0
-    const h = sp.conifer ? 11 : 13    // средний силуэт вида (масштаб варьирует туман/дистанция)
-    _impDummy.scale.set(w, h, 1)
-    _impDummy.updateMatrix()
-    impostorMesh.setMatrixAt(n, _impDummy.matrix)
-    n++
-  }
-  impostorMesh.count = n
-  impostorMesh.instanceMatrix.needsUpdate = true
-  // цвет: хвойные темнее, лиственные светлее (по видам из NATURE-атласа)
-  const mat = impostorMesh.material as THREE.MeshBasicMaterial
-  mat.color.setHex(0x42603a)
-}
-
-let impostorTimer = 0
-/** вызывается из game.update: раз в 0.5с перестроить кольцо заглушек */
-export function updateNatureImpostors(dt: number, scene: THREE.Scene | null, playerX: number, playerZ: number, camX: number, camZ: number): void {
-  if (!scene) return
-  ;(scene.userData as Record<string, unknown>).__camPos = { x: camX, z: camZ }
-  impostorTimer -= dt
-  if (impostorTimer > 0) return
-  impostorTimer = 0.5
-  const spots: { x: number; z: number; h: number; s: number; conifer: boolean }[] = NATURE_SPOTS
-  rebuildImpostors(scene, spots, playerX, playerZ)
-}
+// v220: ИМПОСТОРЫ ВЫРЕЗАНЫ. Репорт: «в фоне зелёные текстуры», FPS не
+// вырос. Причина: MeshBasicMaterial-плоскость БЕЗ текстуры силуэта —
+// это сплошной зелёный прямоугольник (не «картинка дерева»), а клетка
+// 250 м и так прячет деревья вместе с туманом. Возвращаем как было
+// в v218: скрытие клеток + туман, никаких заглушек.
+export function updateNatureImpostors(_dt: number, _scene: THREE.Scene | null, _px: number, _pz: number, _cx: number, _cz: number): void { /* v220: no-op — вырезано */ }
+export function disposeNatureImpostors(): void { /* v220: no-op */ }
 
 export function updateNatureCellVisibility(playerX: number, playerZ: number): void {
   for (const [key, cells] of instPools) {

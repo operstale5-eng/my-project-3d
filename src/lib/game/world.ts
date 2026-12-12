@@ -2881,17 +2881,30 @@ export function upgradeWrecksToGLB(scene: THREE.Scene): number {
       const built = buildVehicleModel(Math.random() < 0.6 ? 'jeep' : 'pickup')
       if (!built) continue
       const g = built.group
-      const coal = new THREE.MeshLambertMaterial({ color: 0x1a1b1e })
+      const coal = new THREE.MeshLambertMaterial({ color: 0x17181a })
+      const rngW = Math.random
+      // v220: РАЗВАЛИНА (как buildWreckFromGLB): без стёкол, раздавлена,
+      // без колёс у сгоревшей; у битой — родная краска + спущенное колесо
       g.traverse(o => {
-        const m = o as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[]; castShadow?: boolean }
+        const m = o as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[]; castShadow?: boolean; visible?: boolean }
         if (!m.isMesh || !m.material) return
+        const mats = Array.isArray(m.material) ? m.material : [m.material]
+        for (const mt of mats) {
+          const mm = mt as unknown as { transparent?: boolean }
+          if (mm.transparent) { m.visible = false; return }
+        }
         m.material = w.burnt ? coal : m.material
         m.castShadow = true
       })
       if (w.burnt) {
-        g.scale.y *= 0.88
-        g.rotation.z = (Math.random() - 0.5) * 0.1
-        // самый передний bodyTex-меш: капот после взрыва (петли сорваны)
+        g.scale.set(1, 0.62, 1)               // раздавлена
+        g.rotation.z = (rngW() - 0.5) * 0.16
+        g.rotation.x = (rngW() - 0.5) * 0.1
+        const nGone = 1 + Math.floor(rngW() * 2)  // колёса сорваны
+        for (let i = 0; i < nGone && i < built.wheels.length; i++) {
+          const wh = built.wheels[Math.floor(rngW() * built.wheels.length)]
+          if (wh) wh.visible = false
+        }
         let fz = -Infinity
         const frontArr: THREE.Object3D[] = []
         g.traverse(o => {
@@ -2902,10 +2915,13 @@ export function upgradeWrecksToGLB(scene: THREE.Scene): number {
           if (bb.max.z > fz) { fz = bb.max.z; frontArr[0] = o }
         })
         const fr = frontArr[0]
-        if (fr) { fr.rotation.x = -0.5; fr.position.y += 0.35 }
+        if (fr) { fr.rotation.x = -0.85; fr.position.y += 0.3 }
+      } else {
+        g.scale.set(1, 0.8, 1)
+        g.rotation.z = (rngW() - 0.5) * 0.08
+        const wh = built.wheels[Math.floor(rngW() * built.wheels.length)]
+        if (wh) { wh.scale.y *= 0.7; wh.position.y -= 0.1 }
       }
-      const wl = built.wheels[Math.floor(Math.random() * built.wheels.length)]
-      if (wl) { wl.scale.y *= 0.72; wl.position.y -= 0.08 }
       g.position.set(w.x, terrainHeight(w.x, w.z), w.z)
       g.rotation.y = w.rotY
       ;(g as unknown as { __wreck?: boolean }).__wreck = true
@@ -4563,8 +4579,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // добавь прозрачные, чтобы видеть комнаты». Стекло теперь почти
   // чистое (opacity 0.3) — сквозь окно виден ИНТЕРЬЕР (мебель
   // v159: кровать/шкаф/стол). Ночь-подсветка winMatLit сохранена.
-  const winMat = new THREE.MeshLambertMaterial({ color: 0xbcd8e4, transparent: true, opacity: 0.3, depthWrite: false })
-  const winMatLit = new THREE.MeshLambertMaterial({ color: 0xcfe0ea, transparent: true, opacity: 0.3, emissive: 0x2a3844, depthWrite: false })
+  // v220: стекло видно КАК стекло: прозрачность 0.45 + светлая
+  // холодная голубизна; depthWrite false остаётся (не рвёт сортировку)
+  const winMat = new THREE.MeshLambertMaterial({ color: 0xd8ecf4, transparent: true, opacity: 0.45, depthWrite: false })
+  const winMatLit = new THREE.MeshLambertMaterial({ color: 0xd8ecf4, transparent: true, opacity: 0.45, emissive: 0x2a3844, depthWrite: false })
   const frameMat = new THREE.MeshLambertMaterial({ color: 0xd8d2c2 })
   const foundationMat = new THREE.MeshLambertMaterial({ color: 0x8a8578 })
   // v74 «КЕРАМИКА»: кирпичный цоколь (twostory/townhouse) и печная
@@ -5708,40 +5726,52 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     const built = buildVehicleModel(kind)
     if (!built) return null
     const g = built.group
-    const coal = lam(0x1a1b1e)      // уголь после пожара
-    const coal2 = lam(0x24262a)     // лёгкий прогар
+    // v220: НЕ клонь целой машины. РАЗВАЛИНА = остатки:
+    // сгоревшая — уголь без стёкол, раздавлена, без 1-2 колёс;
+    // битая — родная краска НО тоже рудимент: кузов смят, стёкол нет.
+    const coal = lam(0x17181a)
     const rngW = Math.random
-    // обгорелая: весь кузов уголь + стекло закопчено
     g.traverse(o => {
-      if (!(o as THREE.Mesh).isMesh) return
-      const m = o as THREE.Mesh
+      const m = o as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[]; castShadow?: boolean; visible?: boolean }
+      if (!m.isMesh || !m.material) return
+      // стёкла/фары УДАЛЕНЫ (в кадре не горят): прозрачное → invisible
       const mats = Array.isArray(m.material) ? m.material : [m.material]
-      m.material = mats.map(() => burnt ? coal : m.material) as unknown as THREE.Material[]
-      if (!burnt) { /* битая — родная краска GLB */ }
+      for (const mt of mats) {
+        const mm = mt as unknown as { transparent?: boolean }
+        if (mm.transparent) { m.visible = false; return }
+      }
+      m.material = burnt ? coal : m.material
       m.castShadow = hi
     })
-    // геометрическая «послеаварийная» деформация (GLB статичен —
-    // деформируем bbox-масштабами нод, не вершины)
     if (burnt) {
-      g.scale.y *= 0.88                    // крыша просела
-      g.rotation.z = (rngW() - 0.5) * 0.1  // крен
-      // капот: ищем самый передний bodyTex-меш и задираем
-      let front: THREE.Object3D | null = null; let fz = -Infinity
+      g.scale.set(1, 0.62, 1)               // РАЗДАВЛЕНА: крышу смяло к поясу
+      g.rotation.z = (rngW() - 0.5) * 0.16  // крен на обочину
+      g.rotation.x = (rngW() - 0.5) * 0.1
+      // 1-2 колеса СОРВАНО (взрывом): просто спрятать
+      const nGone = 1 + Math.floor(rngW() * 2)
+      for (let i = 0; i < nGone && i < built.wheels.length; i++) {
+        const w = built.wheels[Math.floor(rngW() * built.wheels.length)]
+        if (w) w.visible = false
+      }
+      // капот — оторван и лежит рядом НЕ найдём без текстур: задираем передний bodyTex
+      let fz = -Infinity
+      const frontArr: THREE.Object3D[] = []
       g.traverse(o => {
-        if ((o as THREE.Mesh).isMesh && o.name === 'bodyTex') {
-          o.updateMatrixWorld(true)
-          const bb = new THREE.Box3().setFromObject(o)
-          if (bb.max.z > fz) { fz = bb.max.z; front = o }
-        }
+        const m = o as unknown as { isMesh?: boolean; name?: string }
+        if (!m.isMesh || m.name !== 'bodyTex') return
+        o.updateMatrixWorld(true)
+        const bb = new THREE.Box3().setFromObject(o)
+        if (bb.max.z > fz) { fz = bb.max.z; frontArr[0] = o }
       })
-      if (front) { (front as THREE.Object3D).rotation.x = -0.5; (front as THREE.Object3D).position.y += 0.35 }
+      const fr = frontArr[0]
+      if (fr) { fr.rotation.x = -0.85; fr.position.y += 0.3 }
     } else {
-      g.rotation.z = (rngW() - 0.5) * 0.05 // лёгкий крен битой
+      // битая (не горела): краска родная, но помятость: крен + сдвиг кабины
+      g.scale.set(1, 0.8, 1)
+      g.rotation.z = (rngW() - 0.5) * 0.08
+      const w = built.wheels[Math.floor(rngW() * built.wheels.length)]
+      if (w) { w.scale.y *= 0.7; w.position.y -= 0.1 }   // спущено
     }
-    // колесо спущено (нижний scale.y у одного колеса)
-    const w = built.wheels[Math.floor(rngW() * built.wheels.length)]
-    if (w) { w.scale.y *= 0.72; w.position.y -= 0.08 }
-    void coal2
     return g
   }
 

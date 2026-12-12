@@ -37,7 +37,7 @@ import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
 import { WindfarmHQ } from './windfarmhq'
 import { updateNatureImpostors, disposeNatureImpostors, loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
-import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
+import { loadProps, buildFerrisWheel } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
@@ -1599,50 +1599,11 @@ export class Game {
       // кроны node_* в грозу рвёт на белёсые лоскуты (VLM по
       // скрину юзера). v212 удалял — v215 вернул по «скачай все»
       // — юзер увидел их как летающие объекты. Больше не вернём.
-      // ---- 3. HQ ОКНА на фронтонах жилых домов ----
-      // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М ОТ ЗДАНИЙ»: окна ставились
-      // по terrainHeight + смещение GLB-origin (до 3-4 м в
-      // сторону) + высота от конька без учёта формы фронтона.
-      // Теперь: (1) origin окна — ЦЕНТР переплёта (репивот в
-      // props.ts), (2) база — meshHeight сэмплера видимого
-      // рельефа, (3) прижим к ТОРЦУ дома (x = cx ± w/2 + 0.06
-      // НАРУЖУ, плоскость окна = плоскости фронтона), (4) высота —
-      // центр окна на 45% подъёма фронтона, окно МЕНЬШЕ конька
-      // (макс 0.8·rise), (5) масштаб по ФРОНТОНУ: ширина ≤ d·0.4
-      {
-        const proto = getWoodWindowProto()
-        if (proto) {
-          const meshY = this.world.meshHeight
-          let placed = 0
-          for (const t of this.world.towns) {
-            for (const b of t.buildings) {
-              if (placed >= 110) break
-              if (b.type !== 'house' && b.type !== 'twostory') continue
-              if (b.w < 5 || b.d < 5) continue
-              const rise = b.type === 'house' ? Math.max(1.3, b.w * 0.24) : 1.4
-              const gy = meshY(b.cx, b.cz)
-              if (!isFinite(gy)) continue
-              // окно по габаритам фронтона: высота ≤ 0.8·rise,
-              // ширина ≤ 0.4·d (не вылезает за скат)
-              const targetH = Math.min(0.8 * rise, 0.9)
-              const targetW = Math.min(0.4 * b.d, 1.1)
-              const scale = Math.min(targetH / proto.h, targetW / proto.w)
-              const wy = gy + b.h + rise * 0.45 - proto.h * scale / 2
-              for (const sx of [-1, 1]) {
-                const w = proto.group.clone(true)
-                w.scale.setScalar(scale)
-                w.rotation.y = Math.PI / 2
-                // НАРУЖУ от торца на 6 см: рама не в стене
-                w.position.set(b.cx + sx * (b.w / 2 + 0.06), wy, b.cz)
-                this.scene.add(w)
-                placed++
-              }
-            }
-            if (placed >= 110) break
-          }
-          console.log('[props] HQ-окна на фронтонах v179:', placed, '(репивот+прижим к торцу)')
-        }
-      }
+      // ---- 3. HQ ОКНА v220: УДАЛЕНЫ ----
+      // Репорт: «окна не прозрачные, удали старые». Деревянные GLB-окна
+      // (Colin.Greenall) вешались НАКЛАДНЫМИ на фронтон поверх стены —
+      // и перекрывали вид. Прозрачные стёкла теперь только в ПРОЁМАХ
+      // (wallWithWindowOpenings, v219). v175-накладки снесены полностью.
     }).catch(() => { /* HQ-пропы необязательны */ })
   }
 
