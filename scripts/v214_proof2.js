@@ -8,13 +8,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // P0-масса: хвойные + берёзы + кусты + трава (что видно на полях)
 const ALLOW = new Set([
-  'pine_lod2.glb', 'birch3_sf.glb', 'bush_lod3.glb', 'grass_lod.glb',
+  'pine_lod2.glb', 'birch_scan.glb', 'bush_lod3.glb', 'grass_lod.glb',
   'pine_scan_lod.glb', 'bush_lod2.glb',
 ])
 
 async function main() {
   const browser = await chromium.launch({ headless: true, args: ['--use-gl=swiftshader', '--no-sandbox', '--disable-dev-shm-usage', '--js-flags=--max-old-space-size=2560'] })
-  const page = await browser.newPage({ viewport: { width: 800, height: 450 } })
+  const page = await browser.newPage({ viewport: { width: 512, height: 288 } })
   // v214-фильтр кита: не-массовые модели → 403 (GLTFLoader отметит
   // падение, свап не ждёт их — они P1/P2)
   await page.route('**/models/nature/*.glb', route => {
@@ -27,25 +27,25 @@ async function main() {
   page.on('pageerror', e => console.log('PAGEERROR:', String(e).slice(0, 200)))
   await page.goto('http://localhost:3000', { waitUntil: 'domcontentloaded', timeout: 90000 })
   await sleep(4000)
-  try { await page.getByRole('button', { name: '▲ СВОБОДНЫЙ МИР' }).click({ timeout: 20000 }) }
-  catch { console.log('КНОПКА НЕ НАЙДЕНА'); await browser.close(); process.exit(1) }
+  try {
+    await page.waitForSelector('button', { timeout: 30000 })
+    const clicked = await page.evaluate(() => {
+      const btns = [...document.querySelectorAll('button')]
+      const b = btns.find(x => (x.textContent || '').includes('СВОБОДНЫЙ МИР'))
+      if (b) { b.click(); return true }
+      return false
+    })
+    if (!clicked) throw new Error('no button')
+  } catch (e) { console.log('КНОПКА НЕ НАЙДЕНА:', String(e).slice(0, 60)); await browser.close(); process.exit(1) }
   // гонка со смертью страницы: опрос каждую секунду, сразу скрин
   const t0 = Date.now()
   while (Date.now() - t0 < 240000) {
     await sleep(1000)
     if (logs.some(l => l.includes('v193 СВАП') || l.includes('v193:'))) break
   }
-  console.log('СВАП ПОЙМАН — жду 2с и скриню НЕМЕДЛЕННО')
-  await sleep(2000)
+  console.log('СВАП ПОЙМАН — СТАТЫ ПЕРВЫМИ (до скрина)')
+  await sleep(1200)
   fs.mkdirSync('download/v214_proof', { recursive: true })
-  // N-скрин до СТАТОВ (страница может умереть на evaluate)
-  try {
-    await page.evaluate(y => { const g = window.__gameRef.current; g.player.yaw = y; g.player.pitch = 0 }, 0)
-    await sleep(2000)
-    const buf = await page.screenshot({ type: 'jpeg', quality: 55, timeout: 90000 })
-    fs.writeFileSync('download/v214_proof/view_N.jpg', buf)
-    console.log('скрин N (ранний)', buf.length, 'Б')
-  } catch (e) { console.log('ранний N FAIL:', String(e).slice(0, 70)) }
   let info = 'n/a'
   try {
     info = await page.evaluate(() => {
@@ -61,7 +61,7 @@ async function main() {
     try {
       await page.evaluate(y => { const g = window.__gameRef.current; g.player.yaw = y; g.player.pitch = 0 }, yaw)
       await sleep(1200)
-      const buf = await page.screenshot({ type: 'jpeg', quality: 55 })
+      const buf = await page.screenshot({ type: 'jpeg', quality: 50, timeout: 150000 })
       fs.writeFileSync(`download/v214_proof/view_${nm}.jpg`, buf)
       console.log('скрин', nm, buf.length, 'Б')
     } catch (e) { console.log('скрин', nm, 'FAIL:', String(e).slice(0, 70)) }
