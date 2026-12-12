@@ -11,7 +11,7 @@ import { getGLTFLoader } from './gltfLoaders'
 import type { WeaponDef } from './constants'
 // v191 «Гарантированный лес»: процедурный слой (синхронный, без GLB)
 // v192: + свап — по загрузке кита примитивы меняются на масс-ГЛБ
-import { buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
+import { setWreckVehiclesReady, upgradeWrecksToGLB, buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -36,7 +36,7 @@ import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
 import { WindfarmHQ } from './windfarmhq'
-import { loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
+import { updateNatureImpostors, disposeNatureImpostors, loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
 import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
@@ -1259,6 +1259,8 @@ export class Game {
   private _sunW = 1
   private _ambW = 1
   private ambientBase = 1
+  /** v219: текущая амбиент-зона (для смены через 2с) */
+  private _ambZone: '' | 'forest' | 'town' | 'industry' | 'water' = ''
 
   // ---- ДЫМОВЫЕ ГРАНАТЫ: активные завесы ----
   private smokeClouds: SmokeCloud[] = []
@@ -2098,6 +2100,15 @@ export class Game {
     // до спавна — прототипы должны быть готовы к buildVehicleModel;
     // непрогрузка не фатальна: spawn падает на процедурный фолбэк
     try { loadVehicles() } catch (e) { console.warn('[vehicles3d] load skip', e) }
+    // v219 «АРЕНА»: обгорелые фоновые — из НАШИХ GLB (jeep/pickup).
+    // Ворлд строится раньше загрузки GLB, поэтому: флаг + отложенная
+    // пересборка — loadVehicles промис, по готовности меняем
+    // геометрические развалины на GLB-клоны (jeep/pickup, уголь)
+    setWreckVehiclesReady(true)
+    loadVehicles().then(ok => {
+      const n = ok ? upgradeWrecksToGLB(this.scene) : 0
+      console.log(`[v219] развалины GLB: ${n} шт. (ok=${ok}; jeep/pickup-клоны вместо боксов)`)
+    }).catch(e => { console.warn('[v219] upgradeWrecks fail', e) })
     // v60 «ПЛАВНОСТЬ»: техника отсекается по той же дальности тумана
     // (900+ м — неразличимые точки; каждая машина ~15-20 draw calls)
     if (this.scene.fog instanceof THREE.Fog) {
@@ -2151,6 +2162,7 @@ export class Game {
       onCrash: (pos, hadPilot) => {
         // катастрофа: полноценный взрыв (игрок/боты/техника вокруг,
         // с v51 — и осколки по машинам); фраги — пилоту, если он был
+        audio.carExplosion(pos.distanceTo(this.player.eyePos()), this.sndDirAt(pos))
         this.explosion(pos, 9, 95, hadPilot, 'ИКАР', hadPilot ? undefined : 'ВЗРЫВ «ИКАРА»')
       },
       onPilotHurt: (dmg, reason) => {
@@ -2225,7 +2237,12 @@ export class Game {
       }
     }
     this.vehicles.hooks = {
-      onExplosion: (pos, byPlayer) => this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ'),
+      // v219 «АРЕНА»: у машины — ХЛОПОК газобака + звон металла,
+      // не «арт-бомба» с сабом на 3 секунды (репорт: «звучит как бомба»)
+      onExplosion: (pos, byPlayer) => {
+        audio.carExplosion(pos.distanceTo(this.player.eyePos()), this.sndDirAt(pos))
+        this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ')
+      },
       // v19 «ПЕРЕКАТ»: водитель-бот гибнет в салоне (броня не спасает
       // от детонации бензобака); килл-фид — честный «ВЗРЫВ МАШИНЫ»
       onDriverDeath: bot => {
@@ -2335,6 +2352,30 @@ export class Game {
     // (конусы v191) — НЕ вызывается: деревьев нет с первого кадра.
     // procforest.ts остаётся в дереве (не импортируется здесь).
     this.initNatureIsland()
+    // v219 «АРЕНА» ДИАГНОСТИКА (одноразовый лог для live-зондов):
+    // стекло в проёмах / обгорелые GLB / счётчики мира
+    try {
+      let glass = 0, burntGLB = 0
+      this.scene.traverse(m => {
+        const mm = m as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[] }
+        if (!mm.isMesh || !mm.material) return
+        const mats = Array.isArray(mm.material) ? mm.material : [mm.material]
+        for (const mt of mats) if (mt.transparent && (mt.opacity ?? 1) <= 0.35) glass++
+      })
+      this.scene.traverse(o => {
+        if (o.type !== 'Group') return
+        let dark = 0, meshes = 0
+        o.traverse(m => {
+          const mm = m as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[] }
+          if (!mm.isMesh) return
+          meshes++
+          const mats = Array.isArray(mm.material) ? mm.material : [mm.material]
+          for (const mt of mats) if ((mt as unknown as { color?: { getHex(): number } }).color?.getHex() === 0x1a1b1e) dark++
+        })
+        if (dark > 0 && meshes >= 8) burntGLB++
+      })
+      console.log(`[v219] стекло(прозрачное)=${glass}, обгорелых-GLB=${burntGLB}`)
+    } catch { /* диагностика не критична */ }
     // v201 «HQ-ВЕТРОГЕНЕРАТОР»: HQ-турбины на все 5 башен; процедурные
     // роторы (this.world.turbines) глохнут — их вращает модель (микшер
     // BladesAction). До загрузки/при ошибке — прежние роторы крутятся
@@ -5626,6 +5667,38 @@ export class Game {
     // а вершинный теневой проход по всему лесу — двойная цена кадра)
     updateNatureShadowCulling(this.player.pos.x, this.player.pos.z)
     updateNatureCellVisibility(this.player.pos.x, this.player.pos.z)
+    // v219 «АРЕНА» ИМПОСТОРЫ: заглушки-«картинки» деревьев на дальнем
+    // кольце 250-1200 м (реальные скрыты в 250 м) — горизонт не пустеет
+    updateNatureImpostors(dt, this.scene, this.player.pos.x, this.player.pos.z, this.camera.position.x, this.camera.position.z)
+    // v219 «АРЕНА» амбиент-зоны: лес/город/промзона/вода — свои фоновые
+    // звуки (птицы, гул, комары, прибой); проверка раз в 2с — не каждый кадр
+    if (this.matchTime - (this as unknown as { _ambT?: number })._ambT! > 2 || (this as unknown as { _ambT?: number })._ambT === undefined) {
+      ;(this as unknown as { _ambT?: number })._ambT = this.matchTime
+      const { x, z } = this.player.pos
+      let zone: '' | 'forest' | 'town' | 'industry' | 'water' = ''
+      const ws = waterSurfaceAt(x, z)
+      const wsDist = ws !== null ? 0 : Infinity
+      if (wsDist === 0) zone = 'water'
+      else {
+        // ближайший город
+        let tD = Infinity, tI = -1
+        this.world.towns.forEach((t, i) => { const d = Math.hypot(x - t.x, z - t.z) - t.radius; if (d < tD) { tD = d; tI = i } })
+        // расстояние до воды (грубая сетка по периметру острова не нужна: reservoir+GES выше)
+        const nearWater = !!(waterSurfaceAt(x + 30, z) ?? waterSurfaceAt(x - 30, z) ?? waterSurfaceAt(x, z + 30) ?? waterSurfaceAt(x, z - 30))
+        // промзона: ГЭС/завод (карьер), карьер — наш индустриальный полигон
+        const QUARRY = { x: 468, z: 283 }  // карьер «ГЛУБИНА» (v24 серпантин)
+        const qD = Math.hypot(x - QUARRY.x, z - QUARRY.z)
+        if (qD < 190) zone = 'industry'
+        else if (tD < 45) zone = 'town'
+        else if (nearWater) zone = 'water'
+        else zone = 'forest'
+        void tI
+      }
+      if (zone !== this._ambZone) {
+        this._ambZone = zone
+        audio.setAmbientZone(zone, 0.9)
+      }
+    }
     // v29 «ЗАКАТ»/v76 «ЦИКЛОН»: состояние дня — в начале кадра (до
     // всех consumers). БР: расписание 630 с ОДНОСТОРОННЕЕ (утро→
     // ночь, эндшпиль в темноте — контракт v33 не тронут). СВОБОДНЫЙ
