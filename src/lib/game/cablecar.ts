@@ -95,22 +95,27 @@ function requestHQCabins(scene: THREE.Scene, cabins: Cabin[]) {
     try {
       // нормализация: репивот (низ в 0, центр в 0 по X/Z)
       const box = new THREE.Box3().setFromObject(g.scene)
-      const size = box.getSize(new THREE.Vector3())
       const c = box.getCenter(new THREE.Vector3())
       g.scene.position.set(-c.x, -box.min.y, -c.z)
       const wrap = new THREE.Group()
       wrap.add(g.scene)
-      // масштаб: по Х — к 1.9 (станок), выравнивание осями: у модели
-      // кабина «вдоль» по Z? габарит 0.4×1.2×1.3 — узкая по X.
-      // Проверим ориентацию: если size.x < size.z — разворот не нужен
-      if (size.x > size.z) wrap.rotation.y = Math.PI / 2
+      // v218 «КАБИНКИ ПОД ТРОСАМИ» (репорт: «кабинки выше тросов»):
+      // 1) БЫЛО: разворот size.x>size.z по ПОЛНОМУ bbox — корпус
+      //    вставал поперёк трассы (1.06 м шириной при глубине 1.85).
+      //    Тело модели (узел cab) уже широкое по X (1.85, как станок
+      //    W=1.9) — РАЗВОРОТ НЕ НУЖЕН, дверные узлы смотрят вдоль Z.
+      // 2) БЫЛО: k=max(1.9/x,1.9/y,1.6/z)=1.8 — модель раздувалась
+      //    до 6.8 м и торчала НАД канатом на 3.7 м. Теперь
+      //    k= cabDrop/высота: пол на канате−3.05, тело (63% высоты)
+      //    ~1.92 м + колонна-подвес suspension1 (37%) ~1.13 м до
+      //    каната — как у процедурной (арм 1.15), кламп у троса.
       wrap.updateMatrixWorld(true)
       const b2 = new THREE.Box3().setFromObject(wrap)
       const s2 = b2.getSize(new THREE.Vector3())
-      const k = Math.max(1.9 / s2.x, 1.9 / s2.y, 1.6 / s2.z)
+      const k = CABLECAR.cabDrop / s2.y
       wrap.scale.multiplyScalar(k)
-      wrap.updateMatrixWorld(true)
       // ещё раз репивот после масштаба (низ в 0)
+      wrap.updateMatrixWorld(true)
       const b3 = new THREE.Box3().setFromObject(wrap)
       const c3 = b3.getCenter(new THREE.Vector3())
       const inner = wrap.children[0]

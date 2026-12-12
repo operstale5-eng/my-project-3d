@@ -23,7 +23,7 @@ async function main() {
     return route.fulfill({ status: 403, body: '' })
   })
   const logs = []
-  page.on('console', m => { const t = m.text(); logs.push(t); if (/forest|nature/i.test(t)) console.log('[pg]', t.slice(0, 150)) })
+  page.on('console', m => { const t = m.text(); logs.push(t); if (/forest|nature|audio/i.test(t)) console.log('[pg]', t.slice(0, 150)) })
   page.on('pageerror', e => console.log('PAGEERROR:', String(e).slice(0, 200)))
   await page.goto('http://localhost:3000', { waitUntil: 'domcontentloaded', timeout: 90000 })
   await sleep(4000)
@@ -55,6 +55,26 @@ async function main() {
     })
   } catch (e) { info = 'EVAL-FAIL: ' + String(e).slice(0, 90) }
   console.log('СТАТЫ:', JSON.stringify(info))
+  // v216: звуки грузятся — ловим консоль-лог [audio] v216; аним-деревья НЕ стоят?
+  try {
+    const v216 = { sfxLog: logs.filter(l => l.includes('[audio] v216')).slice(-1)[0] || 'нет лога', animTrees: 0 }
+    console.log('V216:', JSON.stringify(v216))
+  } catch (e) { console.log('V216-FAIL', String(e).slice(0, 60)) }
+  // v216: прямой зонд: что с загрузкой? fetch /sounds в контексте страницы
+  try {
+    const probe = await page.evaluate(async () => {
+      const r = await fetch('/sounds/rifle_shot.ogg')
+      const ab = await r.arrayBuffer()
+      const ac = new (window.AudioContext || window.webkitAudioContext)()
+      const buf = await ac.decodeAudioData(ab).catch(e => null)
+      ac.close()
+      return { http: r.status, bytes: ab.byteLength, decoded: buf ? buf.duration : null }
+    })
+    console.log('V216-FETCH:', JSON.stringify(probe))
+  } catch (e) { console.log('V216-FETCH-ERR', String(e).slice(0, 80)) }
+  // v216: ждём до 60с лог загрузки сэмплов (fetch идёт параллельно кадрам)
+  for (let w = 0; w < 30 && !logs.some(l => l.includes('[audio] v216')); w++) await sleep(2000)
+  console.log('V216-SFX:', logs.filter(l => l.includes('[audio] v216')).slice(-1)[0] || 'НЕ ДОШЁЛ за 60с')
   fs.mkdirSync('download/v214_proof', { recursive: true })
   const angs = [['N', 0], ['E', 1.57], ['S', 3.14], ['W', -1.57]]
   for (const [nm, yaw] of angs) {

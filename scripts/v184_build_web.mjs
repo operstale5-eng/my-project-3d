@@ -129,9 +129,14 @@ const res = await build({
 })
 console.log(`[js] готово за ${((Date.now() - t0) / 1000).toFixed(1)} с`)
 
-// ---------- 5. статика игры: модели, draco, небо ----------
+// ---------- 5. статика игры: модели, draco, небо, ЗВУКИ ----------
 console.log('[assets] копирование моделей...')
 cpSync(path.join(ROOT, 'public/models'), path.join(OUT, 'models'), { recursive: true })
+// v217 «ЗВУКИ В ДЕСКТОП» (репорт: «звуки ведь старые не вроде да и
+// нужно было скачать а не создавать»): 38 реальных сэмплов v216
+// (OGG, 1.2МБ) НЕ паковались в resources.neu — build_web копировал
+// только models/assets/fonts, десктоп играл синтез-фоллбэком.
+cpSync(path.join(ROOT, 'public/sounds'), path.join(OUT, 'sounds'), { recursive: true })
 mkdirSync(path.join(OUT, 'assets/v180/hdri'), { recursive: true })
 cpSync(
   path.join(ROOT, 'public/assets/v180/hdri/sky_day_2k.hdr'),
