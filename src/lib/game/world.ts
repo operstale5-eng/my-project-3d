@@ -2325,6 +2325,9 @@ export interface WorldData {
   beacons: THREE.Group[]
   /** v30 «ВЕТЕР»: вращающиеся роторы турбин (userData.spin, рад/с) */
   turbines: THREE.Group[]
+  /** v221: процедурные турбины целиком (башня+гондола+ротор-группы) —
+   *  удаляются при успехе HQ-модели, чтобы «старых» под новой не было */
+  windProc: THREE.Group[]
   /** v32 «БЛАГОВЕСТ»: прожекторы тюремных вышек — включаются
    * в сумерках, лучи качаются по двору (анимация в game.ts) */
   searchlights: SearchLight[]
@@ -10728,6 +10731,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // знаком «НЕ ВЛЕЗАЙ — УБЬЁТ». ЛЭП уходит к обсерватории.
   // ============================================================
   const turbines: THREE.Group[] = []
+  // v221: процедурные турбины целиком (для удаления при успехе HQ)
+  const windProc: THREE.Group[] = []
+  // v221: роторы отдельно (они в scene, не в staticRoot)
+  const turbineProcHide: THREE.Group[] = []
   // v32 «БЛАГОВЕСТ»: колокол церкви (пивот качается) + сумеречные
   // прожекторы тюремных вышек — заполняются блоками ниже
   const searchlights: SearchLight[] = []
@@ -10834,15 +10841,24 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         staticRoot.add(found)
         colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + 0.35, r: 2.3 })
         // башня: конус 30 м, белая, пояса-фланцы
+        // v221: ВСЕ визуальные части турбины (башня/фланцы/гондола/
+        // вал/хвост/огонь/ротор) собираются в группу turbineProc и
+        // кладутся в staticRoot; при успехе HQ-модели (windfarmhq)
+        // группа УДАЛЯЕТСЯ целиком — «старых ветрогенераторов» под
+        // новой моделью больше нет. Фундамент-диск и дверца остаются
+        // (они у HQ-модели свои, но наши не мешают: бетонное основание
+        // — честная часть площадки). Лестница Т3 — отдельный код ниже.
+        const turbineProc = new THREE.Group()
+        turbineProc.position.set(0, 0, 0)
         const tower = new THREE.Mesh(new THREE.CylinderGeometry(WINDFARM.towerR1, WINDFARM.towerR0, WINDFARM.towerH, 20), whiteMat)
         tower.position.set(tx, gy + WINDFARM.towerH / 2, tz)
         tower.castShadow = hi; tower.receiveShadow = hi
-        staticRoot.add(tower)
+        turbineProc.add(tower)
         colliders.push({ kind: 'cylinder', cx: tx, cz: tz, y0: gy, y1: gy + WINDFARM.towerH + 2.2, r: 1.5 })
         for (const fy of [10, 20]) {
           const flange = new THREE.Mesh(new THREE.CylinderGeometry(1.08 - fy * 0.012, 1.08 - fy * 0.012, 0.28, 16), whiteMat2)
           flange.position.set(tx, gy + fy, tz)
-          staticRoot.add(flange)
+          turbineProc.add(flange)
         }
         // лаз-дверца (юг, визуал)
         const hatch = new THREE.Mesh(boxGeo, darkMat)
@@ -10888,23 +10904,23 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           const nac = new THREE.Mesh(nacGeo, whiteMat2)
           nac.position.set(tx, nacY, tz - 0.9)
           nac.castShadow = hi
-          staticRoot.add(nac)
+          turbineProc.add(nac)
         }
         // вал-удлинитель к ротору (от носа гондолы до ступицы)
         const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 2.0, 10), whiteMat2)
         shaft.rotation.x = Math.PI / 2
         shaft.position.set(tx, nacY, tz - 3.95)
-        staticRoot.add(shaft)
+        turbineProc.add(shaft)
         // хвост-холодильник + вентиляция сверху
         const tail = new THREE.Mesh(boxGeo, steelGreen)
         tail.scale.set(1.6, 1.4, 0.5)
         tail.position.set(tx, nacY, tz + 1.35)
-        staticRoot.add(tail)
+        turbineProc.add(tail)
         // авиационный огонь (красный, светится всегда — заметен
         // на закате v29)
         const avi = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a }))
         avi.position.set(tx, nacY + 1.05, tz - 0.9)
-        staticRoot.add(avi)
+        turbineProc.add(avi)
 
         // РОТОР: отдельная группа прямо в scene (не склеивается
         // со статикой — крутится). userData.spin — рад/с.
@@ -10918,6 +10934,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         ;(rotor.userData as { spin: number }).spin = tw.spin
         scene.add(rotor)
         turbines.push(rotor)
+        // v221: ротор прячем вместе с остальным (HQ крутит лопасти
+        // микшером); фолбэк-спин в game.ts остаётся на случай отказа
+        turbineProcHide.push(rotor)
+        staticRoot.add(turbineProc)
+        windProc.push(turbineProc)
       }
 
       // ---- ФЛАГМАН Т3: винтовая лестница + сервисная площадка ----
@@ -12436,6 +12457,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       cap.receiveShadow = hi
       staticRoot.add(cap)
       // кольцо валунов по кромке (7..11 камней, детерминировано)
+      // v221 «НЕ КЛОНЫ»: каждый валун получает индивидуальную
+      // сплюснутость (0.55..0.95 по Y), наклон по X/Z (до 18°) и
+      // поворот — ринг из одинаковых додекаэдров выглядел рядами
+      // клонов; теперь «осколки скалы», каждый свой
       const nRocks = 7 + (ii * 2)
       for (let ri = 0; ri < nRocks; ri++) {
         const ang = (ri / nRocks) * Math.PI * 2 + ii * 0.7
@@ -12445,13 +12470,16 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         const rh = terrainHeight(rx, rz)
         if (rh < 0.25) continue           // камень в воду не ставим
         const s = 0.9 + ((ri * 53 + ii * 29) % 17) / 17 * 1.6
+        const flatY = 0.55 + ((ri * 13 + ii * 7) % 40) / 40 * 0.4   // 0.55..0.95
         const rock = new THREE.Mesh(rockGeo2, ri % 3 === 0 ? darkRock : rockMat2)
-        rock.scale.set(s, s * 0.75, s)
+        rock.scale.set(s, s * flatY, s * (0.85 + ((ri * 19) % 30) / 30 * 0.3))
         rock.rotation.y = ang + ri
-        rock.position.set(rx, rh + 0.35 * s, rz)
+        rock.rotation.x = ((ri * 29 + ii * 3) % 31) / 31 * 0.32 - 0.16   // ±9°
+        rock.rotation.z = ((ri * 11 + ii * 17) % 23) / 23 * 0.32 - 0.16
+        rock.position.set(rx, rh + 0.35 * s * flatY, rz)
         rock.castShadow = hi; rock.receiveShadow = hi
         staticRoot.add(rock)
-        if (s > 1.5) colliders.push({ kind: 'cylinder', cx: rx, cz: rz, y0: rh, y1: rh + s * 0.9, r: s * 0.85 })
+        if (s > 1.5) colliders.push({ kind: 'cylinder', cx: rx, cz: rz, y0: rh, y1: rh + s * flatY * 0.9, r: s * 0.85 })
       }
       // лут по центру (tier из ISLETS); «Румбовская» — сбоку от схрона
       // (центр занимает ящик-коллайдер, v48 loot.spawn вытолкнул бы).
@@ -14718,9 +14746,11 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         addWall(wx + wW / 2, gy + 0.2 + wH / 2, wz - (1.1 / 2 + segW / 2), wT, wH, segW, 0, brickM)
         addWall(wx + wW / 2, gy + 0.2 + wH / 2, wz + (1.1 / 2 + segW / 2), wT, wH, segW, 0, brickM)
         addWall(wx + wW / 2, gy + 0.2 + (2.05 + wH) / 2, wz, wT, wH - 2.05, 1.1, 0, brickM)
-        // окна на юге (2 вставки)
+        // окна на юге (2 вставки) — v221: прозрачное стекло вместо
+        // глухой тёмной панели (тёмные вставки выглядели как фанера)
+        const kppGlass = new THREE.MeshLambertMaterial({ color: 0xd8ecf4, transparent: true, opacity: 0.45, depthWrite: false })
         for (const ox of [-1.1, 1.1]) {
-          const win = new THREE.Mesh(boxGeo, darkM)
+          const win = new THREE.Mesh(boxGeo, kppGlass)
           win.scale.set(0.8, 0.6, 0.06)
           win.position.set(wx + ox, gy + 0.2 + 1.5, wz + wD / 2 + 0.03)
           staticRoot.add(win)
@@ -19623,7 +19653,7 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
 // функцию (расхождение на склонах до 2 м = «объекты в земле»)
 setTerrainMeshSampler(meshHeight)
 
-return { colliders, lootSpots, meshHeight, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, roadMats: [roadMat, roadMat2], clouds, cloudMat, birds, staticGroupCull, beacons, turbines, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, aurora, auroraMats, auroraTexs, meteorPool, fireflies, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
+return { colliders, lootSpots, meshHeight, towns, barrelSpots: barrelSpotsFinal, minimapImage, terrainMesh, waterMesh, waterUniforms, skyMesh, sunGroup, skyUniforms, roads, roadMats: [roadMat, roadMat2], clouds, cloudMat, birds, staticGroupCull, beacons, turbines, windProc, searchlights, turrets: turretVisuals, stars, starsMat, milky, milkyMat, aurora, auroraMats, auroraTexs, meteorPool, fireflies, moonGroup, moonMats, lampGlowMats, beaconMats, lampSpots, lampPoolMat, staticMeshes, parkAnim, meteoAnim, oilAnim, gesAnim }
 }
 
 // ------------------------------------------------------------

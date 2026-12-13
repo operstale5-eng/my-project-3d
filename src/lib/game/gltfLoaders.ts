@@ -25,6 +25,8 @@ const DRACO_PATH = '/models/draco/gltf/'
  *  и загрузки, и parse() — все через него. */
 export function getGLTFLoader(): GLTFLoader {
   if (!sharedLoader) {
+    // v221-диагностика: экспорт в window для live-проверок
+    ;(globalThis as unknown as Record<string, unknown>).__getGLTFLoader = getGLTFLoader
     sharedLoader = new GLTFLoader()
     try {
       dracoLoader = new DRACOLoader()

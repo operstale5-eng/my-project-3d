@@ -2341,7 +2341,10 @@ export class Game {
     // роторы (this.world.turbines) глохнут — их вращает модель (микшер
     // BladesAction). До загрузки/при ошибке — прежние роторы крутятся
     this.windfarmHQ = new WindfarmHQ()
-    this.windfarmHQ.apply(this.scene, this.world.turbines)
+    // v221: скрываемый список = роторы (крутятся в scene) + процедурные
+    // турбины целиком (башни/гондолы в staticRoot) — при успехе HQ
+    // ВСЁ старое удаляется, двойной системы больше нет
+    this.windfarmHQ.apply(this.scene, [...this.world.turbines, ...this.world.windProc])
     // v175 «ИСХОДНОЕ КАЧЕСТВО»: HQ-колесо обозрения «Припять» +
     // деревянные окна на домах + Node_Art-деревья в рощу
     this.initHQProps()
