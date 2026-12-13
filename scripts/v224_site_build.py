@@ -198,7 +198,7 @@ idx = f'''<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
 <div class="bd">Sketchfab CC-BY, фотореал/фотоскан: деревенские 5, панельные 5,
 промышленные 5, служебные 5. Превью прямо на карточках; подходит — скажи, какое заменить.</div></a>
 </div>
-<div class="rel">✔ Релизы: v224 и <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v225">v225 «КОЛЬЦО»</a> (StalnoyRevers-win_x64_v225.zip, 292 МБ) на GitHub.</div>
+<div class="rel">✔ Релизы: v224 · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v225">v225</a> (⚠️ зип содержал 14 удалённых звуков — собран до чистки) · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v227">v227 «ФАСАД-2 + ЧИСТКА ЗВУКА»</a> (292 МБ, ровно 37 сэмплов, фасад башни v227).</div>
 </body></html>'''
 with open(f'{DIST}/index.html', 'w', encoding='utf-8') as fh: fh.write(idx)
 

@@ -15195,21 +15195,72 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           if (withCol) colliders.push({ kind: 'box', cx: px, cz: pz, y0: baseY, y1: baseY + sy, hx: sx / 2, hz: sz / 2 })
         }
 
-        // ---- фасад-canvas: 256px = 2 этажа; 3 окна/этаж + шов ----
-        const facadeTex2 = () => {
+        // ---- фасад-canvas v227 «ПАНЕЛЬНАЯ ВАРИАТИВНОСТЬ» ----
+        // v226-критика юзера «здание в плачевном состоянии»: плоская
+        // серая каша 128px/2 этажа, одинаковые сегменты, плоские
+        // тёмные окна-точки. Переделка: 512px = 2 этажа; 4 ВАРИАНТА
+        // тёплого бетонного тона (панельки на скрине юзера — жёлто-
+        // серый бетон в вечернем свете), шум бетона, вертикальные
+        // русты-стыки панелей, рифлёные этажные пояска, подоконные
+        // полки с тенью, окна трёх типов (жилое остекление с блеском
+        // неба / глухая закладная / заколоченная досками крест-накрест),
+        // средник+импост в рамах. Раскладка окон управляется хэшем
+        // (wx,y,variant) — «случайно», но детерминированно.
+        const facadeTex2 = (variant: number) => {
           const cv = document.createElement('canvas')
-          cv.width = 128; cv.height = 256
+          cv.width = 512; cv.height = 512
           const fc = cv.getContext('2d')!
-          fc.fillStyle = '#9b958a'; fc.fillRect(0, 0, 128, 256)
-          for (let i = 0; i < 128; i += 17) { fc.fillStyle = 'rgba(0,0,0,0.05)'; fc.fillRect(i, 0, 8, 256) }
-          for (let y = 0; y < 256; y += 128) {
-            fc.fillStyle = '#a8a296'; fc.fillRect(0, y + 108, 128, 6)
-            fc.fillStyle = '#6f695f'; fc.fillRect(0, y + 116, 128, 12)
-            for (const wo of [0.18, 0.5, 0.82]) {
-              const wx = wo * 128 - 8, wy = y + 24
-              fc.fillStyle = '#181b1f'; fc.fillRect(wx, wy, 16, 68)
-              fc.strokeStyle = '#54524c'; fc.lineWidth = 3; fc.strokeRect(wx, wy, 16, 68)
-              fc.fillStyle = '#8b8579'; fc.fillRect(wx - 2, wy + 68, 20, 6)
+          const base = ['#a39a86', '#b5ab93', '#968d7c', '#aca08a'][variant % 4]
+          const joint = ['#847c6c', '#7a7264'][variant % 2]
+          fc.fillStyle = base; fc.fillRect(0, 0, 512, 512)
+          // мелкозернистый шум бетона
+          for (let i = 0; i < 2600; i++) {
+            fc.fillStyle = `rgba(${60 + (i * 7) % 40},${55 + (i * 5) % 35},${48 + (i * 3) % 28},0.07)`
+            fc.fillRect((i * 173) % 512, (i * 311) % 512, 3, 3)
+          }
+          // 256px = 1 ЭТАЖ: 3 окна + шов; поясок внизу этажа
+          for (let y = 0; y < 512; y += 256) {
+            const beltY = y + 232
+            fc.fillStyle = joint; fc.fillRect(0, beltY, 512, 22)
+            fc.fillStyle = 'rgba(0,0,0,0.13)'; fc.fillRect(0, beltY + 22, 512, 5)
+            fc.fillStyle = 'rgba(255,244,220,0.16)'; fc.fillRect(0, beltY - 4, 512, 4)
+            for (const wo of [0.155, 0.5, 0.845]) {
+              const wx = wo * 512 - 34, wy = y + 52
+              // подоконная полка (ригель)
+              fc.fillStyle = joint; fc.fillRect(wx - 10, wy + 128, 88, 12)
+              fc.fillStyle = 'rgba(0,0,0,0.22)'; fc.fillRect(wx - 10, wy + 140, 88, 4)
+              const roll = (wx * 31 + y * 17 + variant * 53) % 20
+              if (roll < 4) {
+                // заколочено досками
+                fc.fillStyle = '#20242a'; fc.fillRect(wx, wy, 68, 128)
+                fc.save(); fc.translate(wx + 34, wy + 64); fc.rotate(0.5)
+                fc.fillStyle = '#6e5a3c'; fc.fillRect(-58, -7, 116, 14)
+                fc.restore()
+                fc.save(); fc.translate(wx + 34, wy + 64); fc.rotate(-0.55)
+                fc.fillStyle = '#7a6544'; fc.fillRect(-58, -6, 116, 12)
+                fc.restore()
+                fc.fillStyle = '#5c4a30'; fc.fillRect(wx - 2, wy - 4, 72, 8)
+              } else if (roll < 7) {
+                // глухая закладная панель
+                fc.fillStyle = 'rgba(0,0,0,0.10)'; fc.fillRect(wx - 6, wy - 6, 80, 140)
+                fc.strokeStyle = 'rgba(70,64,54,0.5)'; fc.lineWidth = 3
+                fc.strokeRect(wx - 6, wy - 6, 80, 140)
+              } else {
+                // жилое окно: остекление с отражением неба
+                const grd = fc.createLinearGradient(0, wy, 0, wy + 128)
+                grd.addColorStop(0, '#2e3b46'); grd.addColorStop(0.55, '#1d2530'); grd.addColorStop(1, '#141a22')
+                fc.fillStyle = grd; fc.fillRect(wx, wy, 68, 128)
+                fc.fillStyle = 'rgba(190,215,235,0.20)'; fc.fillRect(wx + 4, wy + 4, 26, 44)
+                fc.fillStyle = 'rgba(190,215,235,0.10)'; fc.fillRect(wx + 36, wy + 8, 22, 30)
+                fc.strokeStyle = '#4c4a44'; fc.lineWidth = 4; fc.strokeRect(wx, wy, 68, 128)
+                fc.fillStyle = '#6a6458'; fc.fillRect(wx + 32, wy, 4, 128)   // средник
+                fc.fillRect(wx, wy + 62, 68, 3)                            // импост
+              }
+            }
+            // вертикальные русты-стыки панелей
+            for (const jx of [0.325, 0.675]) {
+              fc.fillStyle = 'rgba(0,0,0,0.10)'; fc.fillRect(jx * 512 - 3, y, 6, 232)
+              fc.fillStyle = 'rgba(255,244,220,0.10)'; fc.fillRect(jx * 512 + 3, y, 3, 232)
             }
           }
           const tex = new THREE.CanvasTexture(cv)
@@ -15220,10 +15271,15 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         }
         // ---- 24 сегмента-стены: визуал boxGeo повернут к центру;
         // коллайдер AABB (hx/hz по |cos|>|sin| — «крест» без дыр).
-        // Каждые 6 сегментов (s=1,7,13,19) — тёмная лента-шахта ----
+        // v227: facadeTex2(s) — 4 варианта рисунка по сегментам;
+        // RepeatWrapping возвращает 512px=2 этажа → по высоте 22
+        // этажа нужно repeat.y=11, repeat.x=1 (полоса 512px — на
+        // сегмент шириной 1.24·SEG_LEN≈2.4м: панель-масштаб верный)
         for (let s = 0; s < SEG; s++) {
           const a = (s + 0.5) * SEGANG - Math.PI / 2
-          const w = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ map: facadeTex2() }))
+          const ftex = facadeTex2(s)
+          ftex.repeat.set(1, FLOORS / 2)
+          const w = new THREE.Mesh(boxGeo, new THREE.MeshLambertMaterial({ map: ftex }))
           w.scale.set(SEG_LEN * 1.24, FLOOR_H * FLOORS, 0.4)
           w.position.set(CX + Math.cos(a) * R, G + (FLOOR_H * FLOORS) / 2, CZ + Math.sin(a) * R)
           w.rotation.y = -a - Math.PI / 2
@@ -15245,6 +15301,54 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
           band.rotation.y = -a - Math.PI / 2
           band.castShadow = hi
           staticRoot.add(band)
+        }
+        // v227: БАЛКОНЫ-ЛЕНТЫ (как на скрине круглых панелек —
+        // непрерывные кольцевые балконы): дуги-сегменты на уровнях
+        // 3·(k-1) для k∈{3,6,9,12,15,18,21} (каждый 3-й этаж),
+        // полоса 1.1м с решёткой-перилами (3 прутка) + бортик.
+        // Юг (s=12-зона) пропускаем на нижних k (вход/козырёк).
+        {
+          const balcM = new THREE.MeshLambertMaterial({ color: 0x8f887a })
+          for (let k = 3; k <= 21; k += 3) {
+            const ly = G + 3 * (k - 1) - 0.02
+            for (let s = 0; s < SEG; s++) {
+              // юг у входа (s=11..13) — без балкона (витраж/вход)
+              if (k <= 6 && s >= 11 && s <= 13) continue
+              const a = (s + 0.5) * SEGANG - Math.PI / 2
+              // плита балкона
+              const bf = new THREE.Mesh(boxGeo, balcM)
+              bf.scale.set(SEG_LEN * 1.14, 0.16, 1.1)
+              bf.position.set(CX + Math.cos(a) * (R + 0.55), ly, CZ + Math.sin(a) * (R + 0.55))
+              bf.rotation.y = -a - Math.PI / 2
+              bf.castShadow = hi; bf.receiveShadow = hi
+              staticRoot.add(bf)
+              // перила: решётка 3 прутка + поручень + бортик снизу
+              for (const rp of [0.28, 0.55, 0.82]) {
+                const bar = new THREE.Mesh(boxGeo, steelM)
+                bar.scale.set(SEG_LEN * 1.06, 0.045, 0.045)
+                bar.position.set(CX + Math.cos(a) * (R + 0.55 + 0.5), ly + rp, CZ + Math.sin(a) * (R + 0.55 + 0.5))
+                bar.rotation.y = -a - Math.PI / 2
+                staticRoot.add(bar)
+              }
+              const rail = new THREE.Mesh(boxGeo, steelDkM)
+              rail.scale.set(SEG_LEN * 1.1, 0.07, 0.09)
+              rail.position.set(CX + Math.cos(a) * (R + 1.05), ly + 0.92, CZ + Math.sin(a) * (R + 1.05))
+              rail.rotation.y = -a - Math.PI / 2
+              rail.castShadow = hi
+              staticRoot.add(rail)
+              const curb = new THREE.Mesh(boxGeo, balcM)
+              curb.scale.set(SEG_LEN * 1.14, 0.3, 0.1)
+              curb.position.set(CX + Math.cos(a) * (R + 1.02), ly + 0.15, CZ + Math.sin(a) * (R + 1.02))
+              curb.rotation.y = -a - Math.PI / 2
+              staticRoot.add(curb)
+              // бортик-фартук у плиты (не даёт «повиснуть» визуально)
+              const apr = new THREE.Mesh(boxGeo, balcM)
+              apr.scale.set(SEG_LEN * 1.14, 0.5, 0.08)
+              apr.position.set(CX + Math.cos(a) * (R + 1.05), ly - 0.3, CZ + Math.sin(a) * (R + 1.05))
+              apr.rotation.y = -a - Math.PI / 2
+              staticRoot.add(apr)
+            }
+          }
         }
         // тёплые стёкла (fullbright) на юге-ЮВ нижних 2 этажей (скрин:
         // «на нижних этажах часть окон светится»)
@@ -15284,21 +15388,66 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         }
         // ВХОД (юг, s=12): тёмный проём + рама-джамбы + козырёк
         {
+          // v227 «ПЛАЧЕВНОЕ СОСТОЯНИЕ» → ПРИЛИЧНЫЙ ВХОД: витраж-
+          // портал вместо чёрной дыры: тёплое остекление (изнутри
+          // светится — fullbright), рама-джамбы, ступени-крыльцо,
+          // козырёк на двух стойках, вывеска «КОЛЬЦО» над входом.
           const dr = new THREE.Mesh(boxGeo, darkM)
           dr.scale.set(2.8, 2.6, 0.5)
           dr.position.set(CX, G + 1.4, CZ + R + 0.02)
           staticRoot.add(dr)
+          // витраж 2.4×2.2: 4 стекла тёплого света (вечерний свет
+          // из вестибюля — как «тёплые стёкла нижних этажей» скрина)
+          for (let gi = 0; gi < 4; gi++) {
+            const gl = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({
+              color: gi === 1 || gi === 2 ? 0xf3d598 : 0xe8c26a,
+            }))
+            gl.scale.set(1.1, 0.98, 0.08)
+            gl.position.set(CX + (gi % 2 === 0 ? -0.58 : 0.58), G + 0.62 + Math.floor(gi / 2) * 1.04, CZ + R + 0.05)
+            staticRoot.add(gl)
+          }
+          // рама-джамбы + средник
           for (const s of [-1, 1]) {
             const jamb = new THREE.Mesh(boxGeo, steelDkM)
             jamb.scale.set(0.16, 2.8, 0.5)
             jamb.position.set(CX + s * 1.55, G + 1.4, CZ + R + 0.06)
             staticRoot.add(jamb)
           }
+          const mull = new THREE.Mesh(boxGeo, steelDkM)
+          mull.scale.set(0.08, 2.2, 0.42)
+          mull.position.set(CX, G + 1.3, CZ + R + 0.05)
+          staticRoot.add(mull)
+          // крыльцо: 2 ступени + площадки
+          for (let si = 0; si < 2; si++) {
+            const st = new THREE.Mesh(boxGeo, concreteM)
+            st.scale.set(4.4 - si * 0.5, 0.18, 1.5 - si * 0.45)
+            st.position.set(CX, G + 0.09 - si * 0.17, CZ + R + 1.05 + si * 0.4)
+            st.receiveShadow = hi
+            staticRoot.add(st)
+          }
+          colliders.push({ kind: 'box', cx: CX, cz: CZ + R + 1.05, y0: G - 0.1, y1: G + 0.18, hx: 2.2, hz: 0.75 })
+          // козырёк на двух стойках
           const lint = new THREE.Mesh(boxGeo, steelDkM)
-          lint.scale.set(3.6, 0.22, 1.1)
-          lint.position.set(CX, G + 2.95, CZ + R + 0.3)
+          lint.scale.set(4.0, 0.2, 1.3)
+          lint.position.set(CX, G + 3.0, CZ + R + 0.35)
           lint.castShadow = hi
           staticRoot.add(lint)
+          for (const s of [-1, 1]) {
+            const pole = new THREE.Mesh(boxGeo, steelM)
+            pole.scale.set(0.1, 2.9, 0.1)
+            pole.position.set(CX + s * 1.8, G + 1.45, CZ + R + 0.9)
+            pole.castShadow = hi
+            staticRoot.add(pole)
+          }
+          // вывеска «КОЛЬЦО» над козырьком (панель с подсветкой)
+          const sign = textPanel(3.2, 0.62, (gc, w2, h2) => {
+            gc.fillStyle = '#1c2128'; gc.fillRect(0, 0, w2, h2)
+            gc.fillStyle = '#f3d598'
+            gc.font = 'bold 44px Arial'; gc.textAlign = 'center'; gc.textBaseline = 'middle'
+            gc.fillText('ЖИЛОЙ КОМПЛЕКС «КОЛЬЦО»', w2 / 2, h2 / 2)
+          })
+          sign.position.set(CX, G + 3.45, CZ + R + 0.5)
+          staticRoot.add(sign)
         }
 
         // ============================================================
