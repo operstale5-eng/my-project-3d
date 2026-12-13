@@ -57,15 +57,23 @@ export class GameAudio {
   // ---- v219 «АРЕНА»: амбиент-зоны (петли: птицы/комары/гул/вода) ----
   private ambLoops: { key: SfxKey; src: AudioBufferSourceNode; gain: GainNode; pan: StereoPannerNode }[] = []
   private ambZone = ''
+  /** v224: фаза суток последней установки (ночь→день пересоздаёт петли) */
+  private ambNight = false
   /** загрузка запущена (один раз на матч) */
   private sfxLoadStarted = false
 
   // ---------------- v219 «АРЕНА»: амбиент-зоны ----------------
   /** Зоны: '' (выкл) | 'forest' | 'town' | 'industry' | 'water'
-   *  Переключение плавное: старые петли гаснут за 1.5с и снимаются */
-  setAmbientZone(zone: '' | 'forest' | 'town' | 'industry' | 'water', gainMul = 1) {
-    if (zone === this.ambZone && this.ambLoops.length) { this.ambLoops.forEach(l => { if (l.gain.gain) l.gain.gain.value = 0.5 * gainMul }); return }
+   *  Переключение плавное: старые петли гаснут за 1.5с и снимаются.
+   *  v224 «СИНХРОНИЗАЦИЯ С ПРОИСХОДЯЩИМ» (репорт: «звуки птиц
+   *  звучит постоянно»): параметр night — ночью птицы НЕ поются
+   *  (замолкают полностью), в лесу/городе/у воды выходят НАСЕКОМЫЕ.
+   *  Днём — как раньше. Зона с тем же набором, но другой фазой
+   *  суток — пересоздаётся (early-return снят при смене night). */
+  setAmbientZone(zone: '' | 'forest' | 'town' | 'industry' | 'water', gainMul = 1, night = false) {
+    if (zone === this.ambZone && night === this.ambNight && this.ambLoops.length) { this.ambLoops.forEach(l => { if (l.gain.gain) l.gain.gain.value = 0.5 * gainMul }); return }
     this.ambZone = zone
+    this.ambNight = night
     // погасить старые
     for (const l of this.ambLoops) {
       try {
@@ -94,10 +102,19 @@ export class GameAudio {
     // v223: hum/water_lap/metal_hit УДАЛЕНЫ по выбору юзера (каталог
     // v222): городу остаются птицы, воде — насекомые; промзона —
     // тишина (звуки событий/взрывов остаются как были).
-    if (zone === 'forest') { startLoop('birds', 0.5); startLoop('leaves', 0.22) }
-    else if (zone === 'town') { startLoop('birds', 0.25) }
-    else if (zone === 'industry') { /* v223: гул удалён */ }
-    else if (zone === 'water') { startLoop('insects', 0.18) }
+    // v224: ночью птицы → насекомые (сверчки стрекочут в темноте,
+    // птицы спят); шелест листвы остаётся (деревья шумят всегда).
+    if (night) {
+      if (zone === 'forest') { startLoop('insects', 0.30); startLoop('leaves', 0.22) }
+      else if (zone === 'town') { startLoop('insects', 0.22) }
+      else if (zone === 'industry') { /* ночь: тишина */ }
+      else if (zone === 'water') { startLoop('insects', 0.30) }
+    } else {
+      if (zone === 'forest') { startLoop('birds', 0.5); startLoop('leaves', 0.22) }
+      else if (zone === 'town') { startLoop('birds', 0.25) }
+      else if (zone === 'industry') { /* v223: гул удалён */ }
+      else if (zone === 'water') { startLoop('insects', 0.18) }
+    }
   }
 
   /** v216: загрузка ВСЕХ сэмплов одним батчем (по завершении
