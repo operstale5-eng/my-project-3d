@@ -23,25 +23,38 @@ export class WindfarmHQ {
   /** попробовать применить (вызывается один раз после GLB) */
   apply(scene: THREE.Scene, hideProcedural: THREE.Object3D[]): boolean {
     if (this.applied) return true
+    console.log('[windfarm] v221 load start')
     getGLTFLoader().load('/models/props/windturbine_hq.glb', g => {
+      console.log('[windfarm] v221 onLoad: до нормализации')
       try {
-        // нормализация прототипа: низ в 0, центр X/Z в 0, высота
-        // башни к towerH (30 м); ось башни — Y
-        const box = new THREE.Box3().setFromObject(g.scene)
-        const size = box.getSize(new THREE.Vector3())
-        const c = box.getCenter(new THREE.Vector3())
+        // v221: нормализация по БАШНЕ, а не по всему bbox (весь bbox
+        // кривой из-за ноды Blades со сдвигом +7.5,5307,480 — лопасти
+        // «улетали» вбок на 9 м после масштаба). Чинится так:
+        //  1) в ноде Blades зануляем сдвиг (лапки в ступицу башни);
+        //  2) bbox считаем ПОСЛЕ этого — он честный;
+        //  3) модель «лёжа» — разворот по dominant-оси каждого меша.
+        const bladesNode = g.scene.getObjectByName('Blades')
+        if (bladesNode) {
+          const bt = bladesNode as unknown as { position: THREE.Vector3 }
+          bt.position.set(0, 0, 0)
+        }
+        let box = new THREE.Box3().setFromObject(g.scene)
+        let size = box.getSize(new THREE.Vector3())
+        let c = box.getCenter(new THREE.Vector3())
+        // если модель «лежит»: ось башни смотрит по X или Z —
+        // определяем по elongation и поворачиваем САМУ сцену
+        if (size.x > size.y * 1.6) g.scene.rotation.z = Math.PI / 2
+        else if (size.z > size.y * 1.6) g.scene.rotation.x = -Math.PI / 2
+        g.scene.updateMatrixWorld(true)
+        box = new THREE.Box3().setFromObject(g.scene)
+        size = box.getSize(new THREE.Vector3())
+        c = box.getCenter(new THREE.Vector3())
         g.scene.position.set(-c.x, -box.min.y, -c.z)
         const wrap = new THREE.Group()
         wrap.add(g.scene)
-        // масштаб по высоте — точный (30 м); по толщине HQ чуть
-        // шире процедурной башни (перекрывает её изнутри, z-fight нет)
+        // масштаб по высоте — точный (30 м)
         const k = WINDFARM.towerH / Math.max(0.01, size.y)
         wrap.scale.setScalar(k)
-        wrap.updateMatrixWorld(true)
-        // если модель «лежит» (башня по X/Z) — поставить по Y
-        const b2 = new THREE.Box3().setFromObject(wrap)
-        const s2 = b2.getSize(new THREE.Vector3())
-        if (s2.x > s2.y * 1.6) wrap.rotation.z = Math.PI / 2
         wrap.updateMatrixWorld(true)
         // репивот после трансформаций
         const b3 = new THREE.Box3().setFromObject(wrap)
@@ -50,6 +63,7 @@ export class WindfarmHQ {
         inner.position.x -= c3.x; inner.position.z -= c3.z
         inner.position.y -= b3.min.y
 
+        console.log('[windfarm] v221 нормализация ok')
         let mixer: THREE.AnimationMixer | null = null
         let bladeClip: THREE.AnimationAction | null = null
         if (g.animations.length) {
@@ -80,15 +94,21 @@ export class WindfarmHQ {
           this.list.push({ mesh: inst, mixer: m, spinFallback: tw.spin })
         }
         scene.add(this.group)
-        // скрыть процедурные башни/гондолы (роторы глушим отдельно
-        // в game.ts: userData.spin — их список приходит сюда)
-        for (const o of hideProcedural) o.visible = false
+        // v221: УДАЛИТЬ процедурные (не visible=false): юзер прямо
+        // попросил «удалить старые ветрогенераторы». hideProcedural =
+        // роторы (scene) + windProc-группы (staticRoot). Коллайдер
+        // башни оставляем (физика лестницы/площадки не меняется).
+        for (const o of hideProcedural) {
+          o.parent?.remove(o)
+        }
         this.applied = true
-        console.log('[windfarm] v201 HQ-турбины:', this.list.length, '| анимация лопастей:', mixer ? 'да' : 'кодовый spin')
+        console.log('[windfarm] v221 HQ-турбины:', this.list.length, '| анимация:', mixer ? 'микшер' : 'spin', '| процедурных удалено:', hideProcedural.length)
       } catch (e) {
         console.warn('[windfarm] v201 HQ сломан:', e)
       }
-    }, undefined, () => { /* остаёмся на процедурных */ })
+    }, undefined, err => {
+      console.warn('[windfarm] v221 HQ GLB не загрузился (остаёмся на процедурных):', err instanceof Error ? err.message : err)
+    })
     return true
   }
 
