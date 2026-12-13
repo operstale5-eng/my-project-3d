@@ -1,0 +1,132 @@
+// ============================================================
+// wrecks3d.ts — v222 «БИТЫЕ МАШИНЫ»: фоновые развалины как
+// СКАЧАННЫЕ raw-scan модели (Sketchfab CC-BY → рехостинг
+// Objaverse-HF, uid совпадают — тот же канал, что парк машин
+// игрока и природа v173). БЕЗ клонов jeep/pickup из автопарка.
+//
+// ЗАЧЕМ: репорт юзера — «фоновые машины не должны быть как клоны
+// наших, а скачать битые непригодные для использования машины
+// по графике как наши, но не в прямом смысле». Раньше развалины
+// строились buildVehicleModel('jeep'|'pickup') — тот же GLB, что
+// у ездящих машин, только перекрашенный в уголь: «клоны наших».
+// Теперь 5 настоящих raw-scan развалин (Destroyed Car 01/03/06/07,
+// Destroyed Cars) — фотограмметрия, как парк, но ДРУГИЕ машины.
+//
+// Нормализация — как у парка (v161 «КАК СКАЧАЛ»):
+//  • bbox-пивот: центр XZ, низ на 0;
+//  • масштаб по целевой длине (targetL, м) — сканы в сантиметрах;
+//  • материал — родной PBR автора (MeshStandardMaterial), текстуры
+//    уже WebP ≤2048 на этапе сжатия Draco (v222).
+// Коллизии/свет: колайдер — бокс по bbox, castShadow=true.
+// ============================================================
+import * as THREE from 'three'
+import { getGLTFLoader } from './gltfLoaders'
+
+export interface WreckProto {
+  parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
+  size: THREE.Vector3      // bbox после нормализации (м)
+  targetL: number          // фактическая длина после масштаба (м)
+}
+
+const WRECK_FILES: Record<string, string> = {
+  wreck_sedan_burnt: 'wreck_sedan_burnt.glb',     // Destroyed Car 07 (Raw Scan)
+  wreck_hatch_rusted: 'wreck_hatch_rusted.glb',   // Destroyed Car 03 (Raw Scan)
+  wreck_sedan_flat: 'wreck_sedan_flat.glb',       // Destroyed Car 1 (Raw Scan)
+  wreck_pair_stack: 'wreck_pair_stack.glb',      // Destroyed Cars (пара машин)
+  wreck_sedan_crushed: 'wreck_sedan_crushed.glb', // Destroyed Car 06 (Raw Scan)
+}
+
+/** v222: целевая длина/ширина каждой развалины в метрах (по типажу
+ *  легковушки; сканы — сантиметры, масштаб честный по bbox) */
+const WRECK_TARGET: Record<string, number> = {
+  wreck_sedan_burnt: 4.4,
+  wreck_hatch_rusted: 4.1,
+  wreck_sedan_flat: 4.2,
+  wreck_pair_stack: 6.0,   // пара машин кучей — длиннее
+  wreck_sedan_crushed: 4.3,
+}
+
+const protos = new Map<string, WreckProto>()
+let wreckPromise: Promise<boolean> | null = null
+const wreckCbs: (() => void)[] = []
+
+export function wrecksReady(): boolean { return protos.size > 0 }
+export function onWrecksLoaded(cb: () => void): void {
+  if (wrecksReady()) { cb(); return }
+  wreckCbs.push(cb)
+}
+
+export function loadWrecks(): Promise<boolean> {
+  if (wreckPromise) return wreckPromise
+  if (typeof window === 'undefined') { wreckPromise = Promise.resolve(false); return wreckPromise }
+  wreckPromise = (async () => {
+    const L = getGLTFLoader()
+    const kinds = Object.keys(WRECK_FILES)
+    const results = await Promise.allSettled(kinds.map(k =>
+      L.loadAsync('/models/wrecks/' + WRECK_FILES[k]).then(g => ({ k, g }))))
+    let ok = 0
+    for (const r of results) {
+      if (r.status !== 'fulfilled') { console.warn('[wrecks3d] load fail', (r.reason as Error)?.message?.slice(0, 80)); continue }
+      try {
+        const { k, g } = r.value
+        const parts: WreckProto['parts'] = []
+        g.scene.updateMatrixWorld(true)
+        g.scene.traverse(o => {
+          const m = o as THREE.Mesh
+          if (!(m as unknown as { isMesh?: boolean }).isMesh) return
+          const geo = (m.geometry as THREE.BufferGeometry).clone().applyMatrix4(m.matrixWorld)
+          const mat = m.material as THREE.Material
+          if (!geo.attributes.position || geo.attributes.position.count < 50) return
+          if (!geo.attributes.normal) geo.computeVertexNormals()
+          parts.push({ geo, mat })
+        })
+        if (!parts.length) { console.warn('[wrecks3d] no meshes in', k); continue }
+        // v161-нормализация: пивот (центр XZ, низ Y=0), масштаб по targetL
+        const bb = new THREE.Box3()
+        for (const p of parts) { p.geo.computeBoundingBox(); bb.union(p.geo.boundingBox!) }
+        const rawSize = bb.getSize(new THREE.Vector3())
+        // сканы лежат как лежат: длина машины = самая длинная
+        // горизонтальная ось
+        const rawL = Math.max(rawSize.x, rawSize.z)
+        const k2 = (WRECK_TARGET[k] || 4.2) / Math.max(0.01, rawL)
+        const ctr = bb.getCenter(new THREE.Vector3())
+        // v222: сначала масштаб, потом репивот (центр XZ, низ на 0)
+        const fix2 = new THREE.Matrix4().makeScale(k2, k2, k2).multiply(new THREE.Matrix4().makeTranslation(-ctr.x, -bb.min.y, -ctr.z))
+        for (const p of parts) p.geo.applyMatrix4(fix2)
+        const bb2 = new THREE.Box3()
+        for (const p of parts) { p.geo.computeBoundingBox(); bb2.union(p.geo.boundingBox!) }
+        protos.set(k, {
+          parts,
+          size: bb2.getSize(new THREE.Vector3()),
+          targetL: bb2.getSize(new THREE.Vector3()).z,
+        })
+        ok++
+      } catch (e) {
+        console.warn('[wrecks3d] parse fail', (e as Error).message?.slice(0, 80))
+      }
+    }
+    console.log(`[wrecks3d] v222 raw-scan развалины: ${ok}/${kinds.length} загружено`)
+    for (const cb of wreckCbs) { try { cb() } catch (e) { console.warn(e) } }
+    wreckCbs.length = 0
+    return ok > 0
+  })()
+  return wreckPromise
+}
+
+/** собрать экземпляр развалины: группа + мешы с родным PBR */
+export function buildWreckModel(kind: string): THREE.Group | null {
+  const proto = protos.get(kind)
+  if (!proto) return null
+  const g = new THREE.Group()
+  g.name = 'wreck'
+  for (const p of proto.parts) {
+    const m = new THREE.Mesh(p.geo, p.mat)
+    m.name = 'wreckPart'
+    m.castShadow = true
+    m.receiveShadow = true
+    g.add(m)
+  }
+  return g
+}
+
+export function wreckKinds(): string[] { return [...protos.keys()] }
