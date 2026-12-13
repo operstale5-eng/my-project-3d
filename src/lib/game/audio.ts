@@ -91,10 +91,13 @@ export class GameAudio {
         this.ambLoops.push({ key, src, gain, pan })
       } catch { /* нет буфера — тихо пропускаем */ }
     }
+    // v223: hum/water_lap/metal_hit УДАЛЕНЫ по выбору юзера (каталог
+    // v222): городу остаются птицы, воде — насекомые; промзона —
+    // тишина (звуки событий/взрывов остаются как были).
     if (zone === 'forest') { startLoop('birds', 0.5); startLoop('leaves', 0.22) }
-    else if (zone === 'town') { startLoop('hum', 0.10); startLoop('birds', 0.25) }
-    else if (zone === 'industry') { startLoop('hum', 0.34); startLoop('metal_hit', 0) /* референс тихо */ }
-    else if (zone === 'water') { startLoop('water_lap', 0.5); startLoop('insects', 0.18) }
+    else if (zone === 'town') { startLoop('birds', 0.25) }
+    else if (zone === 'industry') { /* v223: гул удалён */ }
+    else if (zone === 'water') { startLoop('insects', 0.18) }
   }
 
   /** v216: загрузка ВСЕХ сэмплов одним батчем (по завершении

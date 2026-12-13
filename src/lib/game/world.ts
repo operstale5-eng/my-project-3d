@@ -5694,8 +5694,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   // Теперь: 5 настоящих сканов-развалин (Destroyed Car 01/03/06/07,
   // Destroyed Cars) — фотограмметрия как парк, но ДРУГИЕ машины.
   // Фолбэк: не загрузились сканы → прежняя геометрия v218 (боксы).
-  function buildWreckFromGLB(_kind: 'jeep' | 'pickup', _burnt: boolean): THREE.Group | null {
+  function buildWreckFromGLB(_kind: 'jeep' | 'pickup' | 'any', _burnt: boolean): THREE.Group | null {
     // v222: приоритет — НАСТОЯЩИЕ скан-развалины из wrecks3d
+    // (v223: _kind/_burnt не используются — сканы сами «битые»)
     const kinds = wreckKinds()
     if (!kinds.length) return null
     const kind = kinds[Math.floor(Math.random() * kinds.length)]
@@ -5713,89 +5714,21 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     if (onAnyRoad(x, z, 5.5)) return
     const y = terrainHeight(x, z)
     if (y < 1.8) return
-    const burnt = Math.random() < 0.45   // 45% — сгоревшие
-    // ---- v219 «АРЕНА»: обгорелые машины из НАШИХ GLB-моделей
-    // (репорт: «фоновые машины должны быть как наши модели»).
-    // Клон jeep/pickup GLB; у обгорелой: угольный материал,
-    // крыша просела (scale.y кабины), капот сорван вверх,
-    // одно колесо спущено. Фолбэк — прежняя геометрия v218.
-    const glbKind = Math.random() < 0.6 ? 'jeep' : 'pickup'
-    const glb = buildWreckFromGLB(glbKind, burnt)
-    if (glb) {
-      glb.position.set(x, y, z)
-      glb.rotation.y = rotY
-      glb.rotation.z = (Math.random() - 0.5) * 0.12
-      staticRoot.add(glb)
-      const swap = Math.abs(Math.sin(rotY)) > 0.5
-      colliders.push({ kind: 'box', cx: x, cz: z, y0: y, y1: y + 1.9, hx: swap ? 0.95 : 2.1, hz: swap ? 2.1 : 0.95 })
-      if (Math.random() < 0.55) lootSpots.push({ x: x + 2.6, z: z + 0.6, y: y + 0.25, tier: 'mid', inside: false })
-      return
-    }
-    const g = new THREE.Group()
-    const paintMat = burnt ? carBurntMat : carPaintMats[Math.floor(Math.random() * carPaintMats.length)]
-    const glassMat = burnt ? carGlassBurntMat : carGlassMat
-    // кузов: при аварии ПЕРЕДОК смят — короче и ниже носом
-    const body = new THREE.Mesh(boxGeo, paintMat)
-    body.scale.set(4.1, 0.85, 1.85)
-    body.position.set(burnt ? 0.15 : 0, 0.62, 0)
-    body.rotation.z = burnt ? 0.035 : 0        // перекос капота
-    body.castShadow = hi
-    g.add(body)
-    // кабина: у битой — ВСЁ целое; у обгорелой крыша «просела»
-    const cabin = new THREE.Mesh(boxGeo, paintMat)
-    cabin.scale.set(2.05, burnt ? 0.55 : 0.75, 1.7)
-    cabin.position.set(-0.25, burnt ? 1.28 : 1.4, 0)
-    cabin.rotation.z = burnt ? -0.06 : 0
-    cabin.castShadow = hi
-    g.add(cabin)
-    // капот ПРИОТКРЫТ (взрыв сорвал петли): панель вверх под 50°
-    if (burnt) {
-      const hood = new THREE.Mesh(boxGeo, carBurntMat2)
-      hood.scale.set(1.35, 0.07, 1.5)
-      hood.position.set(1.7, 1.35, 0)
-      hood.rotation.z = 0.85
-      hood.castShadow = hi
-      g.add(hood)
-      // крышка багажника тоже
-      const trunk = new THREE.Mesh(boxGeo, carBurntMat2)
-      trunk.scale.set(1.1, 0.06, 1.5)
-      trunk.position.set(-1.85, 1.25, 0)
-      trunk.rotation.z = -0.7
-      g.add(trunk)
-    } else {
-      // вмятина на крыле (боковой удар)
-      const dent = new THREE.Mesh(boxGeo, paintMat)
-      dent.scale.set(0.5, 0.45, 0.1)
-      dent.position.set(1.3, 0.55, 0.96)
-      g.add(dent)
-    }
-    const wsF = new THREE.Mesh(boxGeo, glassMat)
-    wsF.scale.set(0.1, 0.55, 1.5); wsF.position.set(0.78, 1.42, 0); wsF.rotation.z = 0.35; g.add(wsF)
-    const wsB = new THREE.Mesh(boxGeo, glassMat)
-    wsB.scale.set(0.1, 0.5, 1.5); wsB.position.set(-1.28, 1.4, 0); wsB.rotation.z = -0.3; g.add(wsB)
-    for (const sz of [-0.86, 0.86]) {
-      const sw = new THREE.Mesh(boxGeo, glassMat)
-      sw.scale.set(1.7, 0.5, 0.06); sw.position.set(-0.25, 1.42, sz); g.add(sw)
-    }
-    const flat = Math.floor(Math.random() * 4)   // одно колесо спущено (после аварии)
-    const WHEEL_POS: [number, number][] = [[-1.35, -0.95], [1.35, -0.95], [-1.35, 0.95], [1.35, 0.95]]
-    for (let wi = 0; wi < 4; wi++) {
-      const [wx, wz] = WHEEL_POS[wi]
-      const w = new THREE.Mesh(carWheelGeo, carWheelMat)
-      w.rotation.x = Math.PI / 2
-      const sink = wi === flat ? 0.16 : 0        // спущенное — ниже
-      w.scale.setScalar(burnt ? 0.88 : 1)       // у обгорелой резина сгорела — диск меньше
-      w.position.set(wx, 0.42 - sink, wz)
-      g.add(w)
-    }
-    // крен на обочину (авария: съехала с дороги)
-    g.rotation.z = (Math.random() - 0.5) * 0.12
-    g.position.set(x, y, z)
-    g.rotation.y = rotY
-    ;(g as unknown as { __wreck?: boolean }).__wreck = true   // v219: метка для upgradeWrecksToGLB
-    staticRoot.add(g)
+    // v223 «СТАРЫЕ МОДЕЛЬКИ»: УДАЛЁН фолбэк v218 (боксы-«целые»
+    // машины — юзер: «старые фоновые модельки машин нужно удалить»;
+    // VLM по скрину: «два целых тёмных силуэта-плейсхолдера»).
+    // Это были тёмные боксы-кузова + стёкла + колёса, которые
+    // ставились, когда GLB-сканы не успели загрузиться — и висели
+    // как «целые машины» навсегда. Теперь: нет скана — нет развалины
+    // (пусто лучше фейковой целой; сканы грузятся в старте матча).
+    const glb = buildWreckFromGLB('any', false)
+    if (!glb) return
+    glb.position.set(x, y, z)
+    glb.rotation.y = rotY
+    glb.rotation.z = (Math.random() - 0.5) * 0.12
+    staticRoot.add(glb)
     const swap = Math.abs(Math.sin(rotY)) > 0.5
-    colliders.push({ kind: 'box', cx: x, cz: z, y0: y, y1: y + 1.75, hx: swap ? 0.95 : 2.1, hz: swap ? 2.1 : 0.95 })
+    colliders.push({ kind: 'box', cx: x, cz: z, y0: y, y1: y + 1.9, hx: swap ? 0.95 : 2.1, hz: swap ? 2.1 : 0.95 })
     if (Math.random() < 0.55) lootSpots.push({ x: x + 2.6, z: z + 0.6, y: y + 0.25, tier: 'mid', inside: false })
   }
 

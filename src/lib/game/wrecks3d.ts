@@ -85,10 +85,38 @@ export function loadWrecks(): Promise<boolean> {
         const bb = new THREE.Box3()
         for (const p of parts) { p.geo.computeBoundingBox(); bb.union(p.geo.boundingBox!) }
         const rawSize = bb.getSize(new THREE.Vector3())
-        // сканы лежат как лежат: длина машины = самая длинная
-        // горизонтальная ось
+        // v223 ФИКС «НЕКОТОРЫЕ ФОНОВЫЕ МАШИНЫ МАЛЕНЬКИЕ»: масштаб шёл
+        // только по длине (max(x,z) bbox). У битых raw-scan сканы
+        // «распластаны» (высота кузова в сырых единицах 7-8 при
+        // длине 25-30) → масштаб по длине давал ЛИЛИПУТОВ:
+        // live-замер v223: sedan_flat H=0.95 м, pair_stack H=0.78 м
+        // (ниже крыши настоящей). Решение: ДВЕ опоры и максимум:
+        //  (а) длина: targetL по max(x,z) — как v222;
+        //  (б) высота: ЧЕСТНАЯ целевая высота по типажу битой
+        //      машины (крыша осела после аварии/пожара, но машина
+        //      не блин): обгорелая 1.9, ржавый хэтч 1.5, плоская
+        //      1.25, пара кучей 1.05 (скан сам плашмя — из него
+        //      не сделать стопку без искажения), смятая 1.35.
+        // Ограничение: итоговая длина ≤ 1.3·targetL (не автобус).
+        const WRECK_HTARGET: Record<string, number> = {
+          wreck_sedan_burnt: 1.90,
+          wreck_hatch_rusted: 1.50,
+          wreck_sedan_flat: 1.25,
+          wreck_pair_stack: 1.05,
+          wreck_sedan_crushed: 1.35,
+        }
+        // Опора-1 (длина): как v222
         const rawL = Math.max(rawSize.x, rawSize.z)
-        const k2 = (WRECK_TARGET[k] || 4.2) / Math.max(0.01, rawL)
+        const kByL = (WRECK_TARGET[k] || 4.2) / Math.max(0.01, rawL)
+        // Опора-2 (высота): целевая H / сырая H
+        const targetH = WRECK_HTARGET[k] ?? 1.4
+        const kByH = targetH / Math.max(0.01, rawSize.y)
+        // берём БОЛЬШИЙ (не уменьшаем кузов ниже правды), затем
+        // ограничиваем длину (не автобус)
+        let k2 = Math.max(kByL, kByH)
+        const Lmax = (WRECK_TARGET[k] || 4.2) * 1.3
+        if (rawL * k2 > Lmax) k2 = Lmax / Math.max(0.01, rawL)
+        console.log(`[wrecks3d] ${k}: raw ${rawSize.x.toFixed(0)}x${rawSize.y.toFixed(0)}x${rawSize.z.toFixed(0)} | kL=${kByL.toFixed(3)} kH=${kByH.toFixed(3)} → k=${k2.toFixed(3)}`)
         const ctr = bb.getCenter(new THREE.Vector3())
         // v222: сначала масштаб, потом репивот (центр XZ, низ на 0)
         const fix2 = new THREE.Matrix4().makeScale(k2, k2, k2).multiply(new THREE.Matrix4().makeTranslation(-ctr.x, -bb.min.y, -ctr.z))
