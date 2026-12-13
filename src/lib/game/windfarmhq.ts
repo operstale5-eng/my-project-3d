@@ -20,6 +20,22 @@ export class WindfarmHQ {
   private list: HQTurbine[] = []
   private applied = false
 
+  /** v222: найти ноду ротора — по анимационному каналу (надёжнее
+   *  имени: 'Blades' с пробелом из FBX-конвертера ищется плохо) */
+  private findRotor(g: { scene: THREE.Group; animations: THREE.AnimationClip[] }): THREE.Object3D | null {
+    for (const clip of g.animations) {
+      const chans = (clip as unknown as { channels?: { target: { node?: unknown } }[] }).channels ?? []
+      for (const ch of chans) {
+        const nodeId = ch?.target?.node
+        if (nodeId) {
+          const o = g.scene.getObjectByProperty('uuid', nodeId as string)
+          if (o) return o
+        }
+      }
+    }
+    return g.scene.getObjectByName('Blades') ?? null
+  }
+
   /** попробовать применить (вызывается один раз после GLB) */
   apply(scene: THREE.Scene, hideProcedural: THREE.Object3D[]): boolean {
     if (this.applied) return true
@@ -27,41 +43,46 @@ export class WindfarmHQ {
     getGLTFLoader().load('/models/props/windturbine_hq.glb', g => {
       console.log('[windfarm] v221 onLoad: до нормализации')
       try {
-        // v221: нормализация по БАШНЕ, а не по всему bbox (весь bbox
-        // кривой из-за ноды Blades со сдвигом +7.5,5307,480 — лопасти
-        // «улетали» вбок на 9 м после масштаба). Чинится так:
-        //  1) в ноде Blades зануляем сдвиг (лапки в ступицу башни);
-        //  2) bbox считаем ПОСЛЕ этого — он честный;
-        //  3) модель «лёжа» — разворот по dominant-оси каждого меша.
-        const bladesNode = g.scene.getObjectByName('Blades')
-        if (bladesNode) {
-          const bt = bladesNode as unknown as { position: THREE.Vector3 }
-          bt.position.set(0, 0, 0)
+        // v222 ФИКС «ПРОПЕЛЛЕР ОТСОЕДИНИЛ И ОПУСТИЛ ВНИЗ» (диагностика
+        // на голом three.js): ОРИГИНАЛЬНЫЙ GLB КОРРЕКТЕН — нода Blades
+        // стоит на верхушке башни (перевод y=5308 при высоте башни
+        // 5585 = 95%, ступица с выносом 2.6 м к морю), а мусор в
+        // переводе только ГОРИЗОНТАЛЬНЫЙ (x=-7.5, z=481 — конвертер
+        // FBX→glTF). Прошлый «фикс» v221 занулял ВЕСЬ перевод →
+        // ротор падал к основанию. Теперь: зануляем ТОЛЬКО x/z.
+        const rotor = this.findRotor(g)
+        if (rotor) {
+          const bt = rotor
+          bt.position.set(0, bt.position.y, 0)
         }
-        let box = new THREE.Box3().setFromObject(g.scene)
-        let size = box.getSize(new THREE.Vector3())
-        let c = box.getCenter(new THREE.Vector3())
-        // если модель «лежит»: ось башни смотрит по X или Z —
-        // определяем по elongation и поворачиваем САМУ сцену
-        if (size.x > size.y * 1.6) g.scene.rotation.z = Math.PI / 2
-        else if (size.z > size.y * 1.6) g.scene.rotation.x = -Math.PI / 2
         g.scene.updateMatrixWorld(true)
-        box = new THREE.Box3().setFromObject(g.scene)
-        size = box.getSize(new THREE.Vector3())
-        c = box.getCenter(new THREE.Vector3())
-        g.scene.position.set(-c.x, -box.min.y, -c.z)
+        // v222 ФИКС МАСШТАБА: башня = сцена БЕЗ поддерева ротора.
+        // Раньше мерили всю сцену: полный bbox выше из-за звезды
+        // лопастей (радиус 43% башни) → масштаб занижался в 1.45
+        // раза (башня 20.6 м вместо 30) и «ступица висела на 65%».
+        // Поиск по имени ('Main Unit') ненадёжен: имя содержит
+        // пробел из FBX-конвертера. Честно: временно отцепляем ротор.
+        let tbox: THREE.Box3
+        if (rotor) {
+          const p0 = rotor.parent
+          rotor.removeFromParent()
+          g.scene.updateMatrixWorld(true)
+          tbox = new THREE.Box3().setFromObject(g.scene)
+          if (p0) p0.add(rotor)
+        } else {
+          tbox = new THREE.Box3().setFromObject(g.scene)
+        }
+        const tsize = tbox.getSize(new THREE.Vector3())
+        const tc = tbox.getCenter(new THREE.Vector3())
+        // репивот: центр башни в XZ, низ на 0 (лестница Т3, коллайдер
+        // и HQ-модель на одной оси — как v221 задумывал)
+        g.scene.position.set(-tc.x, -tbox.min.y, -tc.z)
         const wrap = new THREE.Group()
         wrap.add(g.scene)
-        // масштаб по высоте — точный (30 м)
-        const k = WINDFARM.towerH / Math.max(0.01, size.y)
+        const k = WINDFARM.towerH / Math.max(0.01, tsize.y)
         wrap.scale.setScalar(k)
         wrap.updateMatrixWorld(true)
-        // репивот после трансформаций
-        const b3 = new THREE.Box3().setFromObject(wrap)
-        const c3 = b3.getCenter(new THREE.Vector3())
-        const inner = wrap.children[0]
-        inner.position.x -= c3.x; inner.position.z -= c3.z
-        inner.position.y -= b3.min.y
+        console.log('[windfarm] v222 нормализация: башня', tsize.y.toFixed(0), '→', WINDFARM.towerH, 'м, k=', k.toFixed(4))
 
         console.log('[windfarm] v221 нормализация ok')
         let mixer: THREE.AnimationMixer | null = null

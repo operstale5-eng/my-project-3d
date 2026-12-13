@@ -8,7 +8,8 @@
 import * as THREE from 'three'
 import { createNoise2D } from 'simplex-noise'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { buildVehicleModel } from './vehicles3d'
+// v222 «БИТЫЕ МАШИНЫ»: raw-scan развалины (НЕ клоны jeep/pickup)
+import { buildWreckModel, wreckKinds, wrecksReady, loadWrecks } from './wrecks3d'
 import { MAP_SIZE, ISLAND_RADIUS, type LootTier } from './constants'
 import {
   makeBrickTexture, makePlankTexture, makePlasterTexture, makeMetalTexture,
@@ -2864,67 +2865,29 @@ function bakeStaticRoot(root: THREE.Group, scene: THREE.Scene, noMerge: Set<THRE
 interface WreckSpot { x: number; z: number; rotY: number; burnt: boolean }
 export const WRECK_SPOTS: WreckSpot[] = []
 
-/** v219 «АРЕНА»: GLB-прототипы машин для обгорелых/битых фоновых —
- *  game.ts после loadVehicles поднимает флаг; до этого addCarWreck
- *  честно работает геометрическим фолбэком v218 */
-let WRECKS_3D_READY = false
-export function setWreckVehiclesReady(v: boolean) { WRECKS_3D_READY = v }
+// v222: флаг/геттер старого v219-механизма (клоны jeep/pickup) УДАЛЕН —
+// готовность развалин теперь в wrecks3d (wrecksReady/loadWrecks)
 
-/** v219: пересобрать развалины GLB-моделями (после loadVehicles).
- *  Старые геометрические группы помечены __wreck и удаляются,
- *  новые кладутся в scene напрямую (статичны, склейка не нужна). */
+/** v222: пересобрать развалины СКАН-моделями (после loadWrecks).
+ *  Старые геометрические группы помечены __wreck и удаляются;
+ *  новые — raw-scan (wrecks3d), НЕ клоны jeep/pickup. */
 export function upgradeWrecksToGLB(scene: THREE.Scene): number {
-  if (!WRECKS_3D_READY) return 0
+  if (!wrecksReady()) return 0
   let upgraded = 0
   const doomed: THREE.Object3D[] = []
   scene.traverse(o => { if ((o as unknown as { __wreck?: boolean }).__wreck) doomed.push(o) })
   for (const d of doomed) { try { d.removeFromParent() } catch { /* noop */ } }
   for (const w of WRECK_SPOTS) {
     try {
-      const built = buildVehicleModel(Math.random() < 0.6 ? 'jeep' : 'pickup')
-      if (!built) continue
-      const g = built.group
-      const coal = new THREE.MeshLambertMaterial({ color: 0x17181a })
-      const rngW = Math.random
-      // v220: РАЗВАЛИНА (как buildWreckFromGLB): без стёкол, раздавлена,
-      // без колёс у сгоревшей; у битой — родная краска + спущенное колесо
-      g.traverse(o => {
-        const m = o as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[]; castShadow?: boolean; visible?: boolean }
-        if (!m.isMesh || !m.material) return
-        const mats = Array.isArray(m.material) ? m.material : [m.material]
-        for (const mt of mats) {
-          const mm = mt as unknown as { transparent?: boolean }
-          if (mm.transparent) { m.visible = false; return }
-        }
-        m.material = w.burnt ? coal : m.material
-        m.castShadow = true
-      })
-      if (w.burnt) {
-        g.scale.set(1, 0.62, 1)               // раздавлена
-        g.rotation.z = (rngW() - 0.5) * 0.16
-        g.rotation.x = (rngW() - 0.5) * 0.1
-        const nGone = 1 + Math.floor(rngW() * 2)  // колёса сорваны
-        for (let i = 0; i < nGone && i < built.wheels.length; i++) {
-          const wh = built.wheels[Math.floor(rngW() * built.wheels.length)]
-          if (wh) wh.visible = false
-        }
-        let fz = -Infinity
-        const frontArr: THREE.Object3D[] = []
-        g.traverse(o => {
-          const m = o as unknown as { isMesh?: boolean; name?: string }
-          if (!m.isMesh || m.name !== 'bodyTex') return
-          o.updateMatrixWorld(true)
-          const bb = new THREE.Box3().setFromObject(o)
-          if (bb.max.z > fz) { fz = bb.max.z; frontArr[0] = o }
-        })
-        const fr = frontArr[0]
-        if (fr) { fr.rotation.x = -0.85; fr.position.y += 0.3 }
-      } else {
-        g.scale.set(1, 0.8, 1)
-        g.rotation.z = (rngW() - 0.5) * 0.08
-        const wh = built.wheels[Math.floor(rngW() * built.wheels.length)]
-        if (wh) { wh.scale.y *= 0.7; wh.position.y -= 0.1 }
-      }
+      // v222: raw-scan развалина — случайный скан из 5, вариация
+      // масштаба/крена, чтобы толпа не выглядела штампованной
+      const kinds = wreckKinds()
+      if (!kinds.length) continue
+      const kind = kinds[Math.floor(Math.random() * kinds.length)]
+      const g = buildWreckModel(kind)
+      if (!g) continue
+      g.scale.setScalar(0.92 + Math.random() * 0.16)
+      g.rotation.z = (Math.random() - 0.5) * 0.1
       g.position.set(w.x, terrainHeight(w.x, w.z), w.z)
       g.rotation.y = w.rotY
       ;(g as unknown as { __wreck?: boolean }).__wreck = true
@@ -5722,59 +5685,26 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   const carWheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 10)
   const carWheelMat = lam(0x1d1d1d)
 
-  // ---- v219 «АРЕНА»: обгорелая/битая машина из GLB-прототипа ----
-  // (флаг готовности и setWreckVehiclesReady — на уровне модуля ниже)
-  function buildWreckFromGLB(kind: 'jeep' | 'pickup', burnt: boolean): THREE.Group | null {
-    if (!WRECKS_3D_READY) return null
-    const built = buildVehicleModel(kind)
-    if (!built) return null
-    const g = built.group
-    // v220: НЕ клонь целой машины. РАЗВАЛИНА = остатки:
-    // сгоревшая — уголь без стёкол, раздавлена, без 1-2 колёс;
-    // битая — родная краска НО тоже рудимент: кузов смят, стёкол нет.
-    const coal = lam(0x17181a)
-    const rngW = Math.random
-    g.traverse(o => {
-      const m = o as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[]; castShadow?: boolean; visible?: boolean }
-      if (!m.isMesh || !m.material) return
-      // стёкла/фары УДАЛЕНЫ (в кадре не горят): прозрачное → invisible
-      const mats = Array.isArray(m.material) ? m.material : [m.material]
-      for (const mt of mats) {
-        const mm = mt as unknown as { transparent?: boolean }
-        if (mm.transparent) { m.visible = false; return }
-      }
-      m.material = burnt ? coal : m.material
-      m.castShadow = hi
-    })
-    if (burnt) {
-      g.scale.set(1, 0.62, 1)               // РАЗДАВЛЕНА: крышу смяло к поясу
-      g.rotation.z = (rngW() - 0.5) * 0.16  // крен на обочину
-      g.rotation.x = (rngW() - 0.5) * 0.1
-      // 1-2 колеса СОРВАНО (взрывом): просто спрятать
-      const nGone = 1 + Math.floor(rngW() * 2)
-      for (let i = 0; i < nGone && i < built.wheels.length; i++) {
-        const w = built.wheels[Math.floor(rngW() * built.wheels.length)]
-        if (w) w.visible = false
-      }
-      // капот — оторван и лежит рядом НЕ найдём без текстур: задираем передний bodyTex
-      let fz = -Infinity
-      const frontArr: THREE.Object3D[] = []
-      g.traverse(o => {
-        const m = o as unknown as { isMesh?: boolean; name?: string }
-        if (!m.isMesh || m.name !== 'bodyTex') return
-        o.updateMatrixWorld(true)
-        const bb = new THREE.Box3().setFromObject(o)
-        if (bb.max.z > fz) { fz = bb.max.z; frontArr[0] = o }
-      })
-      const fr = frontArr[0]
-      if (fr) { fr.rotation.x = -0.85; fr.position.y += 0.3 }
-    } else {
-      // битая (не горела): краска родная, но помятость: крен + сдвиг кабины
-      g.scale.set(1, 0.8, 1)
-      g.rotation.z = (rngW() - 0.5) * 0.08
-      const w = built.wheels[Math.floor(rngW() * built.wheels.length)]
-      if (w) { w.scale.y *= 0.7; w.position.y -= 0.1 }   // спущено
-    }
+  // ---- v222 «БИТЫЕ МАШИНЫ»: развалина из СКАЧАННЫХ raw-scan моделей ----
+  // (Sketchfab CC-BY → Objaverse-HF, как парк машин и природа).
+  // Репорт юзера: «фоновые машины не должны быть как клоны наших, а
+  // скачать битые непригодные — по графике как наши, но не в прямом
+  // смысле». До этого: buildVehicleModel('jeep'|'pickup') — тот же
+  // GLB, что у ездящих машин, перекрашенный в уголь = «клоны наших».
+  // Теперь: 5 настоящих сканов-развалин (Destroyed Car 01/03/06/07,
+  // Destroyed Cars) — фотограмметрия как парк, но ДРУГИЕ машины.
+  // Фолбэк: не загрузились сканы → прежняя геометрия v218 (боксы).
+  function buildWreckFromGLB(_kind: 'jeep' | 'pickup', _burnt: boolean): THREE.Group | null {
+    // v222: приоритет — НАСТОЯЩИЕ скан-развалины из wrecks3d
+    const kinds = wreckKinds()
+    if (!kinds.length) return null
+    const kind = kinds[Math.floor(Math.random() * kinds.length)]
+    const g = buildWreckModel(kind)
+    if (!g) return null
+    // лёгкая вариация каждого экземпляра: крен/поворот уже в addCarWreck
+    // (rotation.y = rotY, rotation.z крен); масштаб 0.92-1.08 —
+    // один и тот же скан в толпе не выглядит штампованным
+    g.scale.setScalar(0.92 + Math.random() * 0.16)
     return g
   }
 
@@ -10848,6 +10778,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // новой моделью больше нет. Фундамент-диск и дверца остаются
         // (они у HQ-модели свои, но наши не мешают: бетонное основание
         // — честная часть площадки). Лестница Т3 — отдельный код ниже.
+        // v222 ФИКС «СТАРЫЕ НЕ УДАЛИЛИСЬ»: turbineProc кладём в scene
+        // ПРЯМО, не в staticRoot — иначе bakeStaticRoot в конце
+        // buildWorld СКЛЕИВАЕТ группу в статические меши и ссылки
+        // в windProc становятся мёртвыми (parent.remove() удалял
+        // уже отвалившиеся объекты — старые башни оставались под
+        // HQ-моделью). Живые группы в scene удаляются честно.
         const turbineProc = new THREE.Group()
         turbineProc.position.set(0, 0, 0)
         const tower = new THREE.Mesh(new THREE.CylinderGeometry(WINDFARM.towerR1, WINDFARM.towerR0, WINDFARM.towerH, 20), whiteMat)
@@ -10937,7 +10873,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // v221: ротор прячем вместе с остальным (HQ крутит лопасти
         // микшером); фолбэк-спин в game.ts остаётся на случай отказа
         turbineProcHide.push(rotor)
-        staticRoot.add(turbineProc)
+        // v222: в scene, НЕ в staticRoot (bake склеивал группу —
+        // старые турбины становились неудаляемыми)
+        scene.add(turbineProc)
         windProc.push(turbineProc)
       }
 

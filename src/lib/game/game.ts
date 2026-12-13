@@ -11,7 +11,7 @@ import { getGLTFLoader } from './gltfLoaders'
 import type { WeaponDef } from './constants'
 // v191 «Гарантированный лес»: процедурный слой (синхронный, без GLB)
 // v192: + свап — по загрузке кита примитивы меняются на масс-ГЛБ
-import { setWreckVehiclesReady, upgradeWrecksToGLB, buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
+import { upgradeWrecksToGLB, buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -35,6 +35,7 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
+import { loadWrecks } from './wrecks3d'   // v222: raw-scan развалины
 import { WindfarmHQ } from './windfarmhq'
 import { updateNatureImpostors, disposeNatureImpostors, loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
 import { loadProps, buildFerrisWheel } from './props'
@@ -2061,15 +2062,18 @@ export class Game {
     // до спавна — прототипы должны быть готовы к buildVehicleModel;
     // непрогрузка не фатальна: spawn падает на процедурный фолбэк
     try { loadVehicles() } catch (e) { console.warn('[vehicles3d] load skip', e) }
-    // v219 «АРЕНА»: обгорелые фоновые — из НАШИХ GLB (jeep/pickup).
-    // Ворлд строится раньше загрузки GLB, поэтому: флаг + отложенная
-    // пересборка — loadVehicles промис, по готовности меняем
-    // геометрические развалины на GLB-клоны (jeep/pickup, уголь)
-    setWreckVehiclesReady(true)
-    loadVehicles().then(ok => {
+    // v222 «БИТЫЕ МАШИНЫ»: фоновые развалины — СКАЧАННЫЕ raw-scan
+    // (Destroyed Car 01/03/06/07 + Destroyed Cars; Sketchfab CC-BY →
+    // Objaverse-HF), а НЕ клоны jeep/pickup из автопарка (репорт:
+    // «фоновые не должны быть как клоны наших — скачать битые
+    // непригодные, по графике как наши, но не в прямом смысле»).
+    // Сканы грузим ПАРАЛЛЕЛЬНО транспорту; по готовности отложенная
+    // пересборка меняет геометрические развалины v218 на сканы.
+    try { loadWrecks() } catch (e) { console.warn('[wrecks3d] load skip', e) }
+    loadWrecks().then(ok => {
       const n = ok ? upgradeWrecksToGLB(this.scene) : 0
-      console.log(`[v219] развалины GLB: ${n} шт. (ok=${ok}; jeep/pickup-клоны вместо боксов)`)
-    }).catch(e => { console.warn('[v219] upgradeWrecks fail', e) })
+      console.log(`[v222] развалины raw-scan: ${n} шт. (ok=${ok}; сканы вместо клонов jeep/pickup)`)
+    }).catch(e => { console.warn('[v222] upgradeWrecks fail', e) })
     // v60 «ПЛАВНОСТЬ»: техника отсекается по той же дальности тумана
     // (900+ м — неразличимые точки; каждая машина ~15-20 draw calls)
     if (this.scene.fog instanceof THREE.Fog) {
