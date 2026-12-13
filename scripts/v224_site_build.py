@@ -117,14 +117,15 @@ CURRENT = [
     ('elevator_run', 'Подъёмник', 'нория'),
     ('shell_whistle', 'Свист снаряда', 'арт-удар'),
     ('explosion', 'Взрыв', 'граната/арт'),
-    ('flashbang', 'Слеповая', 'сжат 4→1.5с'),
+    ('flashbang', 'Слеповая', 'ВОЗВРАЩЕНО 4с — v225'),
     ('siren', 'Сирена', 'зона'),
     ('zone_warning', 'Предупреждение зоны', 'сужение'),
     ('molo_break', 'Коктейль Молотова', 'разбит'),
     ('fire_crackle', 'Треск огня', 'горение'),
     ('door', 'Дверь', 'открыть/закрыть — ВОЗВРАЩЁН v219 (0.5с)'),
-    ('metal_hit', 'Удар по металлу', 'стрельба по бочке/корпусу — НОВЫЙ 0.31с'),
+    ('metal_hit', 'Удар по металлу', 'СТАРЫЙ v221 ВОЗВРАЩЁН (0.72с) — v225'),
     ('smoke_hiss', 'Дымовая шашка', 'шипение'),
+    ('thunder', 'Гром', 'гроза — ВОЗВРАЩЁН v218 (8с, как v219-v220) — v225'),
 ]
 A = ''.join(card(n, k, w, f'sounds/{k}.ogg') for k, n, w in CURRENT)
 
@@ -133,10 +134,13 @@ B = f'''<div class="pair"><div class="pt">ДВЕРЬ</div><div class="pn">Юзе
 <div class="opt"><div class="ol">СЕЙЧАС — v219 (0.5с)</div><audio controls preload="none" src="sounds/door.ogg"></audio></div>
 <div class="opt"><div class="ol">Альтернатива — v221 (4.5с)</div><audio controls preload="none" src="sounds/history/door_v221.ogg"></audio></div>
 </div></div>
-<div class="pair"><div class="pt">МЕТАЛЛ ПРИ СТРЕЛЬБЕ</div><div class="pn">Юзер: «где звук когда я стреляю по металлу» — новый 0.31с (пуля-в-металл). Сравни со старым v221.</div>
+<div class="pair"><div class="pt">МЕТАЛЛ ПРИ СТРЕЛЬБЕ</div><div class="pn">Юзер: «верни звук Старый v221 (история)» — СДЕЛАНО: старый (0.72с) теперь в игре.</div>
 <div class="opts">
-<div class="opt"><div class="ol">СЕЙЧАС — новый (0.31с)</div><audio controls preload="none" src="sounds/metal_hit.ogg"></audio></div>
-<div class="opt"><div class="ol">Старый v221 (история)</div><audio controls preload="none" src="sounds/history/metal_hit_v221.ogg"></audio></div>
+<div class="opt"><div class="ol">СЕЙЧАС — v221 старый (0.72с)</div><audio controls preload="none" src="sounds/metal_hit.ogg"></audio></div>
+</div></div>
+<div class="pair"><div class="pt">ГРОМ</div><div class="pn">Юзер: «верни гром вроде v219-v220» — СДЕЛАНО: в игре запись v218 (8с).</div>
+<div class="opts">
+<div class="opt"><div class="ol">СЕЙЧАС — v218 (8с)</div><audio controls preload="none" src="sounds/thunder.ogg"></audio></div>
 </div></div>
 <div class="pair"><div class="pt">ЗАВОД ТРАНСПОРТА</div><div class="pn">Юзер: «не хочу этот звук когда завожу транспорт» — удалён (синтез-фоллбэк). Если передумаешь:</div>
 <div class="opts">
