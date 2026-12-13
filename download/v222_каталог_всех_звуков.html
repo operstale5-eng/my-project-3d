@@ -31,6 +31,11 @@
   .export { position:sticky; bottom:12px; margin-top:16px; display:flex; gap:10px; flex-wrap:wrap; }
   .export button { padding:11px 20px; border-radius:10px; border:none; background:var(--acc); color:#08131d; font-weight:700; cursor:pointer; font-size:14px; }
   .export button.sec { background:var(--card); color:var(--tx); border:1px solid var(--line); }
+  .exportbox { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:10px; }
+  .exhead { font-size:14px; font-weight:600; margin-bottom:8px; color:var(--tx); }
+  .exportbox textarea { width:100%; background:#0d1114; border:1px solid var(--line); color:var(--tx); border-radius:8px; padding:10px; font:12.5px/1.5 ui-monospace,Consolas,monospace; resize:vertical; }
+  .exbtns { margin-top:8px; }
+  .exbtns button { padding:9px 18px; border-radius:10px; border:none; background:var(--acc); color:#08131d; font-weight:700; cursor:pointer; font-size:13px; }
   .legend { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:14px; font-size:13.5px; }
   .legend b { color:var(--acc); }
   .hidden { display:none !important; }
@@ -39,7 +44,7 @@
 </head>
 <body>
 <h1>Каталог всех звуков игры — 51 шт.</h1>
-<div class="sub">Прослушай каждый ▶, отметь оставить / удалить / модифицировать, впиши комментарий — и жми «Скачать мой выбор». Файл пришли мне в чат: я применю.</div>
+<div class="sub">Прослушай каждый ▶, отметь оставить / удалить / модифицировать, впиши комментарий — и жми «Показать мой выбор»: текст появится внизу, скопируй его (кнопка ⧉) и пришли в чат — я применю. Если открыто не в превью, файл сохранится и скачается.</div>
 <div class="legend">
   <b>Как звук привязан к оружию:</b> выстрелы общие по классу, не по стволу —
   <b>Р-317 «НАГАД»</b> и <b>МК-23 «СОКОМ»</b> (и все пистолеты) → <b>pistol_shot</b>;
@@ -1024,9 +1029,16 @@
         <input type="text" class="note" data-key="rocket_launch" placeholder="комментарий (что не так / чем заменить)">
       </div>
     </div></div>
+<div class="exportbox" id="exbox" style="display:none">
+  <div class="exhead">Твой выбор — скопируй и пришли в чат:</div>
+  <textarea id="exout" rows="10" readonly></textarea>
+  <div class="exbtns">
+    <button onclick="copyOut()">⧉ Скопировать в буфер</button>
+  </div>
+</div>
 <div class="export">
-  <button onclick="exportChoice()">⬇ Скачать мой выбор (.txt)</button>
-  <button class="sec" onclick="exportChoice(true)">⬇ Как JSON</button>
+  <button onclick="exportChoice()">📋 Показать мой выбор</button>
+  <button class="sec" onclick="exportChoice(true)">Как JSON</button>
 </div>
 <script>
 const FAV = ['birds','insects','rain','pistol_shot'];
@@ -1065,11 +1077,40 @@ function exportChoice(json) {
       txt += '\n\nКОММЕНТАРИИ:\n' + Object.entries(d.notes).map(([k, v]) => '  ' + k + ': ' + v).join('\n');
     }
   }
-  const blob = new Blob([txt], {type: json ? 'application/json' : 'text/plain'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = json ? 'выбор_звуков.json' : 'выбор_звуков.txt';
-  a.click();
+  // v222.1: в изолированном iframe превью (chat.z.ai) Blob-скачивание
+  // блокируется средой («скачать я не смог»). Поэтому: показываем выбор
+  // В ТЕКСТОВОМ ПОЛЕ (скопируй вручную) + кнопка копирования в буфер.
+  // В обычной вкладке браузера — дополнительно пробуем сохранить файл.
+  const ex = document.getElementById('exbox');
+  const ta = document.getElementById('exout');
+  ex.style.display = 'block';
+  ta.value = txt;
+  ex.scrollIntoView({ behavior: 'smooth' });
+  ta.focus(); ta.select();
+  let saved = false;
+  try {
+    const blob = new Blob([txt], { type: json ? 'application/json' : 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = json ? 'выбор_звуков.json' : 'выбор_звуков.txt';
+    a.click();
+    saved = true;
+  } catch (e) { saved = false; }
+  if (!saved) {
+    const ex2 = document.querySelector('.exhead');
+    if (ex2) ex2.textContent = 'Скачивание заблокировано средой — текст ниже: скопируй и пришли в чат:';
+  }
+}
+async function copyOut() {
+  const ta = document.getElementById('exout');
+  ta.focus(); ta.select();
+  let ok = false;
+  try { ok = await navigator.clipboard.writeText(ta.value); ok = true; }
+  catch (e) {
+    try { document.execCommand('copy'); ok = true; } catch (e2) { ok = false; }
+  }
+  const b = document.querySelector('.exbtns button');
+  if (b) b.textContent = ok ? '✓ Скопировано' : '✘ Не вышло — выдели текст и Ctrl+C';
 }
 </script>
 </body>
