@@ -91,7 +91,7 @@ def card(name, key, where, src):
 
 CURRENT = [
     ('rifle_shot', 'Выстрел винтовки', 'АК-М, М-16А2, М-416, АУГ, С-17, Л-1А1'),
-    ('pistol_shot', 'Выстрел пистолета', 'П-92, «ВОРОН», МК-23, Г-17, П-250, «КОЛЬТ» — сжат 1.8→0.4с'),
+    ('pistol_shot', 'Выстрел пистолета', 'П-92, «ВОРОН», МК-23, Г-17, П-250, «КОЛЬТ» — СТАРЫЕ СЕКУНДЫ 1.8с ВОЗВРАЩЕНЫ — v226'),
     ('bodyhit', 'Попадание в тело', 'пуля по игроку/боту — сжат 1.02→0.5с'),
     ('hitmarker', 'Хитмаркер', 'крестик попадания'),
     ('click', 'Клик интерфейса', 'меню, кнопки'),
@@ -133,6 +133,10 @@ B = f'''<div class="pair"><div class="pt">ДВЕРЬ</div><div class="pn">Юзе
 <div class="opts">
 <div class="opt"><div class="ol">СЕЙЧАС — v219 (0.5с)</div><audio controls preload="none" src="sounds/door.ogg"></audio></div>
 <div class="opt"><div class="ol">Альтернатива — v221 (4.5с)</div><audio controls preload="none" src="sounds/history/door_v221.ogg"></audio></div>
+</div></div>
+<div class="pair"><div class="pt">ВЫСТРЕЛ ПИСТОЛЕТА — СТАРЫЕ СЕКУНДЫ</div><div class="pn">Юзер: «верни старые секунды» (1.8→0.4с было сжато) — СДЕЛАНО: в игре снова 1.8 с, оригинал v221 (blastroyale ShotgunShot1).</div>
+<div class="opts">
+<div class="opt"><div class="ol">СЕЙЧАС — 1.8с (как было)</div><audio controls preload="none" src="sounds/pistol_shot.ogg"></audio></div>
 </div></div>
 <div class="pair"><div class="pt">МЕТАЛЛ ПРИ СТРЕЛЬБЕ</div><div class="pn">Юзер: «верни звук Старый v221 (история)» — СДЕЛАНО: старый (0.72с) теперь в игре.</div>
 <div class="opts">
@@ -194,7 +198,7 @@ idx = f'''<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
 <div class="bd">Sketchfab CC-BY, фотореал/фотоскан: деревенские 5, панельные 5,
 промышленные 5, служебные 5. Превью прямо на карточках; подходит — скажи, какое заменить.</div></a>
 </div>
-<div class="rel">✔ Релиз v224 уже на GitHub — StalnoyRevers-win_x64_v224.zip (304.9 МБ).</div>
+<div class="rel">✔ Релизы: v224 и <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v225">v225 «КОЛЬЦО»</a> (StalnoyRevers-win_x64_v225.zip, 292 МБ) на GitHub.</div>
 </body></html>'''
 with open(f'{DIST}/index.html', 'w', encoding='utf-8') as fh: fh.write(idx)
 
