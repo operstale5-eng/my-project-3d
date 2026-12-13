@@ -37,7 +37,16 @@ def code_search(query, per=20, tries=3):
             return []
     return []
 
+_branch_cache = {}
+def default_branch(repo):
+    if repo in _branch_cache: return _branch_cache[repo]
+    d = api(f'https://api.github.com/repos/{repo}')
+    b = d.get('default_branch') or 'main'
+    _branch_cache[repo] = b
+    return b
+
 def raw_url(repo, path, ref):
+    if ref == 'HEAD': ref = default_branch(repo)
     return f'https://raw.githubusercontent.com/{repo}/{ref}/{urllib.parse.quote(path)}'
 
 AUDIO_MAGIC = [b'RIFF', b'OggS', b'ID3', b'fLaC', b'\xff\xfb', b'\xff\xf3', b'\xff\xf4']
@@ -52,9 +61,34 @@ def dur_of(path):
     except ValueError: return -1
 
 def fetch_raw(url, dest):
-    r = subprocess.run(['curl', '-sL'] + HDR[:2] + ['-A', 'Mozilla/5.0', '--max-time', '90', '-o', dest, url],
-                       capture_output=True)
-    return r.returncode == 0 and os.path.exists(dest) and os.path.getsize(dest) > 2000
+    """v221.3: сначала raw.githubusercontent; если это LFS-указатель —
+    тот же путь через media.githubusercontent.com/media/ (LFS-блобы):
+    raw отдаёт 130-байтовые указатели, media — сами файлы (RIFF 200 OK)"""
+    candidates = [url]
+    # media-вариант: media.../media/REPO/REF/PATH (LFS-блобы; raw отдаёт указатели)
+    m = url.replace('://raw.', '://media.')
+    dom = 'https://media.githubusercontent.com/'
+    if m.startswith(dom):
+        rest = m[len(dom):]
+        m = dom + 'media/' + rest
+    candidates.append(m)
+    for cu in candidates:
+        # media.githubusercontent НЕ принимает Authorization (0 байт с токеном) —
+        # запрос только с UA
+        auth = [] if 'media.githubusercontent' in cu else HDR[:2]
+        r = subprocess.run(['curl', '-sL'] + auth + ['-A', 'Mozilla/5.0', '--max-time', '90', '-o', dest, cu],
+                           capture_output=True)
+        if not (r.returncode == 0 and os.path.exists(dest)): continue
+        sz = os.path.getsize(dest)
+        if sz < 2000 or sz > 25_000_000: continue
+        with open(dest, 'rb') as f:
+            head = f.read(200)
+        if b'git-lfs' in head or b'Not Found' in head: continue
+        # v221.2: только НАСТОЯЩЕЕ аудио (HTML-заглушки Freesound отсекаются)
+        if not any(head.startswith(m2) for m2 in (b'RIFF', b'OggS', b'ID3', b'fLaC', b'\xff\xfb', b'\xff\xf3', b'\xff\xf4', b'\x00\x00\x00\x20ftypM4A')):
+            continue
+        return True
+    return False
 
 def convert(src, name, ss=None, to=None):
     dst = f'{OUT}/{name}.ogg'
@@ -69,7 +103,7 @@ def convert(src, name, ss=None, to=None):
 # Искомые: (ключ игры, поисковые запросы по имени, обрезка сек [ss,to] или None)
 WANTED = [
     # (ключ, [поисковые термы]) — синтаксис code search: filename:WORD + extension:wav
-    ('pistol_shot',    ['filename:gunshot+extension:wav', 'filename:pistol_shot+extension:wav', 'filename:gunshot_pistol+extension:wav']),
+    ('pistol_shot',    ['filename:gunshot+extension:wav', 'filename:gunshot+extension:ogg', 'filename:pistol+extension:wav']),
     ('smg_shot',       ['filename:machinegun+extension:wav', 'filename:machine_gun+extension:wav', 'filename:mp5+extension:wav']),
     ('sniper_shot',    ['filename:sniper+extension:wav', 'filename:awp+extension:wav']),
     ('lmg_shot',       ['filename:m60+extension:wav', 'filename:gun_burst+extension:wav', 'filename:fullauto+extension:wav']),
@@ -80,9 +114,9 @@ WANTED = [
     ('footstep_dirt',  ['filename:dirt_step+extension:wav', 'filename:footstep_dirt+extension:wav', 'filename:gravel_step+extension:wav']),
     ('footstep_concrete', ['filename:concrete_step+extension:wav', 'filename:footstep_concrete+extension:wav', 'filename:footsteps+extension:wav']),
     ('footstep_water', ['filename:water_step+extension:wav', 'filename:footstep_water+extension:wav', 'filename:puddle+extension:wav']),
-    ('birds',          ['filename:birds+extension:wav', 'filename:birdsong+extension:wav', 'filename:bird+extension:wav']),
-    ('water_lap',      ['filename:water+extension:wav', 'filename:lake+extension:wav', 'filename:river+extension:wav']),
-    ('insects',        ['filename:crickets+extension:wav', 'filename:insect+extension:wav', 'filename:cricket+extension:wav']),
+    ('birds',          ['filename:birds+extension:ogg', 'filename:birdsong+extension:wav', 'filename:birds+extension:wav']),
+    ('water_lap',      ['filename:water+extension:ogg', 'filename:river+extension:wav', 'filename:water+extension:wav']),
+    ('insects',        ['filename:crickets+extension:ogg', 'filename:crickets+extension:wav', 'filename:insect+extension:wav']),
     ('hum',            ['filename:ambience+extension:wav', 'filename:city+extension:wav', 'filename:ambient+extension:wav']),
     ('car_explosion',  ['filename:explosion+extension:wav', 'filename:car+extension:wav', 'filename:boom+extension:wav']),
     ('door',           ['filename:door+extension:wav', 'filename:creak+extension:wav']),
@@ -113,7 +147,7 @@ def main():
         for q in queries:
             if got: break
             items = code_search(q)
-            for it in items[:8]:
+            for it in items[:30]:
                 repo = it['repository']['full_name']
                 path = it['path']
                 # ref: нужен точный — ищем default_branch репо? code search не даёт ref,
