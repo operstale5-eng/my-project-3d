@@ -81,6 +81,45 @@ export function loadWrecks(): Promise<boolean> {
           parts.push({ geo, mat })
         })
         if (!parts.length) { console.warn('[wrecks3d] no meshes in', k); continue }
+
+        // v224 ФИКС «СЕРОЕ ПЯТНО-ТЕКСТУРА» (репорт: «на 2 скриншоте
+        // нужно удалить эту текстуру»): фотоскан захватил ЗЕМЛЮ, на
+        // которой лежали машины (на скрине юзера — серая плита с
+        // рваными краями под кучей кузовов у Приморска). Диагностика
+        // v224_render (гистограмма Y): pair_stack — 62.6% вершин в
+        // нижних 25 см; рендер+VLM подтвердил «серое пятно с рваными
+        // краями больше следа машины» на газоне. ЛЕЧЕНИЕ: вырезаем
+        // из геометрии «землю» — треугольники НИЖЕ 18% высоты bbox И
+        // горизонтальные (|ny|>0.75): плоскость грунта. Кузов/колёса
+        // отвесны, случайно наклонные детали не задеваем.
+        {
+          const bb0 = new THREE.Box3()
+          for (const p of parts) { p.geo.computeBoundingBox(); bb0.union(p.geo.boundingBox!) }
+          const H0 = Math.max(0.01, bb0.max.y - bb0.min.y)
+          const yCut = bb0.min.y + 0.18 * H0
+          for (const p of parts) {
+            const geo = p.geo
+            const pos = geo.attributes.position as THREE.BufferAttribute
+            const nor = geo.attributes.normal as THREE.BufferAttribute
+            const idx = geo.index
+            const triCount = idx ? idx.count / 3 : pos.count / 3
+            if (triCount < 10) continue
+            const keep: number[] = []
+            for (let t = 0; t < triCount; t++) {
+              const i0 = idx ? idx.getX(t * 3) : t * 3
+              const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1
+              const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2
+              const cy = (pos.getY(i0) + pos.getY(i1) + pos.getY(i2)) / 3
+              const ny = (nor.getY(i0) + nor.getY(i1) + nor.getY(i2)) / 3
+              if (!(cy < yCut && Math.abs(ny) > 0.75)) keep.push(i0, i1, i2)
+            }
+            const cut = triCount - keep.length / 3
+            if (cut > 0 && keep.length >= 30) {
+              geo.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1))
+              console.log(`[wrecks3d] v224 ${k}: вырезана земля ${cut} трис из ${triCount} (${(100 * cut / triCount).toFixed(1)}%)`)
+            }
+          }
+        }
         // v161-нормализация: пивот (центр XZ, низ Y=0), масштаб по targetL
         const bb = new THREE.Box3()
         for (const p of parts) { p.geo.computeBoundingBox(); bb.union(p.geo.boundingBox!) }
