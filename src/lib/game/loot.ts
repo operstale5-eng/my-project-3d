@@ -19,6 +19,9 @@ import {
   buildEnergy, buildPainkiller, buildVest, buildHelmet,
   buildGrenadeLoot, buildSmokeLoot,
 } from './lootmodels'
+// v235 «МАССОВЫЙ ЛУТ В ИСХОДНОМ КАЧЕСТВЕ»: GLB-оригиналы
+// (SF v231 + Summer Engine v235) с фолбэком на процедурные v234
+import { lootGlbModel, lootGlbKey, refreshLootGlb, onLootGlbsLoaded } from './lootglb'
 import { resolveCollisions } from './physics'
 // v193 «ФОТО-ПРЕДМЕТЫ»: ящики лута/смерти/аирдропа были плоским
 // цветом («пиксельные» рядом с ГЛБ-моделями) — множим цвет
@@ -160,6 +163,24 @@ export class LootManager {
     // в лежащем луте заменяются GLB-оригиналами (в v230 вызова НЕ
     // БЫЛО — отсюда «пиксельные» предметы в мире)
     onItemsLoaded(() => this.refreshPropLoot())
+    // v235 «МАССОВЫЙ ЛУТ В ИСХОДНОМ КАЧЕСТВЕ»: патроны/медицина/
+    // броня/гранаты — GLB как у машин и колеса обозрения; по
+    // готовности заменить процедурные v234 в лежащем луте
+    onLootGlbsLoaded(() => this.refreshMassLoot())
+    // прогрев: первые ключи грузим сразу (лут виден с 1-го кадра
+    // процедурным, GLB подменит его через секунды)
+    for (const k of ['ammo_9mm', 'ammo_rifle', 'firstaid', 'vest', 'helmet']) lootGlbModel(k)
+  }
+
+  /** v235: заменить процедурные модели массового лута GLB-оригиналами */
+  private refreshMassLoot() {
+    for (const e of this.entities) {
+      if (!e.alive) continue
+      const key = lootGlbKey(e.item.kind, e.item.id)
+      if (!key) continue
+      const nm = refreshLootGlb(key, e.mesh)
+      if (nm) e.mesh.add(nm)
+    }
   }
 
   /** v231: заменить фолбэки предметов на GLB-оригиналы в лежащем луте */
@@ -450,38 +471,73 @@ export class LootManager {
       g.add(bottle, rag)
       mesh = g
     } else if (item.kind === 'ammo') {
-      // v234: пачка патронов с торчащими пулями и цветовой меткой
-      // калибра (раньше — цветной бокс)
-      mesh = buildAmmoPack(item.id as AmmoType)
-      mesh.rotation.y = this.rand() * Math.PI * 2
-    } else if (item.kind === 'heal') {
-      // v234: бинт — рулон, аптечка — кейс с крестом, медпакет —
-      // армейская сумка, энергетик — банка, обезболивающее — блистер
-      switch (item.id) {
-        case 'bandage': mesh = buildBandage(); break
-        case 'firstaid': mesh = buildFirstaid(); break
-        case 'medkit': mesh = buildMedkit(); break
-        case 'energy': mesh = buildEnergy(); break
-        case 'painkiller': mesh = buildPainkiller(); break
-        default: mesh = buildBandage()
+      // v235 «ИСХОДНОЕ КАЧЕСТВО»: пачка патронов — GLB-оригинал
+      // (SF); пока грузится — процедурная v234 с цветовой меткой
+      const gkey = lootGlbKey('ammo', item.id)
+      const glb = gkey ? lootGlbModel(gkey) : null
+      if (glb) {
+        mesh = glb
+      } else {
+        mesh = buildAmmoPack(item.id as AmmoType)
+        mesh.name = 'lootfb'
+        mesh.rotation.y = this.rand() * Math.PI * 2
       }
-      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'heal') {
+      // v235: аптечка/медпакет/таблетки/энергетик — GLB (SF);
+      // бинт и прочее — процедурные v234 (рулон с крестом)
+      const gkey = lootGlbKey('heal', item.id)
+      const glb = gkey ? lootGlbModel(gkey) : null
+      if (glb) {
+        mesh = glb
+      } else {
+        switch (item.id) {
+          case 'bandage': mesh = buildBandage(); break
+          case 'firstaid': mesh = buildFirstaid(); break
+          case 'medkit': mesh = buildMedkit(); break
+          case 'energy': mesh = buildEnergy(); break
+          case 'painkiller': mesh = buildPainkiller(); break
+          default: mesh = buildBandage()
+        }
+        mesh.name = 'lootfb'
+        mesh.rotation.y = this.rand() * Math.PI * 2
+      }
     } else if (item.kind === 'vest') {
-      // v234: разгрузка с пластинами (по тиру — цвет ткани)
-      const v = VESTS.find(a => a.id === item.id)
-      mesh = buildVest((v?.tier as 'common' | 'mid' | 'military') ?? 'mid')
-      mesh.rotation.y = this.rand() * Math.PI * 2
+      // v235: жилет — GLB (Summer Engine, MOLLE-подсумки);
+      // фолбэк — процедурная разгрузка v234
+      const glb = lootGlbModel('vest')
+      if (glb) {
+        mesh = glb
+      } else {
+        const v = VESTS.find(a => a.id === item.id)
+        mesh = buildVest((v?.tier as 'common' | 'mid' | 'military') ?? 'mid')
+        mesh.name = 'lootfb'
+        mesh.rotation.y = this.rand() * Math.PI * 2
+      }
     } else if (item.kind === 'helmet') {
-      // v234: каска с кромкой и ремешком
-      const h = HELMETS.find(a => a.id === item.id)
-      mesh = buildHelmet((h?.tier as 'common' | 'mid' | 'military') ?? 'mid')
-      mesh.rotation.y = this.rand() * Math.PI * 2
+      // v235: шлем — GLB (Summer Engine, PASGT с ПНВ-креплением);
+      // фолбэк — процедурная каска v234
+      const glb = lootGlbModel('helmet')
+      if (glb) {
+        mesh = glb
+      } else {
+        const h = HELMETS.find(a => a.id === item.id)
+        mesh = buildHelmet((h?.tier as 'common' | 'mid' | 'military') ?? 'mid')
+        mesh.name = 'lootfb'
+        mesh.rotation.y = this.rand() * Math.PI * 2
+      }
     } else if (item.kind === 'grenade') {
-      // v234: настоящая граната с ложкой и чекой (не бокс)
-      mesh = buildGrenadeLoot()
-      mesh.rotation.y = this.rand() * Math.PI * 2
+      // v235: граната — GLB РГД-5 (SF); фолбэк — «лимон» v234
+      const glb = lootGlbModel('grenade')
+      if (glb) {
+        mesh = glb
+      } else {
+        mesh = buildGrenadeLoot()
+        mesh.name = 'lootfb'
+        mesh.rotation.y = this.rand() * Math.PI * 2
+      }
     } else if (item.kind === 'smoke') {
       // v234: дымовой цилиндр с зелёной полосой состава
+      // (GLB-дыма в источниках нет — узнаваемость подтверждена VLM)
       mesh = buildSmokeLoot()
       mesh.rotation.y = this.rand() * Math.PI * 2
     } else if (item.kind === 'prop') {
