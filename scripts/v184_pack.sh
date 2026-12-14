@@ -8,8 +8,11 @@
 set -euo pipefail
 cd /home/z/my-project
 
-NEU=/tmp/neu-cli/node_modules/.bin/neu
-test -x "$NEU" || { echo "нет neu CLI — установи в /tmp/neu-cli"; exit 1; }
+# v235: CLI ищем внутри проекта (.tools/neu-cli — ставит scripts/v235_tools.sh,
+# переживает перезапуск /tmp), затем по-старому в /tmp/neu-cli
+NEU=/home/z/my-project/.tools/neu-cli/node_modules/.bin/neu
+[ -x "$NEU" ] || NEU=/tmp/neu-cli/node_modules/.bin/neu
+test -x "$NEU" || { echo "нет neu CLI — запусти scripts/v235_tools.sh"; exit 1; }
 
 # cli-секцию neu добавляет сам, но пропишем явно для стабильности
 python3 - <<'PY'

@@ -6,7 +6,9 @@
 # которому отдаются статические TTF по весам.
 import re, urllib.request, os, sys
 
-OUT = '/tmp/geist'
+# v235: шрифты лежат ВНУТРИ проекта (cache/geist) — /tmp/geist стирается
+# при каждом перезапуске песочницы; v184_build_web.mjs ищет там же.
+OUT = '/home/z/my-project/cache/geist'
 os.makedirs(OUT, exist_ok=True)
 
 CSS_URL = ('https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700'
