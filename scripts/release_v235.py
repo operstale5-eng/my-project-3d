@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # release_v235.py — релиз на GitHub: создание релиза + потоковая загрузка
 # актива + проверка через API.
-#   python3 scripts/release_v235.py <zip> [--notes notes.md] [--dry-run]
+#   python3 scripts/release_v235.py <zip> [--notes notes.md] [--dry-run] [--notes-only]
 # Токен читается из /home/z/my-project/.ghtokenc (chmod 600, в .gitignore)
 # и НИКУДА не выводится: ни в лог, ни в URL, ни в тексты ошибок.
 import hashlib, http.client, json, os, sys, time, urllib.error, urllib.request
@@ -65,16 +65,18 @@ def must(status, data, what):
         sys.exit(f'ОШИБКА {what}: HTTP {status} — {msg}{extra}')
 
 
+notes_only = '--notes-only' in args   # обновить только текст заметок, актив не трогать
 # --- существующий релиз с таким тегом? ---
 st, rel = api('GET', f'{API}/releases/tags/{TAG}')
 rel_id = None
 if st == 200:
     rel_id = rel['id']
-    print(f'релиз {TAG} уже существует (id {rel_id}) — обновляю заметки и актив')
-    for a in rel.get('assets', []):
-        if a['name'] == asset_name:
-            s, _ = api('DELETE', f'{API}/releases/assets/{a["id"]}')
-            print(f'  старый актив {asset_name} удалён (HTTP {s})')
+    print(f'релиз {TAG} уже существует (id {rel_id}) — ' + ('обновляю заметки' if notes_only else 'обновляю заметки и актив'))
+    if not notes_only:
+        for a in rel.get('assets', []):
+            if a['name'] == asset_name:
+                s, _ = api('DELETE', f'{API}/releases/assets/{a["id"]}')
+                print(f'  старый актив {asset_name} удалён (HTTP {s})')
 elif st != 404:
     must(st, rel, 'поиск релиза')
 
@@ -97,33 +99,40 @@ rel_id = rel['id']
 print(f'релиз {TAG}: id {rel_id}, {rel["html_url"]}')
 
 # --- потоковая загрузка актива ---
-upload_url = rel['upload_url'].split('{')[0]
-path = upload_url.split('.com', 1)[1] + f'?name={asset_name}'
-conn = http.client.HTTPSConnection('uploads.github.com', timeout=600)
-conn.putrequest('POST', path)
-conn.putheader('Authorization', f'Bearer {token}')
-conn.putheader('Content-Type', 'application/zip')
-conn.putheader('Content-Length', str(size))
-conn.putheader('User-Agent', 'stalnoy-revers-release')
-conn.endheaders()
-t0, sent, nxt = time.time(), 0, 50 << 20
-with open(zip_path, 'rb') as fh:
-    while True:
-        chunk = fh.read(1 << 20)
-        if not chunk:
-            break
-        conn.send(chunk)
-        sent += len(chunk)
-        if sent >= nxt:
-            print(f'  отправлено {sent >> 20} МБ из {size >> 20} МБ '
-                  f'({sent / max(time.time() - t0, 0.1) / 1048576:.1f} МБ/с)', flush=True)
-            nxt += 50 << 20
-resp = conn.getresponse()
-payload = resp.read()
-conn.close()
-print(f'загрузка: HTTP {resp.status}, {sent} байт за {time.time() - t0:.0f} с')
-if not 200 <= resp.status < 300:
-    sys.exit('ОШИБКА загрузки: ' + payload[:300].decode('utf-8', 'replace'))
+def upload_asset(rel):
+    upload_url = rel['upload_url'].split('{')[0]
+    path = upload_url.split('.com', 1)[1] + f'?name={asset_name}'
+    conn = http.client.HTTPSConnection('uploads.github.com', timeout=600)
+    conn.putrequest('POST', path)
+    conn.putheader('Authorization', f'Bearer {token}')
+    conn.putheader('Content-Type', 'application/zip')
+    conn.putheader('Content-Length', str(size))
+    conn.putheader('User-Agent', 'stalnoy-revers-release')
+    conn.endheaders()
+    t0, sent, nxt = time.time(), 0, 50 << 20
+    with open(zip_path, 'rb') as fh:
+        while True:
+            chunk = fh.read(1 << 20)
+            if not chunk:
+                break
+            conn.send(chunk)
+            sent += len(chunk)
+            if sent >= nxt:
+                print(f'  отправлено {sent >> 20} МБ из {size >> 20} МБ '
+                      f'({sent / max(time.time() - t0, 0.1) / 1048576:.1f} МБ/с)', flush=True)
+                nxt += 50 << 20
+    resp = conn.getresponse()
+    payload = resp.read()
+    conn.close()
+    print(f'загрузка: HTTP {resp.status}, {sent} байт за {time.time() - t0:.0f} с')
+    if not 200 <= resp.status < 300:
+        sys.exit('ОШИБКА загрузки: ' + payload[:300].decode('utf-8', 'replace'))
+
+
+if notes_only:
+    print('только заметки: актив не трогаю')
+else:
+    upload_asset(rel)
 
 # --- проверка через API ---
 ok = False
