@@ -131,7 +131,13 @@ console.log(`[js] готово за ${((Date.now() - t0) / 1000).toFixed(1)} с`
 
 // ---------- 5. статика игры: модели, draco, небо, ЗВУКИ ----------
 console.log('[assets] копирование моделей...')
-cpSync(path.join(ROOT, 'public/models'), path.join(OUT, 'models'), { recursive: true })
+// v233 ОПТИМИЗАЦИЯ: fresh/ (342МБ исходников-долгов v224/v178) НЕ
+// интегрированы в игру — в resources.neu им не место; копируем
+// игровые каталоги явно, чтобы свежескачанное не раздувало зип
+for (const d of ['items', 'nature', 'weapons', 'wrecks', 'vehicles', 'props', 'fauna', 'anims', 'draco']) {
+  const src = path.join(ROOT, 'public/models', d)
+  if (existsSync(src)) cpSync(src, path.join(OUT, 'models', d), { recursive: true })
+}
 // v217 «ЗВУКИ В ДЕСКТОП» (репорт: «звуки ведь старые не вроде да и
 // нужно было скачать а не создавать»): 38 реальных сэмплов v216
 // (OGG, 1.2МБ) НЕ паковались в resources.neu — build_web копировал
