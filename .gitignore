@@ -13,6 +13,9 @@ dev.log
 # (exceeds GitHub 100MB: resources.neu, зипы; кеш нейтрало воспроизводим)
 desktop-app/
 cache/
+# v235: CLI Neutralino ставится внутрь проекта (scripts/v235_tools.sh) —
+# переживает перезапуск /tmp; в git не идёт
+.tools/
 upload/
 # v224.2: ПАДЕНИЕ СЕССИИ СТЁРЛО КАТАЛОГИ v224 — в git их не было:
 # «download/» игнорировала ЦЕЛИКОМ весь каталог, а отрицание
