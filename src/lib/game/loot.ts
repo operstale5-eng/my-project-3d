@@ -9,7 +9,8 @@ import type { LootSpot } from './world'
 import { buildWeaponModel, onRealGunsLoaded } from './weapons3d'
 // v230 «28 ПРЕДМЕТОВ»: новые предметы из каталога v229 —
 // GLB с HF-Objaverse / процедурные копии
-import { ITEMS3D, buildItem3d, onItemsLoaded } from './items3d'
+// v231: GLB с Sketchfab в исходном качестве + подмена фолбэков
+import { ITEMS3D, buildItem3d, onItemsLoaded, refreshItemLoot } from './items3d'
 import { resolveCollisions } from './physics'
 // v193 «ФОТО-ПРЕДМЕТЫ»: ящики лута/смерти/аирдропа были плоским
 // цветом («пиксельные» рядом с ГЛБ-моделями) — множим цвет
@@ -147,6 +148,19 @@ export class LootManager {
     // (процедурными моделями, если GLB ещё грузятся) — по готовности
     // настоящего арсенала лежащие на земле стволы пересобрать
     onRealGunsLoaded(() => this.refreshWeaponLoot())
+    // v231 «ИСХОДНОЕ КАЧЕСТВО»: то же для предметов — фолбэк-боксы
+    // в лежащем луте заменяются GLB-оригиналами (в v230 вызова НЕ
+    // БЫЛО — отсюда «пиксельные» предметы в мире)
+    onItemsLoaded(() => this.refreshPropLoot())
+  }
+
+  /** v231: заменить фолбэки предметов на GLB-оригиналы в лежащем луте */
+  private refreshPropLoot() {
+    for (const e of this.entities) {
+      if (e.item.kind !== 'prop') continue
+      const nm = refreshItemLoot(e)
+      if (nm) e.mesh.add(nm)
+    }
   }
 
   /** v80: заменить модели оружия в лежащем луте настоящими
