@@ -4,6 +4,8 @@ ghp-токенов в artifacts нет). Пробуем: (1) env/аноним; �
 говорим честно — зип остаётся в download/."""
 import json, os, urllib.request, sys
 ZIP = "/home/z/my-project/download/StalnoyRevers-win_x64_v231.zip"
+import os as _os
+TOK = open("/home/z/my-project/.ghtokenc").read().strip()
 BODY = "\n".join([
  "V231 «ИСХОДНОЕ КАЧЕСТВО + ВЫБОР ЗВУКОВ»:",
  "- 28 предметов перекачаны с Sketchfab по токену юзера: gltf-архивы, текстуры 2048-4096 (было: HF-пережатые 512-1024 + процедурные боксы навсегда в луте — двойная причина «пиксельности»; теперь GLB подменяют фолбэки в лежащем луте).",
