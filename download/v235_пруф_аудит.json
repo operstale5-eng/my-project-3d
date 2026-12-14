@@ -1,59 +1,59 @@
 {
- "total": 899,
- "holders": 277,
+ "total": 854,
+ "holders": 264,
  "shared": 0,
  "stat": {
-  "heal:energy→energy": {
-   "glb": 0,
-   "fb": 23,
-   "none": 0,
-   "nomesh": 0
-  },
-  "ammo:762→ammo_rifle": {
-   "glb": 0,
-   "fb": 28,
-   "none": 0,
-   "nomesh": 0
-  },
-  "ammo:45acp→ammo_45": {
-   "glb": 0,
-   "fb": 21,
-   "none": 0,
-   "nomesh": 0
-  },
-  "ammo:556→ammo_rifle": {
-   "glb": 0,
-   "fb": 39,
-   "none": 0,
-   "nomesh": 0
-  },
-  "ammo:12g→ammo_old": {
-   "glb": 0,
-   "fb": 18,
-   "none": 0,
-   "nomesh": 0
-  },
   "ammo:9mm→ammo_9mm": {
    "glb": 0,
-   "fb": 37,
-   "none": 0,
-   "nomesh": 0
-  },
-  "helmet:helm1→helmet": {
-   "glb": 0,
-   "fb": 11,
-   "none": 0,
-   "nomesh": 0
-  },
-  "helmet:helm2→helmet": {
-   "glb": 0,
-   "fb": 11,
+   "fb": 44,
    "none": 0,
    "nomesh": 0
   },
   "grenade:grenade→grenade": {
    "glb": 0,
-   "fb": 16,
+   "fb": 15,
+   "none": 0,
+   "nomesh": 0
+  },
+  "vest:vest1→vest": {
+   "glb": 0,
+   "fb": 8,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:556→ammo_rifle": {
+   "glb": 0,
+   "fb": 26,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:545→ammo_rifle": {
+   "glb": 0,
+   "fb": 25,
+   "none": 0,
+   "nomesh": 0
+  },
+  "vest:vest2→vest": {
+   "glb": 0,
+   "fb": 11,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:762→ammo_rifle": {
+   "glb": 0,
+   "fb": 23,
+   "none": 0,
+   "nomesh": 0
+  },
+  "helmet:helm1→helmet": {
+   "glb": 0,
+   "fb": 12,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:939→ammo_rifle": {
+   "glb": 0,
+   "fb": 9,
    "none": 0,
    "nomesh": 0
   },
@@ -63,39 +63,51 @@
    "none": 0,
    "nomesh": 0
   },
-  "vest:vest1→vest": {
-   "glb": 0,
-   "fb": 10,
-   "none": 0,
-   "nomesh": 0
-  },
-  "ammo:545→ammo_rifle": {
-   "glb": 0,
-   "fb": 21,
-   "none": 0,
-   "nomesh": 0
-  },
   "heal:firstaid→firstaid": {
    "glb": 0,
-   "fb": 21,
+   "fb": 20,
    "none": 0,
    "nomesh": 0
   },
-  "ammo:939→ammo_rifle": {
+  "helmet:helm2→helmet": {
    "glb": 0,
-   "fb": 5,
+   "fb": 9,
    "none": 0,
    "nomesh": 0
   },
-  "vest:vest2→vest": {
+  "ammo:12g→ammo_old": {
    "glb": 0,
-   "fb": 4,
+   "fb": 19,
+   "none": 0,
+   "nomesh": 0
+  },
+  "heal:energy→energy": {
+   "glb": 0,
+   "fb": 12,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:45acp→ammo_45": {
+   "glb": 0,
+   "fb": 17,
+   "none": 0,
+   "nomesh": 0
+  },
+  "vest:vest3→vest": {
+   "glb": 0,
+   "fb": 2,
    "none": 0,
    "nomesh": 0
   },
   "heal:medkit→medkit": {
    "glb": 0,
-   "fb": 7,
+   "fb": 6,
+   "none": 0,
+   "nomesh": 0
+  },
+  "helmet:helm3→helmet": {
+   "glb": 0,
+   "fb": 1,
    "none": 0,
    "nomesh": 0
   }
@@ -103,24 +115,25 @@
  "sizes": {
   "pills": {
    "size": [
-    0.151,
+    0.168,
     0.22,
-    0.151
+    0.168
    ],
    "low": 0
   }
  },
  "other": {
-  "heal": 146,
-  "weapon": 258,
-  "smoke": 21,
-  "attach": 57,
-  "prop": 91,
-  "flash": 18,
-  "molotov": 14,
-  "fuelcan": 7,
-  "ammo": 8,
-  "pnv": 1,
+  "weapon": 241,
+  "attach": 54,
+  "prop": 104,
+  "heal": 120,
+  "molotov": 19,
+  "smoke": 10,
+  "flash": 22,
+  "fuelcan": 6,
+  "ammo": 9,
+  "mine": 2,
+  "pnv": 2,
   "drone": 1
  }
 }

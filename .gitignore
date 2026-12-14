@@ -37,6 +37,7 @@ download/*
 !download/v235_тест_логики.txt
 !download/v235_модели_лицензии.txt
 !download/v235_релиз_проверка.txt
+!download/v235_пруф_запросы_моделей.txt
 
 
 # краш-мусор ffmpeg (155М ELF-дамп)
