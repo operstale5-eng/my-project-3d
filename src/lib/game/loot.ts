@@ -7,6 +7,9 @@ import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, W
 import type { AmmoType, LootTier, LootEntry, AttachId } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel, onRealGunsLoaded } from './weapons3d'
+// v230 «28 ПРЕДМЕТОВ»: новые предметы из каталога v229 —
+// GLB с HF-Objaverse / процедурные копии
+import { ITEMS3D, buildItem3d, onItemsLoaded } from './items3d'
 import { resolveCollisions } from './physics'
 // v193 «ФОТО-ПРЕДМЕТЫ»: ящики лута/смерти/аирдропа были плоским
 // цветом («пиксельные» рядом с ГЛБ-моделями) — множим цвет
@@ -29,7 +32,7 @@ function crateDropMat(): THREE.Material {
   return dropCrateMat
 }
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan'
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan' | 'prop'
 
 export interface LootItem {
   kind: LootKind
@@ -91,6 +94,8 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     // v178 «ТОПЛИВО»: канистра — 20 л бензина, одна за подбор
     case 'fuelcan': return { kind: 'fuelcan', id: 'fuelcan', amount: 20 }
     case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
+    // v230 «28 ПРЕДМЕТОВ»: один предмет за спавн (не стакается)
+    case 'prop': return { kind: 'prop', id: e.id!, amount: 1 }
   }
 }
 
@@ -110,7 +115,14 @@ export function lootLabel(item: LootItem): string {
     case 'drone': return 'Дрон-разведчик «ФИЛИН»' // v63 «ФИЛИН»
     case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
     case 'fuelcan': return 'Канистра бензина 20 л' // v178 «ТОПЛИВО»
+    // v230 «28 ПРЕДМЕТОВ»: выбраны из каталога v229 (оригинал GLB
+    // с HF-Objaverse либо точная процедурная копия)
+    case 'prop': return itemPropName(item.id)
   }
+}
+
+function itemPropName(id: string): string {
+  return (ITEMS3D as Record<string, { name: string }>)[id]?.name ?? id
 }
 
 // ------------------------------------------------------------
@@ -192,6 +204,11 @@ export class LootManager {
       case 'drone': return 0x2a3a4a // v63 «ФИЛИН»: тёмный авиационный пластик
       case 'attach': return 0x3a6a8a
       case 'fuelcan': return 0xb03020 // v178 «ТОПЛИВО»: красная армейская канистра
+      // v230 «28 ПРЕДМЕТОВ»: цвет кольца редкости у новых предметов
+      // (фолбэк-бокс не используется — у prop всегда своя модель,
+      // но цвет нужен для HUD/минимап-подсветки)
+      case 'prop': return 0x9aa88a
+      default: return 0x777777
     }
   }
 
@@ -410,6 +427,18 @@ export class LootManager {
       rag.position.y = 0.26
       g.add(bottle, rag)
       mesh = g
+    } else if (item.kind === 'prop') {
+      // v230 «28 ПРЕДМЕТОВ»: предмет из каталога v229 — узнаваемая
+      // 3D-модель (GLB-оригинал или процедурная копия), лежит как
+      // вещь, а не анонимный бокс
+      const g = new THREE.Group()
+      const im = buildItem3d(item.id)
+      if (im) {
+        im.name = `item3d_${item.id}`
+        g.add(im)
+      }
+      mesh = g
+      mesh.rotation.y = this.rand() * Math.PI * 2
     } else {
       const color = this.colorOf(item)
       const box = new THREE.Mesh(lootGeo, this.mat(color))
