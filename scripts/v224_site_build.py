@@ -198,7 +198,7 @@ idx = f'''<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
 <div class="bd">Sketchfab CC-BY, фотореал/фотоскан: деревенские 5, панельные 5,
 промышленные 5, служебные 5. Превью прямо на карточках; подходит — скажи, какое заменить.</div></a>
 </div>
-<div class="rel">✔ Релизы: v224 · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v225">v225</a> (⚠️ зип содержал 14 удалённых звуков — собран до чистки) · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v227">v227 «ФАСАД-2»</a> · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v228">v228 «ПОЛЫ БЕЗ ЩЕЛЕЙ + ЧИСТКА КУЧИ»</a> (285 МБ: сплошные перекрытия «КОЛЬЦА» на всех этажах, куча-скан удалена, звук 37/37 ffprobe).</div>
+<div class="rel">✔ Релизы: v224 · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v225">v225</a> (⚠️ зип содержал 14 удалённых звуков — собран до чистки) · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v227">v227 «ФАСАД-2»</a> · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v228">v228 «ПОЛЫ БЕЗ ЩЕЛЕЙ»</a> · <a href="https://github.com/operstale5-eng/my-project-3d/releases/tag/v229">v229 «КАТАЛОГ ВЫБОРА + СЕКУНДЫ»</a> (pistol_shot 0.4с возвращён; каталог: 30 моделей предметов / 13 возвратных звуков с плеерами / 5 вариантов карты).</div>
 </body></html>'''
 with open(f'{DIST}/index.html', 'w', encoding='utf-8') as fh: fh.write(idx)
 
