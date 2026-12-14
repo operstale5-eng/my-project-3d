@@ -83,7 +83,11 @@ const FONT_MAP = {
   'GeistMono-Medium.ttf': 'gm2.ttf',
 }
 for (const [name, src] of Object.entries(FONT_MAP)) {
-  cpSync(path.join('/tmp/geist', src), path.join(OUT, 'fonts', name))
+  // v235: сначала cache/geist внутри проекта (переживает перезапуск /tmp),
+  // затем по-старому /tmp/geist
+  const fontDir = [path.join(ROOT, 'cache', 'geist'), '/tmp/geist']
+    .find(d => existsSync(path.join(d, src))) || path.join(ROOT, 'cache', 'geist')
+  cpSync(path.join(fontDir, src), path.join(OUT, 'fonts', name))
 }
 
 // ---------- 3. index.html ----------

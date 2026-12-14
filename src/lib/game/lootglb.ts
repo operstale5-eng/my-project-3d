@@ -50,8 +50,11 @@ export const LOOT_GLBS: Record<string, LootGlbDef> = {
   pills:      { file: 'pill_bottle.glb',   h: 0.22 },
   energy:     { file: 'hexaberry_soda.glb', h: 0.26 },
   // --- броня (Summer Engine v235, Draco+WebP ~200КБ) ---
+  // v235.1: шлем оставлен в исходной ориентации модели — поворот на 90°
+  // из v235 показывал его сверху «тёмным шаром» (проверка VLM вслепую:
+  // исходная — «тактический шлем, очки/ремешок», 85–90 из 100)
   vest:       { file: 'vest.glb',   h: 0.38, rot: [-Math.PI / 2, 0, 0.3], lift: 0.02 },
-  helmet:     { file: 'helmet.glb', h: 0.3,  rot: [Math.PI / 2, 0.3, 0] },
+  helmet:     { file: 'helmet.glb', h: 0.3 },
   // --- гранаты (SF РГД-5) ---
   grenade:    { file: 'grenade_rgd_5.glb', h: 0.22 },
 }
