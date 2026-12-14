@@ -1,0 +1,423 @@
+{
+ "stages": {
+  "Э1 ЛУТ": {
+   "picked": [
+    "Р-317 «НАГАД»",
+    "С-1897 «ПОЛЕВОЙ»",
+    "П-92",
+    "Р-317 «НАГАД»",
+    "П-92"
+   ],
+   "slot0": "s1897",
+   "mag": 5,
+   "ms": 13591
+  },
+  "Э1_loot": {
+   "frame": true
+  },
+  "Э2 СТОЛИЦА": {
+   "hp": 77,
+   "st": "ground",
+   "pos": [
+    -3,
+    24,
+    -4
+   ],
+   "veh": null,
+   "bots": 29,
+   "ms": 14409
+  },
+  "Э2_capital": {
+   "frame": true
+  },
+  "Э3 ТРАНСПОРТ": {
+   "kinds": [
+    {
+     "k": "jeep",
+     "dist": 0
+    },
+    {
+     "k": "buggy",
+     "dist": 0
+    },
+    {
+     "k": "pickup",
+     "dist": 0
+    },
+    {
+     "k": "moto",
+     "dist": 0
+    },
+    {
+     "k": "bike",
+     "dist": 0
+    },
+    {
+     "k": "truck",
+     "dist": 0
+    },
+    {
+     "k": "boat",
+     "dist": 0
+    },
+    {
+     "k": "rowboat",
+     "dist": 0
+    }
+   ],
+   "ms": 54160
+  },
+  "Э3_vehicles": {
+   "frame": true
+  },
+  "Э4 СЛАЛОМ": {
+   "cones": 24,
+   "start": "СЛАЛОМ: СТАРТ! ВОРОТА И В АРКУ «ФИНИШ». ",
+   "progMid": 0,
+   "progEnd": 0,
+   "finished": false,
+   "ms": 10770
+  },
+  "Э4_slalom": {
+   "frame": true
+  },
+  "Э5 ПОДЗЕМКА": {
+   "entrances": 3,
+   "lift1": "ПЛАТФОРМА У ВЕРХА — встань на неё и жми [F]",
+   "yAfter": 22,
+   "lift2": "ПЛАТФОРМА У ВЕРХА — встань на неё и жми [F]",
+   "yTop": 22,
+   "ms": 20324
+  },
+  "Э5_undercity": {
+   "frame": true
+  },
+  "Э6 РЫБАЛКА": {
+   "spots": 5,
+   "rod": "РЫБАЛКА: [F] — ПОДСЕЧКА НА ПОКЛЁВКЕ · [F] В ОЖИДАНИИ — УЙТИ",
+   "phaseEnd": "wait",
+   "ms": 28092
+  },
+  "Э6_fishing": {
+   "frame": true
+  },
+  "Э7 ЗИПЛАЙН": {
+   "skip": "нет координат (чанк без probe155)",
+   "ms": 419
+  },
+  "Э7_zipline": {
+   "frame": true
+  },
+  "Э8 ДРЕЗИНА": {
+   "station": "РАЗЪЕЗД «ПОЛДЕНЬ»",
+   "drez": "ДРЕЗИНА «МУРАВЕЙ»: [W]/[S] — КАЧАТЬ · [F] — СЛЕЗТЬ",
+   "ride": true,
+   "trike": "МОТОДЕЛЬТАПЛАН «ИКАР»: [SHIFT]/[CTRL] — ГАЗ · [S] — ОТРЫВ · [F] — ВЫХОД/ПРЫЖОК",
+   "air": false,
+   "y": 13,
+   "ms": 14467
+  },
+  "Э8_drezina": {
+   "frame": true
+  },
+  "Э9 КАНАТКА": {
+   "ms": 22105
+  },
+  "Э9_cablecar": {
+   "frame": true
+  },
+  "Э10 РАДИО": {
+   "fetches": 3,
+   "lines": [
+    "ЛАНДЫШ",
+    "ФИЛИН",
+    "ГРОЗА",
+    "СТРИЖ",
+    "ГОЛОС СТАНЦИИ"
+   ],
+   "ms": 24208
+  },
+  "Э1_radio": {
+   "frame": true
+  },
+  "Э11 БОЙ": {
+   "weapon": "s1897",
+   "botHp0": 100,
+   "botHp1": 100,
+   "botAlive": true,
+   "mag": 5,
+   "ms": 10095
+  },
+  "Э1_combat": {
+   "frame": true
+  },
+  "Э12 ГРАНАТЫ": {
+   "grenade": "ок",
+   "smoke": "ок",
+   "molotov": "ок",
+   "flash": "ок",
+   "mine": "",
+   "drone": "ДРОНА НЕТ — ИЩИТЕ «ФИЛИН» ",
+   "droneActive": false,
+   "ms": 15272
+  },
+  "Э1_grenades": {
+   "frame": true
+  },
+  "Э13 ЗОНА": {
+   "st0": "waiting",
+   "st1": "shrinking",
+   "radius": 753,
+   "hpOutside": 100,
+   "ms": 14303
+  },
+  "Э1_zone": {
+   "frame": true
+  },
+  "Э14 ПОГОДА": {
+   "active": false,
+   "foggy": false,
+   "ms": 3282
+  },
+  "Э1_storm": {
+   "frame": true
+  },
+  "Э15 НОЧЬ": {
+   "nv": "вкл",
+   "flash": "вкл",
+   "ms": 13533
+  },
+  "Э1_night": {
+   "frame": true
+  },
+  "Э16 ФАУНА": {
+   "kinds": {
+    "deer": 16,
+    "boar": 6,
+    "hare": 7
+   },
+   "count": 29,
+   "near": "deer",
+   "ms": 7636
+  },
+  "Э1_fauna": {
+   "frame": true
+  },
+  "Э17 ОСТРОВ": {
+   "hp": 100,
+   "st": "parachute",
+   "pos": [
+    560,
+    4,
+    620
+   ],
+   "veh": null,
+   "bots": 29,
+   "ms": 6530
+  },
+  "Э1_fear_island": {
+   "frame": true
+  },
+  "Э18 ПЕЩЕРА": {
+   "hp": 99,
+   "st": "ground",
+   "pos": [
+    450,
+    12,
+    -150
+   ],
+   "veh": null,
+   "bots": 29,
+   "ms": 7454
+  },
+  "Э1_fear_cave": {
+   "frame": true
+  },
+  "Э19 ПАРК": {
+   "tirHits": 0,
+   "parkAnim": true,
+   "ms": 5476
+  },
+  "Э1_park_tir": {
+   "frame": true
+  },
+  "Э20 ТУРЕЛИ": {
+   "ERR": "Error: page.evaluate: ReferenceError: THREE is not defined\n    at eval (eval at evaluate (:290:30), <anonymous>:8:39)\n    at UtilityScript.evaluate (<anonymous>",
+   "ms": 594
+  },
+  "Э2_turret": {
+   "frame": true
+  },
+  "B01_ЛУГОВОЕ": {
+   "frame": true
+  },
+  "B02_РАЗЪЕЗДПОЛДЕНЬ": {
+   "frame": true
+  },
+  "B03_ПАРКЛУЧ": {
+   "frame": true
+  },
+  "B04_ПИОНЕРЛАГЕРЬВСНА": {
+   "frame": true
+  },
+  "B05_ЖЕЛЕЗНОГОРСК": {
+   "frame": true
+  },
+  "B06_РУИНЫСТАРЫЙФОРТ": {
+   "frame": true
+  },
+  "B07_САНАТОРИЙСОСНОВЫЙ": {
+   "frame": true
+  },
+  "B08_ГЭСПРИЛИВ": {
+   "frame": true
+  },
+  "B09_ГСККОНТУР": {
+   "frame": true
+  },
+  "B10_ВОЕННАЯБАЗАЩИТ": {
+   "frame": true
+  },
+  "B11_МАЯКРУМБ": {
+   "frame": true
+  },
+  "B12_БАШНЯАРТЕЗИАН": {
+   "frame": true
+  },
+  "B13_ВЫШКАФАКЕЛ": {
+   "frame": true
+  }
+ },
+ "jsErrors": [],
+ "started": "2026-12-01T20:35:05.794Z",
+ "boot": {
+  "probe155": false,
+  "fishingHook": true,
+  "towns": 32,
+  "hp": 77,
+  "st": "ground",
+  "pos": [
+   648,
+   -1,
+   882
+  ],
+  "veh": null,
+  "bots": 29
+ },
+ "phaseB": [
+  {
+   "town": "ЛУГОВОЕ",
+   "kind": "village",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  },
+  {
+   "town": "РАЗЪЕЗД «ПОЛДЕНЬ»",
+   "kind": "railway",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  },
+  {
+   "town": "ПАРК «ЛУЧ»",
+   "kind": "park",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a",
+   "st": {
+    "hp": 0,
+    "st": "dead",
+    "pos": [
+     120,
+     9,
+     490
+    ],
+    "veh": null,
+    "bots": 29
+   }
+  },
+  {
+   "town": "ПИОНЕРЛАГЕРЬ «ВЁСНА»",
+   "kind": "camp",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  },
+  {
+   "town": "ЖЕЛЕЗНОГОРСК",
+   "kind": "town",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  },
+  {
+   "town": "РУИНЫ «СТАРЫЙ ФОРТ»",
+   "kind": "ruins",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a",
+   "st": {
+    "hp": 0,
+    "st": "dead",
+    "pos": [
+     120,
+     9,
+     490
+    ],
+    "veh": null,
+    "bots": 29
+   }
+  },
+  {
+   "town": "САНАТОРИЙ «СОСНОВЫЙ»",
+   "kind": "sanatorium",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  },
+  {
+   "town": "ГЭС «ПРИЛИВ»",
+   "kind": "ges",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  },
+  {
+   "town": "ГСК «КОНТУР»",
+   "kind": "garages",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a",
+   "st": {
+    "hp": 0,
+    "st": "dead",
+    "pos": [
+     120,
+     9,
+     490
+    ],
+    "veh": null,
+    "bots": 29
+   }
+  },
+  {
+   "town": "ВОЕННАЯ БАЗА «ЩИТ»",
+   "kind": "military",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  },
+  {
+   "town": "МАЯК «РУМБ»",
+   "kind": "lighthouse",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  },
+  {
+   "town": "БАШНЯ «АРТЕЗИАН»",
+   "kind": "watertower",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a",
+   "st": {
+    "hp": 0,
+    "st": "dead",
+    "pos": [
+     120,
+     9,
+     490
+    ],
+    "veh": null,
+    "bots": 29
+   }
+  },
+  {
+   "town": "ВЫШКА «ФАКЕЛ»",
+   "kind": "signal",
+   "err": "Error: Too many arguments. If you need to pass more than 1 a"
+  }
+ ],
+ "final": {
+  "ERR": "Error: page.evaluate: Target crashed "
+ },
+ "minutes": 15.7,
+ "jsErrorCount": 0
+}

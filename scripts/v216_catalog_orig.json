@@ -1,0 +1,268 @@
+[
+ {
+  "key": "rifle_shot",
+  "method": "gunshot(akm/m16/scar...) основной класс",
+  "wm": "rifle shot audio",
+  "oga": "rifle gunshot",
+  "note": "выстрел винтовки вблизи"
+ },
+ {
+  "key": "pistol_shot",
+  "method": "gunshot(пистолеты g17/p250/mark23)",
+  "wm": "pistol shot sound",
+  "oga": "pistol gunshot",
+  "note": "выстрел пистолета"
+ },
+ {
+  "key": "shotgun_shot",
+  "method": "gunshot(remington/romero)",
+  "wm": "shotgun blast sound",
+  "oga": "shotgun firing",
+  "note": "дробовик"
+ },
+ {
+  "key": "suppressed",
+  "method": "gunshot(suppressed=true)",
+  "wm": "gun suppressed silencer",
+  "oga": "suppressed shot",
+  "note": "с глушителем"
+ },
+ {
+  "key": "bodyhit",
+  "method": "bodyHit",
+  "wm": "bullet impact thud",
+  "oga": "body hit",
+  "note": "попадание в тело"
+ },
+ {
+  "key": "hitmarker",
+  "method": "hitmarker",
+  "wm": "ui click short",
+  "oga": "ui click",
+  "note": "короткий клик хитмаркера"
+ },
+ {
+  "key": "click",
+  "method": "click",
+  "wm": "ui click",
+  "oga": "ui click",
+  "note": "клик UI"
+ },
+ {
+  "key": "footstep_grass",
+  "method": "footstep",
+  "wm": "footsteps grass",
+  "oga": "footstep grass",
+  "note": "шаги по траве"
+ },
+ {
+  "key": "footstep_gravel",
+  "method": "footstepFar",
+  "wm": "footsteps gravel",
+  "oga": "footstep gravel",
+  "note": "шаги по гравию"
+ },
+ {
+  "key": "hard_landing",
+  "method": "hardLanding",
+  "wm": "body thud ground",
+  "oga": "hard landing",
+  "note": "жёсткая посадка"
+ },
+ {
+  "key": "elevator_run",
+  "method": "elevatorRun",
+  "wm": "electric motor hum",
+  "oga": "elevator",
+  "note": "лифт"
+ },
+ {
+  "key": "door",
+  "method": "door",
+  "wm": "wooden door creak",
+  "oga": "door open",
+  "note": "дверь"
+ },
+ {
+  "key": "thunder",
+  "method": "thunder",
+  "wm": "thunder clap",
+  "oga": "thunder",
+  "note": "гром"
+ },
+ {
+  "key": "rain",
+  "method": "startRain (loop)",
+  "wm": "heavy rain loop",
+  "oga": "rain loop",
+  "note": "дождь (петля)"
+ },
+ {
+  "key": "wind",
+  "method": "wind (loop)",
+  "wm": "wind howling loop",
+  "oga": "wind loop",
+  "note": "ветер (петля)"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "waterfall",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "leaves",
+  "method": "leaves (loop)",
+  "wm": "leaves rustling",
+  "oga": "leaves",
+  "note": "шелест листвы (петля)"
+ },
+ {
+  "key": "engine_start",
+  "method": "engineStart",
+  "wm": "car engine start",
+  "oga": "engine start",
+  "note": "старт двигателя"
+ },
+ {
+  "key": "engine_loop",
+  "method": "engineUpdate (loop)",
+  "wm": "car engine idle loop",
+  "oga": "engine loop",
+  "note": "мотор (петля)"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "car crash",
+  "note": "авария"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "metal hit",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "plane",
+  "method": "planeHum",
+  "wm": "propeller plane",
+  "oga": "plane loop",
+  "note": "гул самолёта (петля)"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "explosion",
+  "note": "взрыв"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "shell whistle",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "flashbang",
+  "method": "flashBang",
+  "wm": "flashbang",
+  "oga": "flashbang",
+  "note": "светошумовая"
+ },
+ {
+  "key": "siren",
+  "method": "siren",
+  "wm": "air raid siren",
+  "oga": "siren",
+  "note": "сирена"
+ },
+ {
+  "key": "zone_warning",
+  "method": "zoneWarning",
+  "wm": "alarm beep",
+  "oga": "alarm",
+  "note": "предупреждение зоны"
+ },
+ {
+  "key": "fire_crackle",
+  "method": "fireCrackle",
+  "wm": "fire crackling loop",
+  "oga": "fire crackle",
+  "note": "треск огня (петля)"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "smoke hiss",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "reload",
+  "method": "reload",
+  "wm": "gun reload",
+  "oga": "reload",
+  "note": "перезарядка"
+ },
+ {
+  "key": "rocket_launch",
+  "method": "rocketLaunch",
+  "wm": "rocket launch",
+  "oga": "rocket launch",
+  "note": "пуск ракеты"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "parachute",
+  "note": "парашют"
+ },
+ {
+  "key": "molo_break",
+  "method": "molotovBreak",
+  "wm": "glass bottle break",
+  "oga": "bottle break",
+  "note": "разбитие бутылки"
+ },
+ {
+  "key": "eat",
+  "method": "eat",
+  "wm": "eating apple",
+  "oga": "eat",
+  "note": "еда"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "pickup",
+  "note": "подбор"
+ },
+ {
+  "key": "fishing_cast",
+  "method": "fishing(cast)",
+  "wm": "fishing rod cast",
+  "oga": "fishing",
+  "note": "заброс"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "win jingle",
+  "note": "победа"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "death",
+  "note": "смерть"
+ }
+]

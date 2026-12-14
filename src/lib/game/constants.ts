@@ -3,6 +3,11 @@
 // Оригинальная игра в жанре battle royale (офлайн, с ботами)
 // ============================================================
 
+/** v210: единый источник версии игры. Меняется ЗДЕСЬ, виден в
+ * меню (MainMenu) и паспорте релиза. До этого в MainMenu был
+ * жёсткий «v16.0 ЗАПРАВКА», протухший после ~200 релизов. */
+export const GAME_VERSION = 'v225 «КОЛЬЦО — КРУГЛАЯ ВЫСОТКА»'
+
 export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket' | 'bolt' | 'flare'
 export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular' | 'crossbow' | 'flare'
 export type FireMode = 'single' | 'auto' | 'bolt'
@@ -455,7 +460,7 @@ export const DIFFICULTIES: DifficultyDef[] = [
 // ------------------------------------------------------------
 // Лут-таблицы по тиру
 // ------------------------------------------------------------
-export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan'; id?: string; weight: number }
+export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan' | 'prop'; id?: string; weight: number }
 
 export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   common: [
@@ -499,6 +504,14 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'compensator', weight: 5 },
     { kind: 'attach', id: 'extmag', weight: 3 },
     { kind: 'attach', id: 'suppressor', weight: 2 },
+    // v230 «28 ПРЕДМЕТОВ» (выбор юзера из каталога v229): бытовая
+    // мелочёвка стартового тира — газировка/зиппо/нож-2 (без военки)
+    { kind: 'prop', id: 'soda1', weight: 3 },
+    { kind: 'prop', id: 'can1', weight: 3 },
+    { kind: 'prop', id: 'knife2', weight: 3 },
+    { kind: 'prop', id: 'zippo1', weight: 3 },
+    { kind: 'prop', id: 'ammo9', weight: 2 },
+    { kind: 'prop', id: 'pills1', weight: 2 },
   ],
   mid: [
     { kind: 'weapon', id: 'ump', weight: 11 },
@@ -542,6 +555,29 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'suppressor', weight: 6 },
     { kind: 'attach', id: 'scope4x', weight: 4 },
     { kind: 'fuelcan', id: 'fuelcan', weight: 5 }, // v178 «ТОПЛИВО»: канистра у дорог/деревень
+    // v230 «28 ПРЕДМЕТОВ» (каталог v229, выбор юзера): гражданские
+    // вещи для середины матча — еда/инструменты/снаряжение
+    { kind: 'prop', id: 'knife1', weight: 3 }, // нож — как мачете, только в mid
+    { kind: 'prop', id: 'soda1', weight: 5 },
+    { kind: 'prop', id: 'soda2', weight: 5 },
+    { kind: 'prop', id: 'can1', weight: 5 },
+    { kind: 'prop', id: 'pacans', weight: 3 },
+    { kind: 'prop', id: 'medBottle', weight: 4 },
+    { kind: 'prop', id: 'morphine', weight: 3 },
+    { kind: 'prop', id: 'firstAidBox', weight: 4 },
+    { kind: 'prop', id: 'aidKitAI', weight: 3 },
+    { kind: 'prop', id: 'ammo9', weight: 4 },
+    { kind: 'prop', id: 'ammo40', weight: 3 },
+    { kind: 'prop', id: 'ammoOld', weight: 3 },
+    { kind: 'prop', id: 'backpack', weight: 3 },
+    { kind: 'prop', id: 'flashlight', weight: 4 },
+    { kind: 'prop', id: 'baofeng', weight: 3 },
+    { kind: 'prop', id: 'radio2', weight: 2 },
+    { kind: 'prop', id: 'compass1', weight: 3 },
+    { kind: 'prop', id: 'compass2', weight: 2 },
+    { kind: 'prop', id: 'zippo1', weight: 3 },
+    { kind: 'prop', id: 'zippo2', weight: 2 },
+    { kind: 'prop', id: 'jerrycan1', weight: 3 },
   ],
   military: [
     { kind: 'weapon', id: 'flare', weight: 5 }, // v61 «ЗАРНИЦА»: тактическая вызывная ракета
@@ -590,6 +626,13 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'suppressor', weight: 8 },
     { kind: 'attach', id: 'compensator', weight: 6 },
     { kind: 'attach', id: 'reddot', weight: 6 },
+    // v230 «28 ПРЕДМЕТОВ»: военная часть выбора юзера — новые
+    // гранаты (Ф-1/РГД-5/светошумовая как предметы) + редкости
+    { kind: 'prop', id: 'f1', weight: 7 },
+    { kind: 'prop', id: 'rgd5', weight: 6 },
+    { kind: 'prop', id: 'stun', weight: 5 },
+    { kind: 'prop', id: 'ammoWood', weight: 5 },
+    { kind: 'prop', id: 'ammoStack', weight: 3 },
   ],
 }
 

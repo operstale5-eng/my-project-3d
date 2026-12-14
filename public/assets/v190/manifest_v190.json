@@ -1,0 +1,214 @@
+{
+  "forest_ground": {
+    "files": [
+      "forest_ground_diff.webp",
+      "forest_ground_nor_gl.webp"
+    ],
+    "bytes": {
+      "forest_ground_diff.webp": 600190,
+      "forest_ground_nor_gl.webp": 809112
+    },
+    "slug": "leaves_forest_ground",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/leaves_forest_ground"
+  },
+  "gravel": {
+    "files": [
+      "gravel_diff.webp",
+      "gravel_nor_gl.webp"
+    ],
+    "bytes": {
+      "gravel_diff.webp": 830986,
+      "gravel_nor_gl.webp": 1053462
+    },
+    "slug": "bicolour_gravel",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/bicolour_gravel"
+  },
+  "sand_beach": {
+    "files": [
+      "sand_beach_diff.webp",
+      "sand_beach_nor_gl.webp"
+    ],
+    "bytes": {
+      "sand_beach_diff.webp": 621858,
+      "sand_beach_nor_gl.webp": 865342
+    },
+    "slug": "coast_sand_04",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/coast_sand_04"
+  },
+  "planks_oak": {
+    "files": [
+      "planks_oak_diff.webp",
+      "planks_oak_nor_gl.webp"
+    ],
+    "bytes": {
+      "planks_oak_diff.webp": 392892,
+      "planks_oak_nor_gl.webp": 119508
+    },
+    "slug": "wood_floor_deck",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/wood_floor_deck"
+  },
+  "wood_wall": {
+    "files": [
+      "wood_wall_diff.webp",
+      "wood_wall_nor_gl.webp",
+      "wood_wall_rough.webp"
+    ],
+    "bytes": {
+      "wood_wall_diff.webp": 58438,
+      "wood_wall_nor_gl.webp": 133034,
+      "wood_wall_rough.webp": 15728
+    },
+    "slug": "wood_plank_wall",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/wood_plank_wall"
+  },
+  "concrete_painted": {
+    "files": [
+      "concrete_painted_diff.webp",
+      "concrete_painted_nor_gl.webp"
+    ],
+    "bytes": {
+      "concrete_painted_diff.webp": 475148,
+      "concrete_painted_nor_gl.webp": 594686
+    },
+    "slug": "concrete_floor_painted",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/concrete_floor_painted"
+  },
+  "metal_painted": {
+    "files": [
+      "metal_painted_diff.webp",
+      "metal_painted_nor_gl.webp"
+    ],
+    "bytes": {
+      "metal_painted_diff.webp": 156174,
+      "metal_painted_nor_gl.webp": 146784
+    },
+    "slug": "painted_metal_shutter",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/painted_metal_shutter"
+  },
+  "metal_grate": {
+    "files": [
+      "metal_grate_diff.webp",
+      "metal_grate_nor_gl.webp"
+    ],
+    "bytes": {
+      "metal_grate_diff.webp": 387218,
+      "metal_grate_nor_gl.webp": 262032
+    },
+    "slug": "metal_grate_rusty",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/metal_grate_rusty"
+  },
+  "roof_tiles": {
+    "files": [
+      "roof_tiles_diff.webp",
+      "roof_tiles_nor_gl.webp",
+      "roof_tiles_rough.webp"
+    ],
+    "bytes": {
+      "roof_tiles_diff.webp": 160282,
+      "roof_tiles_nor_gl.webp": 180754,
+      "roof_tiles_rough.webp": 16904
+    },
+    "slug": "clay_roof_tiles_02",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/clay_roof_tiles_02"
+  },
+  "brick_red": {
+    "files": [
+      "brick_red_diff.webp",
+      "brick_red_nor_gl.webp"
+    ],
+    "bytes": {
+      "brick_red_diff.webp": 95110,
+      "brick_red_nor_gl.webp": 234414
+    },
+    "slug": "red_brick",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/red_brick"
+  },
+  "cobblestone": {
+    "files": [
+      "cobblestone_diff.webp",
+      "cobblestone_nor_gl.webp"
+    ],
+    "bytes": {
+      "cobblestone_diff.webp": 130798,
+      "cobblestone_nor_gl.webp": 232004
+    },
+    "slug": "cobblestone_02",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/cobblestone_02"
+  },
+  "diamond_plate": {
+    "files": [
+      "diamond_plate_diff.webp",
+      "diamond_plate_nor_gl.webp"
+    ],
+    "bytes": {
+      "diamond_plate_diff.webp": 79326,
+      "diamond_plate_nor_gl.webp": 99374
+    },
+    "slug": "metal_plate",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/metal_plate"
+  },
+  "tarp": {
+    "files": [
+      "tarp_diff.webp",
+      "tarp_nor_gl.webp"
+    ],
+    "bytes": {
+      "tarp_diff.webp": 270394,
+      "tarp_nor_gl.webp": 227282
+    },
+    "slug": "hessian_230",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/hessian_230"
+  },
+  "asphalt_dark": {
+    "files": [
+      "asphalt_dark_diff.webp",
+      "asphalt_dark_nor_gl.webp"
+    ],
+    "bytes": {
+      "asphalt_dark_diff.webp": 134468,
+      "asphalt_dark_nor_gl.webp": 184632
+    },
+    "slug": "asphalt_03",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/asphalt_03"
+  },
+  "dry_grass": {
+    "files": [
+      "dry_grass_diff.webp",
+      "dry_grass_nor_gl.webp"
+    ],
+    "bytes": {
+      "dry_grass_diff.webp": 346058,
+      "dry_grass_nor_gl.webp": 473684
+    },
+    "slug": "withered_grass",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/withered_grass"
+  },
+  "tiles_ceramic": {
+    "files": [
+      "tiles_ceramic_diff.webp",
+      "tiles_ceramic_nor_gl.webp"
+    ],
+    "bytes": {
+      "tiles_ceramic_diff.webp": 41494,
+      "tiles_ceramic_nor_gl.webp": 27956
+    },
+    "slug": "terracotta_floor_tiles",
+    "license": "CC0",
+    "url": "https://polyhaven.com/a/terracotta_floor_tiles"
+  }
+}

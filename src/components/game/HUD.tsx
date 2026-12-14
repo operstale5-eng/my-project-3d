@@ -494,6 +494,23 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         {hud.renderPct < 100 && (
           <span className="text-white/50"> · рендер {hud.renderPct}%</span>
         )}
+        {/* v212 «КАРТА РАБОТАЕТ?»: имя GPU в HUD — юзер видит, ЧЕМ
+            рендерится игра (вопрос «работает ли моя видеокарта»).
+            SwiftShader/llvmpipe = CPU-рендер, имя GeForce/Radeon/Adreno =
+            настоящая карта. Пусто = браузер скрыл расширение. */}
+        {hud.gpuInfo && (
+          <span className="text-white/40" title={hud.gpuInfo}>
+            {' · '}{hud.gpuInfo.length > 26 ? hud.gpuInfo.replace(/ANGLE \((.+)\)/, '$1').split(',').slice(0, 2).join(',').slice(0, 26) + '…' : hud.gpuInfo.replace(/ANGLE \((.+)\)/, '$1')}
+          </span>
+        )}
+        {/* v212: раскладка кадра CPU+GPUмс + draw calls — пруф
+            производительности прямо на скрине юзера (title = подробно) */}
+        {hud.frameMs && (
+          <span className="text-white/30"
+            title={`CPU ${hud.frameMs} (логика+физика | рендер) · draw calls: ${hud.drawCalls} · трис: ${(hud.tris / 1000).toFixed(0)}К · GPU: ${hud.gpuInfo}`}>
+            {' · '}{hud.frameMs}
+          </span>
+        )}
         {/* v76 «ЦИКЛОН»: время суток (в свободном мире — главные часы) */}
         {hud.dayLabel && (
           <span className={hud.dayLabel === 'НОЧЬ' || hud.dayLabel === 'ПРЕДРАССВЕТ' || hud.dayLabel === 'РАССВЕТ' || hud.dayLabel === 'СУМЕРКИ' ? 'text-indigo-300/80' : 'text-white/55'}>
@@ -1017,6 +1034,23 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           ) : (
             <div className="text-xs text-white/55 mt-0.5">W тяга · S тормоз · A/D разворот стропами</div>
           )}
+        </div>
+      )}
+
+      {/* ------- v199: ТИТУЛ ИНТРО (облёт АН-2) ------- */}
+      {hud.introTitle && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center">
+          <div className="intro-title text-5xl md:text-7xl font-black tracking-[0.18em] text-amber-300"
+            style={{ textShadow: '0 4px 30px rgba(0,0,0,.9), 0 0 60px rgba(245,158,11,.35)' }}>
+            СТАЛЬНОЙ РЕВЕРС
+          </div>
+          <div className="intro-sub mt-3 text-xs md:text-sm tracking-[0.5em] text-slate-200/80"
+            style={{ textShadow: '0 2px 12px rgba(0,0,0,.9)' }}>
+            ОСТРОВ ГРОЗЫ · 30 БОЙЦОВ
+          </div>
+          <div className="intro-skip mt-8 text-[11px] text-slate-400/70 tracking-widest">
+            WASD — пропустить вступление
+          </div>
         </div>
       )}
 

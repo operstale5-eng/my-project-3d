@@ -7,9 +7,41 @@ import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, W
 import type { AmmoType, LootTier, LootEntry, AttachId } from './constants'
 import type { LootSpot } from './world'
 import { buildWeaponModel, onRealGunsLoaded } from './weapons3d'
+// v230 «28 ПРЕДМЕТОВ»: новые предметы из каталога v229 —
+// GLB с HF-Objaverse / процедурные копии
+// v231: GLB с Sketchfab в исходном качестве + подмена фолбэков
+import { ITEMS3D, buildItem3d, onItemsLoaded, refreshItemLoot } from './items3d'
+// v234 «ЛУТ КАК В БОЛЬШИХ BR»: массовый лут (патроны/бинты/жилет/
+// шлем/энергетик/гранаты/дымы) — узнаваемые процедурные модели,
+// больше НЕ цветной бокс (принцип PUBG: силуэт+цвет+масштаб)
+import {
+  buildAmmoPack, buildBandage, buildFirstaid, buildMedkit,
+  buildEnergy, buildPainkiller, buildVest, buildHelmet,
+  buildGrenadeLoot, buildSmokeLoot,
+} from './lootmodels'
 import { resolveCollisions } from './physics'
+// v193 «ФОТО-ПРЕДМЕТЫ»: ящики лута/смерти/аирдропа были плоским
+// цветом («пиксельные» рядом с ГЛБ-моделями) — множим цвет
+// фото-текстурами (PolyHaven CC0, /assets/v191): дерево/рифлёный
+// металл. Лениво: первый спавн строит материал, дальше шарится.
+import { applyWorldTexture, loadPhotoTexture, makePlankTexture, makeMetalTexture } from './textures'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan'
+let woodCrateMat: THREE.Material | null = null
+export function crateWoodMat(): THREE.Material {
+  if (!woodCrateMat) woodCrateMat = applyWorldTexture(
+    new THREE.MeshLambertMaterial({ color: 0x9a7a50 }),
+    loadPhotoTexture('planks_oak_diff.webp', makePlankTexture, 4), 2.2, 0.55)
+  return woodCrateMat
+}
+let dropCrateMat: THREE.Material | null = null
+function crateDropMat(): THREE.Material {
+  if (!dropCrateMat) dropCrateMat = applyWorldTexture(
+    new THREE.MeshLambertMaterial({ color: 0xb03a2e }),
+    loadPhotoTexture('diamond_plate_diff.webp', makeMetalTexture, 4), 2.0, 0.5)
+  return dropCrateMat
+}
+
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan' | 'prop'
 
 export interface LootItem {
   kind: LootKind
@@ -71,6 +103,8 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     // v178 «ТОПЛИВО»: канистра — 20 л бензина, одна за подбор
     case 'fuelcan': return { kind: 'fuelcan', id: 'fuelcan', amount: 20 }
     case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
+    // v230 «28 ПРЕДМЕТОВ»: один предмет за спавн (не стакается)
+    case 'prop': return { kind: 'prop', id: e.id!, amount: 1 }
   }
 }
 
@@ -90,7 +124,14 @@ export function lootLabel(item: LootItem): string {
     case 'drone': return 'Дрон-разведчик «ФИЛИН»' // v63 «ФИЛИН»
     case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
     case 'fuelcan': return 'Канистра бензина 20 л' // v178 «ТОПЛИВО»
+    // v230 «28 ПРЕДМЕТОВ»: выбраны из каталога v229 (оригинал GLB
+    // с HF-Objaverse либо точная процедурная копия)
+    case 'prop': return itemPropName(item.id)
   }
+}
+
+function itemPropName(id: string): string {
+  return (ITEMS3D as Record<string, { name: string }>)[id]?.name ?? id
 }
 
 // ------------------------------------------------------------
@@ -115,6 +156,19 @@ export class LootManager {
     // (процедурными моделями, если GLB ещё грузятся) — по готовности
     // настоящего арсенала лежащие на земле стволы пересобрать
     onRealGunsLoaded(() => this.refreshWeaponLoot())
+    // v231 «ИСХОДНОЕ КАЧЕСТВО»: то же для предметов — фолбэк-боксы
+    // в лежащем луте заменяются GLB-оригиналами (в v230 вызова НЕ
+    // БЫЛО — отсюда «пиксельные» предметы в мире)
+    onItemsLoaded(() => this.refreshPropLoot())
+  }
+
+  /** v231: заменить фолбэки предметов на GLB-оригиналы в лежащем луте */
+  private refreshPropLoot() {
+    for (const e of this.entities) {
+      if (e.item.kind !== 'prop') continue
+      const nm = refreshItemLoot(e)
+      if (nm) e.mesh.add(nm)
+    }
   }
 
   /** v80: заменить модели оружия в лежащем луте настоящими
@@ -172,6 +226,11 @@ export class LootManager {
       case 'drone': return 0x2a3a4a // v63 «ФИЛИН»: тёмный авиационный пластик
       case 'attach': return 0x3a6a8a
       case 'fuelcan': return 0xb03020 // v178 «ТОПЛИВО»: красная армейская канистра
+      // v230 «28 ПРЕДМЕТОВ»: цвет кольца редкости у новых предметов
+      // (фолбэк-бокс не используется — у prop всегда своя модель,
+      // но цвет нужен для HUD/минимап-подсветки)
+      case 'prop': return 0x9aa88a
+      default: return 0x777777
     }
   }
 
@@ -390,6 +449,53 @@ export class LootManager {
       rag.position.y = 0.26
       g.add(bottle, rag)
       mesh = g
+    } else if (item.kind === 'ammo') {
+      // v234: пачка патронов с торчащими пулями и цветовой меткой
+      // калибра (раньше — цветной бокс)
+      mesh = buildAmmoPack(item.id as AmmoType)
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'heal') {
+      // v234: бинт — рулон, аптечка — кейс с крестом, медпакет —
+      // армейская сумка, энергетик — банка, обезболивающее — блистер
+      switch (item.id) {
+        case 'bandage': mesh = buildBandage(); break
+        case 'firstaid': mesh = buildFirstaid(); break
+        case 'medkit': mesh = buildMedkit(); break
+        case 'energy': mesh = buildEnergy(); break
+        case 'painkiller': mesh = buildPainkiller(); break
+        default: mesh = buildBandage()
+      }
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'vest') {
+      // v234: разгрузка с пластинами (по тиру — цвет ткани)
+      const v = VESTS.find(a => a.id === item.id)
+      mesh = buildVest((v?.tier as 'common' | 'mid' | 'military') ?? 'mid')
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'helmet') {
+      // v234: каска с кромкой и ремешком
+      const h = HELMETS.find(a => a.id === item.id)
+      mesh = buildHelmet((h?.tier as 'common' | 'mid' | 'military') ?? 'mid')
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'grenade') {
+      // v234: настоящая граната с ложкой и чекой (не бокс)
+      mesh = buildGrenadeLoot()
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'smoke') {
+      // v234: дымовой цилиндр с зелёной полосой состава
+      mesh = buildSmokeLoot()
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'prop') {
+      // v230 «28 ПРЕДМЕТОВ»: предмет из каталога v229 — узнаваемая
+      // 3D-модель (GLB-оригинал или процедурная копия), лежит как
+      // вещь, а не анонимный бокс
+      const g = new THREE.Group()
+      const im = buildItem3d(item.id)
+      if (im) {
+        im.name = `item3d_${item.id}`
+        g.add(im)
+      }
+      mesh = g
+      mesh.rotation.y = this.rand() * Math.PI * 2
     } else {
       const color = this.colorOf(item)
       const box = new THREE.Mesh(lootGeo, this.mat(color))
@@ -511,7 +617,7 @@ export class LootManager {
   spawnDeathCrate(x: number, y: number, z: number, contents: LootItem[]) {
     // коричневый ящик + предметы рядом
     const crateGeo = new THREE.BoxGeometry(1.1, 0.8, 0.7)
-    const crateMat = this.mat(0x7a5c38)
+    const crateMat = crateWoodMat() // v193: фото-дерево вместо плоского цвета
     const crate = new THREE.Mesh(crateGeo, crateMat)
     crate.position.set(x, y + 0.4, z)
     crate.rotation.y = this.rand() * Math.PI
@@ -597,7 +703,7 @@ export class Airdrop {
     // v18 «БАРРАЖ»: ящик стартует с высоты пролёта транспортника (240 м)
     this.pos = new THREE.Vector3(x, startY, z)
     const crateGeo = new THREE.BoxGeometry(1.6, 1.3, 1.6)
-    const crateMat = new THREE.MeshLambertMaterial({ color: 0xb03a2e })
+    const crateMat = crateDropMat() // v193: рифлёный металл (фото) вместо плоского красного
     this.crate = new THREE.Mesh(crateGeo, crateMat)
     this.crate.position.copy(this.pos)
     scene.add(this.crate)

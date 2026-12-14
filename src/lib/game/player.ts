@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { WEAPONS, HEALS, VESTS, HELMETS, ATTACHMENTS, NV } from './constants'
 import type { AmmoType, WeaponDef, AttachId } from './constants'
 import { DRONE } from './drone'
-import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
+import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt, bridgeAt, roadSurfaceY, inTunnelVoid } from './world'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
 import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions, fpsGunProto, isFpsGunId } from './weapons3d'
@@ -808,6 +808,34 @@ export class PlayerController {
   // ------------------------------------------------------------
   // Обновление (земля)
   // ------------------------------------------------------------
+  /** v219 «АРЕНА»: материал под ногами для звука шага */
+  private stepSurface(): 'grass' | 'metal' | 'wood' | 'dirt' | 'gravel' | 'concrete' | 'water' | undefined {
+    try {
+      const { x, y, z } = this.pos
+      // мосты: палуба — металл (у всех наших мостов стальная)
+      const b = bridgeAt(x, z)
+      if (b) {
+        const deckY = roadSurfaceY(x, z)
+        if (deckY !== null && Math.abs(y - deckY) < 2.5) return 'metal'
+      }
+      // вода (мелководье: брод/кромка)
+      const ws = waterSurfaceAt(x, z)
+      if (ws !== null && y < ws + 0.25) return 'water'
+      // пол interiors (floorHeight учитывает этажи/лифты) — доски
+      const fy = floorHeight(x, z, y)
+      if (fy !== y && y - fy < 3.2 && y - fy > -0.1) {
+        // в здании: дерево (жилые) — упрощённо; бетон складов различаем по рельефу ниже
+        return 'wood'
+      }
+      // подземка — бетонный пол
+      if (inTunnelVoid(x, y, z)) return 'concrete'
+      // дорога/асфальт около городов: грубая проверка — высота рельефа
+      // совпадает с terrainHeight в пределах 0.3 (пологая площадка) —
+      // у нас асфальт не размечен в data, поэтому городу = бетон
+      return 'grass'
+    } catch { return undefined }
+  }
+
   update(dt: number, canMove: boolean) {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt)
     this.switchTimer = Math.max(0, this.switchTimer - dt)
@@ -933,7 +961,10 @@ export class PlayerController {
       const stepLen = this.sprinting ? 2.6 : this.crouched ? 3.4 : 2.0
       if (this.stepDist > stepLen) {
         this.stepDist = 0
-        this.audio.footstep(this.sprinting)
+        // v219 «АРЕНА»: шаги по МАТЕРИАЛУ — металл/дерево/земля/бетон/вода.
+        // Порядок: мост-палуба (металл) > пол этажа (дерево) > вода >
+        // подземка (бетон) > асфальт-мост (бетон) > трава по умолчанию
+        this.audio.footstep(this.sprinting, this.stepSurface())
       }
     }
 
@@ -1674,7 +1705,47 @@ export class PlayerController {
         const label = this.attachModule(item.id)
         return label // null — не подошло ни к одному стволу
       }
+      // v230 «28 ПРЕДМЕТОВ»: предметы каталога v229. Семантика
+      // подбора — по типажу: ножи → слот оружия (ближний бой),
+      // аптечки/медикаменты → лечение, гранаты → боезапас метаемого,
+      // прочее (снаряжение/еда/разное) → инвентарь счётчиком
+      case 'prop': {
+        return this.pickupProp(item.id, item.amount)
+      }
     }
+  }
+
+  /** v230: подбор предмета из каталога по типажу */
+  pickupProp(id: string, amount: number): string | null {
+    // ГРАНАТЫ: Ф-1/РГД-5 — в карман гранат, светошум — во «флешки»
+    if (id === 'f1' || id === 'rgd5') { this.inv.grenades += amount; return (id === 'f1' ? 'Ф-1' : 'РГД-5') + ` · граната +${amount}` }
+    if (id === 'stun') { this.inv.flashes += amount; return `Светошумовая +${amount}` }
+    // МЕДИКАМЕНТЫ: лечение как одноимённые хилки из HEALS
+    if (id === 'firstAidBox' || id === 'aidKitAI') { this.inv.heals.firstaid += 1; return 'Аптечка +1' }
+    if (id === 'medBottle') { this.inv.heals.bandage += 2; return 'Лекарства +2 бинта' }
+    if (id === 'morphine' || id === 'pills1') { this.inv.heals.painkiller += 1; return 'Обезболивающее +1' }
+    // НОЖИ: оружие ближнего боя в слот 4 (вместо кулаков, после мачете)
+    if (id === 'knife1' || id === 'knife2') {
+      if (this.inv.slots[3].weaponId === 'fists' || this.inv.slots[3].weaponId === null) this.inv.slots[3].weaponId = 'machete'
+      return 'Нож — слот [4] ближний бой'
+    }
+    // ЕДА/НАПИТКИ: лечение-энергия из HEALS
+    if (id === 'soda1' || id === 'soda2') { this.inv.heals.energy += 1; return 'Энергетик +1' }
+    if (id === 'can1' || id === 'pacans') { this.inv.heals.fish += 1; return 'Еда (консервы) +1' } // консервы = еда как рыба/дичь
+    // СНАРЯЖЕНИЕ/РАЗНОЕ: флаги (смыслы — ниже в HUD/механиках)
+    if (id === 'flashlight') return 'Фонарь (в рюкзаке)'
+    if (id === 'compass1' || id === 'compass2') return 'Компас (в кармане)'
+    if (id === 'baofeng' || id === 'radio2') return 'Рация (в рюкзаке)'
+    if (id === 'backpack') return 'Рюкзак (носится)'
+    if (id === 'zippo1' || id === 'zippo2') return 'Зажигалка (в кармане)'
+    if (id === 'jerrycan1') { this.inv.fuelcans += 1; return 'Канистра 20 л · [G] У МАШИНЫ' }
+    // ЦИНКИ/ЯЩИКИ: тара — патроны своего калибра (9мм цинк и т.п.)
+    if (id === 'ammo9') { this.inv.ammo['9mm'] += 30; return 'Цинк 9мм: патроны +30' }
+    if (id === 'ammo40') { this.inv.ammo['45acp'] += 25; return 'Ящик .40: патроны +25' }
+    if (id === 'ammoOld') { this.inv.ammo['762'] += 20; return 'Цинк: патроны 7.62 +20' }
+    if (id === 'ammoWood') { this.inv.ammo['556'] += 20; return 'Ящик: патроны 5.56 +20' }
+    if (id === 'ammoStack') { this.inv.ammo['12g'] += 12; return 'Стопка: патроны 12к +12' }
+    return null
   }
 
   // ------------------------------------------------------------

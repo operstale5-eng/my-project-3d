@@ -3,10 +3,15 @@
 // трассеры, частицы, гранаты, бомбардировка
 // ============================================================
 
+import { detectGPU } from "./gpudetect"
 import * as THREE from 'three'
-import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul } from './constants'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { WEAPONS, HEALS, ZONE_PHASES, ATTACHMENTS, TURRET, TURRET_WPN, MINE, NV, nvDarkK, nvExposureMul, MAP_SIZE } from './constants'
+import { getGLTFLoader } from './gltfLoaders'
 import type { WeaponDef } from './constants'
-import { buildWorld, terrainHeight, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
+// v191 «Гарантированный лес»: процедурный слой (синхронный, без GLB)
+// v192: + свап — по загрузке кита примитивы меняются на масс-ГЛБ
+import { upgradeWrecksToGLB, buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -17,11 +22,12 @@ import { BirdSystem, ButterflySystem, type Bird } from './birds'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul, DAY_LOOP, DAY_FREE_START, dayPhaseLabel, auroraKAt } from './daycycle'
 import type { DayState } from './daycycle'
 import type { WorldData, TurretVisual } from './world'
-import { LootManager, Airdrop, makeLootItem } from './loot'
+import { LootManager, Airdrop, makeLootItem, crateWoodMat } from './loot'
 import type { LootEntity } from './loot'
 import { ZoneManager } from './zone'
 import { BotManager } from './bots'
 import type { Bot } from './bots'
+import { net } from './net'
 import { loadRealGuns, buildWeaponModel, weaponLength, onRealGunsLoaded, animGunActions, fpsGunProto } from './weapons3d'
 import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, SOLDIER_FIRE_T, type SoldierAnim } from './soldier'
 import { PlayerController } from './player'
@@ -29,13 +35,16 @@ import type { EffStats } from './player'
 import { VehicleManager, raycastVehicle, vehHalfExtents, isWatercraft } from './vehicles'
 import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
-import { loadNatureKit, buildNatureInstance, tickNature, placeNatureInstanced, natureInstCounts } from './nature'
-import { loadProps, buildFerrisWheel, getWoodWindowProto } from './props'
+import { loadWrecks } from './wrecks3d'   // v222: raw-scan развалины
+import { WindfarmHQ } from './windfarmhq'
+import { updateNatureImpostors, disposeNatureImpostors, loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
+import { loadProps, buildFerrisWheel } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
 import { ConeManager, SlalomSystem, setConeGroundSampler, setConeFloorSampler, setConeTerrainSampler } from './cones'
-import { updateUndercityLifts, undercityLiftCall, UNDERCITY_ENTRANCES, UNDERCITY_LIFTS, UNDERCITY_SPAWNS, type UndercityLift } from './undercity'
+// v189: подземный город УДАЛЁН по решению юзера («удали этот подземный город он не нужен прям вообще»):
+// undercity.ts не собирается, лифты/входы/спавны/дыры убраны из всех точек вызова
 import { SLALOM } from './cones'
 import { FEAR_ISLAND } from './fearisland'
 import { RideSystem } from './rides'
@@ -49,6 +58,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js'
 
 export type GamePhase = 'plane' | 'playing' | 'over'
 export type MatchResult = { win: boolean; place: number; total?: number; kills: number; damage: number; time: number; killer: string; winner?: string; accuracy?: number; headshots?: number; medals?: string[] } | null
@@ -92,6 +102,8 @@ export interface HUDState {
   vestLevel: number; helmetLevel: number
   grenades: number
   planePrompt: boolean
+  /** v199: титул интро — «СТАЛЬНОЙ РЕВЕРС» при облёте АН-2 */
+  introTitle: boolean
   altitude: number
   /** v58 «ДЕСАНТ»: панель парашютиста — вертикальная/горизонтальная
    *  скорость (м/с), фаза купола и готовность выравнивания (фларе) */
@@ -119,6 +131,12 @@ export interface HUDState {
   vehicleSpot: boolean
   fps: number
   renderPct: number
+  /** v212: имя GPU (UNMASKED_RENDERER_WEBGL) для HUD */
+  gpuInfo: string
+  /** v212: «CPU+GPUмс» раскладка кадра — пруф для юзера/отчёта */
+  frameMs: string
+  drawCalls: number
+  tris: number
   smokes: number          // дымовые гранаты в запасе
   molotovs: number        // коктейли Молотова
   flashes: number         // v13: светошумовые «ЗАРЯ»
@@ -228,6 +246,9 @@ export interface TurretState {
 class Plane {
   mesh: THREE.Group
   propellers: THREE.Group[] = []
+  /** v195: процедурные наружные части (снимаются, когда GLB АН-2
+   *  загружен; интерьер/винт/свет остаются процедурными) */
+  exterior: THREE.Object3D[] = []
   t = 0 // 0..1 прогресс пути
   from = new THREE.Vector2()
   to = new THREE.Vector2()
@@ -246,15 +267,18 @@ class Plane {
     const body = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 20, 18, 1, true), hullMat)
     body.rotation.z = Math.PI / 2
     this.mesh.add(body)
+    this.exterior.push(body)
     // носовой конус
     const nose = new THREE.Mesh(new THREE.ConeGeometry(2.3, 4.5, 12), hullMat)
     nose.rotation.z = Math.PI / 2
     nose.position.x = -12.2
     this.mesh.add(nose)
+    this.exterior.push(nose)
     // кабина экипажа (остекление — снаружи)
     const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 3.4), darkMat)
     cockpit.position.set(-10.2, 1.2, 0)
     this.mesh.add(cockpit)
+    this.exterior.push(cockpit)
     // v16 БАГФИКС «красный потолок в салоне»: полоса была БОКСОМ
     // (16×0.5×4.72) шире корпуса (⌀4.6) — её нижняя грань висела
     // ВНУТРИ грузового отсека и заливала пол-экрана тёмно-красным
@@ -264,18 +288,22 @@ class Plane {
     stripe.rotation.z = Math.PI / 2
     stripe.position.set(0, 0.6, 0)
     this.mesh.add(stripe)
+    this.exterior.push(stripe)
     // хвостовое оперение
     const tailV = new THREE.Mesh(new THREE.BoxGeometry(4.6, 6, 0.5), hullMat)
     tailV.position.set(11.4, 3.4, 0)
     this.mesh.add(tailV)
+    this.exterior.push(tailV)
     const tailH = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 11), hullMat)
     tailH.position.set(11.2, 1.4, 0)
     this.mesh.add(tailH)
+    this.exterior.push(tailH)
 
     // ---- крыло (сверху фюзеляжа, снаружи) ----
     const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 36), hullMat)
     wing.position.set(-1.5, 1.7, 0)
     this.mesh.add(wing)
+    this.exterior.push(wing)
 
     // ---- 4 двигателя с винтами ----
     for (const dz of [-11.5, -7.5, 7.5, 11.5]) {
@@ -283,6 +311,7 @@ class Plane {
       nacelle.rotation.z = Math.PI / 2
       nacelle.position.set(-2.6, 0.9, dz)
       this.mesh.add(nacelle)
+      this.exterior.push(nacelle)
       const prop = new THREE.Group()
       prop.position.set(-5.1, 0.9, dz)
       const hub = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), darkMat)
@@ -348,8 +377,8 @@ class Plane {
       const leg2 = leg1.clone(); leg2.position.x = 7
       this.mesh.add(leg1, leg2)
     }
-    // пристёгнутый груз у переборки
-    const crateMat = new THREE.MeshLambertMaterial({ color: 0x6a6248 })
+    // пристёгнутый груз у переборки (v193: фото-дерево вместо плоского цвета)
+    const crateMat = crateWoodMat()
     for (const [cx2, cz2] of [[-5.6, -1.1], [-5.6, 0.4], [-5.6, 1.6]] as [number, number][]) {
       const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.0), crateMat)
       crate.position.set(cx2, -1.32, cz2)
@@ -396,11 +425,318 @@ class Plane {
     this.from.set(cx - dx * 1100, cz - dz * 1100)
     this.to.set(cx + dx * 1100, cz + dz * 1100)
     scene.add(this.mesh)
+    // v196 «БОЛЬШОЙ АН-2 + БОКОВОЙ БАГ»: GLB модели лежит
+    // «на боку» — фюзеляж по X (12.5 ед), РАЗМАХ КРЫЛЬЕВ по Y (17.9),
+    // высота по Z (6.0), винт у X=0. Поворот вокруг Y в v195 оставлял
+    // крылья вертикально (самолёт «боком»). Правильная матрица
+    // поворота: (x, y, z) → (x, z, −y) — фюзеляж остаётся по X
+    // (нос −X), крылья ложатся по Z, высота поднимается по Y.
+    // МАСШТАБ ×1.7 (юзер: «нужен большой самолёт»): фюзеляж ⌀2.6→4.5 м
+    // — процедурный интерьер (лавки на ±1.62 м, отсек ⌀4.6) влезает
+    // внутрь, размах 12.5→21 м. Винт: 4 мотогондолы снимаются (АН-2
+    // ОДНОМОТОРНЫЙ), GLB-винт прячем, ставим один вращающийся у носа.
+    const planeMesh = this.mesh
+    const planeExterior = this.exterior
+    const planeProps = this.propellers
+    void (async () => {
+      try {
+        const loader = getGLTFLoader()
+        const res = await fetch('/models/vehicles/an2.glb')
+        if (!res.ok) throw new Error('HTTP ' + res.status)
+        const buf = await res.arrayBuffer()
+        const g = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+          const tm = setTimeout(() => reject(new Error('parse timeout')), 30_000)
+          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
+        })
+        const S = 1.7 // большой борт
+        const root = new THREE.Group()
+        root.add(g.scene)
+        // v196-ИТОГ: сцена GLB УЖЕ правильно ориентирована (корневая
+        // матрица узлов Sketchfab: фюзеляж по X, колёса вниз, крылья
+        // по Z). Повороты v195/v196-черновиков сами клали борт боком
+        // и поперёк — здесь НЕ вращаем вовсе. Пруф /debug-an2:
+        // bbox 21.2(длина)×10.1(высота)×30.5(размах), VLM «большой
+        // биплан на колёсах, крылья горизонтально».
+        root.scale.setScalar(S)
+        // центрируем: центр bbox → (0, 1.15, 0) — ось нашего отсека
+        const bb = new THREE.Box3().setFromObject(root)
+        const c = bb.getCenter(new THREE.Vector3())
+        const sz = bb.getSize(new THREE.Vector3())
+        root.position.set(-c.x, -c.y + 1.15, -c.z)
+        // материалы: сглаживаем (у 3DS-конверта все rough=0.6/met=0)
+        root.traverse(o => {
+          const m = o as THREE.Mesh
+          if (m.isMesh) {
+            m.castShadow = false; m.receiveShadow = false
+            const mats = Array.isArray(m.material) ? m.material : [m.material]
+            for (const mt of mats) {
+              const std = mt as THREE.MeshStandardMaterial
+              if (std.roughness !== undefined) std.roughness = 0.55
+            }
+          }
+        })
+        // статичный GLB-винт (лопасти у носа: узкие по X, широкие
+        // по Y/Z): прячем ТОЛЬКО их — вместо статичных лопастей
+        // крутится наш винт-диск у носа. Фюзеляж/крылья не трогаем
+        // (v196-баг: propHidden-флаг прятал ВСЕ узлы после винта)
+        g.scene.traverse(o => {
+          const m = o as THREE.Mesh
+          if (m.isMesh && m.geometry?.attributes?.position) {
+            const pos = m.geometry.getAttribute('position')
+            let maxX = -Infinity, minX = Infinity, maxY = -Infinity
+            for (let i = 0; i < pos.count; i++) {
+              const x = pos.getX(i)
+              if (x > maxX) maxX = x; if (x < minX) minX = x
+              const y = pos.getY(i); if (y > maxY) maxY = y
+            }
+            // лопасть: живёт у носа (X 0..1.1) и широкая (Y > 2.2)
+            if (maxX < 1.1 && maxY > 2.2) {
+              m.visible = false
+              m.traverse(ch => { ch.visible = false })
+            }
+          }
+        })
+        // v197 «ИЗНУТРИ НИЧЕГО НЕ ВИДНО»: у GLB 15 flat-материалов
+        // doubleSided — камера в отсеке видела ИЗНУТРИ борта GLB
+        // (полосы металла на весь экран). Решение: (а) запечь GLB в
+        // ОДНУ геометрию с vertexColors (как bakeStaticRoot — 1 draw
+        // call вместо ~30 flat-материалов); (б) ВЫРЕЗАТЬ середину
+        // фюзеляжа по |x|<7.2 и |y-1.15|<2.6 и |z|<2.3 — зона
+        // грузового отсека, где живут камеры/бойцы; процедурный
+        // цилиндр body+stripe ВОЗВРАЩАЕТСЯ как наружный борт
+        // (FrontSide — изнутри невидим, снаружи самолёт целый),
+        // интерьер (лавки/рёбра/свет) виден как раньше.
+        const merged = this.bakeExterior(g.scene, S)
+        if (merged) {
+          merged.name = 'an2_shell'
+          root.add(merged)
+          root.remove(g.scene)
+        }
+        // v217 «НАЛОЖЕНИЕ САМОЛЁТОВ» (репорт: «новый самолёт наложен
+        // на старый, а должна была остаться та часть, с которой
+        // прыгаем»): v195-обещание «exterior снимается, когда GLB
+        // загружен» НИКОГДА не выполнялось — цикла снятия не было.
+        // Процедурный v16-борт (цилиндр-фюзеляж ⌀4.6, хвост 4.6×6,
+        // крыло 36 м, 4 гондолы, полоса 16 м) оставался в сцене и
+        // торчал ИЗ GLB АН-2 — двойные крылья/хвосты на скрине.
+        // СНИМАЕМ ВЕСЬ exterior полностью (интерьер/рампа/свет —
+        // остаются: это «та часть, с которой прыгаем»):
+        for (const e of planeExterior) { planeMesh.remove(e) }
+        // v217: КОРМА GLB закрыта (у АН-2-конверта корма — сплошной
+        // металл), рампа v16 спрятана под ней. ВЫРЕЗАЕМ ПРОЁМ рампы
+        // в bake-геометрии — УЗКОЕ окно у самой кормы (как у АН-2:
+        // проём рампы ~3×2.4 м в хвосте), а НЕ полфюзеляжа:
+        // v217-условие «x>3.85 && y<1.45» срезало 2/3 нижней
+        // обшивки (репорт «часть текстуры самолёта убрал»).
+        // Координаты — baked, в системе planeMesh (нос −10.6,
+        // хвост +10.6, ось отсека y=1.15): корма x>7.6,
+        // по высоте окно y −0.9..1.3, по ширине |z|<1.15.
+        const shell = root.getObjectByName('an2_shell')
+        if (shell && (shell as THREE.Mesh).geometry) {
+          const geo = (shell as THREE.Mesh).geometry
+          const sh = geo.attributes.position as THREE.BufferAttribute
+          const cnt2 = sh.count
+          const cutTail = new Uint8Array(cnt2)
+          for (let i = 0; i < cnt2; i++) {
+            const rx = sh.getX(i), ry = sh.getY(i), rz = sh.getZ(i)
+            // проём рампы: корма (x>7.6), ниже киля (y<1.3),
+            // центральная ширина |z|<1.15 — скос к низу шире
+            const inW = Math.abs(rz) < 1.15 + Math.max(0, (1.3 - ry)) * 0.35
+            cutTail[i] = (rx > 7.6 && ry < 1.3 && inW) ? 0 : 1
+          }
+          const pos2 = geo.attributes.position as THREE.BufferAttribute
+          const idx2: number[] = []
+          for (let t = 0; t < cnt2; t += 3) {
+            if (cutTail[t] && cutTail[t + 1] && cutTail[t + 2]) idx2.push(t, t + 1, t + 2)
+          }
+          const cutGeo = new THREE.BufferGeometry()
+          for (const key of ['position', 'normal', 'color'] as const) {
+            const src2 = geo.attributes[key] as THREE.BufferAttribute
+            const item = src2.itemSize
+            const sArr = src2.array as unknown as ArrayLike<number>
+            const out2 = new Float32Array(idx2.length * item)
+            for (let i = 0; i < idx2.length; i++) {
+              for (let k = 0; k < item; k++) out2[i * item + k] = sArr[idx2[i] * item + k]
+            }
+            cutGeo.setAttribute(key, new THREE.BufferAttribute(out2, item))
+          }
+          geo.dispose()
+          ;(shell as THREE.Mesh).geometry = cutGeo
+        }
+        // винт-лопасти GLB уже вырезаны вместе с носом? нет — нос
+        // остаётся: вырез только середины. Лопасти у X≈0..1 — проверка
+        // ниже прячет их отдельно (внешний нос при этом цел)
+        g.scene.traverse(o => {
+          const m = o as THREE.Mesh
+          if (m.isMesh && m.visible && m.geometry?.attributes?.position) {
+            const pos = m.geometry.getAttribute('position')
+            let maxX = -Infinity, maxY = -Infinity
+            for (let i = 0; i < pos.count; i++) {
+              const x = pos.getX(i); if (x > maxX) maxX = x
+              const y = pos.getY(i); if (y > maxY) maxY = y
+            }
+            if (maxX < 1.1 && maxY > 2.2) m.visible = false
+          }
+        })
+        // v217: an2_hull_inner УДАЛЁН — это был второй дублирующий
+        // фюзеляж (v197 ставил его, чтобы закрыть вырез отсека с
+        //наружи). Теперь GLB-оболочка сама закрывает вырез (baked в
+        // an2_shell с вырезом отсека изнутри, окном рампы в корме),
+        // процедурный цилиндр не нужен: убран вместе с exterior.
+        // stripe-возврат также убран (полоса — часть exterior v16).
+        // снять 4 гондолы-винты, поставить ОДИН носовой (АН-2
+        // одномоторный) — выше уже сняли всё exterior, здесь только
+        // процедурный винт
+        for (const pr of planeProps) { planeMesh.remove(pr); pr.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.() }) }
+        planeProps.length = 0
+        const prop = new THREE.Group()
+        const dark = new THREE.MeshLambertMaterial({ color: 0x22262c })
+        const hub = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), dark)
+        prop.add(hub)
+        for (let b = 0; b < 4; b++) {
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.85, 0.09), dark)
+          const ang = (b / 4) * Math.PI * 2
+          blade.rotation.x = ang
+          const dir = new THREE.Vector3(0, 1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), ang)
+          blade.position.copy(dir.multiplyScalar(0.95))
+          prop.add(blade)
+        }
+        prop.position.set(-sz.x / 2 - 0.55, 1.15, 0)
+        planeMesh.add(prop)
+        planeProps.push(prop)
+        planeMesh.add(root)
+        console.log('[plane] v197 АН-2: запечён', merged ? '1 draw call' : 'сценой',
+          '| вырез отсека | внутренний борт | фюзеляж', (sz.x).toFixed(1), 'м | винт 1 у носа')
+      } catch (e) {
+        console.warn('[plane] v196 АН-2 GLB не встал (остался процедурный):', (e as Error).message?.slice(0, 90))
+      }
+    })()
+  }
+
+  /**
+   * v197 «АН-2 ОДНИМ ДРАВКОЛЛОМ»: запечь все меши GLB в одну
+   * геометрию с vertexColors (15 flat-материалов → 1 Lambert) и
+   * ВЫРЕЗАТЬ середину фюзеляжа — зону грузового отсека, где камера
+   * игрока и десант: борта GLB doubleSided закрывали весь обзор
+   * «текстурой самолёта» (репорт юзера). Вырез: |x|<7.2, |y-1.15|<2.6,
+   * |z|<2.3 (после масштаба ×1.7 отсек ⌀4.7×15 м). Вершины отсека
+   * отбрасываются, остальное запекается.
+   */
+  bakeExterior(src: THREE.Object3D, scale: number): THREE.Mesh | null {
+    const meshes: THREE.Mesh[] = []
+    src.updateMatrixWorld(true)
+    src.traverse(o => {
+      const m = o as THREE.Mesh
+      if ((m as unknown as { isMesh?: boolean }).isMesh && m.visible !== false && m.geometry?.attributes?.position) meshes.push(m)
+    })
+    if (!meshes.length) return null
+    const geos: THREE.BufferGeometry[] = []
+    for (const m of meshes) {
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      const std = mats[0] as THREE.MeshStandardMaterial
+      const geo = m.geometry.clone()
+      // int16/uint16 (meshopt-конверты) → float32
+      for (const an of ['position', 'normal'] as const) {
+        const at = geo.attributes[an] as THREE.BufferAttribute | undefined
+        if (at && !(at.array instanceof Float32Array)) {
+          const sArr = at.array as unknown as ArrayLike<number>
+          const k = at.normalized ? (sArr instanceof Int8Array ? 1 / 127 : sArr instanceof Uint8Array ? 1 / 255 : 1 / 32767) : 1
+          const f32 = new Float32Array(at.count * at.itemSize)
+          for (let i = 0; i < f32.length; i++) f32[i] = sArr[i] * k
+          geo.setAttribute(an, new THREE.BufferAttribute(f32, at.itemSize))
+        }
+      }
+      geo.applyMatrix4(m.matrixWorld)
+      const n = geo.attributes.position.count
+      if (!geo.attributes.normal) geo.computeVertexNormals()
+      // v218 ФИКС «ЧАСТЬ ТЕКСТУРЫ САМОЛЁТА УБРАНА»: у АН-2-конверта
+      // 8 главных поверхностей (фюзеляж Object_30, носовой кок Object_31,
+      // верхнее крыло 24/26, шасси 27, хвост 28…) — ВЫВЕРНУТЫЙ winding
+      // (отрицательный signed volume). С FrontSide они невидимы снаружи
+      // = «дырки в обшивке». Лечение: объём<0 → разворот треугольников
+      // (для indexed: i0,i2,i1) + нормали ×(−1).
+      {
+        const pos = geo.attributes.position as THREE.BufferAttribute
+        const nor = geo.attributes.normal as THREE.BufferAttribute | undefined
+        const idx = geo.index
+        const cnt = pos.count
+        const lim = Math.min(cnt, 30000)
+        let vol = 0
+        const v = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+        const tri = idx ? idx.count : cnt
+        for (let t = 0; t < Math.min(tri, lim * 3 / 3 * 3); t += 3) {
+          for (let k = 0; k < 3; k++) {
+            const vi = idx ? idx.getX(t + k) : t + k
+            v[k][0] = pos.getX(vi); v[k][1] = pos.getY(vi); v[k][2] = pos.getZ(vi)
+          }
+          vol += (v[0][0] * (v[1][1] * v[2][2] - v[2][1] * v[1][2])
+            - v[0][1] * (v[1][0] * v[2][2] - v[2][0] * v[1][2])
+            + v[0][2] * (v[1][0] * v[2][1] - v[2][0] * v[1][1])) / 6
+        }
+        if (vol < 0) {
+          if (idx) {
+            const ia = idx.array as unknown as ArrayLike<number>
+            const flip = new Uint32Array(idx.count)
+            for (let t = 0; t < idx.count; t += 3) {
+              flip[t] = ia[t]; flip[t + 1] = ia[t + 2]; flip[t + 2] = ia[t + 1]
+            }
+            geo.setIndex(new THREE.BufferAttribute(flip, 1))
+          } else {
+            const pa = pos.array as unknown as Float32Array
+            for (let t = 0; t < cnt; t += 3) {
+              for (let k = 0; k < 3; k++) {
+                const a = t * 3 + k * 3, b = t * 3 + ((k + 1) % 3) * 3
+                const tx = pa[a], ty = pa[a + 1], tz = pa[a + 2]
+                pa[a] = pa[b]; pa[a + 1] = pa[b + 1]; pa[a + 2] = pa[b + 2]
+                pa[b] = tx; pa[b + 1] = ty; pa[b + 2] = tz
+              }
+            }
+            pos.needsUpdate = true
+          }
+          if (nor) {
+            const na = nor.array as unknown as Float32Array
+            for (let i = 0; i < na.length; i++) na[i] = -na[i]
+            nor.needsUpdate = true
+          }
+        }
+      }
+      // цвет материала → vertexColors (flat-палитра 3DS-конверта)
+      const c = (std as unknown as { color?: THREE.Color }).color ?? new THREE.Color(0.8, 0.8, 0.8)
+      const arr = new Float32Array(n * 3)
+      for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b }
+      geo.setAttribute('color', new THREE.BufferAttribute(arr, 3))
+      for (const key of Object.keys(geo.attributes)) {
+        if (key !== 'position' && key !== 'normal' && key !== 'color') geo.deleteAttribute(key)
+      }
+      // v198 БАГФИКС: mergeGeometries требует одинаковый набор
+      // атрибутов И одинаковую индексность. У АН-2-конверта 23 меша
+      // без UV + 2 с TEXCOORD_0, часть indexed/часть нет — merge
+      // падал «same number of attributes» → движок умирал целиком
+      // («morphAttributes of null» — packModel получал null-геометрию).
+      // Лечение: всем toNonIndexed (статике индексы не нужны).
+      if (geo.index) {
+        try { geos.push(geo.toNonIndexed()) } catch { /* морф-меши не конвертятся — пропускаем */ }
+      } else {
+        geos.push(geo)
+      }
+      geo.dispose()
+    }
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
+    if (!merged) return null
+    // v218: вырез «отсека» УДАЛЁН: зона была задана в НЕВЕРНЫХ
+    // координатах (|x|<4.24 в плоскости носа — срезала нос/брюхо —
+    // «дырки в обшивке»). Обшивка теперь ЦЕЛАЯ с обеих сторон:
+    // DoubleSide — изнутри видна внутренняя поверхность борта
+    // (металлическая стенка кабины), снаружи — полный борт.
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
+    const mesh = new THREE.Mesh(merged, mat)
+    mesh.castShadow = false; mesh.receiveShadow = false
+    mesh.frustumCulled = true
+    return mesh
   }
 
   // локальная точка салона → мировые координаты
-  localToWorld(lx: number, ly: number, lz: number): THREE.Vector3 {
-    const th = this.mesh.rotation.y
+  localToWorld(lx: number, ly: number, lz: number): THREE.Vector3 {    const th = this.mesh.rotation.y
     const c = Math.cos(th), s = Math.sin(th)
     const p = this.pos()
     return new THREE.Vector3(p.x + lx * c + lz * s, p.y + ly, p.z - lx * s + lz * c)
@@ -448,6 +784,11 @@ class Plane {
   }
 
   update(dt: number): boolean {
+    // v208 «ТЕЛЕМЕТРИЯ»: честные цифры кадра для живой консоли и
+    // смоук-прогонов — где время (CPU update) и где GPU (render).
+    // Без этого «низкий фпс» лечится вслепую.
+    const __t0 = performance.now()
+    let __renderSpan = 0
     this.t += dt / this.dur
     const p = this.pos()
     this.mesh.position.copy(p)
@@ -617,6 +958,81 @@ export class Game {
   loot: LootManager
   zone: ZoneManager
   bots: BotManager
+
+  /**
+   * v198 «МУЛЬТИПЛЕЕР»: сетевой тик. Отправка своей позиции 10 Гц
+   * (когда сетевой слой активен), интерполяция чужих аватаров к
+   * последним пакетам (lerp 12%/кадр — плавно при 10 Гц), спавн/
+   * удаление мешей по составу лобби. Аватар: капсула-«боец»
+   * цвета союзника + ник над головой (canvas-спрайт, виден сквозь
+   * рельеф не далее 120 м).
+   */
+  private updateNet(dt: number): void {
+    if (net.state !== 'hosting' && net.state !== 'connected') return
+    const now = performance.now()
+    // 1) отправка своих данных 10 Гц
+    this.netTimer -= dt
+    if (this.netTimer <= 0) {
+      this.netTimer = 0.1
+      const p = this.player
+      net.sendPos(p.pos.x, p.pos.y, p.pos.z, p.viewYaw(), p.viewPitch(),
+        Math.round(p.hp), p.stats.kills, this.phase === 'playing')
+    }
+    // 2) состав: создать недостающие аватары, удалить ушедших
+    for (const [id, np] of net.players) {
+      if (this.netAvatars.has(id)) continue
+      const g = new THREE.Group()
+      const bodyMat = new THREE.MeshLambertMaterial({ color: 0x3a7bd5 })
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 1.0, 4, 8), bodyMat)
+      body.position.y = 0.9
+      g.add(body)
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshLambertMaterial({ color: 0xd9b38c }))
+      head.position.y = 1.62
+      g.add(head)
+      // ник над головой
+      const cv = document.createElement('canvas')
+      cv.width = 256; cv.height = 64
+      const cx = cv.getContext('2d')!
+      cx.font = 'bold 34px Geist, Arial'
+      cx.textAlign = 'center'
+      cx.fillStyle = 'rgba(0,0,0,0.55)'
+      cx.fillRect(0, 8, 256, 46)
+      cx.fillStyle = '#ffd479'
+      cx.fillText(np.nick.slice(0, 12), 128, 42)
+      const tex = new THREE.CanvasTexture(cv)
+      tex.colorSpace = THREE.SRGBColorSpace
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }))
+      label.scale.set(2.2, 0.55, 1)
+      label.position.y = 2.15
+      g.add(label)
+      g.position.set(np.x, np.y, np.z)
+      this.scene.add(g)
+      this.netAvatars.set(id, g)
+    }
+    for (const [id, g] of this.netAvatars) {
+      if (!net.players.has(id)) {
+        this.scene.remove(g)
+        g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose() })
+        this.netAvatars.delete(id)
+      }
+    }
+    // 3) интерполяция к последним пакетам + таймаут-скрытие
+    for (const [id, np] of net.players) {
+      const g = this.netAvatars.get(id)
+      if (!g) continue
+      const fresh = now - np.lastMs < 5000
+      g.visible = fresh && np.alive && this.phase !== 'plane'
+      if (!g.visible) continue
+      const k = Math.min(1, dt * 9)
+      if (np.tx !== undefined) {
+        g.position.x += (np.tx - g.position.x) * k
+        g.position.y += (np.ty! - g.position.y) * k
+        g.position.z += (np.tz! - g.position.z) * k
+      }
+      if (np.tyaw !== undefined) g.rotation.y += (np.tyaw - g.rotation.y) * k
+    }
+  }
+
   player: PlayerController
   vehicles: VehicleManager
   // v28 «ВЫСОТА»: канатная дорога «ЗАРЯ» (динамика кабин)
@@ -671,8 +1087,9 @@ export class Game {
   result: MatchResult = null
   playerKiller = ''
   hudTimer = 0
-  /** v113 «СТОРОЖА» (v158): подсказка про подземный город показана */
-  private ucHintShown = false
+  /** v208 телеметрия: длительность логики и рендера прошлого кадра */
+  __lastUpdateMs = 0
+  __lastRenderMs = 0
   hitMarkerT = 0
   hitDmgVal = 0
   hitKillFlag = false
@@ -770,6 +1187,9 @@ export class Game {
   shakeCount = 0 // для тестов: сколько взрывов трясли камеру
   /** v58 «ДЕСАНТ»: таймер 4 р/с обновления громкости ветра */
   private windTickT = 0
+  /** v206: тик и флаг узла листвы (звук леса) */
+  private leafTickT = 0
+  private leafOn = false
   /** v59: узел ветра запущен (wind() наслаивает петли — гейт) */
   private windOn = false
   // v49 «ВЕЕР»: «направление ветра» для флюгера метеостанции —
@@ -790,10 +1210,33 @@ export class Game {
   // ---- АДАПТИВНОЕ РАЗРЕШЕНИЕ: стабильный ФПС ----
   private basePixelRatio = 1
   private renderScale = 1
+  /** v212: имя GPU из UNMASKED_RENDERER_WEBGL — для HUD */
+  private gpuInfo = ''
   private fpsAvg = 60
   private scaleTimer = 0
+  /** v212: анти-пинг-понг — метка последней смены качества (мс) */
+  private lastScaleChange = 0
+  /** v212: копим доказательства устойчивого запаса FPS перед подъёмом */
+  private upsReadyMs = 0
+  /** v195: сколько ступеней теневой карты сброшено (2048→1536→1024)
+   *  до снижения разрешения; телеметрия в HUD-стате */
+  shadowDrops = 0
   private lootCullTimer = 0
   private frameTimes: number[] = []
+
+  // ---- v198 «МУЛЬТИПЛЕЕР»: P2P-аватары удалённых игроков ----
+  private netTimer = 0
+  /** v199 «ИНТРО»: таймер кинематографичного облёта АН-2 (0-6с) */
+  private introT = 99
+  /** v199: показывать титул «СТАЛЬНОЙ РЕВЕРС» (первые кадры интро) */
+  introTitle = false
+  /** v199: вороны над лесом (кружат, машут крыльями процедурно) */
+  private crows: { g: THREE.Group; cx: number; cz: number; alt: number; r: number; speed: number; phase: number }[] = []
+  private crowPhase = 0
+  /** v200: световые шахты в лесу (лучи сквозь крону) */
+  /** v201: HQ-ветропарк (модель турбин с анимацией лопастей) */
+  private windfarmHQ: WindfarmHQ | null = null
+  private netAvatars = new Map<string, THREE.Group>()
 
   // ---- ПОГОДА: дождь + молнии (≈35% матчей) ----
   private weather!: WeatherSystem
@@ -817,6 +1260,8 @@ export class Game {
   private _sunW = 1
   private _ambW = 1
   private ambientBase = 1
+  /** v219: текущая амбиент-зона (для смены через 2с) */
+  private _ambZone: '' | 'forest' | 'town' | 'industry' | 'water' = ''
 
   // ---- ДЫМОВЫЕ ГРАНАТЫ: активные завесы ----
   private smokeClouds: SmokeCloud[] = []
@@ -865,60 +1310,140 @@ export class Game {
    *  Анимированные деревья (ветер) — геройскими рощами: центр
    *  Лугового + опушки; травы анимированные — у городов/дорог. */
   private initNatureIsland(): void {
+    // v193 ФИКС «СВАП ЖДАЛ ВЕСЬ КИТ»: регистрация onNatureP0 была
+    // ВНУТРИ loadNatureKit().then(...) — .then резолвится после ВСЕХ
+    // 37 моделей (герои 792К трис парсятся минутами; на headless до
+    // дедлайна 15 мин), и свап откладывался на всё это время — юзер
+    // видел «старые» примитивы. Регистрируем СНАРУЖИ: P0 готов
+    // (первые 9 моделей кита) → свап немедленно; остальной кит
+    // (герои/декор) грузится в фоне и доезжает позже.
+    const rand = this.rand
+    const meshY = this.world.meshHeight
+    const hi2 = this.settings.quality !== 'low'
+    // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
+    // v193 «КАЧЕСТВО ВЕЗДЕ + БЫСТРЫЙ СВАП» (юзер: «ничего не
+    // изменилось, старые нужно заменить, не знаю в чём дело»).
+    // Причин было ТРИ: (1) лайв не обновлялся — стейдж/.next
+    // стёрлись при рецикле сэндбокса, деплой падал (401);
+    // (2) свап v192 ждал ВЕСЬ кит из 37 моделей (герои 792К трис
+    // парсятся минутами) — теперь срабатывает по P0-готовности
+    // (первые 9 моделей кита, секунды после старта);
+    // (3) масс-лес ставился сверхлёгкими lod2 (673-1600 трис,
+    // «конусы») — теперь на hi2/ultra ВЕСЬ масс-лес идёт
+    // ДЕТАЛЬНЫМИ сканами (pine_lod 7К / oak_group_lod 3.9К /
+    // birch_lod 5.2К), lod2 — только fallback; 'low' — прежний
+    // микс (мобильный бюджет вершин). Свап: ГЛБ встал на ≥50%
+    // точек → примитивы procforest убираются; коллайдеры не
+    // дублируем (procforest уже поставил их по тем же точкам,
+    // ГЛБ встаёт ровно на места примитивов). Ячеистая видимость
+    // режет дальние ячейки: деревья до 700 м, трава/кусты 170 м.
+    // v217 «УДАЛИ ВСЕ ДЕРЕВЬЯ БУКВАЛЬНО» (репорт: «удали все
+    // деревья с игры буквально я не знаю что это и почему у нас
+    // каждый раз выходит ошибка с деревьями, но эти ошибки стоили
+    // нам много времени»): масс-лес (свап v193/v205) — УДАЛЁН
+    // ПОЛНОСТЬЮ: ни одной посадки деревьев не выполняется, свап
+    // примитивов не нужен (их больше нет), onNatureP0-хук пуст.
+    // Кусты/трава/папоротники/камни/грибы — остаются (не деревья).
     loadNatureKit().then(ok => {
       if (!ok || this.disposed) return
-      const rand = this.rand
-      const meshY = this.world.meshHeight
-      // ---- 1. ЛЕС ПО ВСЕМУ ОСТРОВУ (статика, InstancedMesh) ----
-      // хвойные: сосна-скан (70%) + tree_scan (30%); лиственные:
-      // берёзы-скан (50%) + группа дубов (25%) + изогнутая берёза (25%)
-      let trees = 0
-      for (const sp of NATURE_SPOTS) {
-        const y = meshY(sp.x, sp.z)
-        if (!isFinite(y)) continue
-        let key: string
-        if (sp.conifer) key = rand() < 0.7 ? 'pine' : 'tree_scan'
-        else key = rand() < 0.5 ? 'birch' : rand() < 0.5 ? 'oak_group' : 'birch_twist'
-        const h = (sp.conifer ? 11 : 9) * sp.s * (0.9 + rand() * 0.3)
-        if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, h, 0.25)) trees++
-      }
-      // ---- 2. ГЕРОЙСКИЕ ДУБЫ: Savernake-скан — редко, крупно ----
-      // (792К трис — не для сплошного леса; единичные великаны)
-      let oaks = 0
-      const oakEvery = Math.max(24, Math.floor(NATURE_SPOTS.length / 40))
-      for (let i = 0; i < NATURE_SPOTS.length; i += oakEvery) {
-        const sp = NATURE_SPOTS[i]
-        const y = meshY(sp.x, sp.z)
-        if (!isFinite(y)) continue
-        if (placeNatureInstanced(this.scene, 'oak', sp.x, sp.z, y, 14 + rand() * 5, 0.3)) oaks++
-      }
-      // ---- 3. КУСТЫ по всему острову (bush_scan, инстансы) ----
+      const ultra = this.settings.quality === 'ultra'
+      // v217: деревья-ГЕРОИ (дубы/сосны/рощи/великаны/изгибы) —
+      // УДАЛЕНЫ вместе с масс-лесом: ни одного дерева на острове.
+      // ---- 3. КУСТЫ ПО ВСЕМУ ОСТРОВУ (v186: кустов ×3 от v185;
+      // масса — bush_lod3 2.3К трис, каждый 12-й детальный bush_lod2
+      // 17.6К, каждый ~60-й — полный куст-скан 135К, герой) ----
+      // v198: 30% подлеска — ПАПОРОТНИКИ-СКАНЫ (4K PBR, Sketchfab
+      // CC-BY: beech fern 4К / polypody 1.2К / fern-grass 2.1К трис)
+      // — подлесок перестаёт быть «сферами одного вида»: в лесу
+      // появляется ярус папоротника, как в реальном лесу
       let bushes = 0
+      let bushI = 0
+      const FERNS = ['fern_beech', 'fern_polypody', 'fern_grass'] as const
       for (const sp of BUSH_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
-        if (placeNatureInstanced(this.scene, 'bush', sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
+        const m = bushI++
+        // v198: каждый 3-й — папоротник (высота 0.6-1.1 м — нижний
+        // ярус), вариация вида детерминирована индексом точки
+        if (m % 3 === 0) {
+          const fk = FERNS[m % FERNS.length]
+          if (placeNatureInstanced(this.scene, fk, sp.x, sp.z, y, 0.6 + rand() * 0.5, 0.05)) { bushes++; continue }
+        }
+        const key = m % 60 === 0 ? 'bush' : m % 12 === 0 ? 'bush_lod2' : 'bush_lod3'
+        if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
       }
-      // ---- 4. РОЩА У ЛУГОВОГО: анимированные деревья (ветер) ----
-      // + Node_Art с юзерских скринов — клонами (микшеры)
-      let anim = 0
+      // ---- 3b. v198: КАМНИ-СКАНЫ 4K — герои у лесных троп ----
+      // (rock_sf_mossy/park/forest 55-67К трис: не для массы — по
+      // 2-3 на окрестность, рядом с густым лесом; вращение/масштаб
+      // рандомные, чтобы не читалось «штамповкой»)
+      let sfRocks = 0
       {
-        const ZC = -250, ZX = -180, R = 26
-        for (const [key, h0, h1] of [['oak_wind', 9, 13], ['blossom_wind', 8, 12]] as [string, number, number][]) {
-          for (let i = 0; i < 2; i++) {
-            const a = rand() * Math.PI * 2
-            const rr = 2 + rand() * (R * 0.35)
-            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-            const y = meshY(x, z)
-            if (!isFinite(y)) continue
-            const g = buildNatureInstance(key, h0 + rand() * (h1 - h0))
-            if (!g) continue
-            g.position.set(x, y - 0.15, z)
-            this.scene.add(g)
-            anim++
-          }
+        const ROCKS = ['rock_sf_mossy', 'rock_sf_park'] as const  // v217: rock_sf_forest снят — «лесных» камней без леса нет
+        // точки: треть кустовых с густым лесом (s>1 — плотные
+        // заросли), не подряд — каждая 137-я
+        let ri = 0
+        for (const sp of BUSH_SPOTS) {
+          if (sp.s < 1.05) continue
+          if (ri++ % 137 !== 0) continue
+          const rk = ROCKS[ri % ROCKS.length]
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          if (placeNatureInstanced(this.scene, rk, sp.x, sp.z, y, 1.2 + rand() * 1.6, 0.45)) sfRocks++
+          if (sfRocks >= 24) break
         }
       }
+      // ---- 3c. v199: ГРИБЫ — лесной ярус у деревьев ----
+      // (mushroom 2K PBR 672 трис: семейки по 2-4 у каждого 23-го
+      // лесного спота — в тени деревьев, читается «старый лес»)
+      let shrooms = 0
+      {
+        let mi = 0
+        for (const sp of NATURE_SPOTS) {
+          if (mi++ % 23 !== 0) continue
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          const family = 2 + Math.floor(rand() * 3)   // 2-4 гриба
+          for (let f = 0; f < family; f++) {
+            const a = rand() * Math.PI * 2, rr = 1.5 + rand() * 3.5
+            const gx = sp.x + Math.cos(a) * rr, gz = sp.z + Math.sin(a) * rr
+            const gy = meshY(gx, gz)
+            if (!isFinite(gy)) continue
+            if (placeNatureInstanced(this.scene, 'mushroom', gx, gz, gy, 0.16 + rand() * 0.22, 0.02)) shrooms++
+          }
+          if (shrooms >= 320) break
+        }
+        console.log('[nature] v199 грибы:', shrooms)
+      }
+      // ---- 3d. v199: ВОРОНЫ — живые птицы над лесом ----
+      // (crow 6.3К трис: 7 птиц кругами над рощами, взмах крыльев
+      // процедурный (наклон/качание меша — GLB без анимации),
+      // дёрганый «вороний» полёт синусами)
+      {
+        this.crows = []
+        // роща Лугового (как блок 4 ниже) + 2 случайных места
+        const ZC0 = -250, ZX0 = -180
+        for (let i = 0; i < 7; i++) {
+          const proto = buildNatureInstance('crow', 0.9 + rand() * 0.3)
+          if (!proto) break
+          const base = i < 5 ? { x: ZX0 + (rand() - 0.5) * 60, z: ZC0 + (rand() - 0.5) * 60 } : { x: (rand() - 0.5) * 600, z: (rand() - 0.5) * 600 }
+          const cx = base.x, cz = base.z
+          const alt = 28 + rand() * 18
+          const r = 24 + rand() * 20
+          const speed = 0.25 + rand() * 0.2
+          const phase = rand() * Math.PI * 2
+          this.scene.add(proto)
+          this.crows.push({ g: proto, cx, cz, alt, r, speed, phase })
+        }
+        console.log('[nature] v199 вороны:', this.crows.length)
+      }
+      // ---- 4/4b. АНИМ-ДЕРЕВЬЯ: УДАЛЕНЫ ОКОНЧАТЕЛЬНО v216 ----
+      // Репорт+скрин: «и снова эти летающие объекты или бумаги
+      // удали их». VLM-разбор скрина (гроза, Луговое): кроны
+      // аним-деревьев «срывает бурей» — рваные серо-зелёные лоскуты
+      // в 1-3 м от камеры, 25-30% кадра, изнанка листьев белёсая
+      // («бумажная» сторона). Это ровно тот дефект, по которому их
+      // удалял v212; возврат v215 по «скачай все» оказался ошибкой.
+      // Сняты из кита (не грузятся) и из рассадки (здесь).
       // ---- 5. АНИМИРОВАННАЯ ТРАВА у городов (со скринов юзера) ----
       // пучки у жилых кварталов: живая трава видна там, где игрок
       // ходит чаще всего; 12 микшеров на город — по бюджету CPU
@@ -937,8 +1462,79 @@ export class Game {
           grass++
         }
       }
-      console.log('[nature] v179 ПОЛНАЯ ИНТЕГРАЦИЯ:', trees, 'деревьев-инстансов,', oaks, 'дубов-великанов,',
-        bushes, 'кустов,', anim, 'аним-деревьев,', grass, 'аним-трав | пулы:', JSON.stringify(natureInstCounts()))
+      // ---- 5b. v183: СТАТИЧНАЯ ТРАВА-GLB по всему острову ----
+      // (заменяет процедурные конусы world.ts; v188 — grass_lod
+      // 775 трис вместо grass_yard 5173: 10К пучков было 51.6М трис,
+      // теперь 7.7М; + ячейки видимости 170 м — взгляд вниз больше
+      // не тянет вершины всего острова)
+      {
+        let staticGrass = 0
+        for (const sp of GRASS_SPOTS) {
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          // высота кустика 30-55 см — как была у конусов
+          if (placeNatureInstanced(this.scene, 'grass_lod', sp.x, sp.z, y, 0.3 + rand() * 0.25, 0.02)) staticGrass++
+        }
+        grass += staticGrass
+      }
+      // ---- 5c. v217: шхера «Беляк» — сосны УДАЛЕНЫ (репорт
+      // «удали все деревья буквально»): на шхере только камни
+      // ---- 6. v180 «РЕАЛИЗМ»: камни/пни/ветки (Poly Haven CC0) ----
+      // валуны — у БЕРЕГА и на СКЛОНАХ (там им место в природе),
+      // пни — в лесу (у NATURE_SPOTS, как остатки деревьев),
+      // россыпь камней и сухие ветки — по всему острову редко
+      {
+        let placed6 = 0
+        // валуны: случайные точки с фильтром воды (высота 2.5..6 м —
+        // кромка берега по карте высот); дороги/здания не трогаем:
+        // коллайдеров у декора нет, а стоит он по кромке воды
+        const tryPlace = (key: string, hMin: number, hMax: number, size0: number, size1: number, tries: number, nearShore = false) => {
+          let n = 0
+          for (let i = 0; i < tries; i++) {
+            const x = (rand() - 0.5) * MAP_SIZE * 0.9
+            const z = (rand() - 0.5) * MAP_SIZE * 0.9
+            const h = meshY(x, z)
+            if (!isFinite(h) || h < hMin || h > hMax) continue
+            if (isWater(x, z)) continue
+            if (nearShore) {
+              // «у берега» — высота 2.5..6 м (кромка воды по карте высот)
+              if (h < 2.5 || h > 6) continue
+            }
+            // города/дороги отсекаем по деревням (towns) — их центры
+            // известны; 12 м запас от края застройки
+            let inTown = false
+            for (const t of this.world.towns) {
+              if (Math.hypot(x - t.x, z - t.z) < t.radius + 12) { inTown = true; break }
+            }
+            if (inTown) continue
+            if (placeNatureInstanced(this.scene, key, x, z, h - 0.15, size0 + rand() * (size1 - size0), 0.05)) n++
+          }
+          return n
+        }
+        // v185 «НА ВСЮ КАРТУ + ФПС»: валуны/камни — МАССОВО на лёгких
+        // децимациях (rock_*_lod / stones_lod 15-23К), каждый 6-й —
+        // полный скан как герой; счёт попыток ~×3 против v180
+        placed6 += tryPlace('rock_moss_lod', 2, 30, 0.8, 2.2, ultra ? 40 : hi2 ? 26 : 14, true)
+        placed6 += tryPlace('rock_moss2_lod', 2, 30, 0.8, 2.0, ultra ? 34 : hi2 ? 22 : 12, true)
+        placed6 += tryPlace('stones_lod', 2.5, 26, 0.5, 1.2, ultra ? 44 : hi2 ? 28 : 14)
+        placed6 += tryPlace('rock_moss', 2, 30, 0.9, 2.4, ultra ? 8 : hi2 ? 5 : 3, true)
+        placed6 += tryPlace('rock_moss2', 2, 30, 0.9, 2.2, ultra ? 6 : hi2 ? 4 : 2, true)
+        placed6 += tryPlace('stones', 2.5, 26, 0.55, 1.3, ultra ? 8 : hi2 ? 5 : 3)
+        // пни — у деревьев (лес): берём случайные NATURE_SPOTS и
+        // отступаем 2-4 м, чтобы не совпадать со стволом;
+        // v217: ПНЕЙ НЕТ — пни были «остатками деревьев леса»
+        // (репорт: «удали все деревья буквально»); леса нет —
+        // пни не оставляем, чтобы не напоминали о деревьях.
+        // Сухие ветки — по всему острову, у земли (не деревья)
+        const branches = tryPlace('dead_branch', 2.5, 24, 0.8, 1.6, ultra ? 28 : hi2 ? 18 : 10)
+        console.log('[nature] v185 рельеф-декор:', placed6, 'валунов/камней,', branches, 'веток (пней нет: v217)')
+      }
+      // v191: коллайдеры стволов у дорог ставит процедурный слой
+      // (buildProceduralForest → addCollidersToGrid внутри procforest.ts)
+      // — всегда ровно под поставленным деревом, «капсул Unity» нет
+      console.log('[nature] v217 ДЕРЕВЬЕВ НЕТ (все удалены):', bushes, 'кустов,', grass, 'аним-трав |',
+        'пулы:', JSON.stringify(natureInstCounts()),
+        '| ячеек-мешей:', natureCellMeshes(), '(кусты/трава без деревьев)')
     }).catch(() => { /* природа необязательна */ })
   }
 
@@ -999,71 +1595,16 @@ export class Game {
           console.warn('[props] колесо «Припять» НЕ собрано (кабинок 0) — остаётся процедурное')
         }
       }
-      // ---- 2. NODE_ART ДЕРЕВЬЯ в рощу (со скринов игрока) ----
-      // ВАЖНО: ключи node_* грузит loadNatureKit — он мог ещё не
-      // закончиться (гонка параллельных промисов). Ждём ЕГО.
-      loadNatureKit().then(natOk => {
-        if (!natOk || this.disposed) return
-        const ZC = -250, ZX = -180
-        let n = 0
-        for (const [key, cnt, h0, h1] of [['node_oak_wind', 3, 10, 14], ['node_tree_wind', 3, 9, 13]] as [string, number, number, number][]) {
-          for (let i = 0; i < cnt; i++) {
-            const a = this.rand() * Math.PI * 2
-            const rr = 4 + this.rand() * 18
-            const x = ZX + Math.cos(a) * rr, z = ZC + Math.sin(a) * rr
-            const g = buildNatureInstance(key, h0 + this.rand() * (h1 - h0))
-            if (!g) continue
-            g.position.set(x, terrainHeight(x, z) - 0.15, z)
-            this.scene.add(g)
-            n++
-          }
-        }
-        console.log('[props] Node_Art деревья в рощу:', n)
-      }).catch(() => { })
-      // ---- 3. HQ ОКНА на фронтонах жилых домов ----
-      // v179 ФИКС «ОКНА ВИСЯТ В 3-4 М ОТ ЗДАНИЙ»: окна ставились
-      // по terrainHeight + смещение GLB-origin (до 3-4 м в
-      // сторону) + высота от конька без учёта формы фронтона.
-      // Теперь: (1) origin окна — ЦЕНТР переплёта (репивот в
-      // props.ts), (2) база — meshHeight сэмплера видимого
-      // рельефа, (3) прижим к ТОРЦУ дома (x = cx ± w/2 + 0.06
-      // НАРУЖУ, плоскость окна = плоскости фронтона), (4) высота —
-      // центр окна на 45% подъёма фронтона, окно МЕНЬШЕ конька
-      // (макс 0.8·rise), (5) масштаб по ФРОНТОНУ: ширина ≤ d·0.4
-      {
-        const proto = getWoodWindowProto()
-        if (proto) {
-          const meshY = this.world.meshHeight
-          let placed = 0
-          for (const t of this.world.towns) {
-            for (const b of t.buildings) {
-              if (placed >= 110) break
-              if (b.type !== 'house' && b.type !== 'twostory') continue
-              if (b.w < 5 || b.d < 5) continue
-              const rise = b.type === 'house' ? Math.max(1.3, b.w * 0.24) : 1.4
-              const gy = meshY(b.cx, b.cz)
-              if (!isFinite(gy)) continue
-              // окно по габаритам фронтона: высота ≤ 0.8·rise,
-              // ширина ≤ 0.4·d (не вылезает за скат)
-              const targetH = Math.min(0.8 * rise, 0.9)
-              const targetW = Math.min(0.4 * b.d, 1.1)
-              const scale = Math.min(targetH / proto.h, targetW / proto.w)
-              const wy = gy + b.h + rise * 0.45 - proto.h * scale / 2
-              for (const sx of [-1, 1]) {
-                const w = proto.group.clone(true)
-                w.scale.setScalar(scale)
-                w.rotation.y = Math.PI / 2
-                // НАРУЖУ от торца на 6 см: рама не в стене
-                w.position.set(b.cx + sx * (b.w / 2 + 0.06), wy, b.cz)
-                this.scene.add(w)
-                placed++
-              }
-            }
-            if (placed >= 110) break
-          }
-          console.log('[props] HQ-окна на фронтонах v179:', placed, '(репивот+прижим к торцу)')
-        }
-      }
+      // ---- 2. NODE_ART ДЕРЕВЬЯ: УДАЛЕНЫ ОКОНЧАТЕЛЬНО v216 ----
+      // Причина та же, что у блоков 4/4b («летающие бумаги»):
+      // кроны node_* в грозу рвёт на белёсые лоскуты (VLM по
+      // скрину юзера). v212 удалял — v215 вернул по «скачай все»
+      // — юзер увидел их как летающие объекты. Больше не вернём.
+      // ---- 3. HQ ОКНА v220: УДАЛЕНЫ ----
+      // Репорт: «окна не прозрачные, удали старые». Деревянные GLB-окна
+      // (Colin.Greenall) вешались НАКЛАДНЫМИ на фронтон поверх стены —
+      // и перекрывали вид. Прозрачные стёкла теперь только в ПРОЁМАХ
+      // (wallWithWindowOpenings, v219). v175-накладки снесены полностью.
     }).catch(() => { /* HQ-пропы необязательны */ })
   }
 
@@ -1157,7 +1698,25 @@ export class Game {
     // ---------- рендерер (УЛЬТРА: ACES-тонмаппинг, мягкие тени, bloom) ----------
     const ultra = settings.quality === 'ultra'
     const hiQ = settings.quality !== 'low'
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ })
+    // v203 GPU-детект: если хром ушёл в SwiftShader — предупредить
+    // юзера (игра будет «на CPU»); см. gpudetect.ts
+    detectGPU()
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: hiQ, powerPreference: 'high-performance' })
+    // v212 «КАРТА РАБОТАЕТ?»: имя GPU из WebGL-расширения
+    // UNMASKED_RENDERER_WEBGL (политика Chrome: расширение доступно
+    // только СОБСТВЕННОМУ контексту — снимаем СРАЗУ после создания
+    // рендерера, до возможной потери контекста). Показывается в HUD
+    // рядом с FPS: юзер ВИДИТ, чем рендерится игра (его вопрос
+    // «работает ли моя видеокарта» — теперь ответ на экране).
+    // Резерв: RENDERER WebGL1 (маскируется в «WebKit WebGL»), WebGL2
+    // UNMASKED_VENDOR_WEBGL; пустая строка = браузер скрыл.
+    try {
+      const gl = this.renderer.getContext()
+      const ext = gl.getExtension('WEBGL_debug_renderer_info')
+      this.gpuInfo = ext
+        ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '')
+        : String(gl.getParameter(gl.RENDERER) || '')
+    } catch { this.gpuInfo = '' }
     this.renderer.setSize(window.innerWidth, window.innerHeight)
     // v84 «РЕНДЕР ПАДАЕТ»: retina (dpr 2) = ×4 пикселей к замыву —
     // адаптивный масштаб на high проваливался к полу 0.55. Потолок
@@ -1170,6 +1729,15 @@ export class Game {
     // БАГФИКС v9: PCFSoftShadowMap удалён в three r186 (было молчаливое
     // предупреждение и откат к PCF) — ставим поддерживаемый тип явно
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // v195 ОПТИМИЗАЦИЯ «стабильный первый кадр»: шейдеры компилируются
+    // при первом рендере объекта → микро-фризы по ходу матча (новое
+    // оружие в руки, первый выстрел, первая машина). compile() заранее
+    // проходит сцену и компилирует материалы в фоне ГПУ-драйвера.
+    // Вызов тяжёлый (~0.5-2 с) — отложен на idle после первого кадра,
+    // чтобы не задержать стартовую загрузку.
+    setTimeout(() => {
+      try { this.renderer.compile(this.scene, this.camera) } catch { /* сцена ещё пуста — не страшно */ }
+    }, 4000)
     // v83: статистика (calls/tris) копится ЗА КАДР (сброс — руками в
     // update перед мировым проходом): двухпроходный рендер вьюмодели
     // не должен стирать числа мирового прохода — так live-замеры
@@ -1225,6 +1793,10 @@ export class Game {
     this.scene.add(this.sunLight.target)
 
     // IBL-окружение: металл оружия и оптика бликуют (PBR)
+    // v180 «РЕАЛИСТИЧНОЕ НЕБО»: вместо синтетической RoomEnvironment —
+    // HDRI-панорама Poly Haven (CC0): сцена получает физически
+    // корректный свет неба одним файлом; пока он едет по сети и ПРИ
+    // ЛЮБОМ СБОЕ — прежняя RoomEnvironment (игра не ломается).
     if (hiQ) {
       const pmrem = new THREE.PMREMGenerator(this.renderer)
       // v51 БАГФИКС «утечка IBL»: PMREMGenerator.dispose() освобождает
@@ -1233,10 +1805,47 @@ export class Game {
       // остаётся валидным и принадлежит вызывающему. На том же canvas
       // (тот же WebGL-контекст) каждая смена матча на high/ultra
       // оставляла в GPU ещё один HalfFloat-кубмап. Храним и диспозим
-      const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04)
-      this.envRT = envRT
-      this.scene.environment = envRT.texture
-      this.scene.environmentIntensity = 0.5
+      const setEnv = (rt: THREE.WebGLRenderTarget) => {
+        this.envRT?.dispose()
+        this.envRT = rt
+        this.scene.environment = rt.texture
+      }
+      let envReady = false
+      const fallback = () => {
+        if (envReady || this.disposed) return
+        setEnv(pmrem.fromScene(new RoomEnvironment(), 0.04))
+        this.scene.environmentIntensity = 0.5
+      }
+      // мгновенный старт — ни одного кадра без IBL
+      fallback()
+      // v180: RGBELoader + 2k .hdr (~6 МБ, не блокирует игру)
+      // v185 «ЖИВОЕ НЕБО»: HDRI остаётся ТОЛЬКО IBL-окружением для
+      // PBR (металл оружия/оптика бликуют физически корректно);
+      // ВИДИМЫМ небом снова стал процедурный купол world.ts — он
+      // меняет цвета и двигается вместе с солнцем, панорама-фото
+      // зымораживала кадр. Сразу после PMREM исходную панораму
+      // диспозим (кубмап хранит свою копию — минус ~24 МБ VRAM)
+      new RGBELoader().load(
+        '/assets/v180/hdri/sky_day_2k.hdr',
+        (hdrTex) => {
+          if (this.disposed) { hdrTex.dispose(); return }
+          try {
+            hdrTex.mapping = THREE.EquirectangularReflectionMapping
+            setEnv(pmrem.fromEquirectangular(hdrTex))
+            // HDRI-панорама ярче комнаты: 0.44 против 0.5 сохраняет
+            // привычную общую освещённость (ACES уже включён выше)
+            this.scene.environmentIntensity = 0.44
+            envReady = true
+            hdrTex.dispose()
+            console.log('[sky] v185 ЖИВОЕ НЕБО: HDRI — только IBL для PBR; купол динамический (цвета+солнце+циррус)')
+          } catch (e) {
+            console.warn('[sky] HDRI-PMREM упал — остаётся комната', e)
+            hdrTex.dispose()
+          }
+        },
+        undefined,
+        () => { /* сети нет — живём с фолбэком */ },
+      )
       pmrem.dispose()
     }
 
@@ -1256,15 +1865,13 @@ export class Game {
       // v163 «ПОЛИЦЕЙСКИЙ»: якоря гребней — живой тест проезда
       ;(window as unknown as { __bumps?: { x: number; z: number; y: number; ux: number; uz: number, h: number }[] }).__bumps = BUMP_SPOTS
       // v155 «МАРАФОН»: координаты систем для тест-агентов Playwright
-      // (подземка/слалом/зипы/турели/города/день/погода — телепорты
-      // и проверки, см. scripts/v155_marathon.js)
+      // (слалом/зипы/турели/города/день/погода — телепорты и проверки,
+      // см. scripts/v155_marathon.js); v189: подземка убрана
       ;(window as unknown as { __probe155?: unknown }).__probe155 = {
-        get undercityEntrances() { return UNDERCITY_ENTRANCES.slice() },
         slalom: { x: SLALOM.x, z: SLALOM.z, dir: SLALOM.dir, len: SLALOM.len },
         ziplines: ZIPLINES.map((z: { ax: number; ay: number; az: number; bx: number; by: number; bz: number }) => ({ ax: z.ax, ay: z.ay, az: z.az, bx: z.bx, by: z.by, bz: z.bz })),
         turrets: TURRET_SPOTS.map((t: { x: number; y: number; z: number }) => ({ x: t.x, y: t.y, z: t.z })),
-        towns: TOWNS_LAYOUT.map((t: { name: string; x: number; z: number; kind: string; radius: number }) => ({ name: t.name, x: t.x, z: t.z, kind: t.kind })),
-        lifts: UNDERCITY_LIFTS.map((l: UndercityLift) => ({ x: l.x, z: l.z, yBot: l.yBot, yTop: l.yTop })),
+        towns: TOWNS_LAYOUT.map((t: { name: string; x: number; z: number; kind: string; radius: number }) => ({ name: t.name, x: t.x, z: t.z, kind: t.kind, radius: t.radius })),
         fishSpots: FISHING_SPOTS.map((s: { x: number; z: number; y: number }) => ({ x: s.x, z: s.z, y: s.y })),
         railway: { sx: RAILWAY.sx, sz: RAILWAY.sz, ux: RAIL_UX, uz: RAIL_UZ },
         cable: { ax: CABLECAR.ax, az: CABLECAR.az, bx: CABLECAR.bx, bz: CABLECAR.bz },
@@ -1362,6 +1969,19 @@ export class Game {
     // ---------- система эффектов (трассеры, декали, взрывы, свет) ----------
     this.effects = new EffectsSystem(this.scene, settings.quality)
 
+    // ---------- v198 «МУЛЬТИПЛЕЕР»: приём сетевых событий ----------
+    // чужой выстрел → трассер у всех; чужой килл → лента событий
+    net.onShot = (x, y, z, dx, dy, dz) => {
+      try {
+        const from = new THREE.Vector3(x, y, z)
+        const to = from.clone().add(new THREE.Vector3(dx, dy, dz).multiplyScalar(60))
+        this.effects.spawnTracer(from, to)
+      } catch { /* эффекты не готовы */ }
+    }
+    net.onKill = (by, victim) => {
+      this.callbacks.onKillFeed?.({ killer: by, victim, weapon: 'СЕТЬ', t: performance.now() })
+    }
+
     // ---------- пост-обработка (только УЛЬТРА): bloom ----------
     if (ultra) {
       this.composer = new EffectComposer(this.renderer)
@@ -1389,6 +2009,9 @@ export class Game {
     // v42 «ФАУНА»: олени (3 стада) + кабаны (5 одиночек); таран
     // кабана бьёт игрока и отбрасывает (как выстрел в спину)
     this.fauna = new FaunaSystem(this.scene, this.rand)
+    // v200 «HQ-ФАУНА»: олень-elk (53 анимации), кабан, заяц — GLB
+    // CC-BY вместо процедурных боксов; до загрузки — процедурные
+    this.fauna.requestHQ()
     // v47 «СТАЯ»: 16 птиц (2 стаи чаек над бухтами + 2 стаи ворон
     // над лесами) + 10 бабочек на лугах; птицы отстреливаются
     this.birds = new BirdSystem(this.scene, this.rand)
@@ -1417,12 +2040,7 @@ export class Game {
     // v75 «СВОБОДНЫЙ МИР»: ботов нет вовсе (BotManager с count=0 —
     // все его циклы/жеребьёнки вырождаются в пустоту, апдейт — noop)
     this.bots = new BotManager(this.scene, this.zone, this.world.colliders, audio, settings.difficulty, this.rand, this.freeMode ? 0 : settings.botCount)
-    // v113 «СТОРОЖА» (восстановлено в v158 из опубликованного деплоя):
-    // подземный город охраняют СТОРОЖ_N — броня/шлем 2 ур. чаще, пул
-    // из 14 стволов; спавн у точек лута подземки, пол DEPTH=−9
-    if (UNDERCITY_SPAWNS.length) {
-      this.bots.spawnUnderground(UNDERCITY_SPAWNS, -9, 6)
-    }
+    // v189: подземки нет — СТОРОЖА подземки и spawnUnderground убраны
     this.bots.assignDrops(
       // v59 БАГФИКС «робинзоны на острове»: ОСТРОВ «КАРАСЬ» участвовал
       // в жеребьёвке десанта — севший туда бот не мог сойти с суши
@@ -1444,6 +2062,18 @@ export class Game {
     // до спавна — прототипы должны быть готовы к buildVehicleModel;
     // непрогрузка не фатальна: spawn падает на процедурный фолбэк
     try { loadVehicles() } catch (e) { console.warn('[vehicles3d] load skip', e) }
+    // v222 «БИТЫЕ МАШИНЫ»: фоновые развалины — СКАЧАННЫЕ raw-scan
+    // (Destroyed Car 01/03/06/07 + Destroyed Cars; Sketchfab CC-BY →
+    // Objaverse-HF), а НЕ клоны jeep/pickup из автопарка (репорт:
+    // «фоновые не должны быть как клоны наших — скачать битые
+    // непригодные, по графике как наши, но не в прямом смысле»).
+    // Сканы грузим ПАРАЛЛЕЛЬНО транспорту; по готовности отложенная
+    // пересборка меняет геометрические развалины v218 на сканы.
+    try { loadWrecks() } catch (e) { console.warn('[wrecks3d] load skip', e) }
+    loadWrecks().then(ok => {
+      const n = ok ? upgradeWrecksToGLB(this.scene) : 0
+      console.log(`[v222] развалины raw-scan: ${n} шт. (ok=${ok}; сканы вместо клонов jeep/pickup)`)
+    }).catch(e => { console.warn('[v222] upgradeWrecks fail', e) })
     // v60 «ПЛАВНОСТЬ»: техника отсекается по той же дальности тумана
     // (900+ м — неразличимые точки; каждая машина ~15-20 draw calls)
     if (this.scene.fog instanceof THREE.Fog) {
@@ -1497,6 +2127,7 @@ export class Game {
       onCrash: (pos, hadPilot) => {
         // катастрофа: полноценный взрыв (игрок/боты/техника вокруг,
         // с v51 — и осколки по машинам); фраги — пилоту, если он был
+        audio.carExplosion(pos.distanceTo(this.player.eyePos()), this.sndDirAt(pos))
         this.explosion(pos, 9, 95, hadPilot, 'ИКАР', hadPilot ? undefined : 'ВЗРЫВ «ИКАРА»')
       },
       onPilotHurt: (dmg, reason) => {
@@ -1571,7 +2202,12 @@ export class Game {
       }
     }
     this.vehicles.hooks = {
-      onExplosion: (pos, byPlayer) => this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ'),
+      // v219 «АРЕНА»: у машины — ХЛОПОК газобака + звон металла,
+      // не «арт-бомба» с сабом на 3 секунды (репорт: «звучит как бомба»)
+      onExplosion: (pos, byPlayer) => {
+        audio.carExplosion(pos.distanceTo(this.player.eyePos()), this.sndDirAt(pos))
+        this.explosion(pos, 9, 120, byPlayer, 'ВЗРЫВ МАШИНЫ')
+      },
       // v19 «ПЕРЕКАТ»: водитель-бот гибнет в салоне (броня не спасает
       // от детонации бензобака); килл-фид — честный «ВЗРЫВ МАШИНЫ»
       onDriverDeath: bot => {
@@ -1655,8 +2291,8 @@ export class Game {
             resolveCollisions(a.pos, 0.4, 1.0, a.pos.y)
             if (byPlayer) this.player.stats.damage += res.actual
             if (res.killed) {
-              const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-              const n = a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
+              const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
+              const n = a.kind === 'deer' ? 3 : a.kind === 'fox' ? 1 : 1
               for (let i = 0; i < n; i++) {
                 const ang = this.rand() * Math.PI * 2
                 this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -1677,7 +2313,42 @@ export class Game {
     // v171 «KENNEY-ПРИРОДА»: тест-зона — деревья/кусты/трава/цветы
     // из Nature Kit (CC0, стиль = парк машин); поляна за ЛУГОВЫМ,
     // решение «оставить по всей карте» — за игроком
+    // v217 «УДАЛИ ВСЕ ДЕРЕВЬЯ БУКВАЛЬНО»: процедурная страховка-лес
+    // (конусы v191) — НЕ вызывается: деревьев нет с первого кадра.
+    // procforest.ts остаётся в дереве (не импортируется здесь).
     this.initNatureIsland()
+    // v219 «АРЕНА» ДИАГНОСТИКА (одноразовый лог для live-зондов):
+    // стекло в проёмах / обгорелые GLB / счётчики мира
+    try {
+      let glass = 0, burntGLB = 0
+      this.scene.traverse(m => {
+        const mm = m as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[] }
+        if (!mm.isMesh || !mm.material) return
+        const mats = Array.isArray(mm.material) ? mm.material : [mm.material]
+        for (const mt of mats) if (mt.transparent && (mt.opacity ?? 1) <= 0.35) glass++
+      })
+      this.scene.traverse(o => {
+        if (o.type !== 'Group') return
+        let dark = 0, meshes = 0
+        o.traverse(m => {
+          const mm = m as unknown as { isMesh?: boolean; material?: THREE.Material | THREE.Material[] }
+          if (!mm.isMesh) return
+          meshes++
+          const mats = Array.isArray(mm.material) ? mm.material : [mm.material]
+          for (const mt of mats) if ((mt as unknown as { color?: { getHex(): number } }).color?.getHex() === 0x1a1b1e) dark++
+        })
+        if (dark > 0 && meshes >= 8) burntGLB++
+      })
+      console.log(`[v219] стекло(прозрачное)=${glass}, обгорелых-GLB=${burntGLB}`)
+    } catch { /* диагностика не критична */ }
+    // v201 «HQ-ВЕТРОГЕНЕРАТОР»: HQ-турбины на все 5 башен; процедурные
+    // роторы (this.world.turbines) глохнут — их вращает модель (микшер
+    // BladesAction). До загрузки/при ошибке — прежние роторы крутятся
+    this.windfarmHQ = new WindfarmHQ()
+    // v221: скрываемый список = роторы (крутятся в scene) + процедурные
+    // турбины целиком (башни/гондолы в staticRoot) — при успехе HQ
+    // ВСЁ старое удаляется, двойной системы больше нет
+    this.windfarmHQ.apply(this.scene, [...this.world.turbines, ...this.world.windProc])
     // v175 «ИСХОДНОЕ КАЧЕСТВО»: HQ-колесо обозрения «Припять» +
     // деревянные окна на домах + Node_Art-деревья в рощу
     this.initHQProps()
@@ -1952,6 +2623,10 @@ export class Game {
     } else {
       this.plane = new Plane(this.scene, this.rand)
       this.phase = 'plane'
+      // v199 «ИНТРО»: каждый BR-матч открывается кинематографичным
+      // облётом АН-2 (6с) — любой ввод (WASD/огонь/прыжок) пропускает
+      this.introT = 0
+      this.introTitle = false
       // боты сидят/стоят в салоне, пока самолёт летит
       this.bots.inPlanePose = (bot) => this.plane!.seatPose(bot.id)
       // игрок стоит в грузовом отсеке и смотрит в сторону открытой рампы
@@ -2206,6 +2881,8 @@ export class Game {
   private notePlayerKill(victimName: string, headshot: boolean) {
     this.player.stats.kills++
     audio.killBeep()
+    // v198 «МУЛЬТИПЛЕЕР»: своё убийство — в сеть (киллфид у всех)
+    net.sendKill(net.nick, victimName, headshot ? 'В ГОЛОВУ' : 'ОРУЖИЕ')
     this.checkMatchEnd()
     const t = this.matchTime
     if (this.player.stats.kills === 1) {
@@ -2476,6 +3153,9 @@ export class Game {
       // трассер-«штрих» летит от дула + импульсный свет
       const muzzle = origin.clone().addScaledVector(d, 0.9)
       this.effects.spawnTracer(muzzle, waterHitPoint ?? hitPoint)
+      // v198 «МУЛЬТИПЛЕЕР»: свой выстрел — эхо в сеть (без эха
+      // своего пакета: хост-ретрансляция шлёт только ДРУГИМ)
+      if (fromPlayer) net.sendShot(muzzle.x, muzzle.y, muzzle.z, d.x, d.y, d.z, w?.name ?? '?')
       if (fromPlayer) this.effects.muzzleFlash(origin, d)
       if (hitMineIdx >= 0) {
         // пуля прошила диск — детонация на месте (как расстрел мины
@@ -2521,8 +3201,8 @@ export class Game {
         this.spawnParticles(hitPoint, 0x8a2020, 5, 0.7)
         if (res.killed) {
           // v43: лейбл и дичь по виду зверя (заяц — 1 кусок)
-          const label = hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : hitAnimal.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-          const n = hitAnimal.kind === 'deer' ? 3 : hitAnimal.kind === 'boar' ? 2 : 1
+          const label = hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : hitAnimal.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
+          const n = hitAnimal.kind === 'deer' ? 3 : hitAnimal.kind === 'fox' ? 1 : 1
           for (let i = 0; i < n; i++) {
             const ang = this.rand() * Math.PI * 2
             this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -2615,7 +3295,7 @@ export class Game {
     for (const a of this.fauna.animals) {
       if (!a.alive) continue
       // v43: центр корпуса по виду (заяц приземистый)
-      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'boar' ? 0.55 * a.scale : 0.3 * a.scale
+      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'fox' ? 0.5 * a.scale : 0.3 * a.scale
       const d = a.pos.clone().add(new THREE.Vector3(0, bodyY, 0)).sub(origin)
       const dist = d.length()
       if (dist < w.range + 0.4) {
@@ -2672,8 +3352,8 @@ export class Game {
       this.hitKillFlag = res.killed
       this.hitSeqVal++
       if (res.killed) {
-        const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-        const n = a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
+        const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
+        const n = a.kind === 'deer' ? 3 : a.kind === 'fox' ? 1 : 1
         for (let i = 0; i < n; i++) {
           const ang2 = this.rand() * Math.PI * 2
           this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -3048,8 +3728,8 @@ export class Game {
           this.hitSeqVal++
           this.spawnParticles(hitP, 0x8a2020, 5, 0.7)
           if (res.killed) {
-            const label = fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : fa.animal.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
-            const n = fa.animal.kind === 'deer' ? 3 : fa.animal.kind === 'boar' ? 2 : 1
+            const label = fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : fa.animal.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
+            const n = fa.animal.kind === 'deer' ? 3 : fa.animal.kind === 'fox' ? 1 : 1
             for (let k = 0; k < n; k++) {
               const ang = this.rand() * Math.PI * 2
               this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -4347,10 +5027,6 @@ export class Game {
   interact(): string | null {
     if (this.player.state !== 'ground') return null
 
-    // v152R: лифт подземки v121-2 — [F] у рычага (или стоя на
-    // платформе) вызывает платформу / едет
-    const liftMsg = undercityLiftCall(this.player.pos)
-    if (liftMsg) return liftMsg
     // v152R: конусы v141 — [F] пинает стоящий рядом конус
     const kickCone = this.cones?.kickable(this.player.pos)
     if (kickCone) {
@@ -4942,6 +5618,11 @@ export class Game {
   // Главный цикл
   // ------------------------------------------------------------
   update(): boolean {
+    // v208 «ТЕЛЕМЕТРИЯ»: честные цифры кадра для живой консоли и
+    // смоук-прогонов — где CPU (логика/физика/боты), где GPU (рендер).
+    // Без этого «низкий фпс» лечится вслепую.
+    const __t0 = performance.now()
+    let __renderSpan = 0
     if (this.disposed) return false
     const rawDt = this.clock.getDelta()
     const dt = Math.min(0.05, rawDt)
@@ -4949,6 +5630,47 @@ export class Game {
     this.matchTime += dt
     // v173: анимации растительности (травы со скринов юзера)
     tickNature(dt)
+    // v186 «ТЕНИ ПО ДИСТАНЦИИ»: castShadow только у ячеек леса
+    // в 260 м от игрока (теневая камера 300×300 м дальше не видит,
+    // а вершинный теневой проход по всему лесу — двойная цена кадра)
+    updateNatureShadowCulling(this.player.pos.x, this.player.pos.z)
+    updateNatureCellVisibility(this.player.pos.x, this.player.pos.z)
+    // v219 «АРЕНА» ИМПОСТОРЫ: заглушки-«картинки» деревьев на дальнем
+    // кольце 250-1200 м (реальные скрыты в 250 м) — горизонт не пустеет
+    updateNatureImpostors(dt, this.scene, this.player.pos.x, this.player.pos.z, this.camera.position.x, this.camera.position.z)
+    // v219 «АРЕНА» амбиент-зоны: лес/город/промзона/вода — свои фоновые
+    // звуки (птицы, гул, комары, прибой); проверка раз в 2с — не каждый кадр
+    if (this.matchTime - (this as unknown as { _ambT?: number })._ambT! > 2 || (this as unknown as { _ambT?: number })._ambT === undefined) {
+      ;(this as unknown as { _ambT?: number })._ambT = this.matchTime
+      const { x, z } = this.player.pos
+      let zone: '' | 'forest' | 'town' | 'industry' | 'water' = ''
+      const ws = waterSurfaceAt(x, z)
+      const wsDist = ws !== null ? 0 : Infinity
+      if (wsDist === 0) zone = 'water'
+      else {
+        // ближайший город
+        let tD = Infinity, tI = -1
+        this.world.towns.forEach((t, i) => { const d = Math.hypot(x - t.x, z - t.z) - t.radius; if (d < tD) { tD = d; tI = i } })
+        // расстояние до воды (грубая сетка по периметру острова не нужна: reservoir+GES выше)
+        const nearWater = !!(waterSurfaceAt(x + 30, z) ?? waterSurfaceAt(x - 30, z) ?? waterSurfaceAt(x, z + 30) ?? waterSurfaceAt(x, z - 30))
+        // промзона: ГЭС/завод (карьер), карьер — наш индустриальный полигон
+        const QUARRY = { x: 468, z: 283 }  // карьер «ГЛУБИНА» (v24 серпантин)
+        const qD = Math.hypot(x - QUARRY.x, z - QUARRY.z)
+        if (qD < 190) zone = 'industry'
+        else if (tD < 45) zone = 'town'
+        else if (nearWater) zone = 'water'
+        else zone = 'forest'
+        void tI
+      }
+      if (zone !== this._ambZone) {
+        this._ambZone = zone
+        // v224 «СИНХРОНИЗАЦИЯ С ПРОИСХОДЯЩИМ» (репорт: «звуки птиц
+        // звучит постоянно»): амбиент теперь зависит и от ВРЕМЕНИ
+        // СУТОК — ночью (nightK>0.45) птицы замолкают, вместо них
+        // стрекот насекомых (лес/город/вода); днём — как раньше.
+        audio.setAmbientZone(zone, this._dayState.nightK > 0.45 ? 0.45 : 0.9, this._dayState.nightK > 0.45)
+      }
+    }
     // v29 «ЗАКАТ»/v76 «ЦИКЛОН»: состояние дня — в начале кадра (до
     // всех consumers). БР: расписание 630 с ОДНОСТОРОННЕЕ (утро→
     // ночь, эндшпиль в темноте — контракт v33 не тронут). СВОБОДНЫЙ
@@ -4971,20 +5693,79 @@ export class Game {
       for (const t of this.frameTimes) sum += t
       this.fpsAvg = this.frameTimes.length / sum
     }
+    // v198 «МУЛЬТИПЛЕЕР»: сетевой тик (10 Гц отправка, каждый кадр —
+    // интерполяция аватаров к последним полученным позициям)
+    this.updateNet(dt)
+    // v199: вороны — круговой полёт + процедурный взмах крыльев
+    if (this.crows.length) {
+      this.crowPhase += dt
+      for (const c of this.crows) {
+        const a = this.crowPhase * c.speed + c.phase
+        const x = c.cx + Math.cos(a) * c.r
+        const z = c.cz + Math.sin(a) * c.r
+        // вороний полёт: лёгкие качки по высоте + наклон в поворот
+        c.g.position.set(x, c.alt + Math.sin(a * 3) * 1.2, z)
+        c.g.rotation.y = -a + Math.PI / 2
+        c.g.rotation.z = Math.sin(a * 2) * 0.08
+        // взмах: качание корпуса (у GLB нет анимации — «дышащий»
+        // наклон читается как полёт издалека, вблизи не прицениваться)
+        c.g.rotation.x = Math.sin(this.crowPhase * 9 + c.phase) * 0.12
+      }
+    }
+    // v204: блок godrays («лучи сквозь крону») удалён по репорту —
+    // пользователю не нужны (см. godrays.ts для истории)
     this.scaleTimer -= dt
     if (this.scaleTimer <= 0 && !this.debugSkipRender) {
-      if (this.fpsAvg < 47 && this.renderScale > 0.55) {
-        // проседает — снижаем разрешение рендера (плавность важнее)
-        this.renderScale = Math.max(0.55, this.renderScale - 0.1)
-        this.applyRenderScale()
-        this.scaleTimer = 2.5
-      } else if (this.fpsAvg > 58 && this.renderScale < 1) {
-        // запас есть — возвращаем качество
-        this.renderScale = Math.min(1, this.renderScale + 0.06)
-        this.applyRenderScale()
-        this.scaleTimer = 2.0
+      // v195 ОПТИМИЗАЦИЯ «двухступенчатый автокачество»: прежде чем
+      // снижать РАЗРЕШЕНИЕ (замыливает текст/HUD), снижаем РАЗМЕР
+      // ТЕНЕВОЙ КАРТЫ (для глаза это мягче: тень чуть менее резкая,
+      // картинка остаётся чёткой). Уровни: 2048 → 1536 → 1024 →
+      // только потом renderScale. Возврат — в обратном порядке.
+      // v212 «ЗАВИСАЕТ КАЖДЫЕ 2 СЕКУНДЫ» (репорт юзера, 9-й день):
+      // контроллер дёргал тень/масштаб
+      // КАЖДЫЕ 2-2.5с: dispose+null теневой карты = РЕАЛЛОКАЦИЯ
+      // 2048²×4Б и перекомпиляция шейдеров = МИКРОФРИЗ. Плюс сам
+      // пинг-понг 55%→70%→55% выглядел «расслабленным» рендером.
+      // ЛЕЧЕНИЕ: гистерезис с двойным порогом — вниз только при
+      // ДЕЙСТВИТЕЛЬНО низком (<45) и мгновенно, вверх — только после
+      // 4с УСТОЙЧИВОГО запаса (>62), и НЕ ЧАЩЕ раза в 12с на смену;
+      // тень реаллоцируется максимум 1 раз в 30с. Никаких дёрганий.
+      const now = performance.now()
+      const sinceLast = (now - this.lastScaleChange) / 1000
+      if (this.fpsAvg < 45) {
+        const sun = this.sunLight
+        if (sun && sun.shadow.mapSize.x > 1024 && sinceLast > 30) {
+          // тень: одна ступень вниз, не чаще 30с (реаллокация дорога)
+          sun.shadow.mapSize.set(sun.shadow.mapSize.x === 2048 ? 1536 : 1024, sun.shadow.mapSize.x === 2048 ? 1536 : 1024)
+          sun.shadow.map?.dispose(); sun.shadow.map = null
+          this.scaleTimer = 12; this.lastScaleChange = now
+          this.shadowDrops++
+        } else if (this.renderScale > 0.55 && sinceLast > 12) {
+          // проседает — снижаем разрешение рендера (плавность важнее)
+          this.renderScale = Math.max(0.55, this.renderScale - 0.1)
+          this.applyRenderScale()
+          this.scaleTimer = 12; this.lastScaleChange = now
+        } else { this.scaleTimer = 3 }
+      } else if (this.fpsAvg > 62) {
+        // запас: копим доказательства 4с, потом ОДНА ступень вверх
+        this.upsReadyMs += this.scaleTimer * 1000 + dt * 1000
+        if (this.upsReadyMs < 4000) { this.scaleTimer = 1.5; }
+        else if (this.renderScale < 1 && sinceLast > 12) {
+          this.renderScale = Math.min(1, this.renderScale + 0.1)
+          this.applyRenderScale()
+          this.upsReadyMs = 0; this.scaleTimer = 12; this.lastScaleChange = now
+        } else if (this.sunLight && this.sunLight.shadow.mapSize.x < 2048 && sinceLast > 30) {
+          const nx = this.sunLight.shadow.mapSize.x === 1024 ? 1536 : 2048
+          this.sunLight.shadow.mapSize.set(nx, nx)
+          this.sunLight.shadow.map?.dispose(); this.sunLight.shadow.map = null
+          this.upsReadyMs = 0; this.scaleTimer = 30; this.lastScaleChange = now
+          this.shadowDrops--
+        } else { this.upsReadyMs = 0; this.scaleTimer = 3 }
       } else {
-        this.scaleTimer = 0.75
+        // 45-62: зона покоя — ничего не трогаем (раньше здесь был
+        // пинг-понг 47↔58). Плавность без дёрганий.
+        this.upsReadyMs = 0
+        this.scaleTimer = 3
       }
     }
 
@@ -5004,8 +5785,38 @@ export class Game {
       // v22: обзор по голове (ALT крутит камеру по салону)
       if (this.phase === 'plane' && !this.planeJumped) {
         const anchor = this.plane.camAnchor()
-        this.camera.position.copy(anchor)
-        this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), 0, 'YXZ')
+        // v199 «ИНТРО»: первые 6 секунд — кинематографичный облёт
+        // АН-2 снаружи (камера по дуге от крыла к рампе), затем
+        // плавный влёт в грузовой отсек (easing). Пропуск: ЛЮБОЙ
+        // ввод (движение/огонь/прыжок) или повторный матч
+        if (this.introT < 6) {
+          // пропуск: WASD/огонь/прыжок — нетерпеливые сразу в салон
+          const k = this.player.keys as Record<string, boolean>
+          if (k['KeyW'] || k['KeyA'] || k['KeyS'] || k['KeyD'] || k['Space'] || k['Mouse0']) this.introT = 6
+          this.introT += dt
+          const t = Math.min(1, this.introT / 6)
+          // дуга облёта: начало — за левым крылом выше, конец — у рампы
+          const ang = Math.PI * 0.75 - t * Math.PI * 0.95
+          const dist = 26 - t * 17      // 26 м → 9 м
+          const off = new THREE.Vector3(Math.cos(ang) * dist, 4 + t * 3, Math.sin(ang) * dist)
+          // курсовая позиция самолёта (camAnchor = салон)
+          const pd2 = this.plane.dir()
+          const planePos = anchor.clone().add(new THREE.Vector3(pd2.x * 2, 0, pd2.y * 2))
+          const introPos = planePos.clone().add(off)
+          // взгляд на хвост (где рампа), в конце — в салон
+          const lookAt = anchor.clone().lerp(planePos, t * 0.5)
+          // финал: бленд к якорю салона (последние 15% времени)
+          const blend = t > 0.85 ? (t - 0.85) / 0.15 : 0
+          this.camera.position.copy(introPos.lerp(anchor, blend * blend))
+          _mtC.copy(lookAt).sub(this.camera.position)
+          const iy = Math.atan2(-_mtC.x, -_mtC.z)
+          this.camera.rotation.set(Math.asin(THREE.MathUtils.clamp(_mtC.y / _mtC.length() || 0, -1, 1)), iy, 0, 'YXZ')
+          this.introTitle = t < 0.8 // титул гаснет после начала
+        } else {
+          this.camera.position.copy(anchor)
+          this.camera.rotation.set(this.player.viewPitch(), this.player.viewYaw(), 0, 'YXZ')
+          this.introTitle = false
+        }
       }
       // если самолёт улетел без игрока — форс-джамп
       if (!this.plane.active && !this.planeJumped) this.jumpFromPlane()
@@ -5192,9 +6003,6 @@ export class Game {
 
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
-    // v152R: лифты подземного города (v121) — платформы ходят,
-    // стоящий на них игрок едет вместе с ними (перенос по dy)
-    try { updateUndercityLifts(dt, this.player.state === 'ground' ? this.player.pos : undefined) } catch { /*noop*/ }
     // v68 «КОЛОС»: нория элеватора — лента бежит, зерно сыплется,
     // грохот затухает (преемник качания колоколов v64)
     updateElevatorAnim(dt)
@@ -5321,6 +6129,11 @@ export class Game {
         audio.windSet(Math.max(0.08, Math.min(1, vs / 60)))
       }
     }
+
+    // v206 «ЗВУК ЛЕСА» → v217 СНЯТ: шелест листвы считался по
+    // NATURE_SPOTS (плотность леса вокруг игрока) — деревьев на
+    // острове больше нет (репорт «удали все деревья буквально»),
+    // шелест над не-существующим лесом убран целиком вместе с тиком.
 
     // камера игрока
     // v63 «ФИЛИН»: FPV-камера борта — чуть перед корпусом (винты
@@ -6063,6 +6876,13 @@ export class Game {
     // v30 «ВЕТЕР»: роторы ВЭУ крутятся (у каждой свой темп/фаза;
     // тени от лопастей поворачиваются вместе с солнцем v29)
     for (const tb of this.world.turbines) tb.rotation.z += (tb.userData as { spin: number }).spin * dt
+    // v201: HQ-турбины — микшеры лопастей (BladesAction), скорость
+    // по ветру; при непрогрузке — процедурные роторы выше
+    if (this.windfarmHQ) {
+      // ветер как у анемометра v76 (дождь/гроза 0..1)
+      const windy = Math.min(1, this.weather.rainK * 0.8 + this.weather.stormK)
+      this.windfarmHQ.update(dt, windy)
+    }
     // v44 «ЛУЧ»: аттракционы парка вращаются РАНЬШЕ в кадре
     // (блок перенесён к player.update — v45 «ПРОКАТ»: пассажир
     // синхронизируется до камеры, без отставания на кадр)
@@ -6346,6 +7166,19 @@ export class Game {
     const rainTop = 1 - 0.45 * wres.rain
     this.world.skyUniforms.topColor.value.copy(day.top).multiplyScalar(rainTop)
     this.world.skyUniforms.bottomColor.value.copy(day.bot).multiplyScalar(rainTop)
+    // v185 «ЖИВОЕ НЕБО»: юниформы динамики купола — солнце/гало
+    // ездят по небу, цвета ходят палитрой daycycle, циррус дрейфует
+    // ветром и редеет с облачностью фронта (вата перекрывает его)
+    {
+      const su = this.world.skyUniforms
+      su.uSunDir.value.copy(day.sunRawDir)
+      su.uSunCol.value.copy(day.sun).multiplyScalar(0.35 + 0.65 * day.sunI)
+      su.uNightK.value = day.nightK
+      su.uCloudK.value = this.weather.cloudK
+      su.uRain.value = wres.rain
+      su.uTime.value = this.matchTime
+      su.uCamPos.value.copy(this.camera.position)
+    }
     // v15/v76: туман высветляет низ неба в молочно-серое — теперь
     // по ПЛОТНОСТИ фронта (0.55 уже «туман», 1.0 — полное молоко)
     if (wres.fog > 0.01) {
@@ -6377,21 +7210,18 @@ export class Game {
     this.hudTimer -= dt
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.1
+      // v208: телеметрия — берем прошлый кадр (рендер уже был):
+      // updateMs = чистая логика/физика, renderMs = GPU-проходы
+      const w = (window as unknown as { __perf?: Record<string, number> })
+      const r = this.renderer.info.render
+      w.__perf = {
+        updateMs: Math.round(this.__lastUpdateMs),
+        renderMs: Math.round(this.__lastRenderMs),
+        drawCalls: r.calls,
+        tris: r.triangles,
+      }
       this.callbacks.onHUD?.(this.hudState())
       this.callbacks.onLootPrompt?.(this.interactLabel())
-      // v113 «СТОРОЖА» (восстановлено в v158 из опубликованного деплоя):
-      // при подходе к стволу-входу подземки (12 м) — однократная
-      // подсказка, как в опубликованной версии эпохи v113-v115
-      if (!this.ucHintShown && this.player.state === 'ground') {
-        const p = this.player.pos
-        for (const e of UNDERCITY_ENTRANCES) {
-          if (Math.hypot(p.x - e.x, p.z - e.z) < 12) {
-            this.ucHintShown = true
-            this.callbacks.onEventToast?.('М — ПОДЗЕМНЫЙ ГОРОД', 'спускайся: метро, боты и лут')
-            break
-          }
-        }
-      }
     }
 
     if (!this.debugSkipRender && !this.contextLost) {
@@ -6431,8 +7261,10 @@ export class Game {
       // автотестам на слабых машинах: без рендера тики ускоряются
       // в разы. Снимки делаются до включения / после выключения.
       if (!this.renderOff) {
+        const __r0 = performance.now()
         if (this.composer) this.composer.render(dt)
         else this.renderer.render(this.scene, this.camera)
+        __renderSpan = performance.now() - __r0
       }
       if (vmWas) {
         vm.visible = true
@@ -6480,6 +7312,11 @@ export class Game {
         this.renderer.autoClearDepth = acd
         this.renderer.shadowMap.autoUpdate = shadowAutoWas
       }
+      // v208: конец кадра — фиксируем длительности логики и рендера
+      // прошлого кадра: updateMs тратится в CPU (JS-нить), renderMs —
+      // в GPU-проходах (включая теневые и вьюмодель)
+      this.__lastUpdateMs = Math.max(0, performance.now() - __t0 - __renderSpan)
+      this.__lastRenderMs = __renderSpan
     }
     return true
   }
@@ -6580,6 +7417,7 @@ export class Game {
       mines: this.player.inv.mines,
       minesActive: this.mines.length,
       planePrompt: this.phase === 'plane' && !this.planeJumped,
+      introTitle: this.introTitle,
       // v58 «ДЕСАНТ»: панель парашютиста — высота над ОПОРОЙ
       // (крыша/палуба/рельеф/вода — floorHeight честнее рельефа),
       // вертикальная и горизонтальная скорость, фаза купола
@@ -6616,6 +7454,13 @@ export class Game {
       vehicleSpot: this.spotSearchOn,
       fps: Math.round(this.fpsAvg),
       renderPct: Math.round(this.renderScale * 100),
+      gpuInfo: this.gpuInfo,
+      /** v212 «ОТЧЁТ-ПРУФ»: ms-раскладка кадра для HUD (title):
+       *  updateMs=CPU-логика + renderMs=GPU-проход. Юзер шлёт скрин —
+       *  видно, КУДА уходят 90мс при 10 FPS */
+      frameMs: `${Math.round(this.__lastUpdateMs)}+${Math.round(this.__lastRenderMs)}мс`,
+      drawCalls: this.renderer.info.render.calls,
+      tris: this.renderer.info.render.triangles,
       smokes: this.player.inv.smokes,
       molotovs: this.player.inv.molotovs,
       flashes: this.player.inv.flashes,
@@ -6737,6 +7582,8 @@ export class Game {
     // v51: IBL-кубмап — см. комментарий у PMREMGenerator (не плыл
     // через pmrem.dispose())
     if (this.envRT) { this.envRT.dispose(); this.envRT = null; this.scene.environment = null }
+    // v185: HDRI больше не на куполе (живое небо), панораму держит
+    // только PMREM — освобождена выше
     audio.stopAmbient()
     audio.stopRain()
     // v14: отложенные звуки (победа/смерть/перезарядка) не играют в меню

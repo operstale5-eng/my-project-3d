@@ -79,6 +79,58 @@ function buildTrike(hi: boolean): { group: THREE.Group; prop: THREE.Group; wing:
   const rubber = new THREE.MeshLambertMaterial({ color: 0x1d1f22 })
   const cloth = new THREE.MeshLambertMaterial({ color: 0xd8641e, side: THREE.DoubleSide })  // оранжевое полотно
   const cloth2 = new THREE.MeshLambertMaterial({ color: 0xe8e2d4, side: THREE.DoubleSide }) // светлые вставки
+  // v195 «HQ ИКАР»: фото-текстура паруса — как у парашютного купола
+  // v58: ткань в ячейках, швы-полосы, лого «ИКАР» у носа. Дешёвая
+  // (один canvas 512), но читается вблизи как настоящая дакроновая
+  // ткань, а не однотонный пластик.
+  const sailCanvas = document.createElement('canvas')
+  sailCanvas.width = sailCanvas.height = 512
+  {
+    const sc = sailCanvas.getContext('2d')!
+    // база: оранжевый дакрон с лёгкой зернистостью ткани
+    const grad = sc.createLinearGradient(0, 0, 512, 512)
+    grad.addColorStop(0, '#e06a1e'); grad.addColorStop(0.5, '#d8641e'); grad.addColorStop(1, '#c95a17')
+    sc.fillStyle = grad; sc.fillRect(0, 0, 512, 512)
+    // зерно ткани (диагональный плетёный паттерн)
+    sc.globalAlpha = 0.07
+    for (let i = -512; i < 512; i += 3) {
+      sc.strokeStyle = i % 6 === 0 ? '#ffffff' : '#000000'
+      sc.beginPath(); sc.moveTo(i, 0); sc.lineTo(i + 512, 512); sc.stroke()
+    }
+    sc.globalAlpha = 1
+    // швы-полосы (панели сшитого паруса) поперёк потока
+    for (let y = 42; y < 512; y += 84) {
+      sc.fillStyle = 'rgba(120,50,10,0.45)'; sc.fillRect(0, y - 2, 512, 4)
+      sc.fillStyle = 'rgba(255,220,180,0.25)'; sc.fillRect(0, y + 2, 512, 2)
+    }
+    // светлые вставки-полосы вдоль размаха (стиль спорт-дельт)
+    sc.fillStyle = 'rgba(238,232,216,0.85)'
+    sc.fillRect(0, 0, 512, 26)
+    sc.fillRect(0, 252, 512, 20)
+    // лого «ИКАР» у носа (читается с земли)
+    sc.save()
+    sc.translate(256, 140); sc.rotate(-0.04)
+    sc.font = '900 54px system-ui, sans-serif'
+    sc.textAlign = 'center'
+    sc.fillStyle = 'rgba(255,255,255,0.92)'
+    sc.fillText('ИКАР', 0, 0)
+    sc.fillStyle = 'rgba(60,20,0,0.35)'
+    sc.fillText('ИКАР', 2, 2)
+    sc.restore()
+    // потёртости по кромке
+    sc.globalAlpha = 0.12
+    for (let i = 0; i < 40; i++) {
+      sc.fillStyle = '#803c0c'
+      sc.beginPath()
+      sc.arc(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 6, 0, Math.PI * 2)
+      sc.fill()
+    }
+    sc.globalAlpha = 1
+  }
+  const sailTex = new THREE.CanvasTexture(sailCanvas)
+  sailTex.colorSpace = THREE.SRGBColorSpace
+  sailTex.anisotropy = 4
+  const clothHQ = new THREE.MeshLambertMaterial({ map: sailTex, side: THREE.DoubleSide })
   const box = new THREE.BoxGeometry(1, 1, 1)
 
   // ---- киль-рама: центральная балка тележки (нос +Z) ----
@@ -199,7 +251,20 @@ function buildTrike(hi: boolean): { group: THREE.Group; prop: THREE.Group; wing:
       halfSail.lineTo(0, -2.35)           // килевой хвост
       halfSail.closePath()
       const hg = new THREE.ExtrudeGeometry(halfSail, { depth: 0.13, bevelEnabled: false })
-      const hm = new THREE.Mesh(hg, cloth)
+      // v195 HQ: UV по плану XY (0..1) — текстура ткани ляжет вдоль
+      // размаха, швы поперёк потока (ExtrudeGeometry даёт UV в
+      // координатах шейпа — нормируем в 0..1 по bbox)
+      const pos = hg.getAttribute('position')
+      const huv = hg.getAttribute('uv')
+      let mnx = 9, mxx = -9, mny = 9, mxy = -9
+      for (let i = 0; i < pos.count; i++) {
+        mnx = Math.min(mnx, pos.getX(i)); mxx = Math.max(mxx, pos.getX(i))
+        mny = Math.min(mny, pos.getY(i)); mxy = Math.max(mxy, pos.getY(i))
+      }
+      for (let i = 0; i < huv.count; i++) {
+        huv.setXY(i, (pos.getX(i) - mnx) / (mxx - mnx), (pos.getY(i) - mny) / (mxy - mny))
+      }
+      const hm = new THREE.Mesh(hg, clothHQ)
       hm.rotation.x = Math.PI / 2         // план XY → горизонт (нос +Z)
       hm.position.set(s * 0.06, 0.07, 0)
       hm.castShadow = hi

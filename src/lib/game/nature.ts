@@ -14,6 +14,7 @@
 // grass_scan УДАЛЁН по репорту юзера (30 МБ, 265К трис).
 // ============================================================
 import * as THREE from 'three'
+import { NATURE_SPOTS } from './world'
 import { getGLTFLoader } from './gltfLoaders'
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -21,21 +22,70 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 /** v179: кит моделей. СТАТИЧЕСКИЕ (без анимации) упаковываются в
  *  атлас + InstancedMesh. АНИМИРОВАННЫЕ (oak_wind/blossom_wind/
  *  grass_anim/grass_yard/node_*) остаются клонами. */
+// v190 «ПРИОРИТЕТ КИТА»: порядок = порядок батчей загрузки. Раньше
+// первыми грузились герои-сканы (oak/pine 5-8МБ) — массовый лес
+// (лёгкие LOD) ждал в хвосте, и на слабом железе кит не доезжал
+// до него (деревья «не росли»). Теперь: МАССОВЫЙ ЛЕС первым
+// (лес виден через первые же батчи), герои и анимации — потом.
+// Волны помечены приоритетом P0/P1/P2.
 const NATURE_FILES: { key: string; file: string }[] = [
-  { key: 'oak', file: 'oak_scan.glb' },          // дуб-скан Savernake (геройский, 792К трис)
-  { key: 'oak_group', file: 'oak_group.glb' },   // группа дубов (лёгкий — массовый лес)
-  { key: 'pine', file: 'pine_scan.glb' },        // сосна-скан
-  { key: 'birch', file: 'birch_scan.glb' },      // берёзы-скан (лёгкий)
-  { key: 'tree_scan', file: 'tree_scan.glb' },   // дерево-скан
-  { key: 'birch_twist', file: 'birch_twist.glb' },// изогнутая берёза
-  { key: 'bush', file: 'bush_scan.glb' },        // куст-скан
-  // АНИМИРОВАННЫЕ (клоны, не инстансы):
-  { key: 'oak_wind', file: 'oak_wind.glb' },     // АНИМ: качается
-  { key: 'blossom_wind', file: 'blossom_wind.glb' }, // АНИМ: цветущее
-  { key: 'grass_anim', file: 'grass_anim.glb' },  // АНИМ трава (скрин юзера)
+  // ---- P0: МАССОВЫЙ ЛЕС (критично: без них «деревьев нет») ----
+  { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
+  { key: 'grass_lod', file: 'grass_lod.glb' },           // 775 (трава)
+  // ---- P1: детализация ближней зоны + кусты ----
+  { key: 'bush_lod2', file: 'bush_lod2.glb' },           // 17.6К
+  // ---- v210 «ВЫСОКОКАЧЕСТВЕННЫЕ КАК НАШИ» (репорт: «скачай всё
+  // что нужно для нашего проекта»): хвойные PolyHaven CC0
+  // (collection pine_forest), 2K PBR, Draco+WebP — тот же
+  // пайплайн, что у всего кита. fir_tree 20.9М вершин →
+  // simplify 3% → 7.9МБ. pine_ph (959М raw) не упростился в 4ГБ
+  // песочнице (OOM на weld) — задел в public/assets/v210/;
+  // хвойный герой теперь fir_tree (наш pine_scan остаётся).
+  // v217: pine_roots СНЯТ — валежник-корни читались как «остатки деревьев»
+  { key: 'fern_ph', file: 'fern_ph.glb' },               // v210 папоротник PH (подлесок)
+  { key: 'moss_ph', file: 'moss_ph.glb' },               // v210 мох (наземка)
+  // v217: dead_trunk_ph СНЯТ — бревно = ствол дерева без кроны
+  { key: 'dry_branch_ph', file: 'dry_branch_ph.glb' },   // v210 сухие ветки
+  { key: 'grass_ph', file: 'grass_ph.glb' },             // v210 трава PH
+  // ---- v207: v205-полные сканы СНЯТЫ из кита по репорту юзера
+  // («не помогло... удали эти деревья буквально»): в массе они
+  // давали «стеклянное нагромождение» (декимация рвёт листовые
+  // плоскости) и 290→218 Вт на 1080 Ti. Герои (oak 792К / pine)
+  // остаются; полный Savernake-LOD/twist/tree-scan/берёза-полная
+  // больше нигде не используются — не грузим вовсе (−2.5 МБ,
+  // −4 атласа 2048 в VRAM).
+  // ---- P2: ГЕРОИ (сканы) — одиночные экземпляры ----
+  { key: 'bush', file: 'bush_scan.glb' },        // куст-скан (герой зарослей)
+  // ---- P2: АНИМИРОВАННЫЕ (клоны, не инстансы) ----
+  { key: 'grass_anim', file: 'grass_anim.glb' },  // АНИМ трава
   { key: 'grass_yard', file: 'grass_yard.glb' },  // АНИМ дворовая
-  { key: 'node_oak_wind', file: 'node_oak_wind.glb' },   // АНИМ (морф)
-  { key: 'node_tree_wind', file: 'node_tree_wind.glb' }, // АНИМ (скелет)
+  // v212 «УДАЛИ БУМАЖНЫЕ»: аним-деревья (oak_wind/blossom_wind/
+  // node_*) УДАЛЕНЫ из кита — их «белёсая изнанка» = «бумажные»
+  // кроны на 25 репортов юзера. Рассадка также убрана (game.ts,
+  // блоки 4/4b/2-Node_Art). Трава-аним остаётся (у земли, читается
+  // отлично и не «бумажит»).
+  // ---- P2: ДЕКОР (камни/пни/ветки) ----
+  { key: 'rock_moss_lod', file: 'rock_moss_lod.glb' },   // 23К
+  { key: 'rock_moss2_lod', file: 'rock_moss2_lod.glb' }, // 15К
+  { key: 'stones_lod', file: 'stones_lod.glb' },         // 16К
+  // v217: пни (stump_lod/stump2_lod) СНЯТЫ — остатки деревьев
+  // ---- v198: СВЕЖИЕ 4K-СКАНЫ Sketchfab (базовые CC-BY) ----
+  // папоротники — массив подлеска (лёгкие, cutout-листва)
+  { key: 'fern_beech', file: 'fern_beech.glb' },         // 4К трис, скан
+  { key: 'fern_polypody', file: 'fern_polypody.glb' },   // 1.2К трис
+  { key: 'fern_grass', file: 'fern_grass.glb' },         // 2.1К трис
+  // грибы 2K PBR — лесной декор (672 трис, группами у деревьев)
+  { key: 'mushroom', file: 'mushroom.glb' },
+  // камни-сканы 4K PBR — «герои» (1-3 на локацию, 55-67К трис)
+  { key: 'rock_sf_mossy', file: 'rock_mossy.glb' },      // 56К, 4K PBR
+  { key: 'rock_sf_park', file: 'rock_park.glb' },        // 67К, 4K PBR
+  // v217: rock_sf_forest СНЯТ — «лесных» камней без леса не нужно
+  { key: 'rock_moss', file: 'rock_moss_set.glb' },       // герой
+  { key: 'rock_moss2', file: 'rock_moss_set2.glb' },     // герой
+  { key: 'stones', file: 'stones_set.glb' },             // герой
+  // v217: пни-герои (stump/stump2) СНЯТЫ — «дерево без кроны,
+  // срубленное дерево»: без леса не имеет смысла (репорт v217)
+  { key: 'dead_branch', file: 'dead_branch.glb' },       // герой
 ]
 
 interface NatureProto {
@@ -53,27 +103,248 @@ interface NatureProto {
 const protos = new Map<string, NatureProto>()
 let natPromise: Promise<boolean> | null = null
 const natCbs: (() => void)[] = []
+// v193 «БЫСТРЫЙ СВАП»: кит — очередь, а рассадке масс-леса нужны
+// ПЕРВЫЕ 10 моделей (P0-масс + P1-детализация). Раньше она ждала
+// ВЕСЬ кит (37 моделей, герои 792К трис парсятся минутами) — юзер
+// не дожидался свапа и видел «старые» примитивы. Теперь после
+// первых 10 загруженных срабатывает p0-коллбек: свап происходит
+// за секунды с начала матча, герои продолжают грузиться в фоне.
+// v205: +4 ПОЛНЫХ скана из ссылок v178 — они нужны САМОЙ рассадке
+// леса, значит должны быть в P0 (рассадка ждёт готовности P0).
+// Упавшие (60с таймаут) вычёркиваются — свап не блокируется.
+// v215: масса лиственных — birch_scan (v178-файл юзера, возврат по
+// его просьбе «все кроме этих»): v214-фикс атласа квантует её BLEND-альфу
+// — она больше не «бумажит» в атласе (пруф: v215_ab, контроль vs фикс).
+// Аним-деревья в P0 НЕ нужны: они ставятся клонами после всего кита
+// (buildNatureInstance), свап масс-леса их не ждёт.
+const P0_KEYS = new Set(['bush_lod3', 'grass_lod', 'bush_lod2'])
+/** v205: эти ключи — ПОЛНЫЕ сканы из v178-ссылок: атлас 2048 им
+ *  положен обязательно (их ставим «как в исходнике»); и при
+ *  упаковке им нужны нормали (полные сканы несут normalMap).
+ *  v214: birch3_sf — та же лига (4 текстуры 4K + BLEND-листва:
+ *  атлас 2048 обязателен, иначе мип-квантование съест листву).
+ *  v215: birch3_sf снят («эти»); новая лига v178-сканов: birch_scan
+ *  (BLEND, атлас 2048 обязателен), oak_group, tree_scan, birch_twist;
+ *  аним-деревья НЕ пакуются в атлас (клон-путь) — HD им не нужен. */
+// v217: stump/stump2/rock_sf_forest сняты из HD (деревьев/леса нет)
+const HD_KEYS = new Set(['bush_lod2', 'bush',
+  'rock_moss', 'rock_moss2', 'stones', 'dead_branch',
+  'fern_beech', 'fern_polypody', 'fern_grass',
+  'rock_sf_mossy', 'rock_sf_park', 'mushroom'])
+const p0Cbs: (() => void)[] = []
+let p0Fired = false
+export function onNatureP0(cb: () => void): void {
+  if (p0Fired) { cb(); return }
+  p0Cbs.push(cb)
+}
+/** v193: проверка P0-готовности. Вызывается после каждой загрузки/
+ *  падения P0-модели; если все уехали (готовы или упали) — свап
+ *  разрешён. Отдельный тикер не нужен: проверка событийная. */
+function p0Check(): void {
+  if (p0Fired || P0_KEYS.size > 0) return
+  p0Fired = true
+  console.log('[nature] v193 P0-ГОТОВНОСТЬ: свап масс-леса можно')
+  for (const cb of p0Cbs) { try { cb() } catch (e) { console.warn(e) } }
+  p0Cbs.length = 0
+}
+/** v196 «ЭКРАН ЗАГРУЗКИ»: прогресс P0-набора масс-леса (0..1) для
+ *  индикатора загрузки. 9 моделей: сосна/дуб/берёза (детальная+
+ *  масс), кусты, трава. */
+export function natureP0Progress(): number {
+  const TOTAL = 13
+  return Math.min(1, (TOTAL - P0_KEYS.size) / TOTAL)
+}
 /** живые микшеры анимированной растительности */
 const mixers: THREE.AnimationMixer[] = []
-/** v179: инстанс-пулы по ключу */
-const instPools = new Map<string, { im: THREE.InstancedMesh; n: number }>()
+
+// ------------------------------------------------------------
+// v186 «ПЛОТНЫЙ ЛЕС»: ячейки 200×200 м (карта 1600×1600 = 8×8 = 64
+// ячейки). v185 было 400 м/16 ячеек при ~1700 деревьев; теперь
+// деревьев ~40-55К и мелкая ячейка критична: фрустум камеры (fov 75°,
+// дальность 620 м) видит максимум 8-12 ячеек из 64 — г пу статика
+// за спиной не шейпится вовсе. По Don McCurdy (three.js forum) клетки
+// — канонический паттерн: per-instance каллинг внутри InstancedMesh
+// невозможен, а крупный батч с общим boundingSphere не каллится
+// никогда. Тени: только ячейки в ~260 м от игрока — теневой фрустум
+// 300×300 м и так не видит дальше, а обрабатывать 40К деревьев в
+// теневом проходе дважды в кадр нельзя.
+// v209 «ФПС-ПЛАН v208.1 ШАГ 1»: возврат к 400 м (4×4 = 16 ячеек).
+// Замеры v208 (зонд __perf, SwiftShader): CPU-конвейер 11-13 мс/кадр
+// при 929-1125 draw calls — узкое место ЧИСЛО МЕШЕЙ, а не их размер:
+// 64 ячейки × ~7 видов = сотни мешей в прогоне матриц; при 16 ячейках
+// мешей вдвое меньше при ТОМ ЖЕ фрустуме (крупная клетка куллится
+// целиком, но их просто меньше). Пулы: старт 512 (было 256) —
+// меньше реаллокаций роста ×2 с копированием матриц.
+// ------------------------------------------------------------
+const CELL = 400
+const CELL_R = 320          // полудиагональ 283 + высоты деревьев
+/** радиус от ИГРОКА, ближе которого ячейка кастует тень */
+export let SHADOW_CELL_DIST = 260
+export function setShadowCellDist(d: number): void { SHADOW_CELL_DIST = d }
+const instPools = new Map<string, Map<number, { im: THREE.InstancedMesh; n: number; wasShadow?: boolean }>>()
+
+function cellIndex(x: number, z: number): number {
+  // v209: карта 1600×1600 при CELL=400 → 4×4 = 16 ячеек (было 8×8=64)
+  const cx = Math.min(3, Math.max(0, Math.floor((x + 800) / CELL)))
+  const cz = Math.min(3, Math.max(0, Math.floor((z + 800) / CELL)))
+  return cz * 4 + cx
+}
+function cellCenter(cell: number): THREE.Vector3 {
+  const cx = cell % 4, cz = Math.floor(cell / 4)
+  // v209: центры по формуле карты: -800..800 → 4 ячейки по 400
+  return new THREE.Vector3(cx * CELL - 600, 12, cz * CELL - 600)
+}
+
+/** v186: создать меш-ячейку вида с фиксированной сферой каллинга */
+function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow: boolean): THREE.InstancedMesh {
+  // v209: старт пула 512 (было 256) — ячейка 400 м вмещает ~4× больше
+  // инстансов, реаллокаций роста ×2 с копированием матриц меньше
+  const im = new THREE.InstancedMesh(p.packedGeo!, p.packedMat!, 512)
+  im.count = 0
+  im.castShadow = castShadow
+  im.receiveShadow = false
+  im.frustumCulled = true
+  // v195 ОПТИМИЗАЦИЯ: ячейка стоит на месте — матрица узла не
+  // пересчитывается каждый кадр (сотни ячеек × 60 fps = лишняя
+  // работа CPU в updateMatrixWorld всего дерева сцены)
+  im.matrixAutoUpdate = false
+  im.updateMatrix()
+  im.boundingSphere = new THREE.Sphere(cellCenter(cell), CELL_R)
+  scene.add(im)
+  return im
+}
 
 // ------------------------------------------------------------
 // v179 УПАКОВКА: меши модели → одна геометрия, текстуры → атлас
 // ------------------------------------------------------------
+// v189-ПАМЯТЬ: атлас 1024 вместо 2048 (35 канвасов × 4МБ → ×1МБ;
+// на деревьях в клетке 128-512px хватает, мипы сглаживают вдали)
+// v196 «ПИКСЕЛЬНЫЕ ДЕРЕВЬЯ» (репорт: «почти все не в исходном
+// качестве, пиксельные»): МАССОВЫЙ лес остаётся на 1024 (его в
+// кадре сотни, память/ширина GPU-памяти критична), а БЛИЖНИЕ
+// детальные (pine_lod/oak_group_lod/birch_lod/bush_lod2 — ставятся
+// на каждый спот при hi2) и ГЕРОИ (сканы 792К трис) пакуются в
+// 2048: клетка атласа получает до 1024px исходной текстуры вместо
+// 341-512 — качество как в исходнике модели.
+// v200: масс-лес — тоже 2048 (репорт: «всё ещё не исходное качество»
+// — 1024-атлас резал исходные текстуры массовых деревьев вдвое)
 const ATLAS = 2048
-function packModel(root: THREE.Object3D): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
-  const meshes: THREE.Mesh[] = []
+const ATLAS_HD = 2048
+/** v193 ДИАГНОСТИКА: причина последнего pack-фейла (для report) */
+let pkNullReason = ''
+/**
+ * v197 «ИСХОДНОЕ КАЧЕСТВО ЛЕСА»: shelf-упаковка атласа — каждая
+ * текстура занимает прямоугольник СВОЕГО исходного размера (1024×1024
+ * так и остаётся 1024×1024), никакого деления на клетки-«мыло».
+ * Старый грид (341-512px на текстуру при 6 текстурах) резал исходник
+ * в 2-3 раза — юзер видел «пиксельные деревья». Алгоритм: полки
+ * сверху вниз (классический shelf next-fit, как в бинарных пacker-ах);
+ * текстуры шире атласа ужимаются с сохранением пропорций.
+ * Возвращает и UV-трансформ для ремапа.
+ */
+function packShelf(
+  texList: THREE.Texture[],
+  atlasSize: number,
+  bgHost: boolean,
+  blendSet?: Set<THREE.Texture>,
+): { canvas: HTMLCanvasElement; rect: { x: number; y: number; w: number; h: number }[] } {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = atlasSize
+  const ctx = canvas.getContext('2d', { willReadFrequently: bgHost })!
+  ctx.clearRect(0, 0, atlasSize, atlasSize)
+  // подготовка: реальные размеры + сортировка по высоте (полки ровнее)
+  const items = texList.map((tex, i) => {
+    const im = tex.image as { width?: number; height?: number } | undefined
+    let w = im?.width ?? 256, h = im?.height ?? 256
+    // v197: квадратные рабочие размеры (1024×6991 — это обёртка
+    // webp-спрайта; PIL-проверка показала реальные 256×1024/1024×1024)
+    w = Math.min(w, atlasSize); h = Math.min(h, atlasSize)
+    return { tex, i, w, h }
+  }).sort((a, b) => b.h - a.h)
+  const rect: { x: number; y: number; w: number; h: number }[] = []
+  let x = 0, y = 0, shelfH = 0, mx = 0
+  for (const it of items) {
+    // не влезает в строку → новая полка
+    if (x + it.w > atlasSize) { x = 0; y += shelfH; shelfH = 0 }
+    // не влезает по высоте → даунскейл с сохранением пропорций
+    let w = it.w, h = it.h
+    if (y + h > atlasSize) {
+      const k = (atlasSize - y) / h
+      h = atlasSize - y; w = Math.max(8, Math.round(w * k))
+      if (x + w > atlasSize) { w = atlasSize - x; h = Math.max(8, Math.round(h * (atlasSize - x) / w)) }
+    }
+    if (w < 8 || h < 8) { w = 8; h = 8 } // последний угол — хоть что-то
+    rect[it.i] = { x, y, w, h }
+    if (bgHost) {
+      // v195 «хост-цвет» под cutout-текстурами (мип-коллапс альфы):
+      // средний цвет непрозрачных пикселей — мипы размывают хвою
+      // в её же тёмно-зелёный, а не в пустоту
+      try {
+        const im = it.tex.image as { width?: number } | undefined
+        if (im && im.width) {
+          const mc = document.createElement('canvas')
+          mc.width = mc.height = 8
+          const mg = mc.getContext('2d', { willReadFrequently: true })!
+          mg.drawImage(it.tex.image as CanvasImageSource, 0, 0, 8, 8)
+          const d = mg.getImageData(0, 0, 8, 8).data
+          let r = 0, g = 0, b = 0, w2 = 0
+          for (let k = 0; k < d.length; k += 4) {
+            const a = d[k + 3] / 255
+            r += d[k] * a; g += d[k + 1] * a; b += d[k + 2] * a; w2 += a
+          }
+          if (w2 > 0.5) {
+            ctx.fillStyle = `rgb(${Math.round(r / w2)},${Math.round(g / w2)},${Math.round(b / w2)})`
+            ctx.fillRect(x, y, w, h)
+          }
+        }
+      } catch { /* хост не достался — прямоугольник прозрачный */ }
+    }
+    try { ctx.drawImage(it.tex.image as CanvasImageSource, x, y, w, h) } catch { /* битая картинка */ }
+    // v214 «НЕ БУМАГА В АТЛАСЕ»: квантование альфы полупрозрачных
+    // (BLEND) лиственных текстур при упаковке в атлас. Корень «бумаги»
+    // всех сессий: у BLEND-листвы альфа ~0.3-0.7 — мипы атласа
+    // усредняют её с фоном → на mipmap-уровнях альфа падает ниже
+    // alphaTest 0.4 ВЕЗДЕ → крона исчезает, остаются белёсые плоскости
+    // («лопухи»). Квантование (α<0.5→0, α≥0.5→255) делает кромку
+    // листа резкой на всех мипах: alphaTest честно пропускает лист
+    // и режет пустоту. Прозрачные (0.3) текстуры больше не рвутся.
+    if (blendSet?.has(it.tex)) {
+      try {
+        const d = ctx.getImageData(x, y, w, h)
+        const a = d.data
+        let hits = 0
+        for (let k = 3; k < a.length; k += 4) {
+          if (a[k] < 128) { if (a[k] !== 0) { a[k] = 0; hits++ } }
+          else if (a[k] !== 255) { a[k] = 255; hits++ }
+        }
+        if (hits > 0) { d.data.set(a); ctx.putImageData(d, x, y) }
+      } catch { /* прямоугольник не прочитался — оставляем как есть */ }
+    }
+    x += w; mx = Math.max(mx, x); if (h > shelfH) shelfH = h
+  }
+  return { canvas, rect }
+}
+
+/** v197: пара normalMap→baseColor из тех же материалов (GLTF-сканы
+ *  несут их парами в одном материале) — чтобы рисовать нормали в
+ *  прямоугольники их baseColor-текстур */
+const nrmPairs = new Map<THREE.Texture, THREE.Texture>()
+function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {  const meshes: THREE.Mesh[] = []
   root.updateMatrixWorld(true)
   root.traverse(o => {
     const m = o as THREE.Mesh
     if ((m as unknown as { isMesh?: boolean }).isMesh && m.geometry?.attributes?.position) meshes.push(m)
   })
-  if (!meshes.length) return null
-
-  // карта текстур → клетка атласа (уникальные baseColor-текстуры)
+  if (!meshes.length) { pkNullReason = 'нет мешей'; return null }
+  // v197: собираем и baseColor, и NORMAL-карты (раньше выбрасывали —
+  // «плоские мыльные» деревья без рельефа коры/листвы)
   const texList: THREE.Texture[] = []
   const cellFor = new Map<THREE.Texture, number>()
+  const normalList: THREE.Texture[] = []
+  const normalFor = new Map<THREE.Texture, number>()
+  // v214: текстуры ПОЛУПРОЗРАЧНЫХ материалов (BLEND-листва) — их
+  // альфа квантуется при упаковке (фикс «бумаги», см. packShelf)
+  const blendSet = new Set<THREE.Texture>()
   for (const m of meshes) {
     const mats = Array.isArray(m.material) ? m.material : [m.material]
     for (const mat of mats) {
@@ -81,30 +352,82 @@ function packModel(root: THREE.Object3D): { geo: THREE.BufferGeometry; mat: THRE
       if (std.map && !cellFor.has(std.map)) {
         cellFor.set(std.map, texList.length)
         texList.push(std.map)
+        if (std.transparent) blendSet.add(std.map)
+      }
+      if (std.normalMap && !normalFor.has(std.normalMap)) {
+        normalFor.set(std.normalMap, normalList.length)
+        normalList.push(std.normalMap)
+        // v197: запомнить пару normal↔base (для прямоугольника)
+        if (std.map) nrmPairs.set(std.normalMap, std.map)
       }
     }
   }
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = ATLAS
-  const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, ATLAS, ATLAS)
-  const grid = Math.ceil(Math.sqrt(Math.max(1, texList.length)))
-  const cell = Math.floor(ATLAS / grid)
-  texList.forEach((tex, i) => {
-    const cx = (i % grid) * cell, cy = Math.floor(i / grid) * cell
-    try { ctx.drawImage(tex.image as CanvasImageSource, cx, cy, cell, cell) } catch { /* битая картинка — белая клетка */ }
-  })
+  // v197: атлас 2048 по умолчанию — исходники 1024×1024 уезжают
+  // целиком (раньше 6 текстур делили 1024-грид на клетки 341px)
+  // v200 «АДАПТИВНЫЙ АТЛАС»: размер канваса = фактическая площадь
+  // текстур модели (+15% на полки), а не всем по 2048 — массовое
+  // дерево с 2-3 текстурами 1024² получает 2048 без даунскейла,
+  // мелочь (папоротник 1×512) — свои 1024. Память GPU без пустоты.
+  let useSize = Math.max(atlasSize, texList.length > 2 ? 2048 : atlasSize)
+  {
+    let area = 0, maxW = 0, maxH = 0
+    for (const t of texList) {
+      const im = t.image as { width?: number; height?: number } | undefined
+      const w = Math.min(im?.width ?? 256, 2048), h = Math.min(im?.height ?? 256, 2048)
+      area += w * h; maxW = Math.max(maxW, w); maxH = Math.max(maxH, h)
+    }
+    let want = 1024
+    while (want < 4096 && want * want < area * 1.15) want *= 2
+    if (maxW <= 1024 && maxH <= 1024 && area * 1.15 <= 1024 * 1024) want = 1024
+    useSize = Math.min(2048, Math.max(useSize, want))
+  }
+  const base = packShelf(texList, useSize, true, blendSet)
+  const rect = base.rect
+  const canvas = base.canvas
   // v179: качество атласа — мипмапы обязательны (вдали не рябит)
   // NOTE: anisotropy выставит рендерер при первом рендере
   const atlasTex = new THREE.CanvasTexture(canvas)
   atlasTex.colorSpace = THREE.SRGBColorSpace
+  // v196 «ПИКСЕЛЬНЫЕ ДЕРЕВЬЯ»: анизотропная фильтрация — кора/листва
+  // под острым углом (взгляд вдоль ствола) больше не мылится в кашу;
+  // 8× — безопасный уровень для любых GPU (16× бывает с артефактами)
+  atlasTex.anisotropy = 8
 
   // геометрии: bake матрицы + ремап UV в клетку + цвет материала
   const geos: THREE.BufferGeometry[] = []
+  // v194 ДЕБАГ: UV-границы всех мешей (репорт после цикла)
+  const uvMin = [Infinity, Infinity], uvMax = [-Infinity, -Infinity]
   for (const m of meshes) {
     const std = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial
     const geo = m.geometry.clone()
+    // v190-ФИКС «ДЕРЕВЬЯ УШЛИ ВНИЗ/РАЗМЕРЫ»: у meshopt-GLB
+    // (KHR_mesh_quantization, gltfpack) POSITION — Int16 БЕЗ
+    // normalized (масштаб зашит в node.matrix), а NORMAL (SNORM8)
+    // и TEXCOORD (UNORM16) — С normalized=true. Ошибка v189:
+    //  1) applyMatrix4 шёл ДО конвертации: запись дробных значений
+    //     в Int16Array обрезала координаты (геометрия ломалась);
+    //  2) позиция умножалась на 1/32767 как нормализованная →
+    //     дерево сжималось в ~точку (низ у земли = «невидимо»).
+    // Теперь: СНАЧАЛА Float32 (с реальным флагом normalized из
+    // glTF-аксессора), ПОТОМ applyMatrix4 с матрицей узла
+    for (const an of ['position', 'normal', 'uv'] as const) {
+      const at = geo.attributes[an] as THREE.BufferAttribute | undefined
+      if (at && !(at.array instanceof Float32Array)) {
+        const src = at.array as Int16Array | Uint16Array | Int8Array | Uint8Array
+        const scale = (src instanceof Int8Array) ? 1 / 127
+          : (src instanceof Uint8Array) ? 1 / 255
+            : (src instanceof Uint16Array) ? 1 / 65535 : 1 / 32767
+        // v190: множитель только если аксессор normalized
+        // (glTF flag); POSITION у gltfpack — НЕ normalized,
+        // его масштаб живёт в node.matrix (applyMatrix4 ниже)
+        const k = at.normalized ? scale : 1
+        const f32 = new Float32Array(at.count * at.itemSize)
+        for (let i = 0; i < f32.length; i++) f32[i] = (src as unknown as number[])[i] * k
+        const re = new THREE.BufferAttribute(f32, at.itemSize)
+        re.needsUpdate = true
+        geo.setAttribute(an, re)
+      }
+    }
     geo.applyMatrix4(m.matrixWorld)
     const n = geo.attributes.position.count
     if (!geo.index) geo.setIndex(Array.from({ length: n }, (_, i) => i))
@@ -113,12 +436,85 @@ function packModel(root: THREE.Object3D): { geo: THREE.BufferGeometry; mat: THRE
     const hasMap = !!std.map && texList.length > 0
     if (hasMap) {
       const k = cellFor.get(std.map!)!
-      const cx = (k % grid) * cell, cy = Math.floor(k / grid) * cell
+      const rc = rect[k]
       const u = geo.attributes.uv.array as Float32Array
+      // v209 ФИКС ЛОЖНОГО ДЕТЕКТОРА: uvMin/uvMax раньше мерились на
+      // СЫРЫХ UV (до modulo-ремапа ниже) — честный tiling (u=[-1,58]
+      // у кустов-сканов) давал варнинг «УХОДИТ В БЕЛЫЕ КЛЕТКИ» хотя
+      // ремап строками ниже ЗАВОРАЧИВАЕТ его в клетку атласа. Теперь
+      // границы меряются ПОСЛЕ ремапа (общий цикл у needsUpdate):
+      // варнинг срабатывает только на РЕАЛЬНО ушедшие UV.
+      // v206 ФИКС «ВЗОРВАННЫЙ ЛЕС» (репорт юзера: «остальные 80% не
+      // выглядят как деревья» + скрин: рваные серо-белые осколки,
+      // зелёные кисти в воздухе). ЖИВОЙ UV-инспектор (proof-uv)
+      // нашёл корень: у части Sketchfab-сканов UV хранятся в
+      // 16-битной шкале 0..65535 (баг авторского экспорта из
+      // 3ds Max: FLOAT-аксессор, значения до 65535 — листья
+      // берёз-сканов, oak_savlod Object_2..12, twist_lod).
+      // Раньше модуль %-1 давал по ТАКИМ значениям псевдослучайный
+      // шум → листва рвалась в белые осколки, кроны «взрывались».
+      // ГИСТОГРАММА (proof-ab) УТОЧНИЛА: у этих мешей UV — ЦЕЛЫЕ
+      // ЧИСЛА (15784/15784 целых у twist, 1365/1365 у oak_savlod,
+      // 2600/2600 у листьев берёз): дробная часть утеряна при
+      // экспорте — развёртка НЕВОССТАНОВИМА (u%1≡0 → вся листва
+      // сэмплится в ОДНУ точку текстуры). Лечение: таким мешам UV
+      // ГЕНЕРИРУЕТСЯ по мировой позиции вершины (планарная XZ+Y
+      // раскладка с шумом) — листва/кора получают равномерное
+      // покрытие текстурой вместо точечного сэмпла.
+      let lMaxU = -Infinity, lMaxV = -Infinity, lMinU = Infinity, lMinV = Infinity
+      let intU = 0, intV = 0
       for (let i = 0; i < n; i++) {
-        // CanvasTexture flipY=true (как обычно у glTF) — v инвертируем
-        u[i * 2] = (cx + u[i * 2] * cell) / ATLAS
-        u[i * 2 + 1] = 1 - (cy + (1 - u[i * 2 + 1]) * cell) / ATLAS
+        if (u[i * 2] > lMaxU) lMaxU = u[i * 2]
+        if (u[i * 2] < lMinU) lMinU = u[i * 2]
+        if (u[i * 2 + 1] > lMaxV) lMaxV = u[i * 2 + 1]
+        if (u[i * 2 + 1] < lMinV) lMinV = u[i * 2 + 1]
+      }
+      for (let i = 0; i < n; i++) {
+        if (Math.abs(u[i * 2] - Math.round(u[i * 2])) < 0.005) intU++
+        if (Math.abs(u[i * 2 + 1] - Math.round(u[i * 2 + 1])) < 0.005) intV++
+      }
+      // «битая развёртка»: ≥90% целых И диапазон широкий (>50) —
+      // это утерянная дробная часть, а не честный тайлинг [0,1]
+      const brokenUV = n > 20 && intU >= n * 0.9 && intV >= n * 0.9
+        && (lMaxU - lMinU > 50 || lMaxV - lMinV > 50)
+      if (brokenUV) {
+        // процедурная UV: планарная раскладка по миру (XZ для
+        // «лежащих» поверхностей + Y в микс) с крупным шумом —
+        // каждый лист/кусок коры берёт СВОЙ участок текстуры.
+        // Позиции ещё ЛОКАЛЬНЫЕ (applyMatrix4 ниже) — берём их.
+        const p = geo.attributes.position.array as Float32Array
+        for (let i = 0; i < n; i++) {
+          const px = p[i * 3], py = p[i * 3 + 1], pz = p[i * 3 + 2]
+          // два «проецирования» в миксе: сверху (XZ) и сбоку (YZ) —
+          // крона объёмная, чистая планарность дала бы полосы
+          const uu = (px * 0.73 + pz * 0.31 + py * 0.11) % 1
+          const vv = (pz * 0.57 + py * 0.43 + px * 0.07) % 1
+          u[i * 2] = (rc.x + 0.5 + (((uu % 1) + 1) % 1) * (rc.w - 1)) / useSize
+          u[i * 2 + 1] = 1 - (rc.y + 0.5 + (1 - (((vv % 1) + 1) % 1)) * (rc.h - 1)) / useSize
+          if (u[i * 2] < uvMin[0]) uvMin[0] = u[i * 2]
+          if (u[i * 2] > uvMax[0]) uvMax[0] = u[i * 2]
+          if (u[i * 2 + 1] < uvMin[1]) uvMin[1] = u[i * 2 + 1]
+          if (u[i * 2 + 1] > uvMax[1]) uvMax[1] = u[i * 2 + 1]
+        }
+      } else {
+        // v206-ПРОМЕЖУТОЧНЫЙ случай: широкие UV (шкала 65535), но
+        // дробные (развёртка жива) — нормировка шкалы к [0,1]
+        const uScale = (lMaxU > 1000 || lMaxV > 1000 || lMinU < -1000 || lMinV < -1000) ? 1 / 65535 : 1
+        for (let i = 0; i < n; i++) {
+          // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 1): UV сканов ТАЙЛЯТСЯ
+          // (v=[0,10.09], u=[-0.96,2.91] — кора/листва повторяются по
+          // высоте). Modulo заворачивает tiling внутрь прямоугольника;
+          // полпикселя inset держит мипы от bleeding в соседа.
+          const uu = (((u[i * 2] * uScale) % 1) + 1) % 1
+          const vv = (((u[i * 2 + 1] * uScale) % 1) + 1) % 1
+          u[i * 2] = (rc.x + 0.5 + uu * (rc.w - 1)) / useSize
+          u[i * 2 + 1] = 1 - (rc.y + 0.5 + (1 - vv) * (rc.h - 1)) / useSize
+          // v209: границы ПОСЛЕ ремапа — детектор белых клеток честный
+          if (u[i * 2] < uvMin[0]) uvMin[0] = u[i * 2]
+          if (u[i * 2] > uvMax[0]) uvMax[0] = u[i * 2]
+          if (u[i * 2 + 1] < uvMin[1]) uvMin[1] = u[i * 2 + 1]
+          if (u[i * 2 + 1] > uvMax[1]) uvMax[1] = u[i * 2 + 1]
+        }
       }
       geo.attributes.uv.needsUpdate = true
     }
@@ -139,16 +535,101 @@ function packModel(root: THREE.Object3D): { geo: THREE.BufferGeometry; mat: THRE
     geos.push(geo)
   }
   const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
-  if (!merged) return null
+  // v194 ДЕБАГ → v209 ЧЕСТНЫЙ ДЕТЕКТОР: границы меряются ПОСЛЕ
+  // modulo-ремапа (в циклах выше) — срабатывание = РЕАЛЬНО ушедшие
+  // в белые клетки атласа UV, а не честный tiling сырой модели
+  if (isFinite(uvMin[0]) && (uvMin[0] < -0.001 || uvMax[0] > 1.001 || uvMin[1] < -0.001 || uvMax[1] > 1.001)) {
+    // v211: имя модели в варнинге (охота на «бумажные» деревья —
+    // какой именно прототип уходит в белые клетки атласа)
+    let nm = ''
+    root.traverse(o => { if (!nm && (o as THREE.Mesh).isMesh) nm = o.name || (root.name || '') })
+    console.warn('[atlas-dbg] UV ЗА ПРЕДЕЛАМИ [0,1] ПОСЛЕ РЕМАПА (реальные белые клетки): u=[' + uvMin[0].toFixed(2) + ',' + uvMax[0].toFixed(2) + '] v=[' + uvMin[1].toFixed(2) + ',' + uvMax[1].toFixed(2) + '] — модель уходит в чужие/пустые клетки атласа! [' + (root.name || nm) + ']')
+  }
+  if (!merged) {
+    // v193 ДИАГНОСТИКА: собрать подписи атрибутов — mergeGeometries
+    // возвращает null при НЕСОВПАДЕНИИ наборов; видно какой меш
+    pkNullReason = 'merge null: ' + geos.map(g2 => Object.keys(g2.attributes).sort().join('+')).slice(0, 200)
+    return null
+  }
+  // v194 ФИКС «БЕЛЫЕ ДЕРЕВЬЯ» (причина 2): листва сканов несёт
+  // альфу (alphaMode BLEND/MASK в GLB — GLTFLoader ставит
+  // transparent/alphaTest) — атлас теперь хранит её (прозрачный
+  // фон). Cutout вместо blend: 11К инстансов без сортировки
+  // прозрачности, дырки листвы честные. DoubleSide — ТОЛЬКО
+  // моделям с листвой (у стволов OPAQUE — лишний ×2 фрагментов)
+  let needsCutout = false
+  for (const m of meshes) {
+    const mats = Array.isArray(m.material) ? m.material : [m.material]
+    for (const mt of mats) {
+      const st = mt as THREE.MeshStandardMaterial
+      if (st.transparent || st.alphaTest > 0) needsCutout = true
+    }
+  }
   const mat = new THREE.MeshStandardMaterial({
     map: texList.length ? atlasTex : null,
     vertexColors: true,
     roughness: 0.9, metalness: 0,
+    alphaTest: needsCutout ? 0.4 : 0,
+    side: needsCutout ? THREE.DoubleSide : THREE.FrontSide,
   })
+  // v197 «ИСХОДНОЕ КАЧЕСТВО»: нормал-атлас. Каждая normal-карта
+  // рисуется в ПРЯМОУГОЛЬНИК СВОЕЙ baseColor-текстуры (соответствие
+  // material.map ↔ material.normalMap 1:1 у всех сканов — GLTF
+  // материалы несут пару). UV один на обе карты — шейдер three.js
+  // семплит normalMap той же uv1, ничего пересобирать не надо.
+  if (normalList.length) {
+    const nCanvas = document.createElement('canvas')
+    nCanvas.width = nCanvas.height = useSize
+    const nctx = nCanvas.getContext('2d')!
+    nctx.fillStyle = 'rgb(128,128,255)' // нейтральная нормаль
+    nctx.fillRect(0, 0, useSize, useSize)
+    let drawn = 0
+    for (const nrmTex of normalList) {
+      const pairBase = nrmPairs.get(nrmTex)
+      if (!pairBase) continue
+      const k = cellFor.get(pairBase)
+      if (k === undefined) continue
+      const rc = rect[k] // прямоугольник ПАРНОЙ baseColor
+      try { nctx.drawImage(nrmTex.image as CanvasImageSource, rc.x, rc.y, rc.w, rc.h); drawn++ } catch { /* битая — нейтральная */ }
+    }
+    if (drawn > 0) {
+      const nrmTex2 = new THREE.CanvasTexture(nCanvas)
+      nrmTex2.colorSpace = THREE.NoColorSpace
+      nrmTex2.anisotropy = 8
+      mat.normalMap = nrmTex2
+      mat.normalScale = new THREE.Vector2(1, 1)
+    }
+  }
+  // v186 «ГРАСС-ФЕЙД»: дистанционное растворение мелкой растительности
+  // (трава/кусты/мелкие камни) — как в AAA: геометрия остаётся в
+  // ячейках (фрустум каллит), но на 120-150 м от камеры фрагменты
+  // плавно исчезают, и на границе видимости нет «прыгающих точек».
+  // alphaTest-стиль (discard), не blend: сортировка не нужна
+  if (fade) {
+    mat.transparent = true
+    mat.onBeforeCompile = shader => {
+      shader.uniforms.uFadeNear = { value: 120 }
+      shader.uniforms.uFadeFar = { value: 150 }
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vFadeD;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vFadeD = distance(modelViewMatrix * instanceMatrix * vec4(0.0,0.0,0.0,1.0), vec4(0.0));`)
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vFadeD;\nuniform float uFadeNear;\nuniform float uFadeFar;')
+        .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+          float fadeA = 1.0 - smoothstep(uFadeNear, uFadeFar, vFadeD);
+          if (fadeA < 0.01) discard;
+          gl_FragColor.a *= fadeA;`)
+    }
+  }
   return { geo: merged, mat }
 }
 
-/** грузить набор (однократно); false — вне браузера или все битые */
+/** v195 ДИАГНОСТИКА БЕЛЫХ МОДЕЛЕЙ: внешний доступ к packModel
+ *  (debug-страница /debug-atlas рендерит оригинал vs упаковку) */
+export const _debugPack = (o: THREE.Object3D) => { try { return packModel(o, false) } catch { return null } }
+
+/** грузить набор (однократно); false — вне браузера или все загрузились */
 export function loadNatureKit(): Promise<boolean> {
   if (natPromise) return natPromise
   if (typeof window === 'undefined') {
@@ -158,14 +639,39 @@ export function loadNatureKit(): Promise<boolean> {
   natPromise = (async () => {
     const loader = getGLTFLoader()
     let ok = 0, packed = 0
-    // v179-ФИКС «ЗАГРУЗКА МИНУТЫ»: модели грузились ПОСЛЕДОВАТЕЛЬНО
-    // (каждая ждала распарса предыдущей — 15→78→100→136 с на 4 из
-    // 13). Секрет быстрых игр — ПАРАЛЛЕЛЬНЫЙ стриминг: все GLB
-    // качаются одновременно (браузер сам лимитирует 6 соединений),
-    // парс тоже перекрывается с сетью
-    await Promise.all(NATURE_FILES.map(async ({ key, file }) => {
+    const report = (m: string) => {
+      try { fetch('/api/diag', { method: 'POST', body: m }).catch(() => { }) } catch { }
+    }
+    // v189-ФИКС «ДЕРЕВЬЯ НЕ ГРУЗИЛИСЬ» (двухступенчатый):
+    // 1) GLTFLoader.loadAsync (FileLoader) в контексте приложения
+    //    зависал навсегда — ни onLoad, ни onError (сеть качала файлы
+    //    до конца; в изолированной странице тот же loadAsync работал).
+    //    Оружие грузится паттерном fetch()+parse() — природа теперь
+    //    тем же паттерном.
+    // 2) 37 одновременных parse() + упаковка атласов роняли вкладку
+    //    (headless OOM) и замораживали главный поток — теперь БАТЧАМИ
+    //    по 4 модели с таймаутом 30с на модель (герои-гиганты не
+    //    блокируют кит) и общим дедлайном 120с на весь кит.
+    const _t0 = performance.now()
+    const MODEL_TIMEOUT = 60_000
+    // v189: дедлайн 15 мин — на реальном браузере (GPU) кит занимает
+    // ~40-60с и дедлайн не срабатывает; на слабом CPU/headless софт-
+    // рендере парсинг 37 моделей тянется дольше — пусть дольше, но
+    // доедет (деревья появляются на ходу, матч уже идёт)
+    const KIT_DEADLINE = 900_000
+    const BATCH = 3
+    const loadOne = async ({ key, file }: { key: string; file: string }): Promise<void> => {
+      const _s = performance.now()
       try {
-        const g = await loader.loadAsync('/models/nature/' + file)
+        const res = await fetch('/models/nature/' + file)
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' для ' + file)
+        const buf = await res.arrayBuffer()
+        const g = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+          const tm = setTimeout(() => reject(new Error('parse timeout ' + (MODEL_TIMEOUT / 1000) + 's')), MODEL_TIMEOUT)
+          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
+        })
+        report('load ok: ' + key)
+        console.log('[nature-dbg] load ok', key, ((performance.now() - _s) / 1000).toFixed(1) + 's')
         const bb = new THREE.Box3().setFromObject(g.scene)
         const size = bb.getSize(new THREE.Vector3())
         const p: NatureProto = {
@@ -176,17 +682,65 @@ export function loadNatureKit(): Promise<boolean> {
         }
         if (!p.clip) {
           try {
-            const pk = packModel(g.scene)
-            if (pk) { p.packedGeo = pk.geo; p.packedMat = pk.mat; packed++ }
-          } catch { /* pack fail — клон-путь */ }
+            // v186: трава/кусты — с дистанционным фейдом (120-150 м)
+            const fade = key.startsWith('grass') || key.startsWith('bush')
+            const pk = packModel(g.scene, fade, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
+            if (pk) {
+              p.packedGeo = pk.geo; p.packedMat = pk.mat; packed++
+              // v189-ПАМЯТЬ: исходник больше не нужен — инстансится
+              // только упаковка. Диспозим геометрию/текстуры исходника
+              // (иначе 35 моделей держали ~1.5ГБ и вкладка умирала)
+              g.scene.traverse(o => {
+                const m = o as THREE.Mesh
+                if ((m as unknown as { isMesh?: boolean }).isMesh) {
+                  m.geometry?.dispose()
+                  const mats = Array.isArray(m.material) ? m.material : [m.material]
+                  for (const mat of mats) {
+                    const std = mat as THREE.MeshStandardMaterial
+                    std.map?.dispose()
+                    std.normalMap?.dispose()
+                    std.dispose()
+                  }
+                }
+              })
+            } else {
+              // v193 ДИАГНОСТИКА: «pack done» писалcя безусловно —
+              // pack-фейл был НЕВИДИМ (масс-инстансинг молча не
+              // работал, видны были только аним-клоны у Лугового =
+              // «в центре новые, вокруг старые»). Теперь честно.
+              report('pack NULL: ' + key + ' :: meshes=' + pkNullReason)
+              console.warn('[nature-dbg] pack NULL', key, pkNullReason)
+            }
+          } catch (pe) {
+            report('pack THROW: ' + key + ' :: ' + (pe as Error).message?.slice(0, 120))
+            console.warn('[nature-dbg] pack THROW', key, pe)
+          }
         }
         protos.set(key, p)
         ok++
+        console.log('[nature-dbg] pack done', key, ((performance.now() - _s) / 1000).toFixed(1) + 's')
+        // v193: P0-набор готов (первые 9 моделей кита) → можно
+        // свапать масс-лес, не дожидаясь героев и декора.
+        // Упавшая P0-модель вычёркивается из ожидания (свап не
+        // блокируется навсегда — рассадка возьмёт fallback из
+        // цепочки ключей): если упали ВСЕ, свап отменится сам
+        // (0 деревьев < порога 50% — страховка остаётся)
+        if (P0_KEYS.has(key)) { P0_KEYS.delete(key); p0Check() }
       } catch (e) {
+        report('load FAIL: ' + key + ' :: ' + (e as Error).message?.slice(0, 100))
         console.warn('[nature] load fail', key, (e as Error).message?.slice(0, 80))
+        // v193: упавшая P0-модель не блокирует свап
+        if (P0_KEYS.has(key)) { P0_KEYS.delete(key); p0Check() }
       }
-    }))
-    console.log('[nature] v179 кит (параллельно):', ok, 'моделей,', packed, 'упаковано (атлас+merge)')
+    }
+    for (let i = 0; i < NATURE_FILES.length; i += BATCH) {
+      if (performance.now() - _t0 > KIT_DEADLINE) { report('kit deadline hit at batch ' + i); break }
+      await Promise.all(NATURE_FILES.slice(i, i + BATCH).map(loadOne))
+      // v189: отдаём главный поток между батчами (рендер/сеть дышат)
+      await new Promise(r => setTimeout(r, 30))
+    }
+    report('kit done: ok=' + ok + ' packed=' + packed + ' за ' + ((performance.now() - _t0) / 1000).toFixed(1) + 's')
+    console.log('[nature] v189 кит (батчами по ' + BATCH + '):', ok, 'моделей,', packed, 'упаковано (атлас+merge), всего', ((performance.now() - _t0) / 1000).toFixed(1) + 's')
     for (const cb of natCbs) { try { cb() } catch (e) { console.warn(e) } }
     natCbs.length = 0
     return ok > 0
@@ -240,43 +794,66 @@ export function buildNatureInstance(key: string, heightM: number): THREE.Group |
 const _m4 = new THREE.Matrix4()
 const _v3 = new THREE.Vector3()
 
-/** v179: статичный инстанс через пул InstancedMesh — ВЕСЬ вид
- *  деревьев = 1 draw call. Возвращает true если поставлено. */
+/** v179→v185: статичный инстанс через ячеистый пул InstancedMesh.
+ * МЕШИ деревьев (высота >2.5 м) КАСТУЮТ ТЕНЬ, мелочь (трава/кусты/
+ * камни/пни) — нет: раньше каждый пул с castShadow=true отправлял в
+ * теневой проход и 12М трис травы, и 27М кустов — половина цены
+ * рендера уходила в тень от травинок. Возвращает true если поставлено. */
+/** v193 ДЕБАГ: почему placeNatureInstanced возвращает false */
+export const placeStats = { calls: 0, falseNoProto: 0, falsePoolFull: 0, ok: 0 }
+/** v193 ДЕБАГ: статус прототипов (packed?) для живой консоли */
+export function natureProtoStatus(): Record<string, { packed: boolean; h: number }> {
+  const out: Record<string, { packed: boolean; h: number }> = {}
+  for (const [k, p] of protos) out[k] = { packed: !!p.packedGeo, h: Math.round(p.h) }
+  return out
+}
+
 export function placeNatureInstanced(
   scene: THREE.Scene, key: string,
   x: number, z: number, groundY: number, heightM: number, sink = 0.15,
 ): boolean {
   const p = protos.get(key)
-  if (!p?.packedGeo || !p?.packedMat) return false
-  let pool = instPools.get(key)
+  placeStats.calls++
+  if (!p?.packedGeo || !p?.packedMat) { placeStats.falseNoProto++; return false }
+  const cell = cellIndex(x, z)
+  let cells = instPools.get(key)
+  if (!cells) { cells = new Map(); instPools.set(key, cells) }
+  let pool = cells.get(cell)
+  const castShadow = heightM > 2.5
   if (!pool) {
-    const im = new THREE.InstancedMesh(p.packedGeo, p.packedMat, 512)
-    im.count = 0
-    im.castShadow = true
-    im.receiveShadow = false
-    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    // инстансы по всему острову: единый bbox чанка не имеет смысла
-    im.frustumCulled = false
-    scene.add(im)
-    pool = { im, n: 0 }
-    instPools.set(key, pool)
+    pool = { im: mkCellMesh(scene, p, cell, castShadow), n: 0 }
+    cells.set(cell, pool)
   }
-  // v179: динамический рост пула (лес > 512 — расширяем ×2,
-  // копируя матрицы; дешевле, чем держать 4096 пустых сразу)
-  if (pool.n >= pool.im.count && pool.n >= 512) {
-    const bigger = new THREE.InstancedMesh(p.packedGeo, p.packedMat, pool.im.count * 2)
+  // v193 КОРНЕВОЙ ФИКС «В ЧЁМ ДЕЛО»: пул сравнивал занятость (n) с
+  // im.count — НАРИСОВАННЫМ количеством. Новый пул создаётся с
+  // count=0 (рисовать 0) при ёмкости 256 → первый же place ловил
+  // 0>=0 и блокировался: falsePoolFull=22270, ok=0 — масс-рассадка
+  // сканов ЧЕРЕЗ ИНСТАНСЫ НЕ РАБОТАЛА ВООБЩЕ (герои/лес/кусты
+  // ставились примитивами, а «новые в центре» = аним-клоны у
+  // спавна, им пулы не нужны). Сравнивать надо с ЁМКОСТЬЮ буфера:
+  // instanceMatrix.count — 256 у нового, 512 после роста.
+  const cap = pool.im.instanceMatrix.count
+  // v186: рост пула ×2 в пределах ячейки (копируем матрицы).
+  // Статическая растительность — БЕЗ DynamicDrawUsage: буферы
+  // не меняются после рассадки, GPU держит их в быстрой памяти
+  // (best practice: dynamic только для ежекадровых обновлений)
+  if (pool.n >= cap) {
+    const bigger = new THREE.InstancedMesh(p.packedGeo, p.packedMat, cap * 2)
     bigger.instanceMatrix.array.set(pool.im.instanceMatrix.array)
     bigger.count = pool.n
-    bigger.castShadow = true
+    bigger.castShadow = pool.im.castShadow
     bigger.receiveShadow = false
-    bigger.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-    bigger.frustumCulled = false
+    bigger.frustumCulled = true
+    // v195 ОПТИМИЗАЦИЯ: как и у новой ячейки — статичная матрица
+    bigger.matrixAutoUpdate = false
+    bigger.updateMatrix()
+    bigger.boundingSphere = new THREE.Sphere(cellCenter(cell), CELL_R)
     scene.remove(pool.im)
     pool.im.dispose()
     scene.add(bigger)
     pool.im = bigger
   }
-  if (pool.n >= pool.im.count) return false
+  if (pool.n >= pool.im.instanceMatrix.count) { placeStats.falsePoolFull++; return false }
   const s = heightM / p.h
   _m4.makeRotationY(Math.random() * Math.PI * 2)
   _m4.scale(_v3.set(s, s, s))
@@ -285,6 +862,7 @@ export function placeNatureInstanced(
   pool.n++
   pool.im.count = pool.n
   pool.im.instanceMatrix.needsUpdate = true
+  placeStats.ok++
   return true
 }
 
@@ -306,9 +884,97 @@ export function natureKeys(): string[] {
   return [...protos.keys()]
 }
 
-/** v179: итоговое число инстансов по видам (пруфы) */
+/** v185: итоговое число инстансов по видам (пруфы, сумма ячеек) */
 export function natureInstCounts(): Record<string, number> {
   const out: Record<string, number> = {}
-  for (const [k, v] of instPools) out[k] = v.n
+  for (const [k, cells] of instPools) {
+    let n = 0
+    for (const c of cells.values()) n += c.n
+    out[k] = n
+  }
   return out
+}
+
+/** v185: число ячеек-мешей (draw calls растительности) */
+export function natureCellMeshes(): number {
+  let n = 0
+  for (const cells of instPools.values()) n += cells.size
+  return n
+}
+
+/** v186 «ТЕНИ ПО ДИСТАНЦИИ»: раз в кадр (дёшево — ~64×9 итераций
+ *  по Map) включаем castShadow только у ячеек-мешей деревьев в
+ *  SHADOW_CELL_DIST от игрока. Теневая камера 300×300 м всё равно
+ *  не видит дальше — а вершинный теневой проход по 40К деревьев
+ *  ×2 рендера в кадр был бы главной причиной просадки. */
+export function updateNatureShadowCulling(playerX: number, playerZ: number): void {
+  const d2 = SHADOW_CELL_DIST * SHADOW_CELL_DIST
+  for (const cells of instPools.values()) {
+    for (const [cell, pool] of cells) {
+      if (!pool.im.castShadow && !pool.wasShadow) continue
+      const c = cellCenter(cell)
+      const dist2 = (c.x - playerX) ** 2 + (c.z - playerZ) ** 2
+      const want = dist2 < d2
+      if (want !== pool.im.castShadow) {
+        pool.im.castShadow = want
+        pool.wasShadow = true
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------
+// v188 «ЯЧЕИСТАЯ ВИДИМОСТЬ»: дистанционное скрытие ячеек-мешей
+// ЦЕЛИКОМ (im.visible=false) — главный фикс просадки при взгляде
+// ВНИЗ: фрустум при наклонённой камере видит ячейки на весь остров
+// (до 64 на вид), фрагментный фейд травы режет только пиксели,
+// а ВЕРШИННАЯ обработка всех инстансов шла по-полной. Теперь:
+//  • трава/кусты — видны только в 170 м (фейд 120-150 + запас);
+//  • пни/камни/ветки — 300 м (мелкий декор дальше не читается);
+//  • деревья — 700 м (дальше их прячет туман 950-1150 м).
+// Итерации: ~9 видов × ≤64 ячейки — копейки на фоне кадра.
+// ------------------------------------------------------------
+// v213 «FPS»: деревья — 500 м вместо 700 (дальше туман high 950
+// всё равно съедает детали, а вершинная нагрузка инстансов —
+// главная статья кадра: 58М трис при взгляде с высоты). −30%
+// дистанции ≈ −51% площади ≈ вдвое меньше деревьев в кадре.
+// v214 «ВЕРНУТЬ ДЕРЕВЬЯ БЕЗ ПОТЕРИ FPS»: возврат массы лиственных
+// (+3948 спотов × 13.4К трис) поднял кадр до 44.6М трис (пруф-зонд
+// v214_proof2). Бюджет — уровень v213-пруфа (15-23М): дальняя зона
+// в тумане 950 м не читается → 500 → 250 м (−75% видимой площади от v213).
+// Спавн-зона 250 м выглядит полной чащей, горизонт закрывает туман (low 620).
+const CELL_VIS_TREES = 250
+const CELL_VIS_SMALL = 170
+const CELL_VIS_DECOR = 300
+// ------------------------------------------------------------
+// v219 «АРЕНА» ИМПОСТОРЫ: заглушки-«картинки» деревьев вдали.
+// Как в больших онлайн-шутерах (Escape from Tarkov/Arena Breakout):
+// дальше ~250 м настоящие 3D-деревья скрыты (CELL_VIS_TREES), но
+// горизонт НЕ пустеет — на дальнем кольце стоят БИЛБОРДЫ-спрайты
+// (один InstancedMesh плоскостей, 1 draw call на вид). Крутя-
+// тся к камере (billboard), туман их растворяет к 1200 м.
+// Каждая заглушка — по силуэту прототипа: цвет кроны вида.
+// ------------------------------------------------------------
+// v220: ИМПОСТОРЫ ВЫРЕЗАНЫ. Репорт: «в фоне зелёные текстуры», FPS не
+// вырос. Причина: MeshBasicMaterial-плоскость БЕЗ текстуры силуэта —
+// это сплошной зелёный прямоугольник (не «картинка дерева»), а клетка
+// 250 м и так прячет деревья вместе с туманом. Возвращаем как было
+// в v218: скрытие клеток + туман, никаких заглушек.
+export function updateNatureImpostors(_dt: number, _scene: THREE.Scene | null, _px: number, _pz: number, _cx: number, _cz: number): void { /* v220: no-op — вырезано */ }
+export function disposeNatureImpostors(): void { /* v220: no-op */ }
+
+export function updateNatureCellVisibility(playerX: number, playerZ: number): void {
+  for (const [key, cells] of instPools) {
+    const isSmall = key.startsWith('grass') || key.startsWith('bush')
+    const isDecor = key.startsWith('stump') || key.startsWith('stones')
+      || key.startsWith('rock') || key.startsWith('dead')
+    const lim = isSmall ? CELL_VIS_SMALL : isDecor ? CELL_VIS_DECOR : CELL_VIS_TREES
+    const lim2 = lim * lim
+    for (const [cell, pool] of cells) {
+      const c = cellCenter(cell)
+      const dist2 = (c.x - playerX) ** 2 + (c.z - playerZ) ** 2
+      const want = dist2 < lim2
+      if (want !== pool.im.visible) pool.im.visible = want
+    }
+  }
 }
