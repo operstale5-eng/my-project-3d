@@ -505,14 +505,21 @@ export function loadVehicles(): Promise<boolean> {
   vehPromise = (async () => {
     if (!loader) loader = getGLTFLoader()
     let ok = 0
-    for (const kind of kinds) {
+    // v219 «АРЕНА»: ПАРАЛЛЕЛЬНАЯ загрузка (как nature v179.1) —
+    // сеть перекрывается с Draco-парсингом; последовательный цикл
+    // в headless растягивался на минуты (jeep-парс блокировал старт)
+    const L = loader!
+    const results = await Promise.allSettled(kinds.map(kind =>
+      L.loadAsync('/models/vehicles/' + VEH_FILES[kind]).then(g => ({ kind, g }))))
+    for (const r of results) {
+      if (r.status !== 'fulfilled') { console.warn('[vehicles3d] load fail', (r.reason as Error)?.message?.slice(0, 80)); continue }
       try {
-        const g = await loader.loadAsync('/models/vehicles/' + VEH_FILES[kind])
+        const { kind, g } = r.value
         const proto = parseProto(kind, g.scene)
         if (proto && proto.bodyParts.length + proto.wheels.length > 0) { protos.set(kind, proto); ok++ }
         else console.warn('[vehicles3d] no meshes in', VEH_FILES[kind])
       } catch (e) {
-        console.warn('[vehicles3d] load fail', kind, (e as Error).message?.slice(0, 80))
+        console.warn('[vehicles3d] parse fail', (e as Error).message?.slice(0, 80))
       }
     }
     for (const cb of vehCbs) { try { cb() } catch (e) { console.warn(e) } }

@@ -1026,6 +1026,93 @@ function buildFlare(): THREE.Group {
 }
 
 // ------------------------------------------------------------
+// v234 «СЕРЫЕ БЛОКИ В РУКЕ»: у стволов v93 «АРСЕНАЛ 15» НЕ БЫЛО
+// процедурных билдеров — если FPS-кит ещё не догрузился (или
+// играется без сети), вьюмодель падала в buildM416(): пистолет
+// П-250 выглядел ВИНТОВКОЙ из серых блоков. Здесь — честные
+// силуэты нужного класса (пистолет/винтовка/помпа), чтобы
+// фолбэк читался как правильное оружие, пока не придёт кит.
+// ------------------------------------------------------------
+
+/** компактный пистолет (П-250/G17/МК-23 — общий силуэт, разный размер) */
+function buildPistolCompact(len = 0.33, steelC = 0x43464a): THREE.Group {
+  const g = new THREE.Group()
+  const steel = M(steelC, 0.6, 0.38)
+  // затвор
+  box(g, steel, 0.036, 0.04, len * 0.62, 0, 0.03, -0.035)
+  // насечки затвора сзади
+  for (let i = 0; i < 4; i++) box(g, MAT.gunmetal, 0.038, 0.008, 0.008, 0, 0.028 + i * 0.009, 0.075)
+  // окно выброса
+  box(g, MAT.gunmetal, 0.038, 0.018, 0.04, 0.019, 0.033, -0.02)
+  // рамка
+  box(g, MAT.polymer, 0.033, 0.032, len * 0.45, 0, 0.0, -0.01)
+  // стволик/дуло
+  cyl(g, MAT.gunmetal, 0.008, 0.018, 0, 0.033, -len / 2 + 0.02)
+  // рукоять с насечкой
+  box(g, MAT.polymer, 0.032, 0.095, 0.048, 0, -0.058, 0.055, [0.2, 0, 0])
+  for (let i = 0; i < 3; i++) box(g, MAT.rubber, 0.034, 0.006, 0.05, 0, -0.03 - i * 0.014, 0.052 + i * 0.006)
+  // спусковая скоба + крючок
+  box(g, MAT.polymer, 0.024, 0.005, 0.04, 0, -0.026, 0.005)
+  box(g, MAT.polymer, 0.005, 0.026, 0.005, 0, -0.014, 0.025)
+  box(g, MAT.steel, 0.007, 0.018, 0.007, 0, -0.022, 0.012)
+  // прицелы
+  box(g, MAT.steel, 0.007, 0.011, 0.007, 0, 0.056, -len / 2 + 0.06)
+  box(g, MAT.steel, 0.018, 0.009, 0.007, 0, 0.054, 0.052)
+  addFlash(g, -len / 2)
+  return g
+}
+
+/** винтовка-автомат (L1A1/SCAR-H — общий силуэт) */
+function buildBattleRifle(tan = false): THREE.Group {
+  const g = new THREE.Group()
+  const bodyM = tan ? MAT.polymerTan : MAT.polymer
+  // ствольная коробка
+  box(g, MAT.gunmetal, 0.055, 0.06, 0.26, 0, 0.02, 0.02)
+  // планка пикатини
+  for (let i = 0; i < 6; i++) box(g, MAT.steel, 0.028, 0.01, 0.018, 0, 0.056, -0.09 + i * 0.04)
+  // цевьё
+  box(g, bodyM, 0.05, 0.052, 0.26, 0, 0.018, -0.24)
+  // ствол + пламегаситель
+  cyl(g, MAT.steel, 0.01, 0.24, 0, 0.02, -0.48)
+  cyl(g, MAT.gunmetal, 0.015, 0.06, 0, 0.02, -0.6)
+  // мушка
+  box(g, MAT.gunmetal, 0.011, 0.04, 0.011, 0, 0.05, -0.56)
+  // рукоять, магазин, скоба
+  box(g, bodyM, 0.04, 0.1, 0.05, 0, -0.08, 0.1, [0.25, 0, 0])
+  box(g, MAT.polymer, 0.036, 0.12, 0.06, 0, -0.1, -0.03, [0.1, 0, 0])
+  box(g, bodyM, 0.028, 0.007, 0.06, 0, -0.05, 0.03)
+  // приклад с трубой
+  cyl(g, bodyM, 0.02, 0.14, 0, 0.005, 0.2, 'z')
+  box(g, bodyM, 0.048, 0.085, 0.06, 0, -0.008, 0.29)
+  box(g, MAT.rubber, 0.05, 0.09, 0.014, 0, -0.008, 0.325)
+  addFlash(g, -0.64)
+  return g
+}
+
+/** помповое ружьё с деревом (Ромео/Кольт-1873 — общий силуэт) */
+function buildWoodShotgun(): THREE.Group {
+  const g = new THREE.Group()
+  // ствол + труба магазина
+  cyl(g, MAT.gunmetal, 0.014, 0.5, 0, 0.035, -0.2)
+  cyl(g, MAT.gunmetal, 0.011, 0.4, 0, 0.005, -0.17)
+  // цевьё деревянное (помпа)
+  box(g, MAT.wood, 0.05, 0.05, 0.16, 0, 0.005, -0.15)
+  for (let i = 0; i < 5; i++) box(g, MAT.woodDark, 0.052, 0.008, 0.012, 0, 0.005, -0.21 + i * 0.03)
+  // коробка
+  box(g, MAT.gunmetal, 0.045, 0.06, 0.16, 0, 0.02, 0.08)
+  // приклад
+  box(g, MAT.wood, 0.042, 0.075, 0.2, 0, 0.0, 0.26, [0.12, 0, 0])
+  box(g, MAT.rubber, 0.046, 0.09, 0.014, 0, -0.005, 0.365)
+  // рукоять-шейка
+  box(g, MAT.wood, 0.038, 0.05, 0.07, 0, -0.04, 0.16, [0.3, 0, 0])
+  // спусковая скоба
+  box(g, MAT.steel, 0.024, 0.005, 0.05, 0, -0.045, 0.06)
+  box(g, MAT.steel, 0.005, 0.03, 0.005, 0, -0.032, 0.08)
+  addFlash(g, -0.46)
+  return g
+}
+
+// ------------------------------------------------------------
 // Реестр моделей (материалы кэшируются, геометрии создаются
 // заново — безопасно при dispose между матчами)
 // ------------------------------------------------------------
@@ -1043,6 +1130,14 @@ const BUILDERS: Record<string, () => THREE.Group> = {
   saiga12: buildSaiga12, // v30 «ВЕТЕР»
   crossbow: buildCrossbow, // v31 «ЗАСОВ»
   flare: buildFlare, // v61 «ЗАРНИЦА»
+  // v234 «СЕРЫЕ БЛОКИ В РУКЕ»: стволы v93/v85 без билдера падали
+  // в buildM416() — пистолет выглядел винтовкой из серых блоков
+  g17: () => buildPistolCompact(0.31, 0x39404a),      // Г-17
+  p250: () => buildPistolCompact(0.33, 0x2e2e30),     // П-250 «КОМПАКТ»
+  colt: buildWoodShotgun,                              // «КОЛЬТ» 1873 (ружьё-рукоять)
+  l1a1: () => buildBattleRifle(false),                 // L1A1 СЛР
+  scarh: () => buildBattleRifle(true),                 // SCAR-H (тан)
+  romero: buildWoodShotgun,                            // «РОМЕО» помпа
 }
 
 // ------------------------------------------------------------
@@ -1074,13 +1169,42 @@ function mergeWeaponMeshes(g: THREE.Group) {
   const mats: THREE.Material[] = []
   const geos: THREE.BufferGeometry[] = []
   for (const [mat, list] of byMat) {
-    geos.push(list.length === 1 ? list[0] : mergeGeometries(list, false)!)
+    // v198 БАГФИКС «движок не создался»: у аним-оружия часть мешей
+    // несёт skin/morph-атрибуты, часть нет — mergeGeometries(list)
+    // возвращал null, внешний merge падал «morphAttributes of
+    // null» и УБИВАЛ конструктор Game. Нормализуем набор атрибутов:
+    // у статичного прототипа нужны только position/normal/uv.
+    const norm = list.map(g => {
+      const c = g.clone()
+      for (const key of Object.keys(c.attributes)) {
+        if (key !== 'position' && key !== 'normal' && key !== 'uv') c.deleteAttribute(key)
+      }
+      return c
+    })
+    const m2 = list.length === 1 ? norm[0] : mergeGeometries(norm, false)
+    if (!m2) continue // несовместимые — пропускаем (не роняем движок)
+    geos.push(m2)
     mats.push(mat)
   }
-  const mergedGeo = mergeGeometries(geos, true)!
-  const mesh = new THREE.Mesh(mergedGeo, mats)
-  mesh.name = 'merged'
-  g.add(mesh)
+  if (geos.length === 1) {
+    const mesh = new THREE.Mesh(geos[0], mats[0])
+    mesh.name = 'merged'
+    g.add(mesh)
+  } else if (geos.length > 1) {
+    const mergedGeo = mergeGeometries(geos, true)
+    if (mergedGeo) {
+      const mesh = new THREE.Mesh(mergedGeo, mats)
+      mesh.name = 'merged'
+      g.add(mesh)
+    } else {
+      // крайний случай: не склеилось — по отдельности (не роняем игру)
+      for (let i = 0; i < geos.length; i++) {
+        const mesh = new THREE.Mesh(geos[i], mats[i])
+        mesh.name = 'merged'
+        g.add(mesh)
+      }
+    }
+  }
   for (const m of parts) {
     m.parent?.remove(m)
     m.geometry.dispose()

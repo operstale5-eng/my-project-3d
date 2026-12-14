@@ -15,6 +15,7 @@ import RadioPanel from './RadioPanel'
 import InventoryUI from './InventoryUI'
 import EndScreen from './EndScreen'
 import MainMenu from './MainMenu'
+import LoadingScreen from './LoadingScreen'
 
 declare global {
   interface Window { __gameRef?: { current: Game | null } }
@@ -78,8 +79,14 @@ export default function GameShell() {
   // ------------------------------------------------------------
   // Запуск матча: игра создаётся в эффекте ниже после монтирования канваса
   // v75 «СВОБОДНЫЙ МИР»: тот же конвейер, но settings.mode='free'
+  // v196 «ЭКРАН ЗАГРУЗКИ»: матч стартует через гейт загрузки
+  // (оружие + масс-лес P0) — как просил юзер: «при старте всё
+  // загрузилось». Кнопка «ИГРАТЬ СЕЙЧАС» пропускает ожидание.
   // ------------------------------------------------------------
-  const startMatch = useCallback((mode?: 'br' | 'free') => {
+  const [loadingGate, setLoadingGate] = useState(false)
+  const pendingModeRef = useRef<'br' | 'free' | null>(null)
+
+  const launchMatch = useCallback((mode: 'br' | 'free') => {
     if (gameRef.current) {
       gameRef.current.dispose()
       gameRef.current = null
@@ -92,7 +99,7 @@ export default function GameShell() {
     // зоны: классический бой выглядел «заменённым». Теперь «НАЧАТЬ МАТЧ»
     // всегда явно ставит 'br' — 30 бойцов, зона, самолёт; «СВОБОДНЫЙ МИР»
     // остаётся ОТДЕЛЬНОЙ кнопкой (записывается при каждом входе).
-    useGameStore.getState().setSettings({ mode: mode ?? 'br' })
+    useGameStore.getState().setSettings({ mode })
     // v15 БАГФИКС «прошлый матч протекает в новый»: HP/патроны/килл-фид
     // и тосты прошлого матча оставались на экране первые секунды нового
     resetTransient()
@@ -104,6 +111,18 @@ export default function GameShell() {
     setGameKey(k => k + 1)
     setScreen('game')
   }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused, resetTransient])
+
+  const beginGame = useCallback(() => {
+    const mode = pendingModeRef.current ?? 'br'
+    pendingModeRef.current = null
+    setLoadingGate(false)
+    launchMatch(mode)
+  }, [launchMatch])
+
+  const startMatch = useCallback((mode?: 'br' | 'free') => {
+    pendingModeRef.current = mode ?? 'br'
+    setLoadingGate(true)
+  }, [])
 
   // ------------------------------------------------------------
   // v177 «МУЗЫКА МЕНЮ»: тёмный военный эмбиент (Arena Breakout-
@@ -202,6 +221,8 @@ export default function GameShell() {
     // логируем и живём дальше; ЛАВИНА (120 подряд, ~2 с) — движок
     // останавливаем и честно показываем панель сбоя
     let frameErrors = 0
+    // v206 «290 ВТ»: метка прошлого отрисованного кадра (кап 60 FPS)
+    let lastFrame = 0
 
     const loop = () => {
       const g = gameRef.current
@@ -210,6 +231,26 @@ export default function GameShell() {
         // в режиме наблюдателя матч жив — ввод игрока отключён, но ESC работает
         const anyUi = st.inventoryOpen || st.mapOpen || st.paused
           || (st.result !== null && !st.spectating)
+        // v206 «290 ВТ» (репорт юзера: «начал греться, потребляет
+        // 290 Вт, такого не было даже в больших играх»): игра
+        // рендерила БЕЗ КАПА — на мониторе 144/165 Гц (или в
+        // headless-превью с частотой хоста) RAF гнал кадры на
+        // пределе GPU весь матч, каждый кадр с полным теневым
+        // проходом. Никакой «маленькая игра не может так» — может:
+        // без капа FPS любая WebGL-сцена выжигает карту, как майнер.
+        // Лечение: (1) КАП 60 FPS — глаза больше не различают, а
+        // GPU получает 40%+ времени простоя (на 144-Гц мониторе
+        // было 144 кадра → стало 60 = в 2.4 раза меньше энергии);
+        // (2) вкладка скрыта (alt-tab) — рендер стоп, живут только
+        // RAF-тики; (3) итоговый экран/инвентарь — карта/мир
+        // продолжают рисоваться (игрок их видит позади UI)
+        const now = performance.now()
+        const MIN_FRAME_MS = 1000 / 60 + 0.5
+        if (now - lastFrame < MIN_FRAME_MS) {
+          rafRef.current = requestAnimationFrame(loop)
+          return
+        }
+        lastFrame = now
         if (anyUi) {
           g.player.keys = {}
           g.player.firing = false
@@ -222,6 +263,13 @@ export default function GameShell() {
         // гранаты жили при открытом меню паузы — игрока могли убить
         // «во время паузы». Пауза теперь ДЕЙСТВИТЕЛЬНО замораживает
         // матч (инвентарь и карта, как в PUBG, игру НЕ ставят)
+        // v206 «290 ВТ»: вкладка скрыта (alt-tab) — скипаем апдейт и
+        // рендер: RAF продолжает жить (вернёмся без чёрного экрана),
+        // но GPU не рендерит невидимую сцену
+        if (document.hidden) {
+          rafRef.current = requestAnimationFrame(loop)
+          return
+        }
         if (!st.paused) {
           try {
             g.update()
@@ -552,6 +600,9 @@ export default function GameShell() {
     setInventoryOpen(false)
     setMapOpen(false)
     setScreen('menu')
+    // v196: возврат в меню гасит экран загрузки (если был вызван
+    // выход из паузы при открытом гейте — не показывать его снова)
+    setLoadingGate(false)
     document.exitPointerLock?.()
   }
 
@@ -559,6 +610,7 @@ export default function GameShell() {
   return (
     <div className="fixed inset-0 bg-black">
       {screen === 'menu' && <MainMenu onStart={startMatch} />}
+      {loadingGate && screen === 'menu' && <LoadingScreen onEnter={beginGame} />}
 
       {screen === 'game' && (
         <>

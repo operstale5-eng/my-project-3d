@@ -6,7 +6,8 @@
 
 import { useEffect, useState } from 'react'
 import { useGameStore } from '@/store/gameStore'
-import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor } from '@/lib/game/constants'
+import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor, GAME_VERSION } from '@/lib/game/constants'
+import CoopTab from './CoopTab'
 
 export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') => void }) {
   const stats = useGameStore(s => s.stats)
@@ -18,7 +19,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
     } catch { /* noop */ }
     return 'ИГРОК'
   })
-  const [tab, setTab] = useState<'main' | 'controls' | 'settings'>('main')
+  const [tab, setTab] = useState<'main' | 'controls' | 'settings' | 'online' | 'coop'>('main')
 
   useEffect(() => {
     try { window.localStorage.setItem('br_nick', nickname) } catch { /* noop */ }
@@ -51,7 +52,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
 
       {/* верхняя полоса */}
       <header className="relative z-10 flex items-center justify-between px-6 py-3 border-b border-white/10">
-        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v16.0 «ЗАПРАВКА»</div>
+        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · {GAME_VERSION}</div>
         <div className="text-xs text-white/50">
           <span className="text-green-400">●</span> ЛОКАЛЬНЫЙ РЕЖИМ · БЕЗ СЕТИ
         </div>
@@ -152,6 +153,12 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
                   <button onClick={() => setTab('settings')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-white/15 text-white/70 hover:border-white/40 transition-colors">
                     НАСТРОЙКИ
                   </button>
+                  <button onClick={() => setTab('coop')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-green-500/40 text-green-200/90 hover:border-green-400/70 transition-colors">
+                  КООП (P2P)
+                </button>
+                <button onClick={() => setTab('online')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-amber-500/40 text-amber-200/90 hover:border-amber-400/70 transition-colors">
+                    ОНЛАЙН
+                  </button>
                 </div>
               </>
             )}
@@ -199,6 +206,9 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
                 </label>
               </div>
             )}
+
+            {tab === 'online' && <OnlineTab onBack={() => setTab('main')} />}
+            {tab === 'coop' && <CoopTab onBack={() => setTab('main')} nick={nickname} />}
           </div>
 
           {/* Правая колонка — звание, статистика и арсенал */}
@@ -302,6 +312,70 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
         <span>ОФЛАЙН · ВСЁ СЧИТАЕТСЯ ЛОКАЛЬНО В БРАУЗЕРЕ</span>
         <span>ОРИГИНАЛЬНАЯ ИГРА В ЖАНРЕ BATTLE ROYALE</span>
       </footer>
+    </div>
+  )
+}
+
+// ============================================================
+// v196 «ОНЛАЙН»: новости обновлений + каталог локаций острова.
+// Данные идут с /api/online (сервер игры, обновляется с релизами);
+// офлайн-режим не ломается — панель просто скажет «нет сети».
+// ============================================================
+interface OnlineData {
+  version: string
+  released: string
+  news: { date: string; title: string; text: string }[]
+  locations: { name: string; desc: string; x: number; z: number }[]
+}
+
+function OnlineTab({ onBack }: { onBack: () => void }) {
+  const [data, setData] = useState<OnlineData | null>(null)
+  const [err, setErr] = useState(false)
+  useEffect(() => {
+    fetch('/api/online')
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
+      .then((d: OnlineData) => setData(d))
+      .catch(() => setErr(true))
+  }, [])
+  return (
+    <div className="bg-black/40 border border-amber-500/25 rounded-lg p-4 space-y-4">
+      <div className="flex justify-between items-center">
+        <span className="text-sm font-bold text-amber-200">ОНЛАЙН · НОВОСТИ И КАРТА</span>
+        <button onClick={onBack} className="text-xs text-white/50 hover:text-white">← назад</button>
+      </div>
+      {err && (
+        <div className="text-xs text-white/50 border border-white/10 rounded p-3">
+          Нет связи с сервером новостей — игра полностью работает офлайн.
+        </div>
+      )}
+      {data && (
+        <>
+          <div className="flex items-center gap-2 text-[11px] text-amber-300/90">
+            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+            версия {data.version} от {data.released}
+          </div>
+          <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+            {data.news.map(n => (
+              <div key={n.date + n.title} className="border border-white/10 rounded p-2.5">
+                <div className="text-[10px] text-white/40">{n.date}</div>
+                <div className="text-xs font-bold text-yellow-100">{n.title}</div>
+                <div className="text-[11px] text-white/60 leading-relaxed mt-0.5">{n.text}</div>
+              </div>
+            ))}
+          </div>
+          <div>
+            <div className="text-xs font-bold text-yellow-100 mb-1.5">ЛОКАЦИИ ОСТРОВА ({data.locations.length})</div>
+            <div className="grid grid-cols-1 gap-1 max-h-40 overflow-y-auto pr-1">
+              {data.locations.map(l => (
+                <div key={l.name} className="flex justify-between gap-2 text-[11px] border border-white/10 rounded px-2 py-1.5">
+                  <span className="font-bold text-white/80">{l.name}</span>
+                  <span className="text-white/50 text-right">{l.desc}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }

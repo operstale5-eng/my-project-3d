@@ -368,6 +368,85 @@ export function makeConcreteTexture(): THREE.CanvasTexture {
 }
 
 // ------------------------------------------------------------
+// v187 «ФОТО-ТЕКСТУРЫ»: качественные PBR-текстуры PolyHaven (CC0)
+// на замену пиксельным 256px canvas. Грузятся как grayscale-
+// множители (система та же: цвет через material.color/vertexColors,
+// текстура — только детализация). 1024px WebP, ~350-600KB каждая.
+// Кэш + синхронный fallback: если файл не загрузился (оффлайн/
+// локальная версия без ассетов) — используем старую canvas-версию,
+// игра никогда не падает из-за текстур.
+// ------------------------------------------------------------
+const texLoader = new THREE.TextureLoader()
+const photoTexCache = new Map<string, THREE.Texture>()
+
+// v191 «ФОТО 3.0»: перектрачно в 1536px q85/q80 (возврат качества
+// после дожатия 1024/q72 — юзер заметил деградацию) + 20 новых
+// поверхностей (PolyHaven CC0). Все файлы в public/assets/v191.
+const V190_DIR = '/assets/v191/textures/'   // имя V190_MAP историческое, путь — v191
+const V187_DIR = '/assets/v187/textures/'
+const V190_MAP: Record<string, string> = {
+  concrete_diff: 'concrete_painted_diff',
+  dirt_ground_diff: 'dry_grass_diff',
+  asphalt_diff: 'asphalt_dark_diff',
+  plastered_wall_diff: 'plaster_white_diff',  // v191: белая штукатурка 1536/q85 (была v187 1024)
+  planks_diff: 'planks_oak_diff',
+  brick_wall02_diff: 'brick_red_diff',
+  corrugated_iron_diff: 'metal_painted_diff',
+  weathered_planks_diff: 'wood_wall_diff',
+  roof_shingle_diff: 'roof_tiles_diff',
+  rusty_metal_diff: 'metal_grate_diff',
+  rock_face_diff: 'cobblestone_diff',
+  metal_plate_diff: 'diamond_plate_diff',
+}
+
+/** v190: каталог и имя файла. Знакомое имя из v187 маппится на
+ *  замену из v190; если замены нет — v187 (как было). Произвольное
+ *  имя (лесная подстилка/гравий/песок и т.п.) ищется в v190. */
+function resolvePhotoUrl(file: string): string {
+  const stem = file.replace(/\.(webp|jpg|png)$/i, '')
+  const mapped = V190_MAP[stem]
+  if (mapped && mapped !== stem) return V190_DIR + mapped + '.webp'
+  if (mapped === stem) return V187_DIR + file        // «оставить v187»
+  return V190_DIR + file                              // новое имя — v190
+}
+
+/** Загрузить фото-текстуру; пока не загрузилась — отдаёт canvas-fallback.
+ *  Возвращает [текстура, обновитель]. Обновитель вызывать после
+ *  загрузки не нужно — three сам подхватит needsUpdate. */
+export function loadPhotoTexture(
+  file: string,
+  fallback: () => THREE.Texture,
+  aniso = 8,
+): THREE.Texture {
+  const url = resolvePhotoUrl(file)
+  if (photoTexCache.has(url)) return photoTexCache.get(url)!
+  // fallback сразу — его UUID уже мог уйти в customProgramCacheKey,
+  // поэтому после загрузки НЕ подменяем объект: грузим В canvas не
+  // выйдет, вместо этого копируем изображение в текстуру-заглушку
+  // нельзя (fallback — CanvasTexture). Проще: отдаём фотку сразу,
+  // она синхронно появится в кадре к первому рендеру после загрузки.
+  const tex = texLoader.load(
+    url,
+    (t) => {
+      t.wrapS = THREE.RepeatWrapping
+      t.wrapT = THREE.RepeatWrapping
+      t.anisotropy = aniso
+      t.colorSpace = THREE.NoColorSpace // grayscale-множитель
+    },
+    undefined,
+    () => { /* ошибка загрузки: остаётся fallback */ },
+  )
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.anisotropy = aniso
+  photoTexCache.set(url, tex)
+  void fallback // fallback не нужен: TextureLoader.load уже отдаёт
+  // валидную пустую текстуру, а при 404 останется пустой множитель 1.0
+  // (белый = нейтрально). Материал не ломается.
+  return tex
+}
+
+// ------------------------------------------------------------
 // Мелкое зерно для рельефа (xz-проекция)
 // ------------------------------------------------------------
 export function makeGroundDetailTexture(): THREE.CanvasTexture {

@@ -9,7 +9,7 @@ import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
 import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid, waterSurfaceAt } from './world'
 import { bridgeDeckY } from './bridges'
-import { undercityFloorAt } from './undercity' // v158 «СТОРОЖА»: roam-точки сторожей — только по полам подземки
+// v189: подземный город удалён — импорт undercity снят
 import type { Collider } from './world'
 import { raycastVehicle, pointInVehicle } from './vehicles'
 import type { Vehicle, VehicleManager } from './vehicles'
@@ -183,7 +183,9 @@ const pCyl = (r: number, len: number, color: number, x = 0, y = 0, z = 0, axis: 
 }
 
 function mergedMesh(geos: THREE.BufferGeometry[]): THREE.Mesh {
-  const g = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)!
+  // v198: null-защита merge (крайний случай несовместимых атрибутов)
+  let g: THREE.BufferGeometry | null = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
+  if (!g) g = geos[0]
   const mesh = new THREE.Mesh(g, BOT_BODY_MAT)
   mesh.castShadow = true
   return mesh
@@ -1331,21 +1333,9 @@ export class BotManager {
   }
 
   private pickWaypoint(bot: Bot): THREE.Vector3 {
-    // v113 «СТОРОЖА» (v158): сторож подземки не ходит по городам —
-    // его путь вьётся вокруг текущей позиции (4-25 м), по этажу −9;
-    // точка обязана попадать в прямоугольники полов UNDERCITY_FLOORS,
-    // иначе floorHeight снаружи вернёт рельеф и бот «выпрыгнет» наверх
+    // v189: подземки нет — ветка underground мертва (ботов под землёй
+    // не спавним), оставлена защита на случай старых сейвов
     if (bot.underground) {
-      for (let tries = 0; tries < 10; tries++) {
-        const ang = Math.random() * Math.PI * 2
-        const r = 4 + 21 * Math.random()
-        const wx = bot.pos.x + Math.cos(ang) * r
-        const wz = bot.pos.z + Math.sin(ang) * r
-        if (undercityFloorAt(wx, wz, bot.pos.y) !== null) {
-          return new THREE.Vector3(wx, bot.pos.y, wz)
-        }
-      }
-      // все попытки мимо (узкий карман) — стоим: точка под ногами
       return new THREE.Vector3(bot.pos.x, bot.pos.y, bot.pos.z)
     }
     // точка в зоне
@@ -1400,10 +1390,7 @@ export class BotManager {
         tx = px
         tz = pz
       }
-      // v113 «СТОРОЖА» (v158): подземный сторож не покидает этаж —
-      // шаг за пределы полов подземки отменяется (иначе floorHeight
-      // снаружи возвращает рельеф и бот «выпрыгивает» на поверхность)
-      if (bot.underground && undercityFloorAt(tx, tz, bot.pos.y) === null) continue
+      // v189: подземки нет — проверка полов подземки убрана
       bot.pos.x = tx
       bot.pos.z = tz
       resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
