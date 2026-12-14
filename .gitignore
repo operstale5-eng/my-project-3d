@@ -28,6 +28,12 @@ download/*
 !download/v224_каталог_звуков.html
 !download/v224_постройки_для_замены.html
 !download/v224_ссылки_на_постройки.md
+# v235: пруфы релиза — в git (зип и крупные снимки остаются вне git)
+!download/v235_пруф_модели_лута.jpg
+!download/v235_пруф_аудит.json
+!download/v235_тест_логики.txt
+!download/v235_модели_лицензии.txt
+!download/v235_релиз_проверка.txt
 
 
 # краш-мусор ffmpeg (155М ELF-дамп)
@@ -39,3 +45,5 @@ core
 pistol_shot.ogg
 .sftokenc
 upload/*.mp4
+# v235: дистрибутив (310 МБ) лежит только в download/ и в релизе GitHub
+/StalnoyRevers-win_x64_*.zip

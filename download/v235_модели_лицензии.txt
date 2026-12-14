@@ -1,0 +1,99 @@
+ЛИЦЕНЗИИ 3D-МОДЕЛЕЙ SKETCHFAB В ИГРЕ «СТАЛЬНОЙ РЕВЕРС» (v235)
+Источник: api.sketchfab.com/v3/models/{uid}, проверено скриптом scripts/v235_licences.py
+
+f1.glb                     Russian F1 grenade (GAME READY)
+    автор: Oak Klein | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/russian-f1-grenade-game-ready-7f43e31f5f764738b79c5e8757ef153e
+grenade_rgd_5.glb          Grenade RGD-5
+    автор: soviyy | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/grenade-rgd-5-4c1f569a73de4207a29157afcefb61d6
+stun.glb                   Stun Grenade
+    автор: Silvan Junior | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/stun-grenade-7875a1ee978d4ad0bcf3b263147d7b24
+ammo9.glb                  Ammo Box 9MM
+    автор: Aparicio Silva 3D | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/ammo-box-9mm-0d7999325e6d4007b17e6c57e9464bdb
+ammo40.glb                 Ammo box .40
+    автор: Aparicio Silva 3D | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/ammo-box-40-2033f98265fb45f3a50e99b8d73cbbf4
+ammo_old.glb               Old Military Crate
+    автор: Console Art Cybernetic | лицензия: Free Standard | Under basic restrictions, use worldwide, on all types of media, commercially or not, and in all types of derivative works
+    https://sketchfab.com/3d-models/old-military-crate-563631fb7223460cabdb97bc788739a5
+ammo_stack.glb             Stacked Vintage Military Ammunition Crates
+    автор: mana5677 | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/stacked-vintage-military-ammunition-crates-ee3973e08bb54f35832261480fc4489d
+ammo_box.glb               AMMO BOX
+    автор: miskinrahul | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/ammo-box-69e948afac224745a943db329407d746
+med_bottle.glb             Medicine bottle
+    автор: moatazbahaa.mb | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/medicine-bottle-44701958387b4a9f8ec76d125473c567
+morphine.glb               Pill Bottle_Morphine medicine bottle_3_MB
+    автор: Mehdi Shahsavan | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/pill-bottle-morphine-medicine-bottle-3-mb-78cd0ddf66654467b4aef48e0634f1b5
+first_aid_box.glb          First Aid Kit Box first aid
+    автор: meipal | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/first-aid-kit-box-first-aid-9be7228c7dfa4ec08e8dbfea5cbd5b39
+aid_kit_ai.glb             Russian first aid kit v3
+    автор: BarnusModels | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/russian-first-aid-kit-v3-e1ed07c08d2044ecb841d938c275a799
+pill_bottle.glb            Pill Bottle
+    автор: nomercy.rms | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/pill-bottle-4b470d0ca2de4cb1b03d741111c89ab3
+pacans.glb                 Post- Apocalyptic Canned Foods
+    автор: Jungle Jim | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/post-apocalyptic-canned-foods-d1fff02abaac4e68bd8b800cbf0a2c96
+canned_food.glb            Canned+Food
+    автор: eyes360vr | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/cannedfood-38115022beba42b7a1113d5c28746121
+hexaberry_soda.glb         HexaBerry Soda Cans
+    автор: hexabear2020 | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/hexaberry-soda-cans-96aa6a20264848ab9c5be2478594ec44
+soda_cans.glb              Soda Cans
+    автор: Yanez Designs | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/soda-cans-4e0be610db9646929d8be84491f1a72f
+knife1.glb                 Hunting Knife
+    автор: re1monsen | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/hunting-knife-336801cf51f74a16aa0b0b39d4bae69b
+knife2.glb                 Hunting Knife
+    автор: Moonlightlll | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/hunting-knife-8198fa4850f4432ab43e9fa4e42710cb
+jerry_can.glb              Jerry Can
+    автор: Rusty-exe | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/jerry-can-994fb5dd43dd47a0972abcd4e0270a29
+backpack.glb               Backpack
+    автор: typhomnt | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/backpack-5655596f9efe47deb09df57a79b44e04
+flashlight.glb             Flashlight
+    автор: Brandon Funk | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/flashlight-336e74f39d304d748bc4cafe4670c090
+walkie_talkie_baofeng.glb  Walkie-Talkie Baofeng MAXRadio
+    автор: James_J | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/walkie-talkie-baofeng-maxradio-6911c8e2419242f69574bbc748a73793
+handheld_portable_radio.glb Handheld Portable Radio – Walkie Talkie
+    автор: Andrzej Borkowski | лицензия: CC Attribution-NonCommercial | Author must be credited. No commercial use.
+    https://sketchfab.com/3d-models/handheld-portable-radio-walkie-talkie-282d16b8d5a84343953eb6d8d135722a
+antique_military_compass.glb Antique Military Compass (USAF WW2 Era)
+    автор: Kingy | лицензия: CC Attribution-NonCommercial | Author must be credited. No commercial use.
+    https://sketchfab.com/3d-models/antique-military-compass-usaf-ww2-era-8f36fed0a3a34fae96a3de4385fe682f
+compass.glb                Compass
+    автор: Balen96 | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/compass-c7448070b8c544608976f47b43a063ec
+zippo1.glb                 Zippo lighter
+    автор: Artifacts Hub 3d | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/zippo-lighter-4394971b50ec4a789695b46125ea38ed
+zippo_vietnam.glb          Zippo | Vietnam
+    автор: Vladislav Horiainov | лицензия: CC Attribution | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/zippo-vietnam-06ede3edda8a43e4a4df5b4a46542b69
+
+МОДЕЛИ SUMMER ENGINE (жилет и шлем — новые в v235):
+vest.glb        Low Poly Tactical Vest
+    автор: Cody Stanton | лицензия на странице: Free
+    https://www.summerengine.com/asset-store/low-poly-tactical-vest-09fb1741
+helmet.glb      Olive Green Combat Helmet
+    автор: mmjj1 | лицензия на странице: Free
+    https://www.summerengine.com/asset-store/olive-green-combat-helmet-45415309
+
+ВНИМАНИЕ: переносная рация и старинный компас — CC BY-NC (только некоммерческое
+использование, обязателна атрибуция). Остальные модели Sketchfab — CC BY либо
+Free Standard (атрибуция авторов обязательна).

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # v235_check_zip.py — проверка дистрибутива перед релизом.
 #   python3 scripts/v235_check_zip.py download/StalnoyRevers-win_x64_v235.zip
-# Проверяет: целостность архива и вложенного resources.neu, состав, exe (MZ/PE),
-# флаг UTF-8 у русских имён, маркеры v235.1 в app.js, наличие моделей и
-# декодера Draco, отсутствие служебных/неиспользуемых файлов. Печатает sha256.
-import hashlib, io, os, sys, zipfile
+# Проверяет: целостность архива, состав, exe (MZ/PE), флаг UTF-8 у русских
+# имён, содержимое resources.neu (формат Electron ASAR — так упаковывает
+# CLI Neutralino 11.x для бинарника 6.11.0): границы всех файлов, маркеры
+# v235.1 в app.js, наличие моделей и декодера Draco, отсутствие служебных
+# и неиспользуемых файлов. Печатает sha256.
+import hashlib, json, os, struct, sys, zipfile
 
 p = sys.argv[1]
 ok = True
@@ -14,6 +16,34 @@ def check(name, cond, info=''):
     global ok
     ok = ok and bool(cond)
     print(('OK   ' if cond else 'FAIL ') + name + (f'   [{info}]' if info else ''))
+
+
+def asar_open(data):
+    """ASAR: pickle-заголовок (16 байт) + JSON-описатель + данные.
+    Возвращает {путь: (смещение, размер)} и список «unpacked»-записей."""
+    if data[:4] != struct.pack('<I', 4):
+        raise ValueError('не ASAR: нет pickle-заголовка')
+    header_size = struct.unpack('<I', data[4:8])[0]
+    json_len = struct.unpack('<I', data[12:16])[0]
+    base = 8 + header_size
+    if base > len(data):
+        raise ValueError('заголовок ASAR больше файла')
+    header = json.loads(data[16:16 + json_len].decode('utf-8'))
+    files, unpacked = {}, []
+
+    def walk(node, prefix):
+        for name, ent in node.get('files', {}).items():
+            path = prefix + name
+            if 'files' in ent:
+                walk(ent, path + '/')
+            elif 'offset' in ent:
+                if ent.get('unpacked'):
+                    unpacked.append(path)
+                else:
+                    files[path] = (base + int(ent['offset']), int(ent['size']))
+
+    walk(header, '')
+    return files, unpacked, header_size
 
 
 z = zipfile.ZipFile(p)
@@ -26,17 +56,49 @@ check('состав: exe + resources.neu + README',
 check('нет служебных файлов галереи', not any('_gallery' in n for n in names))
 exe = z.read('StalnoyRevers-win_x64.exe')
 check('exe — Windows-файл (MZ + PE)', exe[:2] == b'MZ' and b'PE\x00\x00' in exe[:4096], f'{len(exe)} байт')
-neu = zipfile.ZipFile(io.BytesIO(z.read('resources.neu')))
-check('resources.neu цел (testzip)', neu.testzip() is None)
-nn = neu.namelist()
+
+neu = z.read('resources.neu')
+try:
+    files, unpacked, hs = asar_open(neu)
+    check('resources.neu — архив ASAR, описатель читается', True, f'заголовок {hs} байт')
+except Exception as e:
+    check('resources.neu — архив ASAR, описатель читается', False, str(e))
+    print('ИТОГ: ЕСТЬ ОШИБКИ')
+    sys.exit(1)
+nn = sorted(files)
 print(f'     файлов в resources.neu: {len(nn)}; первые: {", ".join(nn[:4])}')
+check('все файлы внутри границ архива', all(o + s <= len(neu) for o, s in files.values()))
+check('нет unpacked-файлов (их не с чем было бы поставлять)', not unpacked, ', '.join(unpacked[:3]))
+check('нет файлов с нулевым размером', all(s > 0 for _, s in files.values()))
+
+# внутри архива веб-бандл лежит под resources/ (cli.resourcesPath), рядом
+# с ним neutralino.config.json и клиентская библиотека
+RES = 'resources/' if 'resources/index.html' in files else ''
+check('внутри лежат neutralino.config.json и neutralino.js',
+      'neutralino.config.json' in files and 'neutralino.js' in files)
+if 'neutralino.config.json' in files:
+    cfg_o, cfg_s = files['neutralino.config.json']
+    try:
+        cfg = json.loads(neu[cfg_o:cfg_o + cfg_s].decode('utf-8'))
+        cli = cfg.get('cli', {})
+        info = (f"applicationId={cfg.get('applicationId')}, режим={cfg.get('defaultMode')}, "
+                f"binaryVersion={cli.get('binaryVersion')}, bins={cli.get('bins')}, окно={cfg.get('modes', {}).get('window', {}).get('size')}")
+        check('конфиг Neutralino читается (window-режим, версия 6.11.0)',
+              cfg.get('defaultMode') == 'window' and cli.get('binaryVersion') == '6.11.0', info)
+    except Exception as e:
+        check('конфиг Neutralino читается', False, str(e))
 
 
 def has(n):
-    return n in nn
+    return RES + n in files
 
 
-app = neu.read('app.js').decode('utf-8', 'replace') if has('app.js') else ''
+def read(n):
+    o, s = files[RES + n]
+    return neu[o:o + s]
+
+
+app = read('app.js').decode('utf-8', 'replace') if has('app.js') else ''
 for m in ['lootglb_', 'lootfb', '/models/items/', 'massModel', 'vest.glb', 'helmet.glb']:
     check(f'app.js содержит «{m}»', m in app, f'{len(app) // 1024} КБ' if m == 'lootglb_' else '')
 for f in ['index.html', 'models/items/vest.glb', 'models/items/helmet.glb', 'models/items/ammo9.glb',
@@ -45,6 +107,9 @@ for f in ['index.html', 'models/items/vest.glb', 'models/items/helmet.glb', 'mod
           'models/draco/gltf/draco_decoder.wasm', 'models/draco/gltf/draco_wasm_wrapper.js',
           'fonts/Geist-Regular.ttf']:
     check(f'в resources.neu есть {f}', has(f))
+for f in ['models/items/vest.glb', 'models/items/helmet.glb', 'models/items/ammo9.glb']:
+    if has(f):
+        check(f'{f} начинается с сигнатуры glTF', read(f)[:4] == b'glTF')
 for f in ['models/items/soda_can.glb', 'models/items/frag_se.glb']:
     check(f'в resources.neu нет неиспользуемого {f}', not has(f))
 readme = next(n for n in names if n.startswith('README'))
