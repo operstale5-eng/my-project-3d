@@ -39,14 +39,18 @@ const open = async query => {
   return { page, st }
 }
 
-const first = await open('')
-const keys = await first.page.evaluate(() => window.__gal.keys)
-log('модели: ' + keys.length + ', состояние: ' + JSON.stringify(first.st))
-await first.page.close().catch(() => {})
+// порядок ключей = порядок LOOT_GLBS (src/lib/game/lootglb.ts); страница со всеми
+// моделями под swiftshader падает нестабильно — берём список из аргумента
+// либо из константы, а не со страницы
+const ALL = ['ammo_9mm', 'ammo_45', 'ammo_rifle', 'ammo_old', 'firstaid', 'medkit',
+  'pills', 'energy', 'vest', 'helmet', 'grenade']
+const keys = process.argv[2] ? process.argv[2].split(',') : ALL
+const idx = k => ALL.indexOf(k)
+log('модели: ' + keys.length)
 
 let done = 0
 for (let i = 0; i < keys.length; i++) {
-  const { page, st } = await open(`?from=${i}&to=${i}`)
+  const { page, st } = await open(`?from=${idx(keys[i])}&to=${idx(keys[i])}`)
   if (!st || Object.values(st).some(v => v !== 'glb')) { log(`НЕ ЗАГРУЗИЛСЯ ${keys[i]}: ${JSON.stringify(st)}`); await page.close().catch(() => {}); continue }
   try {
     await page.evaluate(() => window.__gal.close(0))

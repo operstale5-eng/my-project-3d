@@ -115,7 +115,8 @@ with open(zip_path, 'rb') as fh:
         conn.send(chunk)
         sent += len(chunk)
         if sent >= nxt:
-            print(f'  отправлено {sent >> 20} МБ из {size >> 20} МБ ({sent / max(time.time() - t0, 0.1) >> 20} МБ/с)', flush=True)
+            print(f'  отправлено {sent >> 20} МБ из {size >> 20} МБ '
+                  f'({sent / max(time.time() - t0, 0.1) / 1048576:.1f} МБ/с)', flush=True)
             nxt += 50 << 20
 resp = conn.getresponse()
 payload = resp.read()
