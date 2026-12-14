@@ -99,21 +99,20 @@ export class GameAudio {
         this.ambLoops.push({ key, src, gain, pan })
       } catch { /* нет буфера — тихо пропускаем */ }
     }
-    // v223: hum/water_lap/metal_hit УДАЛЕНЫ по выбору юзера (каталог
-    // v222): городу остаются птицы, воде — насекомые; промзона —
-    // тишина (звуки событий/взрывов остаются как были).
-    // v224: ночью птицы → насекомые (сверчки стрекочут в темноте,
-    // птицы спят); шелест листвы остаётся (деревья шумят всегда).
+    // v223: hum/metal_hit УДАЛЕНЫ по выбору юзера (каталог
+    // v222); промзона — тишина. v231 «ПЛЕСК» (выбор юзера 15.2,
+    // пробный): у воды снова ШУМ ВОДЫ — реальный плеск Pixabay
+    // (луп 9.3с) вместо одних насекомых.
     if (night) {
       if (zone === 'forest') { startLoop('insects', 0.30); startLoop('leaves', 0.22) }
       else if (zone === 'town') { startLoop('insects', 0.22) }
       else if (zone === 'industry') { /* ночь: тишина */ }
-      else if (zone === 'water') { startLoop('insects', 0.30) }
+      else if (zone === 'water') { startLoop('insects', 0.30); startLoop('water_lap', 0.26) }
     } else {
       if (zone === 'forest') { startLoop('birds', 0.5); startLoop('leaves', 0.22) }
       else if (zone === 'town') { startLoop('birds', 0.25) }
       else if (zone === 'industry') { /* v223: гул удалён */ }
-      else if (zone === 'water') { startLoop('insects', 0.18) }
+      else if (zone === 'water') { startLoop('insects', 0.18); startLoop('water_lap', 0.26) }
     }
   }
 
