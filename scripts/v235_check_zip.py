@@ -6,7 +6,7 @@
 # CLI Neutralino 11.x для бинарника 6.11.0): границы всех файлов, маркеры
 # v235.1 в app.js, наличие моделей и декодера Draco, отсутствие служебных
 # и неиспользуемых файлов. Печатает sha256.
-import hashlib, json, os, struct, sys, zipfile
+import hashlib, json, os, re, struct, sys, zipfile
 
 p = sys.argv[1]
 ok = True
@@ -101,6 +101,11 @@ def read(n):
 app = read('app.js').decode('utf-8', 'replace') if has('app.js') else ''
 for m in ['lootglb_', 'lootfb', '/models/items/', 'massModel', 'vest.glb', 'helmet.glb']:
     check(f'app.js содержит «{m}»', m in app, f'{len(app) // 1024} КБ' if m == 'lootglb_' else '')
+# v235.2: жилет лежит плашмя (-90° по X, без наклона по Z) — иначе сверху
+# он читался «тёмным кольцом»
+m = re.search(r'vest\.glb"[^}]{0,80}rot:\[([^\]]*)\]', app)
+check('жилет в app.js лежит плашмя (rot = -90° по X, без наклона)',
+      bool(m) and m.group(1).replace(' ', '') == '-Math.PI/2,0,0', m.group(0)[:60] if m else '')
 for f in ['index.html', 'models/items/vest.glb', 'models/items/helmet.glb', 'models/items/ammo9.glb',
           'models/items/ammo_stack.glb', 'models/items/first_aid_box.glb', 'models/items/pill_bottle.glb',
           'models/items/hexaberry_soda.glb', 'models/items/grenade_rgd_5.glb',
