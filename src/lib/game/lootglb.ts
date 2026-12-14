@@ -5,10 +5,23 @@
 // машины/колесо обозрения. Паттерн = items3d.ts:
 //  - lootGlbModel(key): клон из кэша | null (грузится лениво)
 //  - фолбэк: процедурные lootmodels.ts v234 (видны сразу)
-//  - onLootGlbsLoaded → LootSystem.refreshGlbLoot() заменяет
+//  - onLootGlbsLoaded → LootSystem.refreshMassLoot() заменяет
 //    фолбэки в УЖЕ ЛЕЖАЩЕМ луте (как onRealGunsLoaded у оружия)
 // Внимание к ориентации: модели разных авторов лежат по-разному
 // (жилет SE стоит вертикально), для каждого ключа — свой поворот.
+//
+// v235.1 ИСПРАВЛЕНИЯ (дефекты v235, найдены при сборке релиза):
+//  1) lootGlbModel возвращал ОБЩИЙ узел из кэша: все предметы одного
+//     вида делили один Object3D — последний «перетаскивал» его на
+//     себя, остальные исчезали. Теперь каждый предмет получает клон
+//     (как buildItem3d в items3d.ts).
+//  2) сигнал «готово» срабатывал один раз — после ПЕРВОГО GLB;
+//     модели, загрузившиеся позже, не подменяли фолбэки. Теперь
+//     слушатели вызываются после КАЖДОЙ загрузки (пересборка
+//     идемпотентна: предмет уже с GLB не трогается).
+//  3) замена шла наложением: фолбэк был самим мешем предмета, а не
+//     ребёнком. Теперь держатель предмета — Group, модель — ребёнок
+//     с именем lootglb_<ключ> | lootfb; замена удаляет фолбэк.
 // ============================================================
 
 import * as THREE from 'three'
@@ -17,11 +30,11 @@ import { getGLTFLoader } from './gltfLoaders'
 // ключ → файл в /models/items/ + подгонка (масштаб к высоте, повороты, подъём)
 interface LootGlbDef {
   file: string
-  /** итоговая высота модели в мире, м */
+  /** итоговый размер модели в мире (наибольшая сторона), м */
   h: number
   /** поворот после загрузки (радианы): кладём плашмя/на бок */
   rot?: [number, number, number]
-  /** опустить/поднять после нормировки, м */
+  /** поднять низ модели над опорной точкой, м */
   lift?: number
 }
 
@@ -35,31 +48,38 @@ export const LOOT_GLBS: Record<string, LootGlbDef> = {
   firstaid:   { file: 'first_aid_box.glb', h: 0.3 },
   medkit:     { file: 'aid_kit_ai.glb',    h: 0.3 },
   pills:      { file: 'pill_bottle.glb',   h: 0.22 },
-  morphine:   { file: 'morphine.glb',      h: 0.22 },
   energy:     { file: 'hexaberry_soda.glb', h: 0.26 },
   // --- броня (Summer Engine v235, Draco+WebP ~200КБ) ---
   vest:       { file: 'vest.glb',   h: 0.38, rot: [-Math.PI / 2, 0, 0.3], lift: 0.02 },
   helmet:     { file: 'helmet.glb', h: 0.3,  rot: [Math.PI / 2, 0.3, 0] },
-  // --- гранаты (SF РГД-5; SE-граната как запасной вариант) ---
+  // --- гранаты (SF РГД-5) ---
   grenade:    { file: 'grenade_rgd_5.glb', h: 0.22 },
-  grenade_se: { file: 'frag_se.glb',       h: 0.22 },
 }
 
 // ----------------кэш + ленивая загрузка (как items3d)----------------
 const glbCache = new Map<string, THREE.Group>()
 const requested = new Set<string>()
 
+/** клон загруженной модели со служебным именем; null — ещё не готова */
+function takeClone(key: string): THREE.Group | null {
+  const cached = glbCache.get(key)
+  if (!cached) return null
+  const m = cached.clone(true)
+  m.name = `lootglb_${key}`
+  return m
+}
+
 /** модель по ключу; пока GLB не пришёл — null (звавший рисует фолбэк) */
 export function lootGlbModel(key: string): THREE.Group | null {
   const def = LOOT_GLBS[key]
   if (!def) return null
-  const hit = glbCache.get(key)
-  if (hit) return hit
+  const ready = takeClone(key)
+  if (ready) return ready
   if (!requested.has(key)) {
     requested.add(key)
     getGLTFLoader().load(`/models/items/${def.file}`, gltf => {
       const root = gltf.scene
-      // нормировка к целевой высоте, низ на y=0
+      // нормировка к целевому размеру, низ на y=0 (+lift)
       const b1 = new THREE.Box3().setFromObject(root)
       const sz = new THREE.Vector3(); b1.getSize(sz)
       const k = def.h / (Math.max(sz.x, sz.y, sz.z) || 1)
@@ -77,27 +97,26 @@ export function lootGlbModel(key: string): THREE.Group | null {
 
 // ----------------«готово» → лут обновляет лежащие предметы----------------
 const loadedFns: (() => void)[] = []
-let fired = false
+let loadedAny = false
 export function onLootGlbsLoaded(fn: () => void) {
   loadedFns.push(fn)
-  if (fired) fn()
+  if (loadedAny) fn()
 }
+// после КАЖДОЙ загрузки: слушатели — пересборка лута, она идемпотентна
 function fireLoaded() {
-  if (fired) return
-  fired = true
+  loadedAny = true
   for (const fn of loadedFns) { try { fn() } catch { /* soft */ } }
 }
 
-/** заменить фолбэк GLB-ом в лежащем предмете.
- *  Возвращает готовый узел или null. Фолбэк-узел помечен
- *  именем lootfb_* и удаляется. */
-export function refreshLootGlb(key: string, mesh: THREE.Object3D): THREE.Object3D | null {
-  const cached = glbCache.get(key)
-  if (!cached) return null
-  const old = mesh.children.find(c => (c.name || '').startsWith('lootfb'))
-  if (old) mesh.remove(old)
-  const nm = cached.clone(true)
-  nm.name = `lootglb_${key}`
+/** заменить процедурную модель (ребёнок lootfb) GLB-клоном в держателе
+ *  предмета. Возвращает готовый узел (фолбэк уже удалён — вызывающему
+ *  осталось add) или null: GLB ещё не загружен либо предмет уже с GLB. */
+export function refreshLootGlb(key: string, holder: THREE.Object3D): THREE.Object3D | null {
+  if (holder.children.some(c => (c.name || '').startsWith('lootglb'))) return null
+  const nm = takeClone(key)
+  if (!nm) return null
+  const old = holder.children.find(c => (c.name || '').startsWith('lootfb'))
+  if (old) holder.remove(old)
   return nm
 }
 
