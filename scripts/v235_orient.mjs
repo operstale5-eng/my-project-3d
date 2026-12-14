@@ -31,8 +31,10 @@ const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable
 const Q = 'На кадре ОДИН игровой предмет на травяной земле (серое выше травы — небо), снятый камерой в игре. Не выдумывай и не подбирай вариантов: напиши строкой: НАЗВАНИЕ (что это, 1-3 слова) | УВЕРЕННОСТЬ (0-100) | что именно видно (форма, цвет, детали, до 15 слов). Если предмет неразличим — НАЗВАНИЕ: неразличимо.'
 const rows = []
 for (const rot of CANDS) {
+  // вариант «ingame» — поворот из самой игры (LOOT_GLBS), без подмены
+  const rotq = rot === 'ingame' ? '' : `&rot=${rot}`
   const page = await browser.newPage({ viewport: { width: 720, height: 405 } })
-  await page.goto(`http://127.0.0.1:8090/_gallery.html?key=${key}&rot=${rot}`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`http://127.0.0.1:8090/_gallery.html?key=${key}${rotq}`, { waitUntil: 'domcontentloaded' })
   let ok = false
   for (let i = 0; i < 40 && !ok; i++) {
     const st = await page.evaluate(() => window.__gal?.state?.[window.__gal.keys[0]]).catch(() => null)
