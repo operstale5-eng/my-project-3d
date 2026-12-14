@@ -32,7 +32,11 @@ const WRECK_FILES: Record<string, string> = {
   wreck_sedan_burnt: 'wreck_sedan_burnt.glb',     // Destroyed Car 07 (Raw Scan)
   wreck_hatch_rusted: 'wreck_hatch_rusted.glb',   // Destroyed Car 03 (Raw Scan)
   wreck_sedan_flat: 'wreck_sedan_flat.glb',       // Destroyed Car 1 (Raw Scan)
-  wreck_pair_stack: 'wreck_pair_stack.glb',      // Destroyed Cars (пара машин)
+  // v228: wreck_pair_stack («Destroyed Cars») УДАЛЁН по репорту
+  // «удали эту текстуру»: скан внутри содержит ЦЕЛУЮ СВАЛКУ из
+  // 10-20 корпусов (VLM по рендеру), а не «пару машин» — как
+  // одна развалина он выглядел гигантской кучей у деревень
+  // (скрин юзера: Луговое). Файл GLB удалён из public/models.
   wreck_sedan_crushed: 'wreck_sedan_crushed.glb', // Destroyed Car 06 (Raw Scan)
 }
 
@@ -42,7 +46,7 @@ const WRECK_TARGET: Record<string, number> = {
   wreck_sedan_burnt: 4.4,
   wreck_hatch_rusted: 4.1,
   wreck_sedan_flat: 4.2,
-  wreck_pair_stack: 6.0,   // пара машин кучей — длиннее
+  // v228: pair_stack удалён (см. WRECK_FILES)
   wreck_sedan_crushed: 4.3,
 }
 
@@ -141,7 +145,7 @@ export function loadWrecks(): Promise<boolean> {
           wreck_sedan_burnt: 1.90,
           wreck_hatch_rusted: 1.50,
           wreck_sedan_flat: 1.25,
-          wreck_pair_stack: 1.05,
+          // v228: pair_stack удалён (см. WRECK_FILES)
           wreck_sedan_crushed: 1.35,
         }
         // Опора-1 (длина): как v222

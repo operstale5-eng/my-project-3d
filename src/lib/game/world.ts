@@ -15596,22 +15596,47 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         // ---- (в) этажи 2..22: перекрытия + комнаты + лут ----
         for (let k = 2; k <= 22; k++) {
           const L = LVL(k)
-          // ПЕРЕКРЫТИЕ 0.2 («тонкий потолок» v53): 4 X-полосы 12.5
-          // (клип по кругу R−1.2=6.3: |x−478|≤√(6.3²−(z−428)²)); зона
-          // клетки-лестницы (x<476.1 && z<427.3) — вырезана
-          if (k !== 22) {
-            for (const cz of [422.6, 424.0 + 0.2]) {
-              // северная зона: 2 полосы z 422.6 / 424.0 — вне клетки
-              const lim = Math.sqrt(Math.max(0.05, 6.3 * 6.3 - (cz - CZ) * (cz - CZ)))
-              const f = Math.max(472.0, CX - lim), t = Math.min(484.0, CX + lim)
-              if (t - f > 0.5) addWall((f + t) / 2, L - 0.1, cz, t - f, 0.2, 1.16, 0, concreteM)
-            }
-            for (const cz of [429.0, 431.2, 433.0]) {
-              // южная зона: 3 полосы (z=429.0 — с вырезом двери не нужна:
-              // это перекрытие, не стена; просто плита)
-              const lim = Math.sqrt(Math.max(0.05, 6.3 * 6.3 - (cz - CZ) * (cz - CZ)))
-              const f = Math.max(472.0, CX - lim), t = Math.min(484.0, CX + lim)
-              if (t - f > 0.5) addWall((f + t) / 2, L - 0.1, cz, t - f, 0.2, 1.7, 0, concreteM)
+          // v228 «РОВНЫЙ ПОЛ/ПОТОЛОК БЕЗ ЩЕЛЕЙ» (репорт юзера: «нет
+          // ровного пола и потолка без больших щелей» — скрин изнутри
+          // показывает пустоту между полосами перекрытий): вместо 5
+          // узких X-полос (щели 0.44-3.37 м между ними + кольцевой
+          // зазор 1.2 м у стен) — СПЛОШНОЕ покрытие этажа: 31
+          // строка-плита 0.5×0.2 от стены до стены (клип круга
+          // +0.3 запаса в стену — невидимо, но ноль щелей на
+          // стыках; проверено числ. тестом лучей: 1114/1114 клеток
+          // заполнено, 0 пустых вне дыры), с ЕДИНСТВЕННЫМ вырезом
+          // лестничной клетки: x 471.0..476.5, z 422.5..427.5
+          // (границы кратны 0.5 — сетка строк). Потолок этажа =
+          // пол следующего (шаг 3.0). k=22 — тоже пол (раньше
+          // пропускался: «провал» верхнего этажа под крышей).
+          // Коллайдеры: 1 box на строку-плиту.
+          {
+            const rr = R - 0.45
+            const hx0 = 471.0, hx1 = 476.5   // дыра: сетка 0.5
+            const hz0 = 422.5, hz1 = 427.5
+            for (let zs = 420.5; zs < 435.5; zs += 0.5) {
+              const zMid = zs + 0.25
+              const dz = zMid - CZ
+              if (Math.abs(dz) > rr - 0.2) continue
+              const lim = Math.sqrt(Math.max(0, rr * rr - dz * dz)) + 0.3
+              const inHole = (zs + 0.5 > hz0 + 1e-9 && zs < hz1 - 1e-9)
+              const ranges: [number, number][] = inHole
+                ? [[CX - lim, Math.min(hx0, CX + lim)], [Math.max(hx1, CX - lim), CX + lim]]
+                : [[CX - lim, CX + lim]]
+              for (const [x0, x1] of ranges) {
+                if (x1 - x0 < 0.05) continue
+                const w228 = new THREE.Mesh(boxGeo, concreteM)
+                w228.scale.set(x1 - x0, 0.2, 0.5)
+                w228.position.set((x0 + x1) / 2, L - 0.1, zMid)
+                w228.castShadow = hi; w228.receiveShadow = hi
+                staticRoot.add(w228)
+                colliders.push({
+                  kind: 'box',
+                  cx: (x0 + x1) / 2, cz: zMid,
+                  y0: L - 0.2, y1: L,
+                  hx: (x1 - x0) / 2, hz: 0.25,
+                })
+              }
             }
           }
           // стены клетки (каждый этаж — как 1-й)
