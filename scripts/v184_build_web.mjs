@@ -85,7 +85,9 @@ const FONT_MAP = {
 for (const [name, src] of Object.entries(FONT_MAP)) {
   // v235: сначала cache/geist внутри проекта (переживает перезапуск /tmp),
   // затем по-старому /tmp/geist
-  const fontDir = [path.join(ROOT, 'cache', 'geist'), '/tmp/geist']
+  // v236: cache/ стирается при откате песочницы — первым ищем
+  // scripts/fonts/geist (файлы в git, восстанавливаются с репозиторием)
+  const fontDir = [path.join(ROOT, 'scripts', 'fonts', 'geist'), path.join(ROOT, 'cache', 'geist'), '/tmp/geist']
     .find(d => existsSync(path.join(d, src))) || path.join(ROOT, 'cache', 'geist')
   cpSync(path.join(fontDir, src), path.join(OUT, 'fonts', name))
 }
