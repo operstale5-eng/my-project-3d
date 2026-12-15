@@ -184,6 +184,10 @@ export class PlayerController {
   snowSink = 0
   private printDist = 0
   private printSide = 1
+  /** v240 «СВЕЖИЙ СНЕГ»: пар дыхания — метр темпа (клубы печатает
+   *  хук onBreath в game.ts: пул BreathSteam живёт там) */
+  private breathT = 0
+  onBreath?: (x: number, y: number, z: number, vx: number, vy: number, vz: number, power: number) => void
   /** v239: отпечаток ботинка на снегу (x, y, z, yaw) */
   onFootprint?: (x: number, y: number, z: number, yaw: number) => void
 
@@ -1035,6 +1039,26 @@ export class PlayerController {
         // Порядок: мост-палуба (металл) > пол этажа (дерево) > вода >
         // подземка (бетон) > асфальт-мост (бетон) > трава по умолчанию
         this.audio.footstep(this.sprinting, this.stepSurface())
+      }
+    }
+
+    // v240 «СВЕЖИЙ СНЕГ»: пар дыхания на морозе. Темп: стоя — редкие
+    // клубы каждые ~3.4 с, шаг ~2.4 с, бег ~1.5 с (дышится чаще),
+    // после спринта (stamina < 55%) — «пар изо рта» ещё чаще. Клуб
+    // летит вперёд-вверх от лица по вектору взгляда со скоростью
+    // выдоха, в ветер его сносит. Печать только в зимнем режиме и
+    // не под водой (state 'ground' — сухопутная жизнь)
+    if (isWinter() && this.state === 'ground') {
+      const effort = this.sprinting ? 1 : len > 0 ? 0.45 : 0
+      const tired = this.stamina < 55 ? 0.5 : 0
+      this.breathT += dt * (0.30 + effort * 0.42 + tired * 0.28)
+      if (this.breathT >= 1) {
+        this.breathT = 0
+        const d = this.lookDir()
+        const eye = this.pos.y + (this.crouched || this.prone ? this.eyeCur : this.eyeH) - 0.12
+        const power = 0.55 + effort * 0.45 + tired * 0.25
+        this.onBreath?.(this.pos.x + d.x * 0.25, eye, this.pos.z + d.z * 0.25,
+          d.x * 0.85, 0.34 + d.y * 0.5, d.z * 0.85, Math.min(1.25, power))
       }
     }
 

@@ -734,3 +734,541 @@ export function winterizeDay(o: DayState): void {
   _wA.setHex(0xb4c8d6)
   o.waterTint.lerp(_wA, 0.8 * day)
 }
+
+// ------------------------------------------------------------
+// v240 «СВЕЖИЙ СНЕГ» — вторая порция реализма:
+//  • ChimneySmoke — дым из печных труб жилых домов: каждый дом —
+//    своя цепочка билбордов (спрайт-текстура мягкого клуба),
+//    живёт порывами ветра, у дальних домов виден только лёгкий
+//    столб (LOD в один спрайт); в метель дым сильнее сносит;
+//  • SnowGlints — блёстки снега на солнце: Points с шейдером
+//    «мерцание», распределённые по снежной земле вокруг камеры;
+//  • IceFog — ледяной туман: низкие билборды над льдом
+//    (море/озеро/пруды/канал ГЭС — по iceTopAt), вечером и в
+//    оттепель плотнее, ветер ведёт полосу вдоль берега;
+//  • SnowDrift — позёмка: вторая коробка хлопьев ВДОЛЬ земли
+//    (низкая, горизонтальная, скорость ветра × 3);
+//  • Icicles — сосульки на карнизах жилых домов (низкополигональные
+//    конусы, случайная длина — следы оттепелей);
+//  • BreathSteam — пар дыхания игрока (клубы перед камерой,
+//    чаще в беге, пар виден только на морозе).
+// ------------------------------------------------------------
+
+/** центры печных труб жилых домов — заполняет world.buildWorld,
+ *  чистит game.dispose (повторные партии) */
+export const CHIMNEY_SPOTS: { x: number; y: number; z: number }[] = []
+
+/** пар дыхания перед камерой: печатает PlayerController */
+export interface BreathPuff { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; power: number }
+
+function makeSmokeTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 128
+  const g = cv.getContext('2d')!
+  const r = lcg(4242)
+  // мягкий клуб: 4-слойное пятно с рваным краем
+  for (let layer = 0; layer < 4; layer++) {
+    const cx = 64 + (r() - 0.5) * 26, cy = 64 + (r() - 0.5) * 26
+    const rad = 30 + r() * 22
+    const grad = g.createRadialGradient(cx, cy, 0, cx, cy, rad)
+    grad.addColorStop(0, `rgba(255,255,255,${0.16 + layer * 0.05})`)
+    grad.addColorStop(1, 'rgba(255,255,255,0)')
+    g.fillStyle = grad
+    g.fillRect(0, 0, 128, 128)
+  }
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+function makeFogTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas')
+  cv.width = 256; cv.height = 128
+  const g = cv.getContext('2d')!
+  // широкое мягкое «облако»: эллиптический градиент с рваным краем
+  for (let i = 0; i < 5; i++) {
+    const cx = 128 + (lcg(900 + i)() - 0.5) * 70, cy = 64 + (lcg(910 + i)() - 0.5) * 24
+    const grad = g.createRadialGradient(cx, cy, 0, cx, cy, 70 + i * 9)
+    grad.addColorStop(0, 'rgba(255,255,255,0.12)')
+    grad.addColorStop(1, 'rgba(255,255,255,0)')
+    g.fillStyle = grad
+    g.fillRect(0, 0, 256, 128)
+  }
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+/** JS-smoothstep (для плавных фейдов без GLSL) */
+function ss(a: number, b: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+
+/** дым из печных труб: до 48 «топящихся» домов × цепочка из 6 клубов;
+ *  клуб рождается у оголовка трубы, расширяется, разгоняется ветром
+ *  (в метель сносит сильнее) и растворяется; дальние дома — LOD:
+ *  видны только свежие клубы. Билборды по кватерниону камеры */
+export class ChimneySmoke {
+  private quads: THREE.Mesh[] = []
+  private data: { hx: number; hy: number; hz: number; x: number; y: number; z: number; age: number; life: number; seed: number; step: number; far: boolean }[] = []
+  private plane: THREE.PlaneGeometry
+  private t = 0
+
+  constructor(scene: THREE.Scene, homes: { x: number; y: number; z: number }[]) {
+    this.plane = new THREE.PlaneGeometry(1, 1)
+    const base = new THREE.MeshBasicMaterial({
+      map: makeSmokeTexture(), transparent: true, depthWrite: false,
+      color: 0xdde5ec, fog: true, toneMapped: false, opacity: 0,
+    })
+    // детерминированный отбор «топящихся» домов (72%) — без random,
+    // чтобы пруфы между сборками совпадали
+    const warm: { x: number; y: number; z: number }[] = []
+    for (let i = 0; i < homes.length && warm.length < 48; i++) {
+      if (((Math.imul(i + 1, 2654435761) >>> 0) % 100) < 72) warm.push(homes[i]!)
+    }
+    const CH = 6
+    for (let h = 0; h < warm.length; h++) {
+      const home = warm[h]!
+      for (let c = 0; c < CH; c++) {
+        const mesh = new THREE.Mesh(this.plane, base.clone())
+        mesh.frustumCulled = false
+        mesh.matrixAutoUpdate = false
+        mesh.renderOrder = 6
+        scene.add(mesh)
+        this.quads.push(mesh)
+        this.data.push({
+          hx: home.x, hy: home.y, hz: home.z, x: home.x, y: home.y, z: home.z,
+          age: (c / CH) * 7 + (h % 13) * 0.13,
+          life: 6 + (c % 3) * 0.9,
+          seed: ((h * 31 + c * 17) % 64) / 64,
+          step: c, far: false,
+        })
+      }
+    }
+    base.dispose() // клоны собрали текстуру/настройки — сам больше не нужен
+  }
+
+  update(dt: number, cam: THREE.Vector3, camQ: THREE.Quaternion, windX: number, windZ: number, snowK: number, nightK: number): void {
+    this.t += dt
+    const gust = 1 + 0.28 * Math.sin(this.t * 0.37) + 0.14 * Math.sin(this.t * 1.31)
+    const wind = (0.9 + 2.6 * snowK) * gust
+    const dim = 0.7 + 0.3 * (1 - nightK)
+    for (let i = 0; i < this.data.length; i++) {
+      const d = this.data[i]!
+      const q = this.quads[i]!
+      d.age += dt
+      if (d.age >= d.life) { d.age -= d.life; d.x = d.hx; d.y = d.hy; d.z = d.hz }
+      const k = d.age / d.life
+      // ветер разгоняет клуб по мере расширения (площадь растёт)
+      d.x += windX * wind * (0.3 + 0.8 * k) * dt
+      d.z += windZ * wind * (0.3 + 0.8 * k) * dt
+      d.y += (0.62 + d.seed * 0.25) * (1 - 0.45 * k) * dt
+      const dx = d.x - cam.x, dz = d.z - cam.z
+      const far = dx * dx + dz * dz > 57600 // 240²
+      d.far = far
+      // LOD: дальний дом — только свежие клубы (старые уже не видны)
+      const show = !far || d.step < 3
+      q.visible = show
+      if (!show) continue
+      const s = 0.75 + 2.3 * k
+      q.position.set(d.x, d.y + k * 0.3, d.z)
+      q.scale.setScalar(s)
+      q.quaternion.copy(camQ)
+      q.updateMatrix()
+      const m = q.material as THREE.MeshBasicMaterial
+      m.opacity = 0.34 * ss(0, 0.09, k) * (1 - ss(0.5, 1, k)) * (far ? 0.8 : 1) * dim
+    }
+  }
+
+  dispose(): void {
+    for (const q of this.quads) {
+      q.parent?.remove(q)
+      ;(q.material as THREE.Material).dispose()
+    }
+    this.plane.dispose()
+    this.quads.length = 0
+    this.data.length = 0
+  }
+}
+
+/** блёстки снега на солнце: точки ПРИВЯЗАНЫ к земле (мировые
+ *  координаты), мерцание — по фазе точки (резкие искры, не глоу);
+ *  яркость падает в метель и ночью; далёкие точки пересеиваются
+ *  вокруг камеры каждые 0.45 с */
+export class SnowGlints {
+  private pts: THREE.Points
+  private geo: THREE.BufferGeometry
+  private mat: THREE.ShaderMaterial
+  private pos: Float32Array
+  private n: number
+  private reseedT = 0
+  private groundAt: (x: number, z: number, feetY?: number) => number
+
+  constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
+    groundAt: (x: number, z: number, feetY?: number) => number) {
+    this.groundAt = groundAt
+    this.n = quality === 'low' ? 140 : quality === 'high' ? 300 : 460
+    this.pos = new Float32Array(this.n * 3)
+    const seed = new Float32Array(this.n)
+    for (let i = 0; i < this.n; i++) {
+      const a = Math.random() * Math.PI * 2
+      const r = 2.5 + Math.random() * 24
+      this.pos[i * 3] = Math.cos(a) * r
+      this.pos[i * 3 + 1] = -999
+      this.pos[i * 3 + 2] = Math.sin(a) * r
+      seed[i] = Math.random()
+    }
+    this.geo = new THREE.BufferGeometry()
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
+    this.geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1))
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { uT: { value: 0 }, uK: { value: 0 } },
+      vertexShader: /* glsl */`
+        uniform float uT; uniform float uK;
+        attribute float aSeed;
+        varying float vTw; varying float vFade;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          float d = max(1.0, -mv.z);
+          float tw = 0.5 + 0.5 * sin(uT * (3.0 + aSeed * 6.0) + aSeed * 87.0);
+          vTw = pow(tw, 6.0);
+          vFade = smoothstep(34.0, 10.0, d) * uK;
+          gl_PointSize = (14.0 + aSeed * 20.0) / d * (0.6 + vTw);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */`
+        varying float vTw; varying float vFade;
+        void main() {
+          float a = smoothstep(0.5, 0.08, length(gl_PointCoord - 0.5));
+          float k = a * vTw * vFade;
+          if (k < 0.004) discard;
+          gl_FragColor = vec4(vec3(1.0, 0.97, 0.88) * k, 1.0);
+        }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    })
+    this.pts = new THREE.Points(this.geo, this.mat)
+    this.pts.frustumCulled = false
+    scene.add(this.pts)
+  }
+
+  update(dt: number, cam: THREE.Vector3, k: number, t: number): void {
+    this.mat.uniforms.uT!.value = t
+    this.mat.uniforms.uK!.value = k
+    this.pts.visible = k > 0.02
+    if (!this.pts.visible) return
+    this.reseedT += dt
+    if (this.reseedT < 0.45) return
+    this.reseedT = 0
+    // пересеять уехавшие за 30 м точки в кольцо 3..26 м вокруг камеры
+    const p = this.pos
+    for (let i = 0; i < this.n; i++) {
+      const i3 = i * 3
+      const dx = p[i3]! - cam.x, dz = p[i3 + 2]! - cam.z
+      if (dx * dx + dz * dz < 900 && p[i3 + 1]! > -900) continue
+      const a = Math.random() * Math.PI * 2
+      const r = 3 + Math.random() * 23
+      const x = cam.x + Math.cos(a) * r, z = cam.z + Math.sin(a) * r
+      p[i3] = x
+      p[i3 + 1] = this.groundAt(x, z, cam.y) + 0.02 + Math.random() * 0.05
+      p[i3 + 2] = z
+    }
+    this.geo.attributes.position.needsUpdate = true
+  }
+
+  dispose(): void {
+    this.pts.parent?.remove(this.pts)
+    this.geo.dispose()
+    this.mat.dispose()
+  }
+}
+
+/** ледяной туман («пар») над замёрзшей водой: широкие низкие
+ *  билборды блуждают над льдом (по iceTopAt), плотнее в сумерках
+ *  и в оттепель-метель; вдали от воды — сами гаснут */
+export class IceFog {
+  private quads: THREE.Mesh[] = []
+  private data: { x: number; y: number; z: number; w: number; h: number; seed: number; ph: number }[] = []
+  private plane: THREE.PlaneGeometry
+  private t = 0
+  private iceTopAt: (x: number, z: number) => number | null
+
+  constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
+    iceTopAt: (x: number, z: number) => number | null) {
+    this.iceTopAt = iceTopAt
+    const N = quality === 'low' ? 14 : quality === 'high' ? 24 : 34
+    this.plane = new THREE.PlaneGeometry(1, 1)
+    const base = new THREE.MeshBasicMaterial({
+      map: makeFogTexture(), transparent: true, depthWrite: false,
+      color: 0xe3edf5, fog: true, toneMapped: false, opacity: 0,
+    })
+    for (let i = 0; i < N; i++) {
+      const q = new THREE.Mesh(this.plane, base.clone())
+      q.visible = false
+      q.frustumCulled = false
+      q.matrixAutoUpdate = false
+      q.renderOrder = 5
+      scene.add(q)
+      this.quads.push(q)
+      this.data.push({
+        x: 0, y: 0, z: 0,
+        w: 10 + Math.random() * 12, h: 2.2 + Math.random() * 1.6,
+        seed: Math.random(), ph: Math.random() * 6.28,
+      })
+    }
+    base.dispose()
+  }
+
+  /** высадить патч над льдом рядом с камерой (до 10 проб) */
+  private reseat(d: { x: number; y: number; z: number; w: number; h: number; seed: number; ph: number }, cam: THREE.Vector3): boolean {
+    for (let tries = 0; tries < 10; tries++) {
+      const a = Math.random() * Math.PI * 2
+      const r = 6 + Math.random() * 46
+      const x = cam.x + Math.cos(a) * r, z = cam.z + Math.sin(a) * r
+      const ice = this.iceTopAt(x, z)
+      if (ice === null) continue
+      d.x = x
+      d.z = z
+      d.y = ice + 0.5 + d.seed * 1.2
+      return true
+    }
+    return false
+  }
+
+  update(dt: number, cam: THREE.Vector3, k: number, windX: number, windZ: number): void {
+    this.t += dt
+    for (let i = 0; i < this.data.length; i++) {
+      const d = this.data[i]!
+      const q = this.quads[i]!
+      d.x += windX * 0.5 * dt
+      d.z += windZ * 0.5 * dt
+      const dx = d.x - cam.x, dz = d.z - cam.z
+      if (dx * dx + dz * dz > 4096) { // 64² — уплыл за видимость
+        if (!this.reseat(d, cam)) { q.visible = false; continue }
+      } else if (!q.visible && !this.reseat(d, cam)) {
+        q.visible = false
+        continue
+      }
+      q.visible = k > 0.03
+      if (!q.visible) continue
+      const pulse = 0.75 + 0.25 * Math.sin(this.t * (0.2 + d.seed * 0.2) + d.ph)
+      q.position.set(d.x, d.y + Math.sin(this.t * 0.3 + d.ph) * 0.15, d.z)
+      q.scale.set(d.w, d.h, 1)
+      q.rotation.y = Math.atan2(cam.x - d.x, cam.z - d.z)
+      q.updateMatrix()
+      ;(q.material as THREE.MeshBasicMaterial).opacity = (0.05 + 0.10 * k) * pulse
+    }
+  }
+
+  dispose(): void {
+    for (const q of this.quads) {
+      q.parent?.remove(q)
+      ;(q.material as THREE.Material).dispose()
+    }
+    this.plane.dispose()
+    this.quads.length = 0
+    this.data.length = 0
+  }
+}
+
+/** позёмка: плоское облако хлопьев, летящих ВДОЛЬ земли по ветру
+ *  (коробка 88×3×88 следует за камерой; перенос через край — на
+ *  наветренную сторону, плотность растёт в метель) */
+export class SnowDrift {
+  private pts: THREE.Points
+  private pos: Float32Array
+  private ph: Float32Array
+  private n: number
+  private geo: THREE.BufferGeometry
+  private mat: THREE.PointsMaterial
+
+  constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra') {
+    this.n = quality === 'low' ? 350 : quality === 'high' ? 800 : 1300
+    this.pos = new Float32Array(this.n * 3)
+    this.ph = new Float32Array(this.n)
+    for (let i = 0; i < this.n; i++) {
+      this.pos[i * 3] = (Math.random() - 0.5) * 88
+      this.pos[i * 3 + 1] = Math.random() * 2.8
+      this.pos[i * 3 + 2] = (Math.random() - 0.5) * 88
+      this.ph[i] = Math.random() * Math.PI * 2
+    }
+    this.geo = new THREE.BufferGeometry()
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
+    this.geo.setDrawRange(0, 0)
+    this.mat = new THREE.PointsMaterial({
+      map: makeFlakeTexture(), size: 0.11, sizeAttenuation: true, transparent: true,
+      depthWrite: false, opacity: 0.55, fog: true, toneMapped: false,
+    })
+    this.pts = new THREE.Points(this.geo, this.mat)
+    this.pts.frustumCulled = false
+    scene.add(this.pts)
+  }
+
+  update(dt: number, cam: THREE.Vector3, windX: number, windZ: number, k: number, t: number): void {
+    const want = Math.round(this.n * Math.min(1, Math.max(0, k)))
+    this.geo.setDrawRange(0, want)
+    this.pts.visible = want > 0
+    if (want <= 0) return
+    const spd = 2.2 + 7.5 * k
+    const p = this.pos
+    const step = Math.min(dt, 0.05)
+    for (let i = 0; i < want; i++) {
+      const i3 = i * 3
+      const ph = this.ph[i]!
+      p[i3] += (windX * spd + Math.sin(t * 1.7 + ph) * 0.7) * step
+      p[i3 + 2] += (windZ * spd + Math.cos(t * 1.3 + ph * 1.3) * 0.7) * step
+      p[i3 + 1] += Math.sin(t * 2.1 + ph * 2.0) * 0.3 * step
+      if (p[i3 + 1]! < 0) p[i3 + 1] = 2.6
+      if (p[i3 + 1]! > 3.2) p[i3 + 1] = 0.2
+      if (p[i3]! > 44) p[i3] -= 88
+      else if (p[i3]! < -44) p[i3] += 88
+      if (p[i3 + 2]! > 44) p[i3 + 2] -= 88
+      else if (p[i3 + 2]! < -44) p[i3 + 2] += 88
+    }
+    this.geo.attributes.position.needsUpdate = true
+    this.pts.position.set(cam.x, cam.y - 1.5, cam.z)
+  }
+
+  dispose(): void {
+    this.pts.parent?.remove(this.pts)
+    this.geo.dispose()
+    this.mat.dispose()
+  }
+}
+
+/** пар дыхания игрока: маленький пул билбордов; печатает
+ *  PlayerController (onBreath) — чаще и плотнее в беге, пар
+ *  поднимается и тает за ~1 с */
+export class BreathSteam {
+  private quads: THREE.Mesh[] = []
+  private data: { x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; power: number }[] = []
+  private plane: THREE.PlaneGeometry
+  private cur = 0
+  private readonly N = 12
+
+  constructor(scene: THREE.Scene) {
+    this.plane = new THREE.PlaneGeometry(1, 1)
+    const base = new THREE.MeshBasicMaterial({
+      map: makeSmokeTexture(), transparent: true, depthWrite: false,
+      color: 0xeef4f8, fog: true, toneMapped: false, opacity: 0,
+    })
+    for (let i = 0; i < this.N; i++) {
+      const q = new THREE.Mesh(this.plane, base.clone())
+      q.visible = false
+      q.frustumCulled = false
+      q.matrixAutoUpdate = false
+      q.renderOrder = 7
+      scene.add(q)
+      this.quads.push(q)
+      this.data.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 9, life: 1, power: 0 })
+    }
+    base.dispose()
+  }
+
+  emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, power: number): void {
+    const i = this.cur
+    this.cur = (this.cur + 1) % this.N
+    const d = this.data[i]!
+    d.x = x; d.y = y; d.z = z
+    d.vx = vx; d.vy = vy; d.vz = vz
+    d.age = 0
+    d.life = 0.9 + 0.35 * power
+    d.power = power
+  }
+
+  update(dt: number, cam: THREE.Vector3, camQ: THREE.Quaternion): void {
+    for (let i = 0; i < this.N; i++) {
+      const d = this.data[i]!
+      const q = this.quads[i]!
+      if (d.age >= d.life) { q.visible = false; continue }
+      d.age += dt
+      if (d.age >= d.life) { q.visible = false; continue }
+      const k = d.age / d.life
+      d.x += d.vx * dt
+      d.y += d.vy * dt
+      d.z += d.vz * dt
+      d.vx -= d.vx * 0.55 * dt
+      d.vz -= d.vz * 0.55 * dt
+      d.vy += 0.12 * dt // тёплый пар всплывает
+      q.visible = true
+      const s = (0.10 + 0.42 * k) * (0.7 + 0.5 * d.power)
+      q.position.set(d.x, d.y, d.z)
+      q.scale.setScalar(s)
+      q.quaternion.copy(camQ)
+      q.updateMatrix()
+      ;(q.material as THREE.MeshBasicMaterial).opacity = 0.30 * d.power * ss(0, 0.12, k) * (1 - k)
+    }
+  }
+
+  dispose(): void {
+    for (const q of this.quads) {
+      q.parent?.remove(q)
+      ;(q.material as THREE.Material).dispose()
+    }
+    this.plane.dispose()
+    this.quads.length = 0
+    this.data.length = 0
+  }
+}
+
+/** сосульки на карнизах жилых домов: конусы 5-гранные, случайная
+ *  длина 0.18..0.75 м (следы оттепелей), детерминированные по
+ *  позиции (rand01-стиль — без Math.random, чтобы пруфы между
+ *  сборками совпадали). Материал — лёд с лёгкой прозрачностью
+ *  (не «снежный» проход: __noSnow) */
+export function buildIcicles(scene: THREE.Scene, homes: { x: number; z: number; w: number; d: number; rot: number; y: number }[]): THREE.InstancedMesh {
+  const N = homes.length
+  const per = 14          // сосулек на дом (по 3-4 на карниз)
+  const total = Math.max(1, N * per)
+  const geo = new THREE.ConeGeometry(0.035, 1, 5, 1, true)
+  geo.translate(0, -0.5, 0)   // вершина в origin — растёт вниз от карниза
+  const mat = new THREE.MeshPhongMaterial({
+    color: 0xcfe6f2, shininess: 90, specular: 0xbfd9ea,
+    transparent: true, opacity: 0.85,
+  })
+  ;(mat as unknown as { __noSnow?: boolean }).__noSnow = true
+  const mesh = new THREE.InstancedMesh(geo, mat, total)
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  const m = new THREE.Matrix4()
+  const qq = new THREE.Quaternion()
+  const p = new THREE.Vector3()
+  const s = new THREE.Vector3()
+  const up = new THREE.Vector3(0, 1, 0)
+  let idx = 0
+  const det = (a: number, b: number): number => {
+    const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453
+    return v - Math.floor(v)
+  }
+  for (let h = 0; h < N && idx < total; h++) {
+    const home = homes[h]!
+    // карнизы двух СКВОЗНЫХ направлений (дом повернут rot):
+    // вдоль конька (длинная сторона w) свисают СЕВЕР и ЮГ скат
+    // (зимой солнце низкое — на севере снега/наледи больше)
+    const c = Math.cos(home.rot), sn = Math.sin(home.rot)
+    for (let e = 0; e < per; e++) {
+      // чередуем карниз: e%2 — две стороны по d, иначе по w
+      const along = e % 2 === 0
+      const side = e % 4 < 2 ? -1 : 1
+      const t = det(home.x + e * 3.1, home.z - e * 7.7)
+      const u = (t - 0.5) * (along ? home.w * 0.86 : home.d * 0.86)
+      const off = side * (along ? home.d : home.w) / 2
+      // локальные (u, off) → мировые с учётом поворота дома
+      const lx = along ? u : off
+      const lz = along ? off : u
+      const wx = home.x + lx * c + lz * sn
+      const wz = home.z - lx * sn + lz * c
+      const len = 0.18 + det(wx, wz) * 0.57
+      p.set(wx, home.y - 0.03, wz)
+      qq.setFromUnitVectors(up, new THREE.Vector3(0.02 * (det(wz, wx) - 0.5), -1, 0.02 * (det(wx + 5, wz - 5) - 0.5)).normalize())
+      s.set(1, len, 1)
+      m.compose(p, qq, s)
+      mesh.setMatrixAt(idx++, m)
+    }
+  }
+  mesh.count = idx
+  mesh.instanceMatrix.needsUpdate = true
+  mesh.frustumCulled = false
+  scene.add(mesh)
+  return mesh
+}
