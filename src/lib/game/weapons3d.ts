@@ -1213,6 +1213,35 @@ function mergeWeaponMeshes(g: THREE.Group) {
 
 const weaponProtoCache = new Map<string, THREE.Group>()
 
+/** v237 «ОРУЖИЕ В ИСХОДНОМ КАЧЕСТВЕ У ВСЕХ СТРЕЛКОВ»: модель ствола
+ *  для рук солдата (игрок от 3-го лица, боты, сторожа подземки).
+ *  ДО: buildWeaponModel — СЛИТЫЙ меш с плоскими цветами (рядом с
+ *  текстурным лутом v236 читался «пластиковым»). ТЕПЕРЬ: если у id
+ *  есть FPS-комплект — клон его текстурных мешей (fpsInner: те же
+ *  карты, что в руках у игрока; руки китом уже выброшены) в системе
+ *  держателя: «дуло −L/2, центр 0, длина weaponLength(id)» — так что
+ *  хват/упор приклада (updateGunInHands) не меняются. Меши кита НЕ
+ *  скиннутые → Object3D.clone() корректен (кости не делятся), а
+ *  «flash» каждый владелец получает СВОЙ материал (opacity — у
+ *  каждого своя). Нет комплекта (арсенал ещё грузится / id из
+ *  REAL_GUN_FILES без кита: rpk, vss, kar98…) — прежний слитый меш */
+export function buildShooterGun(id: string): THREE.Group {
+  const inner = fpsGunProto(id)?.getObjectByName('fpsInner')
+  if (!inner) return buildWeaponModel(id)
+  const g = new THREE.Group()
+  g.name = `weapon_${id}`
+  for (const o of inner.children) {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) continue
+    const c = new THREE.Mesh(m.geometry, m.material)
+    c.name = m.name
+    // вспышка — свой материал: opacity анимирует каждый стрелок
+    if (m.name === 'flash') c.material = (m.material as THREE.Material).clone()
+    g.add(c)
+  }
+  return g
+}
+
 /** Построить модель оружия (новый экземпляр). Дуло в -Z. */
 export function buildWeaponModel(id: string): THREE.Group {
   let proto = weaponProtoCache.get(id)

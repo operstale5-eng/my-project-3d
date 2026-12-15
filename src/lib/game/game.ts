@@ -28,7 +28,7 @@ import { ZoneManager } from './zone'
 import { BotManager } from './bots'
 import type { Bot } from './bots'
 import { net } from './net'
-import { loadRealGuns, buildWeaponModel, weaponLength, onRealGunsLoaded, animGunActions, fpsGunProto } from './weapons3d'
+import { loadRealGuns, buildShooterGun, weaponLength, onRealGunsLoaded, animGunActions } from './weapons3d'
 import { loadSoldierKit, createSoldierVisual, updateSoldierAnim, SOLDIER_FIRE_T, type SoldierAnim } from './soldier'
 import { PlayerController } from './player'
 import type { EffStats } from './player'
@@ -4656,25 +4656,10 @@ export class Game {
     // v160 «АКМ КАК ВИНТОВКА» (репорт: «как выглядит акм как винтовка
     // или снайперка — исправь со всеми оружиями»): в 3-м лице было
     // ПРОЦЕДУРНОЕ бокс-ружьё buildWeaponModel даже при загруженных
-    // FPS-китах. Теперь — клон НАСТОЯЩЕГО кита с текстурами автора
-    // (тот же прототип, что у вьюмодели), нормированный по длине
-    // класса: updateGunInHands ставит его в кисти по lookAt
-    const proto = fpsGunProto(wid)
-    let gun: THREE.Group
-    if (proto) {
-      gun = proto.clone(true)
-      let span = 0.6
-      gun.traverse(o => {
-        const mm = o as THREE.Mesh
-        if (!mm.isMesh || mm.name === 'flash') return
-        mm.geometry.computeBoundingBox()
-        const bb = mm.geometry.boundingBox
-        if (bb) span = Math.max(span, bb.max.z - bb.min.z)
-      })
-      gun.scale.setScalar(weaponLength(wid) / span)
-    } else {
-      gun = buildWeaponModel(wid)
-    }
+    // FPS-китах. v237: клон ТЕКСТУРНЫХ мешей кита — buildShooterGun
+    // (та же система «дуло −L/2, центр 0» — хват не меняется), у
+    // каждого ствола своя вспышка-материал; без кита — слитый меш
+    const gun = buildShooterGun(wid)
     gun.name = 'gun'
     gun.visible = false
     ch.add(gun)
