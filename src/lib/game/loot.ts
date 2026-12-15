@@ -6,7 +6,7 @@ import * as THREE from 'three'
 import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS, RARITY_COLORS, ATTACHMENTS } from './constants'
 import type { AmmoType, LootTier, LootEntry, AttachId } from './constants'
 import type { LootSpot } from './world'
-import { buildWeaponModel, onRealGunsLoaded } from './weapons3d'
+import { buildWeaponModel, buildGroundGun, onRealGunsLoaded } from './weapons3d'
 // v230 «28 ПРЕДМЕТОВ»: новые предметы из каталога v229 —
 // GLB с HF-Objaverse / процедурные копии
 // v231: GLB с Sketchfab в исходном качестве + подмена фолбэков
@@ -62,6 +62,78 @@ export interface LootEntity {
   mesh: THREE.Object3D
   alive: boolean
   tier: LootTier
+}
+
+// ------------------------------------------------------------
+// v236 «ОРУЖИЕ НА ЗЕМЛЕ В ИСХОДНОМ КАЧЕСТВЕ» (репорт: «сделай так с
+// оружиями — исходное качество на земле, как с предметами»): лут
+// оружия получает ТЕКСТУРНЫЕ комплекты — те же меши с картами, что
+// вьюмодель игрока (weapons/anim/*.glb), без рук и вспышки. Раньше на
+// земле лежал только слитый меш с цветами материалов (у стволов из
+// models/weapons/*.glb текстур нет) — рядом с текстурными предметами
+// v235 он читался «пластиковым». У комплекта 4-10 драв-коллов против
+// одного у слитого меша, поэтому оба облика живут в одном держателе:
+// ближе GUN_HQ_DIST м — текстурный, дальше — слитый меш (переключение
+// в update() по дистанции). Система координат одна (дуло −Z, длина
+// weaponLength, центр в 0) — кольцо, подбор и позиция не меняются.
+// ------------------------------------------------------------
+export const GUN_HQ_DIST = 40
+
+interface GunLod { hq: THREE.Object3D; flat: THREE.Object3D; near: boolean }
+
+/** слитый меш ствола в системе держателя: на боку (как v80) */
+function flatGunModel(id: string): THREE.Group {
+  const wm = buildWeaponModel(id)
+  wm.rotation.z = Math.PI / 2
+  wm.position.y = 0.14
+  // вспышка луту не нужна — прячем (минус draw call с каждого)
+  const fl = wm.getObjectByName('flash') as THREE.Mesh | null
+  if (fl) fl.visible = false
+  const scale = ['p92', 'uzi', 'mk23'].includes(id) ? 1.15 : 1.0
+  wm.scale.setScalar(scale)
+  return wm
+}
+
+/** держатель оружия-лута: слитый меш + текстурный комплект (если загружен) */
+export function buildWeaponLootHolder(id: string, yaw: number): THREE.Group {
+  const g = new THREE.Group()
+  refreshWeaponLootHolder(g, id)
+  g.rotation.y = yaw
+  return g
+}
+
+/** заменить слитый меш (настоящий арсенал загрузился) и перевесить
+ *  текстурный комплект; кольцо и прочие дети держателя не трогает */
+export function refreshWeaponLootHolder(g: THREE.Object3D, id: string): void {
+  const old = g.children.find(c => (c.name || '').startsWith('weapon_'))
+  if (old) g.remove(old)
+  const flat = flatGunModel(id)
+  g.add(flat)
+  const prev = g.userData.gunhq as GunLod | undefined
+  if (prev) prev.hq.removeFromParent()
+  const hq = buildGroundGun(id)
+  if (!hq) {
+    g.userData.gunhq = null
+    return
+  }
+  // поза «плашмя на боку» уже в повороте комплекта (buildGroundGun:
+  // главные оси геометрии), держателю остаётся высота парения
+  hq.position.y = 0.14
+  hq.scale.copy(flat.scale)
+  hq.visible = false
+  g.add(hq)
+  g.userData.gunhq = { hq, flat, near: false } satisfies GunLod
+}
+
+/** вид оружия по квадрату дистанции до игрока (каждый кадр, без аллокаций) */
+export function updateGunLod(g: THREE.Object3D, d2: number): void {
+  const gl = g.userData.gunhq as GunLod | null | undefined
+  if (!gl) return
+  const near = d2 < GUN_HQ_DIST * GUN_HQ_DIST
+  if (near === gl.near) return
+  gl.near = near
+  gl.hq.visible = near
+  gl.flat.visible = !near
 }
 
 function rollTable(tier: LootTier, rand: () => number): LootEntry {
@@ -211,23 +283,12 @@ export class LootManager {
   }
 
   /** v80: заменить модели оружия в лежащем луте настоящими
-   *  (позиции/кольца/повороты точек остаются как были) */
+   *  (позиции/кольца/повороты точек остаются как были).
+   *  v236: заодно подвешивается текстурный комплект (buildGroundGun) */
   private refreshWeaponLoot() {
     for (const e of this.entities) {
       if (e.item.kind !== 'weapon') continue
-      const old = e.mesh.children.find(
-        c => (c.name || '').startsWith('weapon_'),
-      ) as THREE.Group | undefined
-      if (!old) continue
-      e.mesh.remove(old)
-      const wm = buildWeaponModel(e.item.id)
-      wm.rotation.z = Math.PI / 2
-      wm.position.y = 0.14
-      const fl = wm.getObjectByName('flash') as THREE.Mesh | null
-      if (fl) fl.visible = false
-      const scale = ['p92', 'uzi', 'mk23'].includes(e.item.id) ? 1.15 : 1.0
-      wm.scale.setScalar(scale)
-      e.mesh.add(wm)
+      refreshWeaponLootHolder(e.mesh, e.item.id)
     }
   }
 
@@ -324,19 +385,9 @@ export class LootManager {
   spawn(item: LootItem, x: number, y: number, z: number, tier: LootTier = 'common'): LootEntity {
     let mesh: THREE.Object3D
     if (item.kind === 'weapon') {
-      // детализированная модель оружия (уже склеена в 1 меш), лежит на боку
-      const g = new THREE.Group()
-      const wm = buildWeaponModel(item.id)
-      wm.rotation.z = Math.PI / 2
-      wm.position.y = 0.14
-      // вспышка луту не нужна — прячем (минус draw call с каждого)
-      const fl = wm.getObjectByName('flash') as THREE.Mesh | null
-      if (fl) fl.visible = false
-      g.add(wm)
-      const scale = ['p92', 'uzi', 'mk23'].includes(item.id) ? 1.15 : 1.0
-      wm.scale.setScalar(scale)
-      mesh = g
-      g.rotation.y = this.rand() * Math.PI * 2
+      // v236: слитый меш (вдали) + текстурный комплект (вблизи) —
+      // см. buildWeaponLootHolder; поворот держателя случайный, как раньше
+      mesh = buildWeaponLootHolder(item.id, this.rand() * Math.PI * 2)
     } else if (item.kind === 'attach') {
       // модули — узнаваемые мелкие формы
       mesh = this.buildAttachMesh(item.id)
@@ -630,7 +681,10 @@ export class LootManager {
       if (!e.alive) continue
       const dx = e.pos.x - playerPos.x
       const dz = e.pos.z - playerPos.z
-      e.mesh.visible = dx * dx + dz * dz < maxD2
+      const d2 = dx * dx + dz * dz
+      e.mesh.visible = d2 < maxD2
+      // v236: ближнее оружие — текстурный комплект, дальнее — слитый меш
+      updateGunLod(e.mesh, d2)
     }
   }
 

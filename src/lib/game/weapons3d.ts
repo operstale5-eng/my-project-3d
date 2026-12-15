@@ -1514,6 +1514,141 @@ export function fpsGunProto(id: string): THREE.Group | null {
   return fpsProtoCache.get(id) ?? null
 }
 
+/** v236 «ОРУЖИЕ НА ЗЕМЛЕ В ИСХОДНОМ КАЧЕСТВЕ»: текстурный ствол для
+ *  лута — клоны мешей комплекта вьюмодели (fpsInner: карты при них,
+ *  геометрия и материалы общие с вьюмоделью — память не растёт), без
+ *  вспышки. Система та же, что у слитого меша (дуло −Z, длина
+ *  weaponLength, центр в 0) — держателю лута достаточно повесить его
+ *  на бок. null — комплекта нет: id без текстурного кита либо арсенал
+ *  ещё грузится (лут остаётся на слитом меше) */
+/** v236: главные оси комплекта — PCA по вершинам (ковариационная
+ *  матрица, вращения Якоби). Ось наибольшей дисперсии — длина ствола,
+ *  средней — высота (магазин/приклад), наименьшей — толщина. Осевой
+ *  габарит для этого не годится: в китах АКМ/UZI/G17 высота идёт по X,
+ *  у М416/UZI/SCAR-H ствол стоит по диагонали — фиксированный поворот
+ *  вокруг Z ставил их на магазин или вкапывал в землю */
+function gunPrincipalAxes(inner: THREE.Object3D): { len: THREE.Vector3; mid: THREE.Vector3; thin: THREE.Vector3 } | null {
+  inner.updateMatrixWorld(true)
+  const pts: number[] = []
+  inner.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || m.name === 'flash') return
+    const p = m.geometry.attributes.position
+    if (!p) return
+    const e = m.matrixWorld.elements
+    const stride = Math.max(1, Math.floor(p.count / 2500))
+    for (let i = 0; i < p.count; i += stride) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
+      pts.push(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14])
+    }
+  })
+  const n = pts.length / 3
+  if (n < 16) return null
+  const r = pca3(pts)
+  return r ? { len: r.axes[0], mid: r.axes[1], thin: r.axes[2] } : null
+}
+
+/** PCA облака точек (x,y,z подряд): оси по убыванию дисперсии
+ *  (дисперсии — vals, центроид — c). Ковариационная матрица
+ *  диагонализуется вращениями Якоби. Экспорт — для теста v236_jacobi_test */
+export function pca3(pts: ArrayLike<number>): { axes: THREE.Vector3[]; vals: number[]; c: number[] } | null {
+  const n = pts.length / 3
+  if (n < 4) return null
+  let cx = 0, cy = 0, cz = 0
+  for (let i = 0; i < n; i++) { cx += pts[i * 3]; cy += pts[i * 3 + 1]; cz += pts[i * 3 + 2] }
+  cx /= n; cy /= n; cz /= n
+  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  for (let i = 0; i < n; i++) {
+    const dx = pts[i * 3] - cx, dy = pts[i * 3 + 1] - cy, dz = pts[i * 3 + 2] - cz
+    const d = [dx, dy, dz]
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a][b] += d[a] * d[b]
+  }
+  for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a][b] /= n
+  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  for (let it = 0; it < 32; it++) {
+    let p = 0, q = 1, mx = Math.abs(C[0][1])
+    if (Math.abs(C[0][2]) > mx) { p = 0; q = 2; mx = Math.abs(C[0][2]) }
+    if (Math.abs(C[1][2]) > mx) { p = 1; q = 2; mx = Math.abs(C[1][2]) }
+    if (mx < 1e-14) break
+    const theta = 0.5 * Math.atan2(2 * C[p][q], C[q][q] - C[p][p])
+    const c = Math.cos(theta), s = Math.sin(theta)
+    // A ← Jᵀ·A·J: сначала все столбцы, затем все строки
+    for (let k = 0; k < 3; k++) {
+      const kp = C[k][p], kq = C[k][q]
+      C[k][p] = c * kp - s * kq
+      C[k][q] = s * kp + c * kq
+    }
+    for (let k = 0; k < 3; k++) {
+      const pk = C[p][k], qk = C[q][k]
+      C[p][k] = c * pk - s * qk
+      C[q][k] = s * pk + c * qk
+      const vp = v[k][p], vq = v[k][q]
+      v[k][p] = c * vp - s * vq
+      v[k][q] = s * vp + c * vq
+    }
+  }
+  const order = [0, 1, 2].sort((a, b) => C[b][b] - C[a][a])
+  const axis = (j: number) => new THREE.Vector3(v[0][j], v[1][j], v[2][j]).normalize()
+  return { axes: [axis(order[0]), axis(order[1]), axis(order[2])], vals: order.map(j => C[j][j]), c: [cx, cy, cz] }
+}
+
+/** поза «плашмя на боку» по id: поворот + сдвиг к центру габарита
+ *  (система прототипа) — считается один раз по комплекту */
+const groundPoseCache = new Map<string, { q: THREE.Quaternion; c: THREE.Vector3 } | null>()
+
+function gunGroundPose(id: string, inner: THREE.Object3D): { q: THREE.Quaternion; c: THREE.Vector3 } | null {
+  if (groundPoseCache.has(id)) return groundPoseCache.get(id) ?? null
+  let pose: { q: THREE.Quaternion; c: THREE.Vector3 } | null = null
+  const ax = gunPrincipalAxes(inner)
+  if (ax) {
+    // длина → Z (дуло остаётся со стороны −Z, как у слитого меша),
+    // толщина → вертикаль, высота — вторая горизонталь. Знаки подобраны
+    // так, чтобы поворот был собственным (det = +1). Матрица из осей
+    // строится по столбцам, а поворот должен переводить ось в базисный
+    // вектор — поэтому транспонируем: без этого наклонные оси (М416,
+    // UZI, SCAR-H: ствол в файле под углом) ставили ствол вертикально
+    const det = ax.mid.dot(new THREE.Vector3().crossVectors(ax.thin, ax.len))
+    const sl = ax.len.z >= 0 ? 1 : -1
+    const st = 1
+    const sm = det * sl * st
+    const m = new THREE.Matrix4().makeBasis(ax.mid, ax.thin, ax.len).transpose()
+    const flip = new THREE.Matrix4().makeScale(sm, st, sl)
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().multiplyMatrices(flip, m))
+    const probe = new THREE.Group()
+    probe.quaternion.copy(q)
+    inner.traverse(o => {
+      const mesh = o as THREE.Mesh
+      if (mesh.isMesh && mesh.name !== 'flash') probe.add(mesh.clone())
+    })
+    probe.updateMatrixWorld(true)
+    const bb = new THREE.Box3().setFromObject(probe)
+    if (!bb.isEmpty()) pose = { q, c: bb.getCenter(new THREE.Vector3()).negate() }
+  }
+  groundPoseCache.set(id, pose)
+  return pose
+}
+
+export function buildGroundGun(id: string): THREE.Group | null {
+  const inner = fpsGunProto(id)?.getObjectByName('fpsInner')
+  if (!inner) return null
+  const pose = gunGroundPose(id, inner)
+  if (!pose) return null
+  const g = new THREE.Group()
+  g.name = `gunhq_${id}`
+  // поза «на боку, по центру» — в повороте/сдвиге группы, геометрия
+  // и материалы общие с вьюмоделью (память не растёт)
+  g.quaternion.copy(pose.q)
+  g.position.copy(pose.c)
+  let meshes = 0
+  inner.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || m.name === 'flash') return
+    g.add(m.clone())
+    meshes++
+  })
+  return meshes > 0 ? g : null
+}
+
 /** тест-хук: положить FPS-прототип в кэш вьюмодели (как
  *  loadRealGuns в браузере) — для Node-тестов */
 export function installFpsGun(id: string, proto: THREE.Group) {
@@ -2031,13 +2166,19 @@ function fpsHandsMat(nm: string): boolean {
   // v89-матчер ^material$ выкидывал ствол → в вьюмодели
   // оставались обломки Sights/Low, span дрейфовал до 6.9 м —
   // репорт «ствол вплотную к лицу»
-  return /(^|[^a-z])hand([^a-z]|$)|glove|cloths|watch|^arms$|sleeve|^background$|^organic$|^textura$|arm-diff|sleeve-diff|^body$/i.test(nm)
+  // v236: киты v234 снова пришли со скинами и руками: 'Hands_Mat'
+  // (SCAR-H) во множественном числе — «hand» отдельным словом его не
+  // ловил, растопыренные на 36 м руки задавали габарит и сжимали ствол
+  // в 36 раз; 'Combat_Online_2_arms' — руки «Ромео»
+  return /(^|[^a-z])hands?([^a-z]|$)|glove|cloths|watch|^arms?$|(^|[^a-z])arms([^a-z]|$)|sleeve|^background$|^organic$|^textura$|arm-diff|sleeve-diff|^body$/i.test(nm)
 }
 /** v89/v90: узел рук FPS-комплекта (имя экспорта автора
  *  m16a2/aug/remington — 7436 вершин bind-позы рук) */
 const FPS_HANDS_NODE = /^Object_67$/
 
-/** v88: запечь скиннинг в вершины (bind-поза) — позиции деталей
+/** v88: запечь скиннинг в вершины (поза скелета из файла — ровно то, что
+ *  рисует рендер и что было в статических файлах до v234) — позиции
+ *  деталей
  *  (ствол/затвор/магазин) живут НА КОСТЯХ: локальная геометрия
  *  ~ноль (AWP: 0.01x0.03x0.00 по вершинам!). После печки вершины
  *  содержат СБОРКУ, mw узла становится identity для рендера —
@@ -2064,7 +2205,7 @@ function bakeSkinIntoVertices(mesh: THREE.SkinnedMesh) {
     const bz = bm[2] * vx + bm[6] * vy + bm[10] * vz + bm[14]
     let wx = 0, wy = 0, wz = 0, ws = 0
     for (let k = 0; k < 4; k++) {
-      const w = sw.array[i * 4 + k]
+      const w = k === 0 ? sw.getX(i) : k === 1 ? sw.getY(i) : k === 2 ? sw.getZ(i) : sw.getW(i)
       if (w <= 0) continue
       const bi = si.array[i * 4 + k]
       const b = bones[bi]
@@ -2088,18 +2229,49 @@ function bakeSkinIntoVertices(mesh: THREE.SkinnedMesh) {
   posA.needsUpdate = true
 }
 
+/** v236 «КВАНТОВАННЫЕ КИТЫ»: v234 пережал комплекты вьюмоделей с
+ *  KHR_mesh_quantization — у 9 из 15 (АКМ/М416/AUG/L1A1/SCAR-H/UZI/
+ *  Ромео/P92/G17) позиции лежат как Int16 normalized, настоящий
+ *  масштаб несёт узел. Запечка читала «сырые» целые (сэмплы
+ *  ориентации выходили в 32767 раз больше) и писала float обратно
+ *  в Int16-массив — тело схлопывалось в точку (габарит 0/0/0),
+ *  нормали тем же путём резались до −1/0/1. Позиции и нормали
+ *  переводятся в Float32 ДО всех запечек; uv не трогаем — их
+ *  шейдер денормализует сам */
+function dequantizeGeometry(mesh: THREE.Mesh) {
+  const g = mesh.geometry
+  for (const key of ['position', 'normal']) {
+    const a = g.attributes[key]
+    if (!a || (a.array instanceof Float32Array && !a.normalized)) continue
+    const f = new Float32Array(a.count * 3)
+    for (let i = 0; i < a.count; i++) {
+      f[i * 3] = a.getX(i)
+      f[i * 3 + 1] = a.getY(i)
+      f[i * 3 + 2] = a.getZ(i)
+    }
+    g.setAttribute(key, new THREE.BufferAttribute(f, 3))
+  }
+  g.boundingBox = null
+  g.boundingSphere = null
+}
+
 function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
   try {
     root.updateMatrixWorld(true)
-    // 0) запечь скиннинг в вершины (bind-поза): детали оружия
-    // сидят на костях (у AWP/colt локальные геометрии ~ноль);
-    // ДЛЯ РУК печём ту же bind-позу — у FPS-комплектов она и есть
-    // поза хвата оружия
+    // 0) v236: квантованные позиции и нормали → Float32
+    // (dequantizeGeometry), затем запечка скиннинга — киты v234 снова
+    // со скелетом (до v234 были статикой), собранная модель даёт только
+    // скиннинг по матрицам костей из файла. Веса u8 normalized читаются
+    // нормализованно. Без этого детали кита имеют разные масштабы
+    // (масштаб квантования спрятан в inverse-bind матрицах скелета)
     root.traverse(o => {
       const sm = o as THREE.SkinnedMesh
-      if (sm.isSkinnedMesh && sm.skeleton && sm.geometry.attributes.skinIndex) {
-        bakeSkinIntoVertices(sm)
-      }
+      if (sm.isMesh) dequantizeGeometry(sm)
+    })
+    root.updateMatrixWorld(true)
+    root.traverse(o => {
+      const sm = o as THREE.SkinnedMesh
+      if (sm.isSkinnedMesh && sm.skeleton && sm.geometry.attributes.skinIndex) bakeSkinIntoVertices(sm)
     })
     root.updateMatrixWorld(true)
 
