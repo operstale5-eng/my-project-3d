@@ -2284,6 +2284,86 @@ function dequantizeGeometry(mesh: THREE.Mesh) {
   g.boundingSphere = null
 }
 
+/** v238 «ПАТРОНЫ У ДУЛА» (UZI): у оригинального uzi_fps.glb перед
+ *  дулом висит гроздь из 13 летящих патронов (поза модели автора —
+ *  тянулась во вьюмодель, на землю v236 и в руки стрелков v237).
+ *  Меш «UZI_UZI Magazine and Bullet_0» содержит магазин (1668 верш.)
+ *  и патроны (285-1146 верш. каждый) как отдельные связные острова.
+ *  Патроны — ВСЕ мелкие острова ≤1200 вершин; магазин и крупные части
+ *  остаются. Работает и для неиндексированной геометрии (связность
+ *  через хэш позиций). Вызывается ДО замера ориентации — иначе
+ *  патроны растягивали span нормировки (0.55 м вместо оружия 0.33) */
+function stripUziBullets(g: THREE.BufferGeometry): void {
+  const pos = g.attributes.position as THREE.BufferAttribute
+  if (!pos || pos.count < 9) return
+  const n = pos.count
+  const parent = new Int32Array(n)
+  // карта «позиция → представитель»: вершины треугольников
+  // дублируются точно, округление до 1e-5 их склеивает
+  const keyOf = new Map<string, number>()
+  for (let i = 0; i < n; i++) {
+    const k = pos.getX(i).toFixed(5) + ',' + pos.getY(i).toFixed(5) + ',' + pos.getZ(i).toFixed(5)
+    const ex = keyOf.get(k)
+    if (ex === undefined) { keyOf.set(k, i); parent[i] = i }
+    else parent[i] = ex
+  }
+  const find = (x: number): number => {
+    while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] }
+    return x
+  }
+  const triCount = g.index ? g.index.count : n
+  const idxAt = (t: number): number => (g.index ? g.index.getX(t) : t)
+  for (let t = 0; t + 2 < triCount; t += 3) {
+    const a = find(idxAt(t)), b = find(idxAt(t + 1)), c = find(idxAt(t + 2))
+    if (a !== b) parent[a] = b
+    if (b !== c) parent[b] = c
+  }
+  // остров ≤1200 вершин — патрон (магазин 1668, корпус крупнее)
+  const drop = new Uint8Array(n)
+  const compCnt = new Map<number, number>()
+  for (let i = 0; i < n; i++) {
+    const r = find(i)
+    compCnt.set(r, (compCnt.get(r) ?? 0) + 1)
+  }
+  for (let i = 0; i < n; i++) if ((compCnt.get(find(i)) ?? 0) <= 1200) drop[i] = 1
+  // выбросить треугольники с помеченной вершиной, пересобрать атрибуты
+  const keep: number[] = []
+  if (g.index) {
+    const idx = g.index.array
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+      if (drop[idx[t]] || drop[idx[t + 1]] || drop[idx[t + 2]]) continue
+      keep.push(idx[t], idx[t + 1], idx[t + 2])
+    }
+  } else {
+    for (let t = 0; t + 2 < n; t += 3) {
+      if (drop[t] || drop[t + 1] || drop[t + 2]) continue
+      keep.push(t, t + 1, t + 2)
+    }
+  }
+  if (keep.length === 0) {
+    // пустой меш: пометить как «руки» — шаг сборки его выкинет
+    g.setDrawRange(0, 0)
+    return
+  }
+  if (g.index) {
+    g.setIndex(keep)
+    return
+  }
+  // неиндексированная: сжать позицию/нормаль/uv по выжившим вершинам
+  const used = new Uint8Array(n)
+  for (const v of keep) used[v] = 1
+  for (const name of Object.keys(g.attributes)) {
+    const attr = g.attributes[name] as THREE.BufferAttribute
+    const itemSize = attr.itemSize
+    const arr = attr.array as ArrayLike<number>
+    const out = new Float32Array(keep.length * itemSize)
+    for (let k = 0; k < keep.length; k++) {
+      for (let c = 0; c < itemSize; c++) out[k * itemSize + c] = arr[keep[k] * itemSize + c]
+    }
+    g.setAttribute(name, new THREE.BufferAttribute(out, itemSize))
+  }
+}
+
 function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
   try {
     root.updateMatrixWorld(true)
@@ -2343,9 +2423,17 @@ function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
       m.material = conv.length === 1 ? conv[0] : conv
       m.castShadow = false
       m.receiveShadow = false
+      // v238: имя исходного материала (после Phong-конверсии name теряется) —
+      // нужно для распознавания меша магазина uzi («…Magazine and Bullet»)
+      m.userData.srcMatNames = mats.map(mat => mat?.name ?? '').join('|')
       m.userData.wasHandMat = FPS_HANDS_NODE.test(m.name) || mats.some(mat => fpsHandsMat(mat?.name ?? ''))
       // геометрия — НЕиндексированная для честного merge с группами
       if (m.geometry.index) m.geometry = m.geometry.toNonIndexed()
+      // v238 «ПАТРОНЫ У ДУЛА»: гроздь патронов uzi выкинуть ДО замера
+      // ориентации — иначе она растягивала span нормировки (патроны
+      // дошли ровно до −L/2, а само оружие занимало 0.32 из 0.55 м).
+      // Замер и запечка — по чистому оружию
+      if (id === 'uzi') stripUziBullets(m.geometry as THREE.BufferGeometry)
     })
     if (allMeshes.length === 0) return null
 
@@ -2427,14 +2515,38 @@ function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
         const n = g.attributes.position.count
         g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2))
       }
+      // v238 «ПАТРОНЫ У ДУЛА»: фильтр уже отработал на шаге 1 (до замера
+      // ориентации — см. блок над allMeshes); здесь геометрия чистая
+      if (g.attributes.position.count === 0) continue
       const mats = Array.isArray(m.material) ? m.material : [m.material]
       const mm2 = new THREE.Mesh(g, mats.length === 1 ? mats[0] : mats)
       mm2.name = m.name || 'fpsMesh'
+      // v238: маркер исходного материала (нужен пост-обработке uzi-магазина)
+      mm2.userData.srcMatNames = m.userData.srcMatNames ?? ''
       inner.add(mm2)
     }
     // v90: нормализация ЗАПЕЧЕНА в вершинах (центр cW уже вычтен
     // матрицей M) — прототип в системе «дуло −L/2, приклад +L/2»
     proto.add(inner)
+    // v238-2 «МАГАЗИН В РУКОЯТЬ»: в bind-позе исходника узел магазина
+    // («UZI Mag_0713») повёрнут — после запечки магазин торчит ВВЕРХ
+    // над ресивером (верх y +0.124), а у UZI он вставлен в рукоять
+    // и смотрит ВНИЗ. Чинится ПОСЛЕ запечки, в метрической системе
+    // оружия: меш магазина (материал «…Magazine…») поворачивается на
+    // 180° вокруг продольной оси Z и опускается верхним срезом на
+    // низ ресивера (y −0.06) — как вставленный в рукоять магазин
+    if (id === 'uzi') {
+      for (const m of inner.children) {
+        const mm = m as THREE.Mesh
+        if (!mm.isMesh) continue
+        if (!/Magazine/i.test(String(mm.userData.srcMatNames ?? ''))) continue
+        mm.geometry.applyMatrix4(new THREE.Matrix4().makeRotationZ(Math.PI))
+        mm.geometry.computeBoundingBox()
+        const bb2 = mm.geometry.boundingBox!
+        const dy = -0.06 - bb2.max.y
+        mm.geometry.translate(0, dy, 0)
+      }
+    }
     proto.updateMatrixWorld(true)
     // v96 «ФЛЕШ НЕ НА ДУЛЕ» (арбитраж VLM по «Ромео»: кружок flash
     // сидел на теле, ствол продолжался дальше): геометрия китов
