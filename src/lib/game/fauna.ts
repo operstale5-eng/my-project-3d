@@ -29,7 +29,10 @@
 // В_kill-фид попадают как «ОЛЕНЬ»/«КАБАН»/«ЗАЯЦ» — фраг не считается.
 // ============================================================
 import * as THREE from 'three'
-import { terrainHeight, ROAD_AXES, TOWNS_LAYOUT, resolveCollisions, waterSurfaceAt } from './world'
+// v239 «ЗИМА»: водоём остаётся препятствием и под льдом (звери ходят
+// по terrainHeight — на лёд не выходят), поэтому — летнее зеркало
+import { terrainHeight, ROAD_AXES, TOWNS_LAYOUT, resolveCollisions, openWaterSurfaceAt as waterSurfaceAt } from './world'
+import { isWinter } from './winter'
 import { getGLTFLoader } from './gltfLoaders'
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
@@ -88,6 +91,9 @@ export interface Animal {
   clips: Record<string, THREE.AnimationAction>
   /** v200: текущее проигрываемое имя клипа (для смены crossfade) */
   curClip: string
+  /** v239 «ЗИМА»: путь с последнего следа и чередование ног (лево/право) */
+  trackAcc?: number
+  trackSide?: number
 }
 
 /** точки стада (сеточный отбор v42: h≥4, вне городов/дорог).
@@ -162,6 +168,8 @@ export class FaunaSystem {
   private rand: () => number
   /** урон игроку от тарана кабана (пробрасывается в game.ts) */
   onPlayerDamaged: ((dmg: number, dirX: number, dirZ: number, attacker: string) => void) | null = null
+  /** v239 «ЗИМА»: след зверя на снегу — side ±1 (чередование ног) */
+  onTrack: ((a: Animal, side: number) => void) | null = null
 
   private mats: Record<string, THREE.MeshLambertMaterial> = {}
   private legGeo: THREE.BufferGeometry
@@ -794,7 +802,8 @@ export class FaunaSystem {
           const maxYawRate = Math.max(1.4, 4.6 - a.speed * 0.34)
           const yawStep = Math.max(-maxYawRate * dt, Math.min(maxYawRate * dt, dYaw))
           a.yaw += yawStep
-          const step = a.speed * dt
+          // v239 «ЗИМА»: снег слегка вязнет (шаг −12%)
+          const step = a.speed * dt * (isWinter() ? 0.88 : 1)
           const nx = a.pos.x + Math.sin(a.yaw) * step
           const nz = a.pos.z + Math.cos(a.yaw) * step
           // вода или слишком крутой обрыв — ПЛАВНЫЙ доворот вдоль берега
@@ -812,6 +821,17 @@ export class FaunaSystem {
             a.pos.x = nx
             a.pos.z = nz
             a.pos.y = terrainHeight(nx, nz)
+            // v239 «ЗИМА»: СЛЕДЫ — каждый полушаг печатает одну ногу
+            // (олень 0.75 м, лиса 0.5 м, заяц 0.42 м; чередование сторон)
+            if (isWinter() && this.onTrack) {
+              a.trackAcc = (a.trackAcc ?? 0) + step
+              const half = a.kind === 'hare' ? 0.42 : a.kind === 'fox' ? 0.5 : 0.75
+              if (a.trackAcc >= half) {
+                a.trackAcc = 0
+                a.trackSide = -(a.trackSide ?? 1)
+                this.onTrack(a, a.trackSide)
+              }
+            }
             // v54 БАГФИКС «призрачные звери»: фауна вообще не
             // резолвила коллизии — подранок-олень уходил «напрямую"
             // СКВОЗЬ стену коровника/забор, кабан проносился сквозь

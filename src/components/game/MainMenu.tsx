@@ -9,7 +9,7 @@ import { useGameStore } from '@/store/gameStore'
 import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor, GAME_VERSION } from '@/lib/game/constants'
 import CoopTab from './CoopTab'
 
-export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') => void }) {
+export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free' | 'winter') => void }) {
   const stats = useGameStore(s => s.stats)
   const settings = useGameStore(s => s.settings)
   const setSettings = useGameStore(s => s.setSettings)
@@ -103,6 +103,19 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
                 <div className="text-[10px] text-white/35 leading-snug -mt-1">
                   СВОБОДНЫЙ МИР: без зоны, ботов и самолёта — исследуй остров
                   (лут и транспорт работают, после гибели — возрождение в ЛУГОВОМ)
+                </div>
+
+                {/* v239 «ЗИМА»: тот же остров открытым миром, но зимой */}
+                <button
+                  onClick={() => onStart('winter')}
+                  className="group relative px-6 py-3 bg-black/60 hover:bg-black/40 active:bg-black/80 border border-sky-300/50 hover:border-sky-200/80 text-sky-200 font-bold text-base rounded tracking-wider transition-all overflow-hidden"
+                >
+                  <span className="relative z-10">❄ ЗИМА · ЗАМЁРЗШИЙ ОСТРОВ</span>
+                  <span className="absolute inset-0 bg-gradient-to-r from-transparent via-sky-300/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-500" />
+                </button>
+                <div className="text-[10px] text-white/35 leading-snug -mt-1">
+                  ЗИМА: тот же остров под снегом и льдом — море, озеро и пруды замёрзли,
+                  машины скользят и оставляют колею, следы на снегу от вас и зверей
                 </div>
 
                 {/* сложность */}

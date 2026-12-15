@@ -19,7 +19,7 @@
 //  «бега боком» (как было у фауны до v47).
 // ============================================================
 import * as THREE from 'three'
-import { terrainHeight, ROAD_AXES, waterSurfaceAt } from './world'
+import { terrainHeight, ROAD_AXES, waterLevelAt } from './world'
 
 export type BirdKind = 'gull' | 'crow'
 export type BirdState = 'soar' | 'descend' | 'ground' | 'takeoff' | 'falling' | 'dead'
@@ -233,7 +233,7 @@ export class BirdSystem {
       const x = b.anchor.x + Math.cos(a) * r
       const z = b.anchor.z + Math.sin(a) * r
       const h = terrainHeight(x, z)
-      const wsL = waterSurfaceAt(x, z)
+      const wsL = waterLevelAt(x, z)
       if (b.kind === 'gull') {
         if (wsL !== null && wsL - h > 0.8) return new THREE.Vector3(x, wsL + 0.18, z)
       } else {
@@ -270,7 +270,7 @@ export class BirdSystem {
         const g = terrainHeight(b.pos.x, b.pos.z)
         // на воду тоже «ложится» (v56: на МЕСТНОЕ зеркало — в «ТИХОМ»
         // тушка плавает на 6.45, а не тонет на ложе 2.5)
-        const floor = Math.max(g, (waterSurfaceAt(b.pos.x, b.pos.z) ?? -0.05) - 0.05)
+        const floor = Math.max(g, (waterLevelAt(b.pos.x, b.pos.z) ?? -0.05) - 0.05)
         if (b.pos.y <= floor + 0.1) {
           b.pos.y = floor + 0.08
           b.state = 'dead'; b.stateT = 0
@@ -325,7 +325,7 @@ export class BirdSystem {
           // на воде: болтание на волнах + медленный дрейф.
           // v56: уровень — МЕСТНЫЙ, и у кромки дрейф СТОП (иначе
           // за 5-15 сидений чайку выносило на сухой пляж — «полупесок»)
-          const wsG = waterSurfaceAt(b.pos.x, b.pos.z)
+          const wsG = waterLevelAt(b.pos.x, b.pos.z)
           if (wsG !== null) {
             b.pos.y = wsG + 0.16 + Math.sin(t * 1.7 + b.phase) * 0.09
             b.yaw += Math.sin(t * 0.35 + b.phase) * 0.25 * dt

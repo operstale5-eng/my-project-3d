@@ -84,9 +84,9 @@ export default function GameShell() {
   // загрузилось». Кнопка «ИГРАТЬ СЕЙЧАС» пропускает ожидание.
   // ------------------------------------------------------------
   const [loadingGate, setLoadingGate] = useState(false)
-  const pendingModeRef = useRef<'br' | 'free' | null>(null)
+  const pendingModeRef = useRef<'br' | 'free' | 'winter' | null>(null)
 
-  const launchMatch = useCallback((mode: 'br' | 'free') => {
+  const launchMatch = useCallback((mode: 'br' | 'free' | 'winter') => {
     if (gameRef.current) {
       gameRef.current.dispose()
       gameRef.current = null
@@ -119,7 +119,7 @@ export default function GameShell() {
     launchMatch(mode)
   }, [launchMatch])
 
-  const startMatch = useCallback((mode?: 'br' | 'free') => {
+  const startMatch = useCallback((mode?: 'br' | 'free' | 'winter') => {
     pendingModeRef.current = mode ?? 'br'
     setLoadingGate(true)
   }, [])

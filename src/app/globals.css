@@ -130,3 +130,14 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* v239 «ЗИМА»: морозная кайма по краям экрана — холодная дымка,
+   прозрачный центр (не мешает обзору и не ловит клики) */
+.frost-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 30;
+  background: radial-gradient(ellipse at center, transparent 56%, rgba(186, 212, 236, 0.14) 80%, rgba(216, 234, 250, 0.40) 100%);
+  mix-blend-mode: screen;
+}

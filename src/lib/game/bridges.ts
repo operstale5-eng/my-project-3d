@@ -8,7 +8,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT, tunnelAt } from './world'
+import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT, tunnelAt, iceTopAt } from './world'
 // v189: undercity удалён — импорт снят
 import type { Collider } from './physics'
 import type { Town } from './world'
@@ -324,6 +324,11 @@ export function groundHeight(x: number, z: number, feetY?: number): number {
     const mh = terrainMeshSample(x, z)
     if (isFinite(mh)) th = Math.max(th, mh)
   }
+  // v239 «ЗИМА»: лёд — ТВЁРДАЯ опора: по морю, «ТИХОМУ», каналу ГЭС и
+  // пруду карьера ходим и ездим ПО ЛЬДУ (верх льда выше дна).
+  // Палубы мостов выше льда — как и были
+  const iceTop = iceTopAt(x, z)
+  if (iceTop !== null && iceTop > th) th = iceTop
   if (!b) return th
   const deck = bridgeDeckY(b, x, z)
   if (feetY !== undefined && feetY < deck - 0.9) return th

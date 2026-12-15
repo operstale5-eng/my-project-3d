@@ -14,7 +14,7 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { FISHING_SPOTS, waterSurfaceAt, type FishingSpot } from './world'
+import { FISHING_SPOTS, waterLevelAt, type FishingSpot } from './world'
 import type { PlayerController } from './player'
 import type { GameAudio } from './audio'
 import type { LootManager } from './loot'
@@ -233,7 +233,7 @@ export class FishingSystem {
     // уровень моря: на «ТИХОМ» поплавок/круги/клёв ушли бы на 6.5 м
     // ПОД воду (ripple — под поверхностью, поклёвка не видна).
     // Заодно запоминаем тип воды — от него зависит улов
-    this.surfY = waterSurfaceAt(this.castTo.x, this.castTo.z) ?? 0
+    this.surfY = waterLevelAt(this.castTo.x, this.castTo.z) ?? 0
     this.castTo.y = this.surfY + 0.02
     this.fresh = this.surfY > 1
     this.rod.visible = true
