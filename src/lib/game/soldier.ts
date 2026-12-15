@@ -67,7 +67,7 @@
 import * as THREE from 'three'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
-import { buildWeaponModel, weaponLength, animGunActions } from './weapons3d'
+import { buildShooterGun, weaponLength, animGunActions } from './weapons3d'
 import { WEAPONS } from './constants'
 
 /** кроссфейд между позами (сек) */
@@ -499,11 +499,17 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
     if (target === 'sit' || !anim.gunPos0) {
       gun.position.copy(_v4)
       anim.gunPos0 = true
-      // поворот — сразу в цель (сглаживание не нужно: поза фиксируется)
+      // поворот — сразу в цель (сглаживание не нужно: поза фиксируется).
+      // v237 БАГФИКС «ДУЛО НАЗАД»: у Matrix4.lookAt ось Z строится как
+      // «глаз − цель», а у прежнего Object3D.lookAt (v79) +Z наводился
+      // НА цель — поэтому зеркальная точка «2×дуло − точка-вперёд»
+      // (приём v79) при замене на Matrix4 (v160, фикс встречного
+      // вращения) РАЗВЕРНУЛА ствол на 180°: с v160 боты держали
+      // оружие ПРИКЛАДОМ вперёд. Матрице нужна ПРЯМАЯ точка-вперёд:
+      // тогда её +Z = «от цели к глазу» = −Z модели смотрит вперёд
       gun.getWorldPosition(_v5)
       _v4.copy(_v5).addScaledVector(_v6, 10)
-      _v5.multiplyScalar(2).sub(_v4)
-      const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, _upWorld)
+      const m = _m1.lookAt(_v7.copy(gun.getWorldPosition(new THREE.Vector3())), _v4, _upWorld)
       _q1.setFromRotationMatrix(m)
       // v160 «ВСТРЕЧНОЕ ВРАЩЕНИЕ» (репорт: «поворачиваю — ствол крутится
       // в другую сторону синхронно»): lookAt даёт МИРОВОЙ кватернион, а
@@ -520,8 +526,7 @@ function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
       gun.position.lerp(_v4, GUN_DAMP)
       gun.getWorldPosition(_v5)
       _v4.copy(_v5).addScaledVector(_v6, 10)
-      _v5.multiplyScalar(2).sub(_v4)
-      const m = _m1.lookAt(gun.getWorldPosition(_v7), _v5, _upWorld)
+      const m = _m1.lookAt(_v7.copy(gun.getWorldPosition(new THREE.Vector3())), _v4, _upWorld)
       _q1.setFromRotationMatrix(m)
       if (gun.parent) {
         gun.parent.getWorldQuaternion(_q2).invert()
@@ -595,8 +600,11 @@ export function createSoldierVisual(
   aim.time = rand() * (aim.getClip().duration || 1)
   anim.current = 'aim'
 
-  // винтовка — в обёртке; «в руках» её ставит updateSoldierAnim
-  const gun = buildWeaponModel(weaponId)
+  // винтовка — в обёртке; «в руках» её ставит updateSoldierAnim.
+  // v237 «ИСХОДНОЕ КАЧЕСТВО»: если у ствола есть FPS-комплект —
+  // текстурные меши (те же карты, что в руках игрока и на земле),
+  // иначе прежний слитый меш (арсенал грузится / id без кита)
+  const gun = buildShooterGun(weaponId)
   gun.name = 'gun'
   gun.visible = false
   root.add(gun)
