@@ -11,7 +11,7 @@ import { getGLTFLoader } from './gltfLoaders'
 import type { WeaponDef } from './constants'
 // v191 «Гарантированный лес»: процедурный слой (синхронный, без GLB)
 // v192: + свап — по загрузке кита примитивы меняются на масс-ГЛБ
-import { upgradeWrecksToGLB, buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, FISHING_SPOTS, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
+import { upgradeWrecksToGLB, buildWorld, terrainHeight, isWater, groundHeight, roadSurfaceY, bridgeAt, NATURE_SPOTS, BUSH_SPOTS, GRASS_SPOTS, raycastColliders, resolveCollisions, nearestDoor, toggleDoor, updateDoors, nearestSafe, nearestElevatorLever, updateElevatorAnim, nearestHoist, hoistCallNext, updateHoists, HOISTS, SAFES, ELEVATOR, ELEVATOR_ANIM, SUN_DIR, TOWNS_LAYOUT, floorHeight, TRUCK_SPOTS, PICKUP_SPOTS, BICYCLE_SPOTS, GARAGE_SPOTS, CABLECAR, CABLE_LEN, cableRopeY, inTunnelVoid, TURRET_SPOTS, ROAD_AXES, DIRT_ROAD_PTS, OILFIELD_PATH, GES_PATH, ARTESIAN_PATH, distToSeg2D, GAS_STATION, WASH_ZONE, ISLETS, collidersNear, dynamicColliders, __rcDbg, waterSurfaceAt, iceTopAt, FISHING_SPOTS, CHIMNEY_SPOTS, ICICLE_HOMES, BUMP_SPOTS, ZIPLINES, RAILWAY, RAIL_UX, RAIL_UZ, PARK } from './world'
 import { CableCarSystem } from './cablecar'
 import { DrezinaSystem, DREZ } from './drezina'
 import { TrikeSystem, TRIKE } from './ultralight'
@@ -22,7 +22,8 @@ import { BirdSystem, ButterflySystem, type Bird } from './birds'
 import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul, DAY_LOOP, DAY_FREE_START, dayPhaseLabel, auroraKAt } from './daycycle'
 import type { DayState } from './daycycle'
 // v239 «ЗИМА»: следы на снегу, снегопад, снег на материалах, зимний свет
-import { SnowTracks, Snowfall, applySnowShaders, clearSnowShaders, winterizeDay, winterTempC, setWinter } from './winter'
+// v240 «СВЕЖИЙ СНЕГ»: дым труб, блёстки, ледяной туман, позёмка, сосульки, пар дыхания
+import { SnowTracks, Snowfall, applySnowShaders, clearSnowShaders, winterizeDay, winterTempC, setWinter, ChimneySmoke, SnowGlints, IceFog, SnowDrift, BreathSteam, buildIcicles } from './winter'
 import type { FootKind } from './winter'
 import type { WorldData, TurretVisual } from './world'
 import { LootManager, Airdrop, makeLootItem, crateWoodMat } from './loot'
@@ -1090,6 +1091,14 @@ export class Game {
   winterMode = false
   private snowTracks: SnowTracks | null = null
   private snowfall: Snowfall | null = null
+  /** v240 «СВЕЖИЙ СНЕГ»: дым труб, блёстки, туман над льдом,
+   *  позёмка, сосульки (InstancedMesh), пар дыхания */
+  private chimneySmoke: ChimneySmoke | null = null
+  private snowGlints: SnowGlints | null = null
+  private iceFog: IceFog | null = null
+  private snowDrift: SnowDrift | null = null
+  private breathSteam: BreathSteam | null = null
+  private icicles: THREE.InstancedMesh | null = null
   private _snowSweepT = 0
   /** v239: дома (под крышей следов и снежной вязкости нет) */
   private _roofSpots: { x: number; z: number; w: number; d: number; c: number; s: number; y1: number }[] = []
@@ -2358,6 +2367,15 @@ export class Game {
     if (this.winterMode) {
       this.snowTracks = new SnowTracks(this.scene, settings.quality, groundHeight)
       this.snowfall = new Snowfall(this.scene, settings.quality)
+      // v240 «СВЕЖИЙ СНЕГ»: дым над трубами «топящихся» домов,
+      // блёстки на снегу, туман над льдом, позёмка у земли,
+      // сосульки на карнизах, пул пара дыхания игрока
+      this.chimneySmoke = new ChimneySmoke(this.scene, CHIMNEY_SPOTS)
+      this.snowGlints = new SnowGlints(this.scene, settings.quality, groundHeight)
+      this.iceFog = new IceFog(this.scene, settings.quality, iceTopAt)
+      this.snowDrift = new SnowDrift(this.scene, settings.quality)
+      this.breathSteam = new BreathSteam(this.scene)
+      this.icicles = buildIcicles(this.scene, ICICLE_HOMES)
       for (const t of this.world.towns) {
         for (const b of t.buildings) {
           this._roofSpots.push({
@@ -2370,6 +2388,10 @@ export class Game {
       this.player.onFootprint = (x, y, z, yaw) => {
         if (this.underRoof(x, y, z) || inTunnelVoid(x, y, z)) return
         this.snowTracks?.addFootprint('boot', x, y, z, yaw)
+      }
+      // v240: пар дыхания игрока — в общий пул (снос ветром внутри)
+      this.player.onBreath = (x, y, z, vx, vy, vz, power) => {
+        this.breathSteam?.emit(x, y, z, vx, vy, vz, power)
       }
       this.fauna.onTrack = (a, side) => {
         if (this.underRoof(a.pos.x, a.pos.y, a.pos.z)) return
@@ -6635,6 +6657,19 @@ export class Game {
         this.snowfall.update(dt, this.camera.position, this.matchTime)
       }
       this.snowTracks?.update(dt)
+      // v240 «СВЕЖИЙ СНЕГ» — ветер метели несёт дым/позёмку/пар;
+      // блёстки живут только на солнце (метель/ночь гасят), туман —
+      // над льдом, дыхание — всегда на морозе
+      {
+        const wDir = 0.7   // азимут ветра: запад→восток (как снегопад)
+        const wx = Math.cos(wDir) * 0.9, wz = Math.sin(wDir) * 0.9
+        this.chimneySmoke?.update(dt, this.camera.position, this.camera.quaternion, wx, wz, this.weather.snowK, this._dayState.nightK)
+        const glintK = (1 - this.weather.snowK) * (1 - this._dayState.nightK) * Math.max(0, Math.min(1, this._dayState.sunElev * 3))
+        this.snowGlints?.update(dt, this.camera.position, glintK, this.matchTime)
+        this.iceFog?.update(dt, this.camera.position, 0.35 + 0.65 * this.weather.snowK, wx, wz)
+        this.snowDrift?.update(dt, this.camera.position, wx, wz, Math.max(0.16, this.weather.snowK), this.matchTime)
+        this.breathSteam?.update(dt, this.camera.position, this.camera.quaternion)
+      }
       this._snowSweepT -= dt
       if (this._snowSweepT <= 0) {
         this._snowSweepT = 2
@@ -7708,6 +7743,24 @@ export class Game {
     this.snowTracks = null
     this.snowfall?.dispose()
     this.snowfall = null
+    // v240 «СВЕЖИЙ СНЕГ»: снять дым/блёстки/туман/позёмку/пар
+    // и сосульки (InstancedMesh — геометрия+материал+сцена)
+    this.chimneySmoke?.dispose()
+    this.chimneySmoke = null
+    this.snowGlints?.dispose()
+    this.snowGlints = null
+    this.iceFog?.dispose()
+    this.iceFog = null
+    this.snowDrift?.dispose()
+    this.snowDrift = null
+    this.breathSteam?.dispose()
+    this.breathSteam = null
+    if (this.icicles) {
+      this.scene.remove(this.icicles)
+      this.icicles.geometry.dispose()
+      ;(this.icicles.material as THREE.Material).dispose()
+      this.icicles = null
+    }
     if (this.winterMode) {
       clearSnowShaders()
       setWinter(false)

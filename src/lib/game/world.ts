@@ -292,6 +292,12 @@ export const GRASS_SPOTS: { x: number; z: number; h: number }[] = []
 /** v179: точки кустов (бывшие процедурные сферы) */
 export const BUSH_SPOTS: { x: number; z: number; h: number; s: number }[] = []
 
+/** v240 «СВЕЖИЙ СНЕГ»: оголовки печных труб жилых домов (дым
+ *  зимой) и сами дома для сосулек на карнизах — заполняет
+ *  buildWorld, потребляет game.ts в зимнем режиме */
+export const CHIMNEY_SPOTS: { x: number; y: number; z: number }[] = []
+export const ICICLE_HOMES: { x: number; z: number; w: number; d: number; rot: number; y: number }[] = []
+
 const noise2D = createNoise2D(() => 999)
 
 /** v43 «ГАЗОН»: точная дистанция до ближайшей ОСИ асфальтового
@@ -2952,6 +2958,9 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   V46_DEBUG.boothY = 0; V46_DEBUG.towerWx = 0; V46_DEBUG.towerWz = 0; V46_DEBUG.pierDeckY = 0
   // v47: стога сена
   HAYSTACKS.length = 0
+  // v240 «СВЕЖИЙ СНЕГ»: трубы/сосульки — ре-инициализация
+  CHIMNEY_SPOTS.length = 0
+  ICICLE_HOMES.length = 0
   // v50 «ГРИБ»: грибы и поляна
   MUSHROOMS.length = 0
   MUSHROOM_GLADE.found = false
@@ -5494,6 +5503,10 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       cap.position.set(chx, baseY + h + chH - 0.3, chz)
       staticRoot.add(cap)
       colliders.push({ kind: 'box', cx: chx, cz: chz, y0: baseY + h, y1: baseY + h + chH - 0.3, hx: 0.23, hz: 0.23 })
+      // v240 «СВЕЖИЙ СНЕГ»: оголовок трубы — центр дыма (зимой);
+      // карниз (верх стены под свесом крыши) — линия сосулек
+      CHIMNEY_SPOTS.push({ x: chx, y: baseY + h + chH - 0.25, z: chz })
+      ICICLE_HOMES.push({ x: cx, z: cz, w, d, rot: b.rot, y: baseY + h + 0.12 })
     }
 
     // второй этаж: перекрытие + лестница + лут наверху
