@@ -46,8 +46,19 @@ core
 
 # секреты — НИКОГДА в git
 .ghtokenc
-pistol_shot.ogg
 .sftokenc
 upload/*.mp4
 # v235: дистрибутив (310 МБ) лежит только в download/ и в релизе GitHub
 /StalnoyRevers-win_x64_*.zip
+
+# v236: каталог звуков животных и окружения + лицензии + пруф проверок (не игнорировать)
+!download/v236_*.html
+!download/v236_*.txt
+!download/v236_отчёт_*.md
+
+# v236: оригиналы записей (230 МБ, Wikimedia Commons) и нарезки каталога
+# в git не лежат — восстановление одной командой (URL и лицензии в scripts/v236_meta.json):
+#   python3 -I scripts/v236_sounds_fetch.py --dl      # оригиналы → .v236_raw/
+#   python3 -I scripts/v236_catalog.py                # нарезки → .v236_clips/, каталог в download/
+.v236_raw/
+.v236_clips/
