@@ -7,7 +7,9 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS, waterSurfaceAt, ROWBOAT_SPOT, BUMP_SPOTS } from './world'
+import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS, waterSurfaceAt, ROWBOAT_SPOT, BUMP_SPOTS, iceTopAt } from './world'
+// v239 «ЗИМА»: зимний режим — лёд/снег под колёсами
+import { isWinter } from './winter'
 import type { Collider, Town } from './world'
 import type { PlayerController } from './player'
 import type { Bot } from './bots'
@@ -68,6 +70,13 @@ export interface Vehicle {
    *  хранится ЗДЕСЬ, чтобы пережить GLB-апгрейд (материалы тогда
    *  пересоздаются — тинт пере aplicar в game.ts по гистерезису) */
   dirtK?: number
+  // v239 «ЗИМА»: slideYaw — СНОС (рад): вектор движения отстаёт от
+  //  носа на льду/снегу; prevYaw — курс в прошлом кадре; rutAcc —
+  //  путь с последней печати колеи; snowT — таймер снега из-под колёс
+  slideYaw?: number
+  prevYaw?: number
+  rutAcc?: number
+  snowT?: number
   // v178 «ТОПЛИВО»: бак конечен — расход по газу/скорости, заправка
   // канистрой (поиск в луте) или на колонке АЗС «Галоген» (GAS_STATION).
   // Вёсельная лодка/велосипед — без топлива (мускульная сила)
@@ -100,6 +109,9 @@ export interface VehicleHooks {
    *  передаём курс/тип — game.ts делает честный OBB-тест */
   onFaunaHit?: (x: number, z: number, y: number, speed: number, fwdX: number, fwdZ: number, byPlayer: boolean, yaw: number, kind: VehicleKind) => void
   onPlayerCrash: (dmg: number) => void
+  /** v239 «ЗИМА»: колея на снегу/льду — печать под колёсами машины;
+   *  k — глубина отпечатка (снег 0.8, лёд 0.93 — едва заметный след) */
+  onSnowTrack?: (v: Vehicle, k: number) => void
 }
 
 const PAINTS = [0x5c6b4a, 0x8a7a56, 0x565a5e, 0x7a5a46, 0x4a5a62]
@@ -1613,7 +1625,14 @@ export class VehicleManager {
         // v162 «ПОГОДА-ФИЗИКА»: мокрый асфальт — слабее тормоз
         // (grip 0.62 в ливень: тормозной путь ×1.6) и медленнее
         // разгон (колёса буксуют)
-        const grip = this.roadGrip
+        // v239 «ЗИМА»: сцепление по ОПОРЕ. Лёд (море, «ТИХОЕ», канал
+        // ГЭС): 0.2 — руль почти не слушается, тормозной путь ×5,
+        // разгон внатяг; рыхлый снег — 0.6. Летом и на палубе моста
+        // (корпус выше льда) — как было
+        const vIceTop = isWinter() ? iceTopAt(v.pos.x, v.pos.z) : null
+        const onIce = vIceTop !== null && v.pos.y <= vIceTop + 0.5
+        const inSnow = isWinter() && !onIce
+        const grip = this.roadGrip * (onIce ? 0.2 : inSnow ? 0.6 : 1)
         // v166 «АКВАПЛАНИРОВАНИЕ»: лужа под центром машины на
         // скорости — вода клинится под колёса: руль и тормоз
         // проседают, корму тянет вбок (лёгкий рандом — как в жизни)
@@ -1666,7 +1685,7 @@ export class VehicleManager {
           // расход: газ на месте — холостой, в движении — по газу+скорости
           if (v.fuelMax > 0) v.fuel = Math.max(0, v.fuel - v.fuelRate * dt * (0.3 + 0.7 * Math.min(1, Math.abs(v.speed) / v.maxSpeed)))
         } else if (throttle < 0) {
-          if (v.speed > 0.4) v.speed -= 18 * dt
+          if (v.speed > 0.4) v.speed -= (onIce ? 7 : 18) * dt
           else if (!outOfFuel) v.speed -= v.accel * 0.5 * aquaK * gearPull * dt
         } else {
           v.speed *= Math.exp(-0.55 * dt)
@@ -1675,6 +1694,7 @@ export class VehicleManager {
           if (v.fuelMax > 0 && v.occupied) v.fuel = Math.max(0, v.fuel - v.fuelRate * 0.06 * dt)
         }
         v.speed = Math.max(v.kind === 'bike' ? -3.2 : -9, Math.min(v.maxSpeed, v.speed))
+        if (inSnow) v.speed *= Math.exp(-0.10 * dt)   // v239: рыхлый снег вязнет
 
         // вода сильно мешает ехать (v10: на палубе моста — сухо!;
         // v12 — с учётом высоты: под путепроводом в воде — всё же вода)
@@ -1713,8 +1733,11 @@ export class VehicleManager {
         v.steerReal = (v.steerReal ?? 0) + (steerTarget - (v.steerReal ?? 0)) * Math.min(1, dt * 9)
         // v166: на луже руль проседает (аквапланирование) — при
         // глубине >0.4 курс почти не слушается до 12 м/с
-        v.yaw += v.steerReal * v.steerRate * sf * aquaK * dt
-        const yawRateNow = v.steerReal * v.steerRate * sf
+        // v239 «ЗИМА»: на льду руль слабее (колёса скользят боком),
+        // при торможении на льду — почти не рулит (колёса блокированы)
+        const iceSteer = onIce ? (braking ? 0.3 : 0.72) : 1
+        v.yaw += v.steerReal * v.steerRate * sf * aquaK * iceSteer * dt
+        const yawRateNow = v.steerReal * v.steerRate * sf * iceSteer
         // v166 БАГФИКС «РУЛЬ В РЕВЕРСЕ»: при заднем ходе колёса
         // рисовались ПЕРЕВЁРНУТО (yawRate при v<0 меняет знак, а
         // знаменатель был беззнаковым — колёса «смотрели» от руля).
@@ -1730,7 +1753,7 @@ export class VehicleManager {
         // (roadGrip<1: срыв в скольжение заметно легче); резкая смена
         // курса на 8+ м/с срывает корму в скольжение
         const latGrip = (0.9 - Math.min(0.45, Math.abs(v.speed) / 30)) * grip
-        const yawRate = v.steerReal * v.steerRate * sf
+        const yawRate = v.steerReal * v.steerRate * sf * iceSteer
         if (Math.abs(yawRate) > 0.35 && Math.abs(v.speed) > 8) {
           v.driftYaw = (v.driftYaw ?? 0) + yawRate * dt * (1 - latGrip) * 2.2
           v.driftYaw *= Math.exp(-2.6 * dt)
@@ -1738,7 +1761,22 @@ export class VehicleManager {
           v.driftYaw = (v.driftYaw ?? 0) * Math.exp(-4 * dt)
         }
         v.speed *= Math.exp(-Math.abs(v.driftYaw ?? 0) * 0.5 * dt)
-        fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+        // v239 «ЗИМА»: СНОС — машина едет не туда, куда смотрит нос.
+        // Поворот носа не сразу доворачивает вектор скорости: тот
+        // «догоняет» нос с запаздыванием (лёд — 1.5 1/с, снег — 4),
+        // боковое скольжение трёт скорость. Дальше fwd — ВЕКТОР
+        // ДВИЖЕНИЯ (позиция, коллизии, уклон); нос — v.yaw
+        if (isWinter()) {
+          const dy = v.yaw - (v.prevYaw ?? v.yaw)
+          v.slideYaw = (v.slideYaw ?? 0) - dy
+          v.slideYaw *= Math.exp(-(onIce ? 1.5 : 4) * dt)
+          if (Math.abs(v.slideYaw) < 0.002) v.slideYaw = 0
+          v.speed *= Math.exp(-Math.abs(v.slideYaw) * (onIce ? 0.35 : 1.4) * dt)
+          fwd.set(Math.sin(v.yaw + v.slideYaw), 0, Math.cos(v.yaw + v.slideYaw))
+        } else {
+          fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+        }
+        v.prevYaw = v.yaw
 
         // ---- движение подтактами + столкновения ----
         const dist = v.speed * dt
@@ -1807,6 +1845,28 @@ export class VehicleManager {
               v.speed = 0
             }
             break
+          }
+        }
+
+        // v239 «ЗИМА»: КОЛЕЯ — печать под колёсами каждые 0.8 м пути
+        // (на снегу глубокая, на льду едва заметная); на скорости
+        // из-под задних колёс летит снег
+        if (isWinter() && Math.abs(v.speed) > 0.6) {
+          v.rutAcc = (v.rutAcc ?? 0) + Math.abs(dist)
+          if (v.rutAcc >= 0.8) {
+            v.rutAcc = 0
+            this.hooks?.onSnowTrack?.(v, onIce ? 0.93 : 0.8)
+          }
+          v.snowT = (v.snowT ?? 0) - dt
+          if (v.snowT <= 0 && inSnow && Math.abs(v.speed) > 5) {
+            v.snowT = 0.06
+            const ex = vehHalfExtents(v.kind)
+            const bx = v.pos.x - fwd.x * ex.hz * 0.62
+            const bz = v.pos.z - fwd.z * ex.hz * 0.62
+            const px = Math.cos(v.yaw), pz = -Math.sin(v.yaw)
+            for (const sx of [-1, 1]) {
+              this.hooks?.onParticles(new THREE.Vector3(bx + px * sx * ex.hx * 0.8, v.pos.y + 0.3, bz + pz * sx * ex.hx * 0.8), 0xf4f8ff, 2, Math.min(6, Math.abs(v.speed) * 0.3))
+            }
           }
         }
 
@@ -2080,7 +2140,7 @@ export class VehicleManager {
             } else {
               this.hooks?.onParticles(
                 new THREE.Vector3(wx, v.pos.y + 0.25, wz),
-                wet ? 0xcfdbe2 : 0x9a8a70, 2, wet ? 2.1 : 1.4)
+                isWinter() ? 0xf4f8ff : wet ? 0xcfdbe2 : 0x9a8a70, 2, isWinter() ? 2.0 : wet ? 2.1 : 1.4)
             }
           }
         }

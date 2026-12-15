@@ -688,10 +688,16 @@ export class GameAudio {
     }
   }
 
-  footstep(sprint: boolean, surface?: 'grass' | 'metal' | 'wood' | 'dirt' | 'gravel' | 'concrete' | 'water') {
+  footstep(sprint: boolean, surface?: 'grass' | 'metal' | 'wood' | 'dirt' | 'gravel' | 'concrete' | 'water' | 'snow' | 'ice') {
+    // v239 «ЗИМА»: снег хрустит (два коротких «сдавленных» шумовых
+    // импульса в полосе ~2.6 кГц), лёд звенит (тонкий звонкий
+    // щелчок ~3.6 кГц) — синтез, сэмпла в каталоге нет
+    if (surface === 'snow' || surface === 'ice') {
+      if (this.footstepSnow(surface === 'ice', sprint)) return
+    }
     // v219 «АРЕНА»: шаги по МАТЕРИАЛУ поверхности (метал/дерево/земля/бетон/вода);
     // нет сэмпла или поверхности — трава, как раньше
-    if (surface && surface !== 'grass') {
+    if (surface && surface !== 'grass' && surface !== 'snow' && surface !== 'ice') {
       const key: SfxKey = surface === 'gravel' ? 'footstep_gravel' : ('footstep_' + surface) as SfxKey
       if (this.sfx(key, sprint ? 0.5 : 0.34)) return
     }
@@ -711,6 +717,31 @@ export class GameAudio {
     src.connect(lp); lp.connect(g); g.connect(this.master)
     src.start(t); src.stop(t + 0.07)
     this.release(src, lp, g) // v51: самый частый звук матча (~2/с при беге)
+  }
+
+  /** v239 «ЗИМА»: хруст снега / звон льда под ногой (синтез WebAudio) */
+  private footstepSnow(ice: boolean, sprint: boolean): boolean {
+    if (!this.ctx || !this.master) return false
+    const ctx = this.ctx, t = ctx.currentTime
+    const bursts = ice ? 1 : 2
+    for (let i = 0; i < bursts; i++) {
+      const st = t + i * 0.042
+      const src = ctx.createBufferSource()
+      src.buffer = this.noiseBuffer(0.1)
+      if (!src.buffer) return false
+      const bp = ctx.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.frequency.value = (ice ? 3600 : 2600) + Math.random() * 900
+      bp.Q.value = ice ? 9 : 1.4
+      const g = ctx.createGain()
+      const amp = (sprint ? 0.17 : 0.1) * (i === 0 ? 1 : 0.7)
+      g.gain.setValueAtTime(amp, st)
+      g.gain.exponentialRampToValueAtTime(0.001, st + (ice ? 0.16 : 0.08))
+      src.connect(bp); bp.connect(g); g.connect(this.master)
+      src.start(st); src.stop(st + 0.18)
+      this.release(src, bp, g)
+    }
+    return true
   }
 
   // чужие шаги — с панорамой и затуханием от дистанции

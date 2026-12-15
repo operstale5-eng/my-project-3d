@@ -728,12 +728,24 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
             <span className="text-sm"><span className="text-yellow-300 font-bold">{hud.kills}</span> <span className="text-white/70 text-xs">УБИЙСТВ</span></span>
           </div>
         )}
-        {/* v75 «СВОБОДНЫЙ МИР»: вместо счётчика живых — плачка режима */}
-        {hud.state !== 'plane' && hud.freeMode && (
+        {/* v75 «СВОБОДНЫЙ МИР»: вместо счётчика живых — плашка режима */}
+        {hud.state !== 'plane' && hud.freeMode && !hud.winter && (
           <div className="bg-black/50 px-4 py-1 rounded border border-emerald-400/30 flex gap-3 items-center">
             <span className="text-sm text-emerald-300 font-bold tracking-widest">СВОБОДНЫЙ МИР</span>
             <span className="text-white/45 text-[10px] tracking-wider">БЕЗ ЗОНЫ И БОТОВ</span>
           </div>
+        )}
+        {/* v239 «ЗИМА»: плашка режима и мороз (ночью сильнее, в метель — оттепель) */}
+        {hud.state !== 'plane' && hud.winter && (
+          <div className="bg-black/50 px-4 py-1 rounded border border-sky-300/50 flex gap-3 items-center">
+            <span className="text-sm text-sky-200 font-bold tracking-widest">❄ ЗИМА</span>
+            <span className="text-white/45 text-[10px] tracking-wider">ЗАМЁРЗШИЙ ОСТРОВ</span>
+            <span className="text-xs text-sky-100 font-mono tabular-nums">{hud.tempC} °C</span>
+          </div>
+        )}
+        {/* v239: морозная кайма по краям экрана (нарастает ночью и в метель) */}
+        {hud.winter && hud.state !== 'plane' && (
+          <div className="frost-vignette pointer-events-none" aria-hidden="true" />
         )}
         {!hud.freeMode && (
           <div className={`px-3 py-0.5 rounded text-xs ${hud.zoneLabel.includes('СУЖА') ? 'bg-red-900/70 text-red-200 animate-pulse' : 'bg-black/45 text-white/75'}`}>

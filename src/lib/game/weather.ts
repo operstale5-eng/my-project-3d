@@ -18,6 +18,7 @@
 
 import * as THREE from 'three'
 import { terrainHeight, waterSurfaceAt } from './world'
+import { isWinter } from './winter'
 
 /** состояние погоды в каналах 0..1 */
 export interface WVec {
@@ -46,6 +47,9 @@ export class WeatherSystem {
   rainK = 0
   stormK = 0
   fogK = 0
+  /** v239 «ЗИМА»: интенсивность снегопада 0..1 — влага дождевых
+   *  фронтов зимой выпадает снегом (game.ts → Snowfall) */
+  snowK = 0
 
   /** совместимость v74: «идёт дождь» (HUD/звук/гейты) */
   get active(): boolean { return this.rainK > 0.12 }
@@ -415,6 +419,9 @@ export class WeatherSystem {
   private target(i: number): WVec {
     const r = mulberry32((this.seed + Math.max(0, i + 1) * 7919) | 0)
     const roll = r()
+    // v239 «ЗИМА»: стартовое состояние и первый фронт — снегопад
+    // (игрок попадает на остров в падающий снег, а не в «ясно»)
+    if (isWinter() && i <= 0) return { cloud: 0.74, rain: 0.5, storm: 0, fog: 0.02 }
     if (roll < 0.40) {          // ясный фронт
       return { cloud: 0.08 + r() * 0.22, rain: 0, storm: 0, fog: 0 }
     }
@@ -452,6 +459,14 @@ export class WeatherSystem {
 
   /** v76: погода словами — для HUD */
   label(): string {
+    if (isWinter()) {
+      if (this.fogK > 0.6) return 'МОРОЗНЫЙ ТУМАН'
+      if (this.snowK > 0.62) return 'МЕТЕЛЬ'
+      if (this.snowK > 0.12) return 'СНЕГОПАД'
+      if (this.cloudK > 0.62) return 'ПАСМУРНО'
+      if (this.cloudK > 0.32) return 'ОБЛАЧНО'
+      return 'ЯСНО · МОРОЗ'
+    }
     if (this.fogK > 0.6) return 'ТУМАН'
     if (this.stormK > 0.55) return 'ГРОЗА'
     if (this.rainK > 0.65) return 'ЛИВЕНЬ'
@@ -489,9 +504,19 @@ export class WeatherSystem {
   } {
     const s = this.stateAt(t)
     this.cloudK = s.cloud
-    this.rainK = s.rain
-    this.stormK = s.storm
     this.fogK = s.fog
+    // v239 «ЗИМА»: дождевых фронтов нет — их влага идёт в СНЕГ;
+    // дождевая сетка, брызги, потёки, лужи и гроза зимой спят
+    // (rainK/stormK = 0), мир сухой и морозный
+    if (isWinter()) {
+      this.snowK = s.rain
+      this.rainK = 0
+      this.stormK = 0
+    } else {
+      this.snowK = 0
+      this.rainK = s.rain
+      this.stormK = s.storm
+    }
 
     // v166 «МОКРОСТЬ»: интегратор воды на мире — лужи/машина/
     // потёки/сцепление следуют за ним с ИНЕРЦИЕЙ: дождь наполняет
