@@ -19,8 +19,12 @@ await sleep(1200)
 const { chromium } = await import('/home/z/.npm-global/lib/node_modules/playwright/index.mjs')
 const browser = await chromium.launch({
   env: { ...process.env, CHROME_LOG_FILE: OUT + '/chrome.log' },
-  args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--js-flags=--max-old-space-size=640', '--renderer-process-limit=1',
-    '--disable-features=BackForwardCache,TranslateUI,OptimizationHints', '--disable-dev-shm-usage', '--disable-audio-output'],
+  args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--js-flags=--max-old-space-size=420', '--renderer-process-limit=1',
+    '--disable-features=BackForwardCache,TranslateUI,OptimizationHints', '--disable-dev-shm-usage', '--disable-audio-output',
+    // v245: кит (37 GLB × parse) на SwiftShader в 4ГБ песочнице роняет
+    // вкладку на ~2,6ГБ RSS — режем JS-кучу жёстче (420МБ) и гасим
+    // фоновые таймеры браузера, чтобы рендерер не раздувался
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--memory-pressure-off'],
 })
 const page = await browser.newPage({ viewport: { width: VW, height: Math.round(VW * 9 / 16) } })
 const errors = []
