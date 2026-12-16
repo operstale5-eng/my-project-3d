@@ -23,7 +23,7 @@ import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul, DAY_LO
 import type { DayState } from './daycycle'
 // v239 «ЗИМА»: следы на снегу, снегопад, снег на материалах, зимний свет
 // v240 «СВЕЖИЙ СНЕГ»: дым труб, блёстки, ледяной туман, позёмка, сосульки, пар дыхания
-import { SnowTracks, Snowfall, applySnowShaders, clearSnowShaders, winterizeDay, winterTempC, setWinter, ChimneySmoke, SnowGlints, IceFog, SnowDrift, BreathSteam, buildIcicles } from './winter'
+import { SnowTracks, Snowfall, applySnowShaders, clearSnowShaders, winterizeDay, winterTempC, setWinter, ChimneySmoke, SnowGlints, IceFog, SnowDrift, BreathSteam, buildIcicles, SunHalo, SnowShed, VehicleExhaust, ChimneyMelt } from './winter'
 import type { FootKind } from './winter'
 import type { WorldData, TurretVisual } from './world'
 import { LootManager, Airdrop, makeLootItem, crateWoodMat } from './loot'
@@ -1099,6 +1099,12 @@ export class Game {
   private snowDrift: SnowDrift | null = null
   private breathSteam: BreathSteam | null = null
   private icicles: THREE.InstancedMesh | null = null
+  /** v241 «СНЕГ ИДЁТ»: гало, снег с веток, выхлоп машин, проталины */
+  private sunHalo: SunHalo | null = null
+  private snowShed: SnowShed | null = null
+  private vehicleExhaust: VehicleExhaust | null = null
+  private chimneyMelt: ChimneyMelt | null = null
+  private _exhaustT = 0
   private _snowSweepT = 0
   /** v239: дома (под крышей следов и снежной вязкости нет) */
   private _roofSpots: { x: number; z: number; w: number; d: number; c: number; s: number; y1: number }[] = []
@@ -2371,11 +2377,18 @@ export class Game {
       // блёстки на снегу, туман над льдом, позёмка у земли,
       // сосульки на карнизах, пул пара дыхания игрока
       this.chimneySmoke = new ChimneySmoke(this.scene, CHIMNEY_SPOTS)
+      this.chimneyMelt = new ChimneyMelt(this.scene, this.chimneySmoke.warm(), groundHeight)
       this.snowGlints = new SnowGlints(this.scene, settings.quality, groundHeight)
       this.iceFog = new IceFog(this.scene, settings.quality, iceTopAt)
       this.snowDrift = new SnowDrift(this.scene, settings.quality)
       this.breathSteam = new BreathSteam(this.scene)
       this.icicles = buildIcicles(this.scene, ICICLE_HOMES)
+      // v241 «СНЕГ ИДЁТ»: гало вокруг солнца/луны, снег с веток,
+      // выхлоп машин, проталины у топящихся труб
+      this.sunHalo = new SunHalo(this.scene)
+      this.snowShed = new SnowShed(this.scene, settings.quality, NATURE_SPOTS)
+      this.vehicleExhaust = new VehicleExhaust(this.scene, 40)
+      this.chimneyMelt = null   // после chimneySmoke.warm() ниже
       for (const t of this.world.towns) {
         for (const b of t.buildings) {
           this._roofSpots.push({
@@ -2394,6 +2407,13 @@ export class Game {
         this.breathSteam?.emit(x, y, z, vx, vy, vz, power)
       }
       this.fauna.onTrack = (a, side) => {
+        // v241: пар из ноздрей зверя (виден в мороз у близких зверей)
+        if (a.pos.distanceToSquared(this.camera.position) < 3600) {
+          const nose = a.kind === 'deer' ? 0.85 : 0.3
+          const fx = Math.sin(a.yaw), fz = Math.cos(a.yaw)
+          this.breathSteam?.emit(a.pos.x + fx * nose, a.pos.y + nose * 0.8, a.pos.z + fz * nose,
+            fx * 0.5, 0.3, fz * 0.5, 0.5)
+        }
         if (this.underRoof(a.pos.x, a.pos.y, a.pos.z)) return
         const kind: FootKind = a.kind === 'deer' ? 'hoof' : a.kind === 'hare' ? 'hare' : 'paw'
         const lat = a.kind === 'hare' ? 0.05 : a.kind === 'deer' ? 0.17 : 0.09
@@ -6669,6 +6689,30 @@ export class Game {
         this.iceFog?.update(dt, this.camera.position, 0.35 + 0.65 * this.weather.snowK, wx, wz)
         this.snowDrift?.update(dt, this.camera.position, wx, wz, Math.max(0.16, this.weather.snowK), this.matchTime)
         this.breathSteam?.update(dt, this.camera.position, this.camera.quaternion)
+        // v241 «СНЕГ ИДЁТ»: гало (мороз+чистое небо), снег с веток
+        // (порывы усиливает метель), выхлоп моторных машин
+        const haloK = (1 - this.weather.snowK) * (1 - this.weather.cloudK * 0.5)
+          * (this._dayState.sunElev > -0.06 ? Math.max(0, Math.min(1, 1 - Math.abs(this._dayState.sunElev - 0.25) * 1.6)) : (1 - this.weather.cloudK))
+        this.sunHalo?.update(this.camera.position, this.camera.quaternion, this._dayState.sunDir,
+          haloK, this.matchTime, this._dayState.sunElev, this._dayState.nightK)
+        this.snowShed?.update(dt, this.camera.position, this.weather.snowK, this.matchTime)
+        this.vehicleExhaust?.update(dt, this.camera.quaternion)
+        // выхлоп: каждые ~0.3 с опрашиваем моторные машины возле
+        // камеры (заведённые = есть топливо и газ/холостые)
+        this._exhaustT -= dt
+        if (this._exhaustT <= 0) {
+          this._exhaustT = 0.3
+          for (const v of this.vehicles.vehicles) {
+            if (v.fuelMax <= 0 || v.fuel <= 0) continue
+            if (v.pos.distanceToSquared(this.camera.position) > 10000) continue
+            const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw)
+            const thr = v.occupied && Math.abs(v.speed) > 0.5 ? Math.min(1, Math.abs(v.speed) / v.maxSpeed) : 0.12
+            this.vehicleExhaust?.emit(v.pos.x - fx * 1.3, v.pos.y + 0.55, v.pos.z - fz * 1.3,
+              v.yaw, thr, Math.abs(v.speed) > 0.5)
+            // машина под деревом — снег с веток (только при движении)
+            if (Math.abs(v.speed) > 2) this.snowShed?.shake(v.pos.x, v.pos.z, 0.8)
+          }
+        }
       }
       this._snowSweepT -= dt
       if (this._snowSweepT <= 0) {
@@ -7298,8 +7342,17 @@ export class Game {
     if (this.scene.fog instanceof THREE.Fog) {
       const nearM = (1 - 0.43 * wres.rain) * (1 - 0.84 * wres.fog)
       const farM = (1 - 0.33 * wres.rain) * (1 - 0.737 * wres.fog)
-      this.scene.fog.near = this._fogBaseNear * nearM
-      this.scene.fog.far = this._fogBaseFar * farM
+      // v241 «СНЕГ ИДЁТ»: WHITEOUT — в метель дальний план
+      // растворяется в белую мглу: сильный снегопад сжимает
+      // видимость сильнее ливня (до 45%), небо светлеет к молоку
+      const whiteK = this.winterMode ? this.weather.snowK * (0.35 + 0.65 * this.weather.snowK) : 0
+      this.scene.fog.near = this._fogBaseNear * nearM * (1 - 0.62 * whiteK)
+      this.scene.fog.far = this._fogBaseFar * farM * (1 - 0.55 * whiteK)
+      if (whiteK > 0.01) {
+        this.world.skyUniforms.bottomColor.value.lerp(this._milkColor, 0.55 * whiteK)
+        this.scene.fog.color.copy(this.world.skyUniforms.bottomColor.value)
+        if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.world.skyUniforms.bottomColor.value)
+      }
       this.bots.cullDist = this.scene.fog.far * 0.95
     }
     // v29: вода у горизонта отражает текущее небо (днём синева,
@@ -7761,6 +7814,15 @@ export class Game {
       ;(this.icicles.material as THREE.Material).dispose()
       this.icicles = null
     }
+    // v241 «СНЕГ ИДЁТ»
+    this.sunHalo?.dispose()
+    this.sunHalo = null
+    this.snowShed?.dispose()
+    this.snowShed = null
+    this.vehicleExhaust?.dispose()
+    this.vehicleExhaust = null
+    this.chimneyMelt?.dispose()
+    this.chimneyMelt = null
     if (this.winterMode) {
       clearSnowShaders()
       setWinter(false)
