@@ -1735,13 +1735,16 @@ export class VehicleManager {
         // (grip 0.62 в ливень: тормозной путь ×1.6) и медленнее
         // разгон (колёса буксуют)
         // v239 «ЗИМА»: сцепление по ОПОРЕ. Лёд (море, «ТИХОЕ», канал
-        // ГЭС): 0.2 — руль почти не слушается, тормозной путь ×5,
-        // разгон внатяг; рыхлый снег — 0.6. Летом и на палубе моста
-        // (корпус выше льда) — как было
+        // ГЭС): руль почти не слушается, тормозной путь ×5, разгон
+        // внатяг; рыхлый снег — заметно скользит. Летом и на палубе
+        // моста (корпус выше льда) — как было.
+        // v244 «ЕЩЁ СКОЛЬЗИТ» (репорт: «транспорт ещё немного скользил,
+        // а то не очень реалистично»): лёд 0.2→0.17, снег 0.6→0.52 —
+        // тормозной путь на снегу ×1.9 (было ×1.67), руль «плывёт»
         const vIceTop = isWinter() ? iceTopAt(v.pos.x, v.pos.z) : null
         const onIce = vIceTop !== null && v.pos.y <= vIceTop + 0.5
         const inSnow = isWinter() && !onIce
-        const grip = this.roadGrip * (onIce ? 0.2 : inSnow ? 0.6 : 1)
+        const grip = this.roadGrip * (onIce ? 0.17 : inSnow ? 0.52 : 1)
         // v166 «АКВАПЛАНИРОВАНИЕ»: лужа под центром машины на
         // скорости — вода клинится под колёса: руль и тормоз
         // проседают, корму тянет вбок (лёгкий рандом — как в жизни)
@@ -1870,7 +1873,11 @@ export class VehicleManager {
         // курса на 8+ м/с срывает корму в скольжение
         const latGrip = (0.9 - Math.min(0.45, Math.abs(v.speed) / 30)) * grip
         const yawRate = v.steerReal * v.steerRate * sf * iceSteer
-        if (Math.abs(yawRate) > 0.35 && Math.abs(v.speed) > 8) {
+        // v244: зимой корму срывает раньше (с 6,5 м/с и меньшего угла) —
+        // занос виден на городских скоростях, а не только на трассе
+        const driftV = isWinter() ? 6.5 : 8
+        const driftW = isWinter() ? 0.28 : 0.35
+        if (Math.abs(yawRate) > driftW && Math.abs(v.speed) > driftV) {
           v.driftYaw = (v.driftYaw ?? 0) + yawRate * dt * (1 - latGrip) * 2.2
           v.driftYaw *= Math.exp(-2.6 * dt)
         } else {
@@ -1879,15 +1886,17 @@ export class VehicleManager {
         v.speed *= Math.exp(-Math.abs(v.driftYaw ?? 0) * 0.5 * dt)
         // v239 «ЗИМА»: СНОС — машина едет не туда, куда смотрит нос.
         // Поворот носа не сразу доворачивает вектор скорости: тот
-        // «догоняет» нос с запаздыванием (лёд — 1.5 1/с, снег — 4),
-        // боковое скольжение трёт скорость. Дальше fwd — ВЕКТОР
-        // ДВИЖЕНИЯ (позиция, коллизии, уклон); нос — v.yaw
+        // «догоняет» нос с запаздыванием (лёд — 1.2 1/с, снег — 2.7;
+        // v244: было 1.5/4 — машина «прилипала» к курсу, юзер: «не
+        // очень реалистично»), боковое скольжение трёт скорость
+        // (снег 1.05 вместо 1.4 — скользит дальше). Дальше fwd —
+        // ВЕКТОР ДВИЖЕНИЯ (позиция, коллизии, уклон); нос — v.yaw
         if (isWinter()) {
           const dy = v.yaw - (v.prevYaw ?? v.yaw)
           v.slideYaw = (v.slideYaw ?? 0) - dy
-          v.slideYaw *= Math.exp(-(onIce ? 1.5 : 4) * dt)
+          v.slideYaw *= Math.exp(-(onIce ? 1.2 : 2.7) * dt)
           if (Math.abs(v.slideYaw) < 0.002) v.slideYaw = 0
-          v.speed *= Math.exp(-Math.abs(v.slideYaw) * (onIce ? 0.35 : 1.4) * dt)
+          v.speed *= Math.exp(-Math.abs(v.slideYaw) * (onIce ? 0.28 : 1.05) * dt)
           fwd.set(Math.sin(v.yaw + v.slideYaw), 0, Math.cos(v.yaw + v.slideYaw))
         } else {
           fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))

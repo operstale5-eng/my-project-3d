@@ -275,46 +275,16 @@ export function makeRutTexture(): THREE.CanvasTexture {
   return tex
 }
 
-/** v243 «НАСТОЯЩИЙ СНЕГ»: репорт «вижу снег ты сделал из света» —
- *  была мягкая радиальная «искра» (свечение без формы). Теперь
- *  ЧЕСТНАЯ снежинка-кристалл: шестилучевая звезда с боковыми
- *  веточками, как у настоящего ледяного кристалла под лупой.
- *  (используется и в позёмке, и в метельных клубах) */
 function makeFlakeTexture(): THREE.CanvasTexture {
   const cv = document.createElement('canvas')
   cv.width = cv.height = 64
   const g = cv.getContext('2d')!
-  const cx = 32, cy = 32
-  // тусклое ядро (даёт объём, но БЕЗ свечения-градиента на весь кадр)
-  const core = g.createRadialGradient(cx, cy, 0, cx, cy, 7)
-  core.addColorStop(0, 'rgba(255,255,255,0.95)')
-  core.addColorStop(1, 'rgba(255,255,255,0)')
-  g.fillStyle = core
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 30)
+  grad.addColorStop(0, 'rgba(255,255,255,1)')
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.85)')
+  grad.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = grad
   g.fillRect(0, 0, 64, 64)
-  // 6 лучей кристалла с веточками (классика дендрита)
-  g.strokeStyle = 'rgba(255,255,255,0.9)'
-  g.lineCap = 'round'
-  for (let k = 0; k < 6; k++) {
-    const a = k * Math.PI / 3
-    const dx = Math.cos(a), dy = Math.sin(a)
-    g.lineWidth = 2.2
-    g.beginPath()
-    g.moveTo(cx, cy)
-    g.lineTo(cx + dx * 26, cy + dy * 26)
-    g.stroke()
-    g.lineWidth = 1.4
-    for (const t of [0.45, 0.72]) {
-      const bx = cx + dx * 26 * t, by = cy + dy * 26 * t
-      const len = 26 * 0.34 * (t === 0.45 ? 1 : 0.8)
-      for (const sgn of [-1, 1]) {
-        const ba = a + sgn * Math.PI / 3
-        g.beginPath()
-        g.moveTo(bx, by)
-        g.lineTo(bx + Math.cos(ba) * len, by + Math.sin(ba) * len)
-        g.stroke()
-      }
-    }
-  }
   const tex = new THREE.CanvasTexture(cv)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
@@ -682,7 +652,7 @@ export class Snowfall {
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
     this.geo.setDrawRange(0, 0)
     this.mat = new THREE.PointsMaterial({
-      map: makeFlakeTexture(), size: 0.085, sizeAttenuation: true, transparent: true,
+      map: makeFlakeTexture(), size: 0.17, sizeAttenuation: true, transparent: true,
       depthWrite: false, opacity: 0.92, fog: true, toneMapped: false,
     })
     this.pts = new THREE.Points(this.geo, this.mat)
@@ -1132,7 +1102,7 @@ export class SnowDrift {
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
     this.geo.setDrawRange(0, 0)
     this.mat = new THREE.PointsMaterial({
-      map: makeFlakeTexture(), size: 0.07, sizeAttenuation: true, transparent: true,
+      map: makeFlakeTexture(), size: 0.11, sizeAttenuation: true, transparent: true,
       depthWrite: false, opacity: 0.55, fog: true, toneMapped: false,
     })
     this.pts = new THREE.Points(this.geo, this.mat)
@@ -1247,72 +1217,95 @@ export class BreathSteam {
   }
 }
 
-/** сосульки на карнизах жилых домов: конусы 5-гранные, случайная
- *  длина 0.18..0.75 м (следы оттепелей), детерминированные по
- *  позиции (rand01-стиль — без Math.random, чтобы пруфы между
- *  сборками совпадали). Материал — лёд с лёгкой прозрачностью
- *  (не «снежный» проход: __noSnow) */
-export function buildIcicles(scene: THREE.Scene, homes: { x: number; z: number; w: number; d: number; rot: number; y: number }[]): THREE.InstancedMesh {
-  const N = homes.length
-  const per = 14          // сосулек на дом (по 3-4 на карниз)
-  const total = Math.max(1, N * per)
-  const geo = new THREE.ConeGeometry(0.035, 1, 5, 1, true)
-  geo.translate(0, -0.5, 0)   // вершина в origin — растёт вниз от карниза
+/** кромка кровли — линия роста сосулек (заполняет world.ts addGableRoof) */
+export interface IcicleEave { x1: number; z1: number; x2: number; z2: number; y: number }
+
+/** сосульки на КРАЯХ КРОВЛИ. v244 «СОСУЛЬКИ ВИДНЫ» (репорт: «сосульки
+ *  я не увидел»). Причина невидимости: их вешали на линию СТЕНЫ
+ *  (y = верх стены) — они росли ВНУТРИ стены под свесом кровли, и с
+ *  земли виднелась половинка конуса радиусом 3,5 см. Теперь:
+ *  • линия роста — нижняя кромка ската, выступающая ЗА стену
+ *    (addGableRoof пишет обе кромки С/Ю);
+ *  • плотный ряд с прозодами (шаг 0,24 м, ~74% занято) — как после
+ *    настоящей оттепели; длина 0,14–0,46 м, каждый ~9-й — длинная
+ *    0,55–1,05 м; основание 3–8 см;
+ *  • форма не «игла»: утолщение у основания и рёбра натекания;
+ *  • лёд голубее и контрастнее белого снега, блик жёстче;
+ *  • пул разбит на ячейки 200 м — город за спиной не рисует свои
+ *    тысячи сосулек (frustum-куллинг по ячейке).
+ *  Детерминировано по позиции (хэш вместо Math.random — пруфы между
+ *  сборками совпадают). Материал — лёд, «снежный» проход его не
+ *  трогает (__noSnow). Возвращает группу InstancedMesh-ячеек */
+export function buildIcicles(scene: THREE.Scene, eaves: IcicleEave[], density = 1): THREE.Group {
+  const group = new THREE.Group()
+  group.name = 'icicles'
+  // геометрия: конус 5 граней, 2 сегмента по высоте; профиль по
+  // высоте — толстое основание, сужение к острию, рёбра натекания
+  const geo = new THREE.ConeGeometry(1, 1, 5, 2, true)
+  {
+    const p = geo.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < p.count; i++) {
+      const t = p.getY(i) + 0.5          // 0 = основание, 1 = остриё
+      const k = Math.pow(1 - t, 0.62) * (1 + 0.16 * Math.sin(t * Math.PI * 4.5))
+      p.setX(i, p.getX(i) * k); p.setZ(i, p.getZ(i) * k)
+    }
+    geo.rotateX(Math.PI)      // остриё вниз
+    geo.translate(0, -0.5, 0) // основание в y=0, остриё в y=-1
+    geo.computeVertexNormals()
+  }
   const mat = new THREE.MeshPhongMaterial({
-    color: 0xcfe6f2, shininess: 90, specular: 0xbfd9ea,
-    transparent: true, opacity: 0.85,
+    color: 0x86b4d8, shininess: 170, specular: 0xffffff,
+    transparent: true, opacity: 0.9,
   })
   ;(mat as unknown as { __noSnow?: boolean }).__noSnow = true
-  const mesh = new THREE.InstancedMesh(geo, mat, total)
-  mesh.castShadow = false
-  mesh.receiveShadow = false
-  const m = new THREE.Matrix4()
-  const qq = new THREE.Quaternion()
-  const p = new THREE.Vector3()
-  const s = new THREE.Vector3()
-  const up = new THREE.Vector3(0, 1, 0)
-  let idx = 0
   const det = (a: number, b: number): number => {
     const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453
     return v - Math.floor(v)
   }
-  for (let h = 0; h < N && idx < total; h++) {
-    const home = homes[h]!
-    // карнизы двух СКВОЗНЫХ направлений (дом повернут rot):
-    // вдоль конька (длинная сторона w) свисают СЕВЕР и ЮГ скат
-    // (зимой солнце низкое — на севере снега/наледи больше)
-    const c = Math.cos(home.rot), sn = Math.sin(home.rot)
-    for (let e = 0; e < per; e++) {
-      // чередуем карниз: e%2 — две стороны по d, иначе по w
-      const along = e % 2 === 0
-      const side = e % 4 < 2 ? -1 : 1
-      const t = det(home.x + e * 3.1, home.z - e * 7.7)
-      const u = (t - 0.5) * (along ? home.w * 0.86 : home.d * 0.86)
-      const off = side * (along ? home.d : home.w) / 2
-      // локальные (u, off) → мировые с учётом поворота дома
-      const lx = along ? u : off
-      const lz = along ? off : u
-      const wx = home.x + lx * c + lz * sn
-      const wz = home.z - lx * sn + lz * c
-      const len = 0.18 + det(wx, wz) * 0.57
-      // v242 БАГФИКС «сосульки над крышей»: кватернион из (up, down)
-      // переворачивает конус вверх ногами — вершина с origin смотрела
-      // ВВЕРХ, и сосулька росла НАД карнизом (y+0.12), а не свисала
-      // с него. Юзер: «опусти столько же, сколько сосулька в длину».
-      // Точный фикс: вершина конуса прижата к карнизу, тело растёт
-      // ВНИЗ на полную длину len
-      p.set(wx, home.y - 0.03 - len, wz)
-      qq.setFromUnitVectors(up, new THREE.Vector3(0.02 * (det(wz, wx) - 0.5), -1, 0.02 * (det(wx + 5, wz - 5) - 0.5)).normalize())
-      s.set(1, len, 1)
-      m.compose(p, qq, s)
-      mesh.setMatrixAt(idx++, m)
+  const cells = new Map<number, THREE.Matrix4[]>()
+  const m = new THREE.Matrix4()
+  const q = new THREE.Quaternion()
+  const p = new THREE.Vector3()
+  const s = new THREE.Vector3()
+  let total = 0
+  const step = 0.24 / Math.max(0.35, Math.min(1.5, density))
+  for (let e = 0; e < eaves.length; e++) {
+    const ev = eaves[e]!
+    const dx = ev.x2 - ev.x1, dz = ev.z2 - ev.z1
+    const len = Math.hypot(dx, dz)
+    if (len < 0.3) continue
+    const ux = dx / len, uz = dz / len
+    const n = Math.floor(len / step)
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5 + (det(e * 1.3 + i, 7.1) - 0.5) * 0.7) * step
+      if (t > len) continue
+      const x = ev.x1 + ux * t, z = ev.z1 + uz * t
+      if (det(x * 3.7, z * 5.1) < 0.26) continue   // прозод в ряду
+      const long = det(x * 1.9 + 3, z * 2.3 - 5) > 0.91
+      const L = long ? 0.55 + det(z, x) * 0.5 : 0.14 + det(x * 7.3, z * 6.1) * 0.32
+      const rad = 0.028 + det(x * 11.1, z * 13.7) * 0.042 + (long ? 0.012 : 0)
+      p.set(x, ev.y + 0.02, z)
+      s.set(rad, L, rad)
+      m.compose(p, q, s)
+      const key = Math.floor(x / 200) * 1000 + Math.floor(z / 200)
+      let arr = cells.get(key)
+      if (!arr) { arr = []; cells.set(key, arr) }
+      arr.push(m.clone())
+      total++
     }
   }
-  mesh.count = idx
-  mesh.instanceMatrix.needsUpdate = true
-  mesh.frustumCulled = false
-  scene.add(mesh)
-  return mesh
+  for (const arr of cells.values()) {
+    const im = new THREE.InstancedMesh(geo, mat, arr.length)
+    for (let i = 0; i < arr.length; i++) im.setMatrixAt(i, arr[i]!)
+    im.instanceMatrix.needsUpdate = true
+    im.castShadow = false
+    im.receiveShadow = false
+    im.computeBoundingSphere()
+    group.add(im)
+  }
+  scene.add(group)
+  console.log('[winter] v244 сосульки:', total, 'шт на', eaves.length, 'кромках | ячеек:', cells.size)
+  return group
 }
 
 // ------------------------------------------------------------
@@ -1473,7 +1466,12 @@ export class SunHalo {
 }
 
 /** снег с веток: пул хлопьев, «шапки» сбрасываются порывами
- *  ветра (в метель чаще) и проехавшими машинами (shake) */
+ *  ветра (в метель чаще) и проехавшими машинами (shake).
+ *  v244 ФИКС: раньше точки брались из NATURE_SPOTS (старый лес,
+ *  удалённый ещё в v217) и высота хлопьев считалась от ВЫСОТЫ
+ *  ЗЕМЛИ над морем (h·0.55..0.9 — под землёй): снег «с веток» был
+ *  не виден. Теперь список — реальные пихты v244 (setTrees:
+ *  основание ствола и высота кроны), хлопья сыплются из кроны */
 export class SnowShed {
   private pts: THREE.Points
   private pos: Float32Array
@@ -1482,12 +1480,12 @@ export class SnowShed {
   private n: number
   private geo: THREE.BufferGeometry
   private mat: THREE.PointsMaterial
-  private spots: { x: number; z: number; h: number }[]
+  private spots: { x: number; z: number; base: number; top: number }[]
   private burstT = 2
 
   constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
-    spots: { x: number; z: number; h: number }[]) {
-    this.spots = spots.filter(s => s.h > 6)   // только деревья с кроной
+    spots: { x: number; z: number; base: number; top: number }[]) {
+    this.spots = spots.filter(s => s.top > 2)   // только деревья с кроной
     this.n = quality === 'low' ? 250 : quality === 'high' ? 600 : 900
     this.pos = new Float32Array(this.n * 3)
     this.vel = new Float32Array(this.n * 3)
@@ -1496,12 +1494,18 @@ export class SnowShed {
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
     this.geo.setDrawRange(0, 0)
     this.mat = new THREE.PointsMaterial({
-      map: makeFlakeTexture(), size: 0.075, sizeAttenuation: true, transparent: true,
+      map: makeFlakeTexture(), size: 0.16, sizeAttenuation: true, transparent: true,
       depthWrite: false, opacity: 0.85, fog: true, toneMapped: false,
     })
     this.pts = new THREE.Points(this.geo, this.mat)
     this.pts.frustumCulled = false
     scene.add(this.pts)
+  }
+
+  /** v244: реальные деревья (пихты посажены после загрузки кита —
+   *  в конструкторе их ещё нет); base — высота земли, top — высота кроны, м */
+  setTrees(trees: { x: number; z: number; base: number; top: number }[]): void {
+    this.spots = trees.filter(s => s.top > 2 && isFinite(s.base))
   }
 
   /** внешний толчок: машина проехала под деревом (game.ts) */
@@ -1521,9 +1525,9 @@ export class SnowShed {
         if (i < 0) return
         const i3 = i * 3
         const a = Math.random() * Math.PI * 2
-        const r = Math.random() * 2.4
+        const r = Math.random() * Math.max(0.8, s.top * 0.24)
         this.pos[i3] = s.x + Math.cos(a) * r
-        this.pos[i3 + 1] = s.h * (0.55 + Math.random() * 0.35)
+        this.pos[i3 + 1] = s.base + s.top * (0.55 + Math.random() * 0.35)
         this.pos[i3 + 2] = s.z + Math.sin(a) * r
         this.vel[i3] = (Math.random() - 0.5) * 1.2 * power
         this.vel[i3 + 1] = -0.2 - Math.random() * 0.4
