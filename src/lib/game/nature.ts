@@ -116,6 +116,9 @@ interface NatureProto {
 
 const protos = new Map<string, NatureProto>()
 let natPromise: Promise<boolean> | null = null
+/** v245: в каком режиме кит уже загружен (null — ещё не грузился).
+ *  Летний кит + зимний матч → loadWinterExtra() догружает ёлки. */
+let natWinter: boolean | null = null
 const natCbs: (() => void)[] = []
 // v193 «БЫСТРЫЙ СВАП»: кит — очередь, а рассадке масс-леса нужны
 // ПЕРВЫЕ 10 моделей (P0-масс + P1-детализация). Раньше она ждала
@@ -738,12 +741,24 @@ export const _debugPack = (o: THREE.Object3D) => { try { return packModel(o, fal
 /** грузить набор (однократно); false — вне браузера или все загрузились.
  *  winter — режим «ЗИМА» (в кит входят новогодние ёлки) */
 export function loadNatureKit(winter = false): Promise<boolean> {
-  if (natPromise) return natPromise
+  // v245 ФИКС «ЁЛКИ НЕ ПОЯВИЛИСЬ» (репорт юзера): кит — СИНГЛТОН,
+  // но экран загрузки вызывает loadNatureKit() БЕЗ аргумента ещё в
+  // меню — кит навсегда стартовал «летним» (34 модели), и winter-
+  // вызов из конструктора Game возвращал ТОТ ЖЕ промис: fir_pack/
+  // xmas_tree не загружались никогда, placeXmasTrees молча сажал
+  // 0 ёлок (placeNatureInstanced → falseNoProto). Теперь кит помнит,
+  // в каком режиме уже загружен: зимний вызов к летнему киту
+  // ДОГРУЖАЕТ 5 зимних файлов отдельным прогоном (летние прототипы
+  // не трогаем). Первая загрузка сразу в зиме идёт полным зимним
+  // набором — догрузка не нужна.
   if (typeof window === 'undefined') {
-    natPromise = Promise.resolve(false)
+    if (!natPromise) { natWinter = winter; natPromise = Promise.resolve(false) }
     return natPromise
   }
-  natPromise = (async () => {
+  if (!natPromise) {
+    // первая загрузка — сразу полным набором нужного режима
+    natWinter = winter
+    natPromise = (async () => {
     const loader = getGLTFLoader()
     let ok = 0, packed = 0
     const report = (m: string) => {
@@ -863,7 +878,56 @@ export function loadNatureKit(winter = false): Promise<boolean> {
     natCbs.length = 0
     return ok > 0
   })()
+    return natPromise
+  }
+  // v245: кит УЖЕ загружен летом, а сейчас зимний матч — догрузить ёлки
+  if (winter && natWinter === false) return natPromise.then(ok => loadWinterExtra(ok))
   return natPromise
+}
+
+/** v245 «ЁЛКИ НЕ ПОЯВИЛИСЬ» — зимняя ДОГРУЗКА в готовый летний кит.
+ *  Экран загрузки стартует кит без аргумента (лето), а зимний матч
+ *  получает те же прототипы + 5 зимних файлов (fir_pack/xmas_tree).
+ *  Грузим тем же паттерном: fetch → parse → pack → protos.set. */
+function loadWinterExtra(baseOk: boolean): Promise<boolean> {
+  natWinter = true
+  const promise = (async () => {
+    const loader = getGLTFLoader()
+    const files = NATURE_FILES.filter(f => f.winter)
+    const bufCache = new Map<string, ArrayBuffer>()
+    let ok = 0
+    for (let i = 0; i < files.length; i++) {
+      const { key, file, scene } = files[i]
+      if (protos.has(key)) { ok++; continue }
+      try {
+        let buf = bufCache.get(file)
+        if (!buf) {
+          const res = await fetch('/models/nature/' + file)
+          if (!res.ok) throw new Error('HTTP ' + res.status + ' для ' + file)
+          buf = await res.arrayBuffer()
+          bufCache.set(file, buf)
+        }
+        const g = await new Promise<{ scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+          const tm = setTimeout(() => reject(new Error('parse timeout')), 60_000)
+          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
+        })
+        const root: THREE.Group = scene !== undefined ? (g.scenes?.[scene] ?? g.scene) : g.scene
+        const bb = new THREE.Box3().setFromObject(root)
+        const size = bb.getSize(new THREE.Vector3())
+        const p: NatureProto = { group: root, h: Math.max(0.01, size.y), r: Math.max(0.2, Math.max(size.x, size.z) * 0.5), clip: g.animations[0] ?? null }
+        const pk = packModel(root, false, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
+        if (pk) { p.packedGeo = pk.geo; p.packedMat = pk.mat }
+        protos.set(key, p)
+        ok++
+        console.log('[nature] v245 зимняя догрузка:', key, ((pk) ? 'ок' : 'БЕЗ атласа'))
+      } catch (e) {
+        console.warn('[nature] v245 зимняя догрузка FAIL', key, (e as Error).message?.slice(0, 80))
+      }
+    }
+    console.log('[nature] v245 зимняя догрузка: +', ok, 'из', files.length, 'моделей (fir_pack/xmas_tree)')
+    return baseOk || ok > 0
+  })()
+  return promise
 }
 
 /** тик анимаций растительности (вызывается из game-loop) */
@@ -991,6 +1055,17 @@ export function placeNatureInstanced(
 export function naturePacked(key: string): boolean {
   const p = protos.get(key)
   return !!(p?.packedGeo && p?.packedMat)
+}
+
+// v245: тест-хуки для headless-зонда (полный матч на SwiftShader не
+// выживает в 4ГБ песочнице — кит проверяют отдельно от матча)
+if (typeof window !== 'undefined') {
+  const w = window as unknown as Record<string, unknown>
+  w.__natureDebug = {
+    get protos() { return [...protos.keys()] },
+  }
+  w.__loadNatureKitWinter = () => loadNatureKit(true)
+  w.__loadNatureKitSummer = () => loadNatureKit()
 }
 
 /** радиус кроны нормированного инстанса (для коллайдеров) */

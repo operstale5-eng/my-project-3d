@@ -50,6 +50,7 @@ import { ConeManager, SlalomSystem, setConeGroundSampler, setConeFloorSampler, s
 import { SnowmanManager, DriftManager } from './snowmen'
 import type { Snowman } from './snowmen'
 import { FirDecor, h01, type FirKind } from './xmas'
+import { updateMoonHiQ, updateMilkyDome, moonHiQReady, milkyDomeReady } from './skyv245'
 import { addCollidersToGrid } from './physics'
 // v189: подземный город УДАЛЁН по решению юзера («удали этот подземный город он не нужен прям вообще»):
 // undercity.ts не собирается, лифты/входы/спавны/дыры убраны из всех точек вызова
@@ -7387,6 +7388,13 @@ export class Game {
         w.milky.position.copy(this.camera.position)
         w.milkyMat.opacity = 0.8 * nk
       }
+      // v245 «ЗВЁЗДЫ И ЛУНА»: купол-панорама Млечного Пути (фото
+      // галактики) ЛЕЖИТ над точечной полосой v33 — полоса читается
+      // и как отдельные звёзды, и как туман галактики; в облачную
+      // ночь гаснет сильнее точек
+      if (updateMilkyDome(this.scene, this.camera.position, nk, this.weather.cloudK)) {
+        w.milkyMat.opacity *= 0.55   // точкам остаётся «мерцание»
+      }
       // ---- v78 «СИЯНИЕ»: северное сияние, метеоры, светлячки ----
       // занавеси-дуги над СЕВЕРНЫМ горизонтом: глухая ночь + ЧИСТОЕ
       // небо (облака 0.55 уже режут наполовину, гроза — закрывает);
@@ -7427,8 +7435,12 @@ export class Game {
           f.mat.opacity = ffK * (0.38 + 0.62 * tw)
         }
       }
-      // луна: вечерняя — поднимается на ЗАПАДЕ, следует за камерой
-      w.moonGroup.visible = nk > 0.02
+      // луна: вечерняя — поднимается на ЗАПАДЕ, следует за камерой.
+      // v245 «ЗВЁЗДЫ И ЛУНА»: если модель NASA (CGI Moon Kit)
+      // догрузилась — рисуем ЕЁ (сфера 51,6К трис с кратерами),
+      // прежний диск v33 остаётся фолбэком до загрузки/при ошибке
+      const moonNASA = updateMoonHiQ(this.scene, this.camera.position, day.moonDir, nk)
+      w.moonGroup.visible = nk > 0.02 && !moonNASA
       if (w.moonGroup.visible) {
         w.moonGroup.position.copy(this.camera.position).addScaledVector(day.moonDir, 1250)
         w.moonGroup.lookAt(this.camera.position)

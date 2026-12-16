@@ -105,3 +105,11 @@ xmas_tree.glb             XMas Tree — нарядная ёлка-герой н�
 fir_pack.glb              Realistic fir trees pack (LODS, gameready) — пихты в рощицах
     автор: LOLIPOP | лицензия: CC Attribution (CC-BY-4.0) | Author must be credited. Commercial use is allowed.
     https://sketchfab.com/3d-models/realistic-fir-trees-pack-lods-gameready-f58e8b6d733e4b0586e5b7db847b89e7
+
+МОДЕЛИ НЕБА (новые в v245; данные из license.txt архивов Sketchfab):
+moon.glb                  NASA CGI Moon Kit — луна с кратерами
+    автор: Thomas Flynn | лицензия: CC Attribution (CC-BY-4.0) | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/nasa-cgi-moon-kit-1c496b3b57304526b5b9d1cf9c1087fc
+milkyway.glb              Milky Way Skybox HDRI panorama — панорама галактики
+    автор: Aliaksandr.melas | лицензия: CC Attribution (CC-BY-4.0) | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/milky-way-skybox-hdri-panorama-b57711d6a450410ca612c4a36f08ce21

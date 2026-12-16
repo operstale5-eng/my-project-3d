@@ -19733,7 +19733,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
   }
 
   // ---------- Карта (миникарта изображение) ----------
-  const minimapImage = renderMinimap(512)
+  // v245 «ЗИМНЯЯ МИНИКАРТА»: в зимнем режиме палитра зимняя (лёд/снег)
+  const minimapImage = renderMinimap(512, isWinter())
 
   // v42 «ПЕРЕСМОТР»: взрывчатые бочки — финальный фильтр «не на
   // полотне»: жёлоб 4480 не проверял дороги вообще, ручные пуши
@@ -19770,7 +19771,12 @@ return { colliders, lootSpots, meshHeight, towns, barrelSpots: barrelSpotsFinal,
 // ------------------------------------------------------------
 // Рендер карты (высот → цвета + дороги + здания), для миникарты
 // ------------------------------------------------------------
-export function renderMinimap(size: number): HTMLCanvasElement {
+/** v245 «ЗИМНЯЯ МИНИКАРТА» (репорт юзера: «миникарта в зимнем режиме
+ *  должна быть зимней»): тот же рельеф/дороги/подписи, что в летней,
+ *  но палитра — зимняя: лёд вместо моря, снег вместо травы/песка,
+ *  иней на скалах. Отдельная ЗИМНЯЯ трактовка высот + ватерлиния
+ *  льда (зимой море замёрзло — карта читается «по-зимнему»). */
+export function renderMinimap(size: number, winter = false): HTMLCanvasElement {
   const cv = document.createElement('canvas')
   cv.width = size; cv.height = size
   const g = cv.getContext('2d')!
@@ -19783,7 +19789,33 @@ export function renderMinimap(size: number): HTMLCanvasElement {
       const z = (py - size / 2) * scale
       const h = terrainHeight(x, z)
       let r: number, gg: number, b: number
-      if (h <= 0.15) {
+      if (winter) {
+        // v245: ЗИМНЯЯ палитра — лёд/снег/иней по тем же высотам
+        if (h <= 0.15) {
+          // замёрзшее море: у берега — светлый припай, дальше —
+          // серо-голубой лёд (в реале припай белее, дальний лёд темнее)
+          const deep = Math.min(1, Math.hypot(x, z) / ISLAND_RADIUS - 0.95)
+          const n = noise2D(x * 0.02, z * 0.02)
+          const ice = 196 + n * 14
+          r = ice - deep * 26; gg = ice - deep * 22; b = ice + 6 - deep * 14
+        } else if (h < 2.4) {
+          // прибрежный снег: чуть темнее чистого (влажный у кромки)
+          const n = noise2D(x * 0.015 + 50, z * 0.015 + 50)
+          r = 222 + n * 8; gg = 224 + n * 8; b = 232 + n * 6
+        } else if (h > 30) {
+          // скалы: серый камень с инеем
+          const t = Math.min(1, (h - 30) / 25)
+          r = 158 + t * 26; gg = 162 + t * 26; b = 172 + t * 24
+        } else {
+          // снег по холмам: выше — чуть светлее и холоднее
+          const t = h / 30
+          const n = noise2D(x * 0.01, z * 0.01)
+          const n2 = noise2D(x * 0.035 + 300, z * 0.035 + 300)
+          r = 208 + t * 26 + n * 6 - (n2 > 0.3 ? 8 : 0)
+          gg = 210 + t * 26 + n * 6 - (n2 > 0.3 ? 6 : 0)
+          b = 220 + t * 24 + n * 5 - (n2 > 0.3 ? 2 : 0)
+        }
+      } else if (h <= 0.15) {
         const deep = Math.min(1, Math.hypot(x, z) / ISLAND_RADIUS - 0.95)
         r = 46 + deep * 10; gg = 94 - deep * 20; b = 128 - deep * 30
       } else if (h < 2.4) { r = 186; gg = 168; b = 122 }
@@ -19810,8 +19842,10 @@ export function renderMinimap(size: number): HTMLCanvasElement {
   const toPx = (v: number) => v / MAP_SIZE * size + size / 2
 
   // поля (пшеница) — v44: из FIELDS (те же лоскуты, что в мире;
-  // синхронизация с addField вместо дублирования координат)
-  g.fillStyle = 'rgba(194,164,78,0.55)'
+  // синхронизация с addField вместо дублирования координат).
+  // v245: зимой поля СНЕГОМ не закрываем — стерня под снегом
+  // читается жухлым пятном чуть темнее снега
+  g.fillStyle = winter ? 'rgba(148,138,118,0.4)' : 'rgba(194,164,78,0.55)'
   const fieldRects: [number, number, number, number][] = FIELDS.length
     ? FIELDS.map(f => [f.cx, f.cz, f.w, f.d])
     : [[70, 226, 34, 26], [6, 200, 24, 18], [-259, -117, 28, 20]]
@@ -19819,8 +19853,8 @@ export function renderMinimap(size: number): HTMLCanvasElement {
     g.fillRect(toPx(fx - fw / 2), toPx(fz - fd / 2), fw / MAP_SIZE * size, fd / MAP_SIZE * size)
   }
 
-  // дороги
-  g.strokeStyle = 'rgba(200,190,170,0.6)'
+  // дороги. v245: зимой полотно припорошено — серее и мягче
+  g.strokeStyle = winter ? 'rgba(150,148,146,0.7)' : 'rgba(200,190,170,0.6)'
   g.lineWidth = Math.max(1.5, size / 256)
   for (const [ai, bi] of ROAD_LINKS) {
     const a = TOWNS_LAYOUT[ai], b = TOWNS_LAYOUT[bi]
