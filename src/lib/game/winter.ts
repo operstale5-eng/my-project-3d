@@ -814,6 +814,11 @@ export class ChimneySmoke {
   private data: { hx: number; hy: number; hz: number; x: number; y: number; z: number; age: number; life: number; seed: number; step: number; far: boolean }[] = []
   private plane: THREE.PlaneGeometry
   private t = 0
+  /** v241: «топящиеся» дома (для проталин ChimneyMelt) */
+  private warmHomes: { x: number; y: number; z: number }[] = []
+
+  /** v241: координаты труб, над которыми идёт дым (проталины) */
+  warm(): { x: number; y: number; z: number }[] { return this.warmHomes }
 
   constructor(scene: THREE.Scene, homes: { x: number; y: number; z: number }[]) {
     this.plane = new THREE.PlaneGeometry(1, 1)
@@ -827,6 +832,7 @@ export class ChimneySmoke {
     for (let i = 0; i < homes.length && warm.length < 48; i++) {
       if (((Math.imul(i + 1, 2654435761) >>> 0) % 100) < 72) warm.push(homes[i]!)
     }
+    this.warmHomes = warm
     const CH = 6
     for (let h = 0; h < warm.length; h++) {
       const home = warm[h]!
@@ -1271,4 +1277,442 @@ export function buildIcicles(scene: THREE.Scene, homes: { x: number; z: number; 
   mesh.frustumCulled = false
   scene.add(mesh)
   return mesh
+}
+
+// ------------------------------------------------------------
+// v241 «СНЕГ ИДЁТ» — третья порция зимнего реализма:
+//  • SunHalo — атмосферное гало: кольцо 22° вокруг низкого
+//    солнца + верхний столб + «ложные солнца» по бокам; ночью
+//    тот же эффект вокруг луны (лунное гало в мороз);
+//  • SnowShed — снег валится с веток деревьев порывами
+//    (сильнее в метель);
+//  • VehicleExhaust — выхлоп из глушителей моторных машин:
+//    плотный тёмный клуб на газу, ленивый дымок на холостых;
+//  • ChimneyMelt — проталины у топящихся труб (тёмные пятна
+//    на снегу под столбами дыма);
+//  • звериное дыхание — пар из ноздрей (печатается из
+//    onTrack-хука в общий пул BreathSteam);
+//  • whiteout — в метель дальний план растворяется в белую
+//    мглу (сжатие fog в game.ts по snowK).
+// ------------------------------------------------------------
+
+/** мягкое кольцо гало с резким внутренним краем (22° — минимум
+ *  отклонения света в ледяных призмах) */
+function makeHaloRingTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 256
+  const g = cv.getContext('2d')!
+  const cx = 128, cy = 128
+  const rad = 104
+  const outer = g.createRadialGradient(cx, cy, 0, cx, cy, rad + 26)
+  outer.addColorStop(0, 'rgba(255,255,255,0)')
+  outer.addColorStop(0.76, 'rgba(255,255,255,0)')
+  outer.addColorStop((rad - 5) / (rad + 26), 'rgba(255,244,214,0.9)')
+  outer.addColorStop(rad / (rad + 26), 'rgba(255,244,214,0.5)')
+  outer.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = outer
+  g.fillRect(0, 0, 256, 256)
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+/** вертикальный столб света над солнцем (солнечный столб) */
+function makeHaloColumnTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas')
+  cv.width = 64; cv.height = 256
+  const g = cv.getContext('2d')!
+  const grad = g.createLinearGradient(0, 0, 0, 256)
+  grad.addColorStop(0, 'rgba(255,246,220,0.85)')
+  grad.addColorStop(0.25, 'rgba(255,246,220,0.35)')
+  grad.addColorStop(0.6, 'rgba(255,246,220,0.08)')
+  grad.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = grad
+  g.fillRect(0, 0, 64, 256)
+  // мягкие края по X (вырезаем бока)
+  const gx = g.createLinearGradient(0, 0, 64, 0)
+  gx.addColorStop(0, 'rgba(0,0,0,1)')
+  gx.addColorStop(0.5, 'rgba(0,0,0,0)')
+  gx.addColorStop(1, 'rgba(0,0,0,1)')
+  g.globalCompositeOperation = 'destination-out'
+  g.fillStyle = gx
+  g.fillRect(0, 0, 64, 256)
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+/** атмосферное гало: кольцо 22° + солнечный столб + ложные
+ *  солнца. Днём — вокруг солнца, морозной ночью — вокруг луны.
+ *  Сила зависит от мороза и чистоты неба (в метель гало нет) */
+export class SunHalo {
+  private ring: THREE.Mesh
+  private ringMat: THREE.MeshBasicMaterial
+  private column: THREE.Mesh
+  private colMat: THREE.MeshBasicMaterial
+  private dogs: THREE.Mesh[] = []
+  private dogMat: THREE.MeshBasicMaterial
+
+  constructor(scene: THREE.Scene) {
+    this.ringMat = new THREE.MeshBasicMaterial({
+      map: makeHaloRingTexture(), transparent: true, depthWrite: false,
+      depthTest: false, fog: false, toneMapped: false, opacity: 0,
+      blending: THREE.AdditiveBlending,
+    })
+    this.ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.ringMat)
+    this.ring.frustumCulled = false
+    this.ring.renderOrder = -50
+    scene.add(this.ring)
+
+    this.colMat = new THREE.MeshBasicMaterial({
+      map: makeHaloColumnTexture(), transparent: true, depthWrite: false,
+      depthTest: false, fog: false, toneMapped: false, opacity: 0,
+      blending: THREE.AdditiveBlending,
+    })
+    this.column = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.colMat)
+    this.column.frustumCulled = false
+    this.column.renderOrder = -51
+    scene.add(this.column)
+
+    this.dogMat = new THREE.MeshBasicMaterial({
+      transparent: true, depthWrite: false, depthTest: false,
+      fog: false, toneMapped: false, opacity: 0, blending: THREE.AdditiveBlending,
+    })
+    for (let i = 0; i < 2; i++) {
+      const dog = new THREE.Mesh(new THREE.CircleGeometry(1, 20), this.dogMat)
+      dog.frustumCulled = false
+      dog.renderOrder = -49
+      scene.add(dog)
+      this.dogs.push(dog)
+    }
+  }
+
+  /** k — сила гало 0..1 (мороз + чистое небо) */
+  update(cam: THREE.Vector3, camQ: THREE.Quaternion, lightDir: THREE.Vector3,
+    k: number, t: number, sunElev: number, nightK: number): void {
+    const night = nightK > 0.6 && sunElev < -0.06
+    const visible = k > 0.04 && (sunElev > 0.04 || (night && lightDir.y > 0.12))
+    this.ring.visible = this.column.visible = visible
+    for (const d of this.dogs) d.visible = false
+    if (!visible) return
+    // билборды на 380 м по направлению на светило
+    const c = lightDir.clone().multiplyScalar(380).add(cam)
+    const shimmer = 0.85 + 0.15 * Math.sin(t * 0.9)
+    this.ring.position.copy(c)
+    this.ring.quaternion.copy(camQ)
+    this.ringMat.opacity = 0.16 * k * shimmer * (night ? 0.6 : 1)
+    this.ring.scale.setScalar(150 * (0.96 + 0.06 * Math.sin(t * 0.53)))
+    this.column.position.copy(c)
+    this.column.quaternion.copy(camQ)
+    this.colMat.opacity = 0.10 * k * (night ? 0.5 : 1)
+    // ложные солнца: только днём, солнце низко (5°..30°) и небо
+    // чистое — два пятна на кольце на высоте солнца
+    if (!night && sunElev > 0.05 && sunElev < 0.5 && k > 0.35) {
+      const yaw = Math.atan2(lightDir.x, lightDir.z)
+      const rx = Math.cos(yaw), rz = -Math.sin(yaw)
+      const R = 380 * Math.tan(22 * Math.PI / 180)
+      for (let i = 0; i < 2; i++) {
+        const sgn = i === 0 ? 1 : -1
+        const dog = this.dogs[i]!
+        dog.position.set(c.x + rx * R * sgn, c.y, c.z + rz * R * sgn)
+        dog.quaternion.copy(camQ)
+        dog.scale.setScalar(6 + 2 * Math.sin(t * 0.7 + i * 2.1))
+        dog.visible = true
+      }
+      this.dogMat.opacity = 0.13 * k
+    }
+  }
+
+  dispose(): void {
+    for (const m of [this.ring, this.column, ...this.dogs]) {
+      m.parent?.remove(m)
+      m.geometry.dispose()
+    }
+    this.ringMat.map?.dispose()
+    this.colMat.map?.dispose()
+    this.ringMat.dispose()
+    this.colMat.dispose()
+    this.dogMat.dispose()
+  }
+}
+
+/** снег с веток: пул хлопьев, «шапки» сбрасываются порывами
+ *  ветра (в метель чаще) и проехавшими машинами (shake) */
+export class SnowShed {
+  private pts: THREE.Points
+  private pos: Float32Array
+  private vel: Float32Array
+  private life: Float32Array
+  private n: number
+  private geo: THREE.BufferGeometry
+  private mat: THREE.PointsMaterial
+  private spots: { x: number; z: number; h: number }[]
+  private burstT = 2
+
+  constructor(scene: THREE.Scene, quality: 'low' | 'high' | 'ultra',
+    spots: { x: number; z: number; h: number }[]) {
+    this.spots = spots.filter(s => s.h > 6)   // только деревья с кроной
+    this.n = quality === 'low' ? 250 : quality === 'high' ? 600 : 900
+    this.pos = new Float32Array(this.n * 3)
+    this.vel = new Float32Array(this.n * 3)
+    this.life = new Float32Array(this.n)
+    this.geo = new THREE.BufferGeometry()
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
+    this.geo.setDrawRange(0, 0)
+    this.mat = new THREE.PointsMaterial({
+      map: makeFlakeTexture(), size: 0.16, sizeAttenuation: true, transparent: true,
+      depthWrite: false, opacity: 0.85, fog: true, toneMapped: false,
+    })
+    this.pts = new THREE.Points(this.geo, this.mat)
+    this.pts.frustumCulled = false
+    scene.add(this.pts)
+  }
+
+  /** внешний толчок: машина проехала под деревом (game.ts) */
+  shake(x: number, z: number, power = 1): void {
+    this.burst(x, z, power)
+  }
+
+  private burst(x: number, z: number, power: number): void {
+    let made = 0
+    for (const s of this.spots) {
+      if (made >= 12) break
+      const dx = s.x - x, dz = s.z - z
+      if (dx * dx + dz * dz > 576) continue
+      const take = Math.min(24, Math.floor(this.n * 0.03 * power))
+      for (let j = 0; j < take; j++) {
+        const i = this.findDead()
+        if (i < 0) return
+        const i3 = i * 3
+        const a = Math.random() * Math.PI * 2
+        const r = Math.random() * 2.4
+        this.pos[i3] = s.x + Math.cos(a) * r
+        this.pos[i3 + 1] = s.h * (0.55 + Math.random() * 0.35)
+        this.pos[i3 + 2] = s.z + Math.sin(a) * r
+        this.vel[i3] = (Math.random() - 0.5) * 1.2 * power
+        this.vel[i3 + 1] = -0.2 - Math.random() * 0.4
+        this.vel[i3 + 2] = (Math.random() - 0.5) * 1.2 * power
+        this.life[i] = 1
+      }
+      made++
+    }
+  }
+
+  private findDead(): number {
+    for (let t = 0; t < 6; t++) {
+      const i = (Math.random() * this.n) | 0
+      if (this.life[i]! <= 0) return i
+    }
+    for (let i = 0; i < this.n; i++) if (this.life[i]! <= 0) return i
+    return -1
+  }
+
+  update(dt: number, cam: THREE.Vector3, windK: number, t: number): void {
+    // авто-порывы: в метель чаще и сильнее
+    this.burstT -= dt
+    if (this.burstT <= 0) {
+      this.burstT = 4 + Math.random() * 6 / (0.25 + windK)
+      const a = Math.random() * Math.PI * 2
+      const r = 12 + Math.random() * 26
+      this.burst(cam.x + Math.cos(a) * r, cam.z + Math.sin(a) * r, 0.7 + windK)
+    }
+    let alive = 0
+    const p = this.pos, v = this.vel, lf = this.life
+    for (let i = 0; i < this.n; i++) {
+      if (lf[i]! <= 0) { this.pos[i * 3 + 1] = -999; continue }
+      const i3 = i * 3
+      lf[i] -= dt * 0.55
+      if (lf[i]! <= 0) { p[i3 + 1] = -999; continue }
+      p[i3] += (v[i3]! + Math.sin(t * 1.9 + i) * 0.5) * dt
+      p[i3 + 1] += v[i3 + 1]! * dt
+      p[i3 + 2] += (v[i3 + 2]! + Math.cos(t * 1.7 + i * 1.3) * 0.5) * dt
+      v[i3 + 1] -= 0.35 * dt
+      if (p[i3 + 1]! < cam.y - 14) { lf[i] = 0; p[i3 + 1] = -999; continue }
+      alive++
+    }
+    // компактный drawRange: живые хлопья сжаты к началу (swap)
+    if (alive > 0) {
+      let w = 0
+      for (let i = 0; i < this.n; i++) {
+        if (lf[i]! <= 0) continue
+        if (i !== w) {
+          const a = i * 3, b = w * 3
+          for (let c = 0; c < 3; c++) {
+            p[b + c] = p[a + c]!
+            v[b + c] = v[a + c]!
+          }
+          lf[w] = lf[i]!
+        }
+        w++
+      }
+      this.geo.setDrawRange(0, w)
+    } else this.geo.setDrawRange(0, 0)
+    this.geo.attributes.position.needsUpdate = true
+    this.pts.visible = alive > 0
+  }
+
+  dispose(): void {
+    this.pts.parent?.remove(this.pts)
+    this.geo.dispose()
+    this.mat.dispose()
+  }
+}
+
+/** выхлоп моторных машин зимой: клубы из глушителей — тёмный
+ *  плотный на газу, светлый ленивый дымок на холостых */
+export class VehicleExhaust {
+  private quads: THREE.Mesh[] = []
+  private data: { age: number; life: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; dark: number }[] = []
+  private plane: THREE.PlaneGeometry
+  private cur = 0
+  private readonly N: number
+
+  constructor(scene: THREE.Scene, maxVehicles: number) {
+    this.N = Math.max(8, maxVehicles * 3)
+    this.plane = new THREE.PlaneGeometry(1, 1)
+    const base = new THREE.MeshBasicMaterial({
+      map: makeSmokeTexture(), transparent: true, depthWrite: false,
+      color: 0xcfd6dc, fog: true, toneMapped: false, opacity: 0,
+    })
+    for (let i = 0; i < this.N; i++) {
+      const q = new THREE.Mesh(this.plane, base.clone())
+      q.visible = false
+      q.frustumCulled = false
+      q.matrixAutoUpdate = false
+      q.renderOrder = 6
+      scene.add(q)
+      this.quads.push(q)
+      this.data.push({ age: 9, life: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, dark: 0 })
+    }
+    base.dispose()
+  }
+
+  /** печать клуба: thr — газ 0..1, moving — машина едет */
+  emit(x: number, y: number, z: number, yaw: number, thr: number, moving: boolean): void {
+    const i = this.cur
+    this.cur = (this.cur + 1) % this.N
+    const d = this.data[i]!
+    d.x = x; d.y = y; d.z = z
+    // снос назад по ходу (выхлоп остаётся позади машины)
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw)
+    d.vx = fx * (0.3 + thr * 1.6) + (Math.random() - 0.5) * 0.2
+    d.vz = fz * (0.3 + thr * 1.6) + (Math.random() - 0.5) * 0.2
+    d.vy = 0.5 + thr * 0.8 + (moving ? 0.2 : 0)
+    d.age = 0
+    d.life = 0.8 + thr * 0.9
+    d.dark = thr
+  }
+
+  update(dt: number, camQ: THREE.Quaternion): void {
+    for (let i = 0; i < this.N; i++) {
+      const d = this.data[i]!
+      const q = this.quads[i]!
+      if (d.age >= d.life) { q.visible = false; continue }
+      d.age += dt
+      if (d.age >= d.life) { q.visible = false; continue }
+      const k = d.age / d.life
+      d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt
+      d.vx -= d.vx * 0.8 * dt; d.vz -= d.vz * 0.8 * dt
+      d.vy += 0.25 * dt
+      q.visible = true
+      const s = (0.16 + 0.55 * k) * (0.8 + d.dark * 0.6)
+      q.position.set(d.x, d.y, d.z)
+      q.scale.setScalar(s)
+      q.quaternion.copy(camQ)
+      q.updateMatrix()
+      const m = q.material as THREE.MeshBasicMaterial
+      m.opacity = (0.26 - 0.10 * d.dark) * ss(0, 0.15, k) * (1 - ss(0.55, 1, k))
+      m.color.setRGB(0.82 - 0.30 * d.dark, 0.84 - 0.32 * d.dark, 0.86 - 0.33 * d.dark)
+    }
+  }
+
+  dispose(): void {
+    for (const q of this.quads) {
+      q.parent?.remove(q)
+      ;(q.material as THREE.Material).dispose()
+    }
+    this.plane.dispose()
+    this.quads.length = 0
+    this.data.length = 0
+  }
+}
+
+/** проталины у топящихся труб: тёмные «мокрые» пятна на снегу
+ *  под столбами дыма — там, где топят печь, снег подтаял и
+ *  утоптан. Декали-билборды чуть выше земли, полигонально
+ *  дешёвые; рисуются под следами (renderOrder ниже) */
+export class ChimneyMelt {
+  private quads: THREE.Mesh[] = []
+  private tex: THREE.CanvasTexture
+  private plane: THREE.PlaneGeometry
+
+  constructor(scene: THREE.Scene, homes: { x: number; y: number; z: number }[],
+    groundAt: (x: number, z: number, feetY?: number) => number) {
+    this.plane = new THREE.PlaneGeometry(1, 1)
+    this.tex = makeMeltTexture()
+    const base = new THREE.MeshBasicMaterial({
+      map: this.tex, transparent: true, depthWrite: false,
+      fog: true, toneMapped: false, opacity: 0.85,
+    })
+    for (const home of homes) {
+      // пятно смещено от трубы к стороне дома (дым + ходьба)
+      const ang = ((Math.imul(Math.round(home.x) + Math.round(home.z) * 31, 2654435761) >>> 0) % 628) / 100
+      const r = 1.1 + (ang % 1) * 1.4
+      const x = home.x + Math.sin(ang) * r
+      const z = home.z + Math.cos(ang) * r
+      const gy = groundAt(x, z, home.y - 2)
+      const q = new THREE.Mesh(this.plane, base.clone())
+      q.position.set(x, gy + 0.015, z)
+      q.rotation.x = -Math.PI / 2
+      q.rotation.z = ang * 3.1
+      q.scale.setScalar(2.1 + (ang % 1) * 1.3)
+      q.renderOrder = 1
+      q.matrixAutoUpdate = false
+      q.updateMatrix()
+      scene.add(q)
+      this.quads.push(q)
+    }
+    base.dispose()
+  }
+
+  dispose(): void {
+    for (const q of this.quads) q.parent?.remove(q)
+    for (const q of this.quads) (q.material as THREE.Material).dispose()
+    this.quads.length = 0
+    this.tex.dispose()
+    this.plane.dispose()
+  }
+}
+
+/** текстура проталины: тёмное «мокрое» пятно с рваным краем
+ *  и лёгкими тёмными тропинками к дому */
+function makeMeltTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 128
+  const g = cv.getContext('2d')!
+  const r = lcg(20241)
+  // основное пятно — тёмная влажная земля сквозь снег
+  for (let i = 0; i < 7; i++) {
+    const cx = 64 + (r() - 0.5) * 30, cy = 64 + (r() - 0.5) * 30
+    const rad = 26 + r() * 22
+    const grad = g.createRadialGradient(cx, cy, 0, cx, cy, rad)
+    grad.addColorStop(0, 'rgba(74,62,52,0.55)')
+    grad.addColorStop(0.7, 'rgba(84,72,60,0.38)')
+    grad.addColorStop(1, 'rgba(90,78,66,0)')
+    g.fillStyle = grad
+    g.fillRect(0, 0, 128, 128)
+  }
+  // тропинка к дому — пара тёмных мазков от края
+  g.strokeStyle = 'rgba(70,58,48,0.42)'
+  g.lineWidth = 7
+  g.lineCap = 'round'
+  for (let i = 0; i < 2; i++) {
+    g.beginPath()
+    g.moveTo(64, 64)
+    g.quadraticCurveTo(64 + (r() - 0.5) * 60, 64 + (r() - 0.5) * 60, 64 + (r() - 0.5) * 90, 64 + (r() - 0.5) * 90)
+    g.stroke()
+  }
+  const tex = new THREE.CanvasTexture(cv)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
 }
