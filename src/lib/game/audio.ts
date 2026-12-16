@@ -59,6 +59,9 @@ export class GameAudio {
   private ambZone = ''
   /** v224: фаза суток последней установки (ночь→день пересоздаёт петли) */
   private ambNight = false
+  /** v243 «ЗИМА»: зимний амбиент — птицы другие (вороны/синицы
+   *  вместо летнего хора), метель усиливает вой ветра */
+  private ambWinter = false
   /** загрузка запущена (один раз на матч) */
   private sfxLoadStarted = false
 
@@ -70,10 +73,13 @@ export class GameAudio {
    *  (замолкают полностью), в лесу/городе/у воды выходят НАСЕКОМЫЕ.
    *  Днём — как раньше. Зона с тем же набором, но другой фазой
    *  суток — пересоздаётся (early-return снят при смене night). */
-  setAmbientZone(zone: '' | 'forest' | 'town' | 'industry' | 'water', gainMul = 1, night = false) {
-    if (zone === this.ambZone && night === this.ambNight && this.ambLoops.length) { this.ambLoops.forEach(l => { if (l.gain.gain) l.gain.gain.value = 0.5 * gainMul }); return }
+  setAmbientZone(zone: '' | 'forest' | 'town' | 'industry' | 'water', gainMul = 1, night = false, winter = false) {
+    if (zone === this.ambZone && night === this.ambNight && winter === this.ambWinter && this.ambLoops.length) { this.ambLoops.forEach(l => { if (l.gain.gain) l.gain.gain.value = 0.5 * gainMul }); return }
     this.ambZone = zone
     this.ambNight = night
+    this.ambWinter = winter
+    // v243: зимние птицы (таймер) гаснут при любой смене зоны/фазы
+    this.stopWinterBirds()
     // погасить старые
     for (const l of this.ambLoops) {
       try {
@@ -104,15 +110,94 @@ export class GameAudio {
     // пробный): у воды снова ШУМ ВОДЫ — реальный плеск Pixabay
     // (луп 9.3с) вместо одних насекомых.
     if (night) {
-      if (zone === 'forest') { startLoop('insects', 0.30); startLoop('leaves', 0.22) }
+      if (winter) {
+        // v243 «ЗИМА»: ночью — только вой ветра да редкий скрип
+        // снега (морозная тишина: ни насекомых, ни птиц)
+        startLoop('wind', 0.30)
+      } else if (zone === 'forest') { startLoop('insects', 0.30); startLoop('leaves', 0.22) }
       else if (zone === 'town') { startLoop('insects', 0.22) }
       else if (zone === 'industry') { /* ночь: тишина */ }
       else if (zone === 'water') { startLoop('insects', 0.30); startLoop('water_lap', 0.26) }
     } else {
-      if (zone === 'forest') { startLoop('birds', 0.5); startLoop('leaves', 0.22) }
+      if (winter) {
+        // v243 «ЗИМА»: днём — ВОРОНЫ (город/лес: низкий «кар»,
+        // синтез каждые 7-15 с) + СИНИЦЫ (лес: тонкое «пии-пии»,
+        // короткие серии) + вой ветра. У воды — тишина льда да ветер
+        startLoop('wind', 0.18)
+        if (zone === 'forest') { this.startWinterBirds('forest') }
+        else if (zone === 'town') { this.startWinterBirds('town') }
+      } else if (zone === 'forest') { startLoop('birds', 0.5); startLoop('leaves', 0.22) }
       else if (zone === 'town') { startLoop('birds', 0.25) }
       else if (zone === 'industry') { /* v223: гул удалён */ }
       else if (zone === 'water') { startLoop('insects', 0.18); startLoop('water_lap', 0.26) }
+    }
+  }
+
+  /** v243 «ЗИМА»: зимние птицы — периодические одиночные крики
+   *  (ворона: низкий «кар-кар» ×2-3; синица: высокие «пии» ×3-5).
+   *  Синтез WebAudio без сэмплов: пила+фильтр для вороны, синус с
+   *  вибрато для синицы. Отдельный таймер (живёт, пока амбиент-зона
+   *  зимняя; останавливается при смене зоны/фазы) */
+  private winterBirdTimer: ReturnType<typeof setInterval> | null = null
+  private startWinterBirds(zone: 'forest' | 'town') {
+    this.stopWinterBirds()
+    if (!this.ctx || !this.master) return
+    const tick = () => {
+      if (!this.ctx || !this.master) return
+      const crow = zone === 'town' || Math.random() < 0.6
+      if (crow) this.synthCrow()
+      if (!crow || Math.random() < 0.4) this.synthTit()
+    }
+    tick()
+    this.winterBirdTimer = setInterval(tick, 6000 + Math.random() * 7000)
+  }
+  private stopWinterBirds() {
+    if (this.winterBirdTimer) { clearInterval(this.winterBirdTimer); this.winterBirdTimer = null }
+  }
+  /** ворона: 2-3 «кар» — пила ~300 Гц с падающей высотой, lowpass */
+  private synthCrow() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t0 = ctx.currentTime
+    const n = 2 + Math.floor(Math.random() * 2)
+    for (let i = 0; i < n; i++) {
+      const st = t0 + i * (0.26 + Math.random() * 0.08)
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.setValueAtTime(310 + Math.random() * 60, st)
+      osc.frequency.exponentialRampToValueAtTime(170, st + 0.16)
+      const lp = ctx.createBiquadFilter()
+      lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = 2
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0, st)
+      g.gain.linearRampToValueAtTime(0.045, st + 0.02)
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.19)
+      const pan = ctx.createStereoPanner()
+      pan.pan.value = (Math.random() - 0.5) * 1.2
+      osc.connect(lp); lp.connect(g); g.connect(pan); pan.connect(this.master)
+      osc.start(st); osc.stop(st + 0.22)
+      this.release(osc, lp, g, pan)
+    }
+  }
+  /** синица: 3-5 «пии» — синус ~3.6 кГц с быстрым спадом */
+  private synthTit() {
+    if (!this.ctx || !this.master) return
+    const ctx = this.ctx, t0 = ctx.currentTime
+    const n = 3 + Math.floor(Math.random() * 3)
+    for (let i = 0; i < n; i++) {
+      const st = t0 + i * 0.14
+      const osc = ctx.createOscillator()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(3400 + Math.random() * 500, st)
+      osc.frequency.exponentialRampToValueAtTime(2700, st + 0.09)
+      const g = ctx.createGain()
+      g.gain.setValueAtTime(0, st)
+      g.gain.linearRampToValueAtTime(0.03, st + 0.012)
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.1)
+      const pan = ctx.createStereoPanner()
+      pan.pan.value = (Math.random() - 0.5) * 1.4
+      osc.connect(g); g.connect(pan); pan.connect(this.master)
+      osc.start(st); osc.stop(st + 0.12)
+      this.release(osc, g, pan)
     }
   }
 

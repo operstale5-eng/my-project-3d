@@ -104,9 +104,13 @@ export interface Vehicle {
   gearT: number        // сек до конца переключения (>0 — сцепление выжато)
   // v242 «ПРИВОД»: сцепление опоры (1 сухо / 0.6 снег / 0.2 лёд) и
   // скорость поворота (рад/с, сглаженная) — для честного вращения
-  // колёс: дифференциал в повороте + пробуксовка ведущих
+  // колёс: дифференциал в повороте + пробуксовка ведущих.
+  // v243: throttleK — газ ЕСТЬ (1) или нет (0): пустой бак глушит
+  // газ (двигатель заглох — пробуксовки нет), стоящая машина с
+  // водителем без газа не крутит колёса
   gripK?: number
   yawRateS?: number
+  throttleK?: number
 }
 
 export interface VehicleHooks {
@@ -1306,6 +1310,10 @@ export class VehicleManager {
   /** v166: глубина лужи в точке (мокрость 0..1); game.ts подключает
    *  из weather.puddleDepthAt — аквапланирование на лужах */
   puddleDepth: (x: number, z: number) => number = () => 0
+  /** v243 «СУГРОБЫ»: сопротивление сугроба в точке 0..0.85 (game.ts
+   *  подключает из drifts.resistanceAt) — машина вязнет и
+   *  пробивается с замедлением */
+  driftDepth: (x: number, z: number) => number = () => 0
   /** v168 «ГРЯЗЕВЫЕ БРЫЗГИ»: мокрость мира 0..1 (инерция луж) —
    *  на грунтовках грязь летит из-под колёс, пока земля мокрая,
    *  и держится ещё ~3 мин после дождя (wetness сохнет медленно) */
@@ -1750,6 +1758,9 @@ export class VehicleManager {
         // газ игнорируется, машина только катится по инерции.
         // Боты-водители честно останавливаются (их throttle=0 ниже)
         const outOfFuel = v.fuelMax > 0 && v.fuel <= 0
+        // v243 «ПРИВОД»: запоминаем газ для вращения колёс (пустой
+        // бак = двигатель заглох — газ игнорируется, пробуксовки нет)
+        v.throttleK = !outOfFuel && throttle > 0 ? 1 : 0
         // v178 «КПП»: диапазоны передач — доля от maxSpeed. На своей
         // передаче тяга ПОЛНАЯ, на высшей на малой скорости — «мычит»
         // и не тянет (честная механика без выжима сцепления игроком:
@@ -1980,6 +1991,16 @@ export class VehicleManager {
         const slope = ahead - th
         if (slope > 0.3 && v.speed > 0) v.speed = Math.max(0, v.speed - slope * 7 * dt)
         else if (slope < -0.3 && v.speed > 0) v.speed = Math.min(v.maxSpeed, v.speed - slope * 3 * dt)
+
+        // v243 «СУГРОБЫ»: машина продирается сквозь сугроб — вязнет
+        // (до −3.5 м/с² в центре глубокого; санки скользят ПОВЕРХ —
+        // полозья не тонут) и выбивает фонтан снега (визуал в game.ts)
+        if (v.kind !== 'sled' && isWinter() && Math.abs(v.speed) > 0.5) {
+          const driftK = this.driftDepth(v.pos.x, v.pos.z)
+          if (driftK > 0.04) {
+            v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), driftK * 3.5 * dt)
+          }
+        }
 
         // ---- вертикаль (пандусы мостов — плавные ступени палубы) ----
         v.pos.y += (th - v.pos.y) * Math.min(1, dt * 9)
@@ -2235,7 +2256,10 @@ export class VehicleManager {
         const drive = vehicleDrive(v.kind)
         const yawR = v.yawRateS ?? 0
         const grip = v.gripK ?? 1
-        const driven = v.occupied || v.botDriver
+        // v243 БАГФИКС «колёса крутятся на месте»: пробуксовка — только
+        // при РЕАЛЬНОМ газе (throttle > 0), а не «кто-то сидит в машине».
+        // Хранится в throttleK из ветки динамики выше (1 газ / 0 нет)
+        const gasOn = (v.throttleK ?? 0) > 0.5 && (v.occupied || v.botDriver)
         for (let wi = 0; wi < v.wheels.length; wi++) {
           const w = v.wheels[wi]
           // локальная позиция колеса: у передних контейнер — steer-
@@ -2249,7 +2273,7 @@ export class VehicleManager {
           let wheelSpd = v.speed - yawR * ud.lpos.x
           // пробуксовка ведущих колёс на плохом сцеплении
           const isDriven = drive === 'awd' || (drive === 'rwd' && !isFrontWheel)
-          if (isDriven && driven && v.speed >= -0.2) {
+          if (isDriven && gasOn && v.speed >= -0.2) {
             const slip = (1 - grip) * (drive === 'awd' ? 0.6 : 1)
             // с места — пробуксовка сильнее, на скорости тает
             const gasK = v.gearT > 0 ? 0.15 : Math.max(0, 1 - Math.abs(v.speed) / Math.max(1, v.maxSpeed * 0.5))

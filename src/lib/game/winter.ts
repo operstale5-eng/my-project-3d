@@ -275,16 +275,46 @@ export function makeRutTexture(): THREE.CanvasTexture {
   return tex
 }
 
+/** v243 «НАСТОЯЩИЙ СНЕГ»: репорт «вижу снег ты сделал из света» —
+ *  была мягкая радиальная «искра» (свечение без формы). Теперь
+ *  ЧЕСТНАЯ снежинка-кристалл: шестилучевая звезда с боковыми
+ *  веточками, как у настоящего ледяного кристалла под лупой.
+ *  (используется и в позёмке, и в метельных клубах) */
 function makeFlakeTexture(): THREE.CanvasTexture {
   const cv = document.createElement('canvas')
   cv.width = cv.height = 64
   const g = cv.getContext('2d')!
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 30)
-  grad.addColorStop(0, 'rgba(255,255,255,1)')
-  grad.addColorStop(0.45, 'rgba(255,255,255,0.85)')
-  grad.addColorStop(1, 'rgba(255,255,255,0)')
-  g.fillStyle = grad
+  const cx = 32, cy = 32
+  // тусклое ядро (даёт объём, но БЕЗ свечения-градиента на весь кадр)
+  const core = g.createRadialGradient(cx, cy, 0, cx, cy, 7)
+  core.addColorStop(0, 'rgba(255,255,255,0.95)')
+  core.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = core
   g.fillRect(0, 0, 64, 64)
+  // 6 лучей кристалла с веточками (классика дендрита)
+  g.strokeStyle = 'rgba(255,255,255,0.9)'
+  g.lineCap = 'round'
+  for (let k = 0; k < 6; k++) {
+    const a = k * Math.PI / 3
+    const dx = Math.cos(a), dy = Math.sin(a)
+    g.lineWidth = 2.2
+    g.beginPath()
+    g.moveTo(cx, cy)
+    g.lineTo(cx + dx * 26, cy + dy * 26)
+    g.stroke()
+    g.lineWidth = 1.4
+    for (const t of [0.45, 0.72]) {
+      const bx = cx + dx * 26 * t, by = cy + dy * 26 * t
+      const len = 26 * 0.34 * (t === 0.45 ? 1 : 0.8)
+      for (const sgn of [-1, 1]) {
+        const ba = a + sgn * Math.PI / 3
+        g.beginPath()
+        g.moveTo(bx, by)
+        g.lineTo(bx + Math.cos(ba) * len, by + Math.sin(ba) * len)
+        g.stroke()
+      }
+    }
+  }
   const tex = new THREE.CanvasTexture(cv)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
@@ -652,7 +682,7 @@ export class Snowfall {
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
     this.geo.setDrawRange(0, 0)
     this.mat = new THREE.PointsMaterial({
-      map: makeFlakeTexture(), size: 0.17, sizeAttenuation: true, transparent: true,
+      map: makeFlakeTexture(), size: 0.085, sizeAttenuation: true, transparent: true,
       depthWrite: false, opacity: 0.92, fog: true, toneMapped: false,
     })
     this.pts = new THREE.Points(this.geo, this.mat)
@@ -1102,7 +1132,7 @@ export class SnowDrift {
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
     this.geo.setDrawRange(0, 0)
     this.mat = new THREE.PointsMaterial({
-      map: makeFlakeTexture(), size: 0.11, sizeAttenuation: true, transparent: true,
+      map: makeFlakeTexture(), size: 0.07, sizeAttenuation: true, transparent: true,
       depthWrite: false, opacity: 0.55, fog: true, toneMapped: false,
     })
     this.pts = new THREE.Points(this.geo, this.mat)
@@ -1466,7 +1496,7 @@ export class SnowShed {
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3))
     this.geo.setDrawRange(0, 0)
     this.mat = new THREE.PointsMaterial({
-      map: makeFlakeTexture(), size: 0.16, sizeAttenuation: true, transparent: true,
+      map: makeFlakeTexture(), size: 0.075, sizeAttenuation: true, transparent: true,
       depthWrite: false, opacity: 0.85, fog: true, toneMapped: false,
     })
     this.pts = new THREE.Points(this.geo, this.mat)
