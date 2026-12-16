@@ -17,7 +17,7 @@ import {
   makeWaterfallTexture, loadPhotoTexture,
 } from './textures'
 // v239 «ЗИМА»: флаг режима, толщина льда, ледяные текстуры
-import { isWinter, ICE_T, makeIceTexture, makeIcicleTexture, patchIceMaterial } from './winter'
+import { isWinter, ICE_T, makeIceTexture, makeIcicleTexture, patchIceMaterial, type IcicleEave } from './winter'
 // v10 «МОСТЫ»: детекция переходов воды, геометрия мостов,
 // мосто-совместимая высота земли (пере-экспорт для player/vehicles/bots)
 import { BRIDGES, detectBridges, buildBridges, bridgeAt, bridgeDeckY,
@@ -296,7 +296,13 @@ export const BUSH_SPOTS: { x: number; z: number; h: number; s: number }[] = []
  *  зимой) и сами дома для сосулек на карнизах — заполняет
  *  buildWorld, потребляет game.ts в зимнем режиме */
 export const CHIMNEY_SPOTS: { x: number; y: number; z: number }[] = []
-export const ICICLE_HOMES: { x: number; z: number; w: number; d: number; rot: number; y: number }[] = []
+/** v244 «СОСУЛЬКИ ВИДНЫ» (репорт: «сосульки я не увидел»): раньше
+ *  сюда писали центр дома + высоту СТЕНЫ, и сосульки висели на линии
+ *  стены — то есть ВНУТРИ стены и под свесом кровли (виднелась
+ *  половинка тонкого конуса в 3,5 см). Теперь это КРАЙ КРОВЛИ —
+ *  нижняя кромка ската, выступающая за стену: отрезок (x1,z1)→(x2,z2)
+ *  на высоте y. Заполняет addGableRoof, потребляет buildIcicles. */
+export const ICICLE_HOMES: IcicleEave[] = []
 
 const noise2D = createNoise2D(() => 999)
 
@@ -4890,6 +4896,22 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
     }
     // коллайдер крыши (плоский, усреднённый)
     colliders.push({ kind: 'box', cx, cz, y0: baseY + h, y1: baseY + h + rise * 0.6, hx: (w + 0.7) / 2, hz: (d + 0.7) / 2 })
+    // v244 «СОСУЛЬКИ ВИДНЫ»: два карниза — нижние кромки скатов
+    // СЕВЕР/ЮГ. Скат длиной hypot(half,rise)+0.35 центрирован на
+    // линии «стена→конёк», значит за стену он выступает на 0.175 по
+    // наклону: кромка на z = ±(half + 0.175·cos), низ плиты на
+    // 0.175·sin + 0.09·cos ниже верха стены. Сосульки растут ИЗ
+    // кромки — видно с земли, как у настоящих домов
+    {
+      const over = 0.175
+      const eaveZ = half + over * Math.cos(ang)
+      const eaveY = baseY + h - over * Math.sin(ang) - 0.09 * Math.cos(ang)
+      const ex = (w + 0.7) / 2 - 0.12
+      ICICLE_HOMES.push(
+        { x1: cx - ex, z1: cz - eaveZ, x2: cx + ex, z2: cz - eaveZ, y: eaveY },
+        { x1: cx - ex, z1: cz + eaveZ, x2: cx + ex, z2: cz + eaveZ, y: eaveY },
+      )
+    }
   }
 
   function addFlatRoof(b: Building, baseY: number, mat: THREE.Material) {
@@ -5524,9 +5546,8 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
       staticRoot.add(cap)
       colliders.push({ kind: 'box', cx: chx, cz: chz, y0: baseY + h, y1: baseY + h + chH - 0.3, hx: 0.23, hz: 0.23 })
       // v240 «СВЕЖИЙ СНЕГ»: оголовок трубы — центр дыма (зимой);
-      // карниз (верх стены под свесом крыши) — линия сосулек
+      // сосульки регистрирует addGableRoof (край кровли, v244)
       CHIMNEY_SPOTS.push({ x: chx, y: baseY + h + chH - 0.25, z: chz })
-      ICICLE_HOMES.push({ x: cx, z: cz, w, d, rot: b.rot, y: baseY + h + 0.12 })
     }
 
     // второй этаж: перекрытие + лестница + лут наверху

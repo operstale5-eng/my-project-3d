@@ -28,7 +28,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 // до него (деревья «не росли»). Теперь: МАССОВЫЙ ЛЕС первым
 // (лес виден через первые же батчи), герои и анимации — потом.
 // Волны помечены приоритетом P0/P1/P2.
-const NATURE_FILES: { key: string; file: string }[] = [
+const NATURE_FILES: { key: string; file: string; scene?: number; winter?: boolean }[] = [
   // ---- P0: МАССОВЫЙ ЛЕС (критично: без них «деревьев нет») ----
   { key: 'bush_lod3', file: 'bush_lod3.glb' },           // 2.3К (массовые заросли)
   { key: 'grass_lod', file: 'grass_lod.glb' },           // 775 (трава)
@@ -86,6 +86,20 @@ const NATURE_FILES: { key: string; file: string }[] = [
   // v217: пни-герои (stump/stump2) СНЯТЫ — «дерево без кроны,
   // срубленное дерево»: без леса не имеет смысла (репорт v217)
   { key: 'dead_branch', file: 'dead_branch.glb' },       // герой
+  // ---- v244 «НОВОГОДНИЕ ЁЛКИ» (только зимний режим: winter=true) ----
+  // №7 «Realistic fir trees pack» (LOLIPOP, CC-BY-4.0): ОДИН файл =
+  // 4 сцены (по объёмной ёлке LOD0); плоские LOD3-билборды пака
+  // (30 вершин — «плоские елки» с репорта) в сборку не входят.
+  // Одна копия текстур хвои/коры → packModel строит под четыре
+  // сцены ОДИН атлас (см. atlasCache)
+  { key: 'fir_large', file: 'fir_pack.glb', scene: 0, winter: true },   // 9.3 м
+  { key: 'fir_large2', file: 'fir_pack.glb', scene: 1, winter: true },  // 9.2 м
+  { key: 'fir_mid', file: 'fir_pack.glb', scene: 2, winter: true },     // 6.6 м
+  { key: 'fir_small', file: 'fir_pack.glb', scene: 3, winter: true },   // 1.5 м
+  // №1 «XMas Tree» (anybody, CC-BY-4.0): нарядная ёлка-герой — гирлянда
+  // (emissive → «огоньки»), шары, звезда, подарки; 477К трис → только
+  // одиночные экземпляры на площадях
+  { key: 'xmas_tree', file: 'xmas_tree.glb', winter: true },
 ]
 
 interface NatureProto {
@@ -339,12 +353,15 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
   // v197: собираем и baseColor, и NORMAL-карты (раньше выбрасывали —
   // «плоские мыльные» деревья без рельефа коры/листвы)
   const texList: THREE.Texture[] = []
-  const cellFor = new Map<THREE.Texture, number>()
+  let cellFor = new Map<THREE.Texture, number>()
   const normalList: THREE.Texture[] = []
-  const normalFor = new Map<THREE.Texture, number>()
+  let normalFor = new Map<THREE.Texture, number>()
   // v214: текстуры ПОЛУПРОЗРАЧНЫХ материалов (BLEND-листва) — их
   // альфа квантуется при упаковке (фикс «бумаги», см. packShelf)
   const blendSet = new Set<THREE.Texture>()
+  // v244 «ОГОНЬКИ»: есть ли в модели самосветящийся материал (гирлянда
+  // ёлки-героя) → вершинный атрибут glow + свечение в шейдере
+  let glowAny = false
   for (const m of meshes) {
     const mats = Array.isArray(m.material) ? m.material : [m.material]
     for (const mat of mats) {
@@ -360,6 +377,7 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
         // v197: запомнить пару normal↔base (для прямоугольника)
         if (std.map) nrmPairs.set(std.normalMap, std.map)
       }
+      if (matGlow(std) > 0) glowAny = true
     }
   }
   // v197: атлас 2048 по умолчанию — исходники 1024×1024 уезжают
@@ -381,17 +399,32 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
     if (maxW <= 1024 && maxH <= 1024 && area * 1.15 <= 1024 * 1024) want = 1024
     useSize = Math.min(2048, Math.max(useSize, want))
   }
-  const base = packShelf(texList, useSize, true, blendSet)
-  const rect = base.rect
-  const canvas = base.canvas
-  // v179: качество атласа — мипмапы обязательны (вдали не рябит)
-  // NOTE: anisotropy выставит рендерер при первом рендере
-  const atlasTex = new THREE.CanvasTexture(canvas)
-  atlasTex.colorSpace = THREE.SRGBColorSpace
-  // v196 «ПИКСЕЛЬНЫЕ ДЕРЕВЬЯ»: анизотропная фильтрация — кора/листва
-  // под острым углом (взгляд вдоль ствола) больше не мылится в кашу;
-  // 8× — безопасный уровень для любых GPU (16× бывает с артефактами)
-  atlasTex.anisotropy = 8
+  // v244 «ОДИН АТЛАС НА ПАК»: четыре сцены fir_pack.glb несут ОДНИ И ТЕ
+  // ЖЕ объекты текстур → атлас baseColor и нормалей строится один раз
+  // и переиспользуется (−3 атласа 2048² ≈ 100 МБ VRAM на четыре ёлки)
+  let shared = atlasCache.find(e => e.useSize === useSize && sameTex(e.tex, texList) && sameTex(e.nrm, normalList))
+  let atlasTex: THREE.CanvasTexture
+  let rect: { x: number; y: number; w: number; h: number }[]
+  if (shared) {
+    atlasTex = shared.atlas
+    rect = shared.rect
+    cellFor = shared.cellFor
+    normalFor = shared.normalFor
+    atlasShared++
+  } else {
+    const base = packShelf(texList, useSize, true, blendSet)
+    rect = base.rect
+    // v179: качество атласа — мипмапы обязательны (вдали не рябит)
+    // NOTE: anisotropy выставит рендерер при первом рендере
+    atlasTex = new THREE.CanvasTexture(base.canvas)
+    atlasTex.colorSpace = THREE.SRGBColorSpace
+    // v196 «ПИКСЕЛЬНЫЕ ДЕРЕВЬЯ»: анизотропная фильтрация — кора/листва
+    // под острым углом (взгляд вдоль ствола) больше не мылится в кашу;
+    // 8× — безопасный уровень для любых GPU (16× бывает с артефактами)
+    atlasTex.anisotropy = 8
+    shared = { tex: [...texList], nrm: [...normalList], useSize, atlas: atlasTex, rect, cellFor, normalFor, nrmTex: null }
+    atlasCache.push(shared)
+  }
 
   // геометрии: bake матрицы + ремап UV в клетку + цвет материала
   const geos: THREE.BufferGeometry[] = []
@@ -519,16 +552,20 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
       geo.attributes.uv.needsUpdate = true
     }
     const c = std.color ?? new THREE.Color(1, 1, 1)
-    const tint = hasMap ? new THREE.Color(1, 1, 1) : c
+    // v244: у самосветящегося материала цвет вершин = цвет свечения
+    // (сила — в атрибуте glow, шейдер добавляет её к эмиссии)
+    const g = matGlow(std)
+    const tint = g > 0 ? (std.emissive as THREE.Color).clone() : hasMap ? new THREE.Color(1, 1, 1) : c
     const arr = new Float32Array(n * 3)
     for (let i = 0; i < n; i++) { arr[i * 3] = tint.r; arr[i * 3 + 1] = tint.g; arr[i * 3 + 2] = tint.b }
     geo.setAttribute('color', new THREE.BufferAttribute(arr, 3))
+    if (glowAny) geo.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n).fill(g), 1))
     // v179-ФИКС merge: у части GLB-мешей есть tangent/skin-атрибуты,
     // у части нет — mergeGeometries требует ОДИНАКОВЫЙ набор.
     // Статике tangent не нужен (нет normal-map), skin-атрибуты —
-    // тем более: удаляем ВСЁ кроме position/normal/uv/color
+    // тем более: удаляем ВСЁ кроме position/normal/uv/color/glow
     for (const key of Object.keys(geo.attributes)) {
-      if (key !== 'position' && key !== 'normal' && key !== 'uv' && key !== 'color') geo.deleteAttribute(key)
+      if (key !== 'position' && key !== 'normal' && key !== 'uv' && key !== 'color' && key !== 'glow') geo.deleteAttribute(key)
     }
     // groups (мульти-материал) не нужны — один материал на всё
     geo.clearGroups()
@@ -578,26 +615,32 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
   // материалы несут пару). UV один на обе карты — шейдер three.js
   // семплит normalMap той же uv1, ничего пересобирать не надо.
   if (normalList.length) {
-    const nCanvas = document.createElement('canvas')
-    nCanvas.width = nCanvas.height = useSize
-    const nctx = nCanvas.getContext('2d')!
-    nctx.fillStyle = 'rgb(128,128,255)' // нейтральная нормаль
-    nctx.fillRect(0, 0, useSize, useSize)
-    let drawn = 0
-    for (const nrmTex of normalList) {
-      const pairBase = nrmPairs.get(nrmTex)
-      if (!pairBase) continue
-      const k = cellFor.get(pairBase)
-      if (k === undefined) continue
-      const rc = rect[k] // прямоугольник ПАРНОЙ baseColor
-      try { nctx.drawImage(nrmTex.image as CanvasImageSource, rc.x, rc.y, rc.w, rc.h); drawn++ } catch { /* битая — нейтральная */ }
-    }
-    if (drawn > 0) {
-      const nrmTex2 = new THREE.CanvasTexture(nCanvas)
-      nrmTex2.colorSpace = THREE.NoColorSpace
-      nrmTex2.anisotropy = 8
-      mat.normalMap = nrmTex2
+    if (shared.nrmTex) {
+      mat.normalMap = shared.nrmTex
       mat.normalScale = new THREE.Vector2(1, 1)
+    } else {
+      const nCanvas = document.createElement('canvas')
+      nCanvas.width = nCanvas.height = useSize
+      const nctx = nCanvas.getContext('2d')!
+      nctx.fillStyle = 'rgb(128,128,255)' // нейтральная нормаль
+      nctx.fillRect(0, 0, useSize, useSize)
+      let drawn = 0
+      for (const nrmTex of normalList) {
+        const pairBase = nrmPairs.get(nrmTex)
+        if (!pairBase) continue
+        const k = cellFor.get(pairBase)
+        if (k === undefined) continue
+        const rc = rect[k] // прямоугольник ПАРНОЙ baseColor
+        try { nctx.drawImage(nrmTex.image as CanvasImageSource, rc.x, rc.y, rc.w, rc.h); drawn++ } catch { /* битая — нейтральная */ }
+      }
+      if (drawn > 0) {
+        const nrmTex2 = new THREE.CanvasTexture(nCanvas)
+        nrmTex2.colorSpace = THREE.NoColorSpace
+        nrmTex2.anisotropy = 8
+        mat.normalMap = nrmTex2
+        mat.normalScale = new THREE.Vector2(1, 1)
+        shared.nrmTex = nrmTex2
+      }
     }
   }
   // v186 «ГРАСС-ФЕЙД»: дистанционное растворение мелкой растительности
@@ -622,15 +665,79 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
           gl_FragColor.a *= fadeA;`)
     }
   }
+  // v244 «ОГОНЬКИ»: гирлянда ёлки-героя светится (после fade-цепочки,
+  // чтобы не затереть её onBeforeCompile)
+  if (glowAny) applyGlow(mat, 2.4)
   return { geo: merged, mat }
+}
+
+// ------------------------------------------------------------
+// v244 «ОГОНЬКИ» и «ОДИН АТЛАС НА ПАК»
+// ------------------------------------------------------------
+/** общее время «мигания» гирлянд (тикает в tickNature) */
+export const GLOW_TIME = { value: 0 }
+/** сколько упаковок переиспользовали чужой атлас (диагностика) */
+export let atlasShared = 0
+interface AtlasEntry {
+  tex: THREE.Texture[]
+  nrm: THREE.Texture[]
+  useSize: number
+  atlas: THREE.CanvasTexture
+  rect: { x: number; y: number; w: number; h: number }[]
+  cellFor: Map<THREE.Texture, number>
+  normalFor: Map<THREE.Texture, number>
+  nrmTex: THREE.CanvasTexture | null
+}
+const atlasCache: AtlasEntry[] = []
+const sameTex = (a: THREE.Texture[], b: THREE.Texture[]) => a.length === b.length && a.every((t, i) => t === b[i])
+
+/** сила самосвечения материала 0..1 (emissive × интенсивность KHR_materials_emissive_strength, ограничена) */
+function matGlow(std: THREE.MeshStandardMaterial): number {
+  const em = std.emissive
+  if (!em || em.getHex() === 0) return 0
+  return Math.min(1, (std.emissiveIntensity ?? 1) * Math.max(em.r, em.g, em.b))
+}
+
+/** свечение вершин с атрибутом glow>0: цвет берётся из вершинного цвета,
+ *  сила — glow × k, мягкое «мигание» по мировой позиции (гирлянда
+ *  переливается, а не горит ровной заливкой). Материал остаётся
+ *  «безэмиссионным» (mat.emissive чёрный) — зимний снежный патч
+ *  (patchSnowMaterial) по-прежнему пропитывает его снегом */
+function applyGlow(mat: THREE.Material, k: number): void {
+  const prevCompile = mat.onBeforeCompile
+  mat.onBeforeCompile = (shader, renderer) => {
+    prevCompile?.call(mat, shader, renderer)
+    shader.uniforms.uGlowTime = GLOW_TIME
+    shader.uniforms.uGlowK = { value: k }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float glow;\nvarying float vGlow;\nvarying vec3 vGlowP;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vGlow = glow;
+        vec4 glowP = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          glowP = instanceMatrix * glowP;
+        #endif
+        vGlowP = (modelMatrix * glowP).xyz;`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uGlowTime;\nuniform float uGlowK;\nvarying float vGlow;\nvarying vec3 vGlowP;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        if (vGlow > 0.001) {
+          float glowTw = 0.78 + 0.22 * sin(uGlowTime * 2.4 + vGlowP.x * 2.3 + vGlowP.y * 3.9 + vGlowP.z * 1.7);
+          totalEmissiveRadiance += vColor * (vGlow * uGlowK * glowTw);
+        }`)
+  }
+  const prevKey = mat.customProgramCacheKey
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|glow`
+  mat.needsUpdate = true
 }
 
 /** v195 ДИАГНОСТИКА БЕЛЫХ МОДЕЛЕЙ: внешний доступ к packModel
  *  (debug-страница /debug-atlas рендерит оригинал vs упаковку) */
 export const _debugPack = (o: THREE.Object3D) => { try { return packModel(o, false) } catch { return null } }
 
-/** грузить набор (однократно); false — вне браузера или все загрузились */
-export function loadNatureKit(): Promise<boolean> {
+/** грузить набор (однократно); false — вне браузера или все загрузились.
+ *  winter — режим «ЗИМА» (в кит входят новогодние ёлки) */
+export function loadNatureKit(winter = false): Promise<boolean> {
   if (natPromise) return natPromise
   if (typeof window === 'undefined') {
     natPromise = Promise.resolve(false)
@@ -660,22 +767,32 @@ export function loadNatureKit(): Promise<boolean> {
     // доедет (деревья появляются на ходу, матч уже идёт)
     const KIT_DEADLINE = 900_000
     const BATCH = 3
-    const loadOne = async ({ key, file }: { key: string; file: string }): Promise<void> => {
+    // v244: зимние модели (ёлки) грузятся только в зимнем режиме
+    const files = NATURE_FILES.filter(f => !f.winter || winter)
+    // v244: один файл — несколько сцен (fir_pack.glb) → байты качаем один раз
+    const bufCache = new Map<string, ArrayBuffer>()
+    const loadOne = async ({ key, file, scene }: { key: string; file: string; scene?: number }): Promise<void> => {
       const _s = performance.now()
       try {
-        const res = await fetch('/models/nature/' + file)
-        if (!res.ok) throw new Error('HTTP ' + res.status + ' для ' + file)
-        const buf = await res.arrayBuffer()
-        const g = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+        let buf = bufCache.get(file)
+        if (!buf) {
+          const res = await fetch('/models/nature/' + file)
+          if (!res.ok) throw new Error('HTTP ' + res.status + ' для ' + file)
+          buf = await res.arrayBuffer()
+          bufCache.set(file, buf)
+        }
+        const g = await new Promise<{ scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }>((resolve, reject) => {
           const tm = setTimeout(() => reject(new Error('parse timeout ' + (MODEL_TIMEOUT / 1000) + 's')), MODEL_TIMEOUT)
-          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
+          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
         })
         report('load ok: ' + key)
         console.log('[nature-dbg] load ok', key, ((performance.now() - _s) / 1000).toFixed(1) + 's')
-        const bb = new THREE.Box3().setFromObject(g.scene)
+        // v244: сцена файла по номеру (пак ёлок: 4 сцены в одном GLB)
+        const root: THREE.Group = scene !== undefined ? (g.scenes?.[scene] ?? g.scene) : g.scene
+        const bb = new THREE.Box3().setFromObject(root)
         const size = bb.getSize(new THREE.Vector3())
         const p: NatureProto = {
-          group: g.scene,
+          group: root,
           h: Math.max(0.01, size.y),
           r: Math.max(0.2, Math.max(size.x, size.z) * 0.5),
           clip: g.animations[0] ?? null,
@@ -684,13 +801,13 @@ export function loadNatureKit(): Promise<boolean> {
           try {
             // v186: трава/кусты — с дистанционным фейдом (120-150 м)
             const fade = key.startsWith('grass') || key.startsWith('bush')
-            const pk = packModel(g.scene, fade, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
+            const pk = packModel(root, fade, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
             if (pk) {
               p.packedGeo = pk.geo; p.packedMat = pk.mat; packed++
               // v189-ПАМЯТЬ: исходник больше не нужен — инстансится
               // только упаковка. Диспозим геометрию/текстуры исходника
               // (иначе 35 моделей держали ~1.5ГБ и вкладка умирала)
-              g.scene.traverse(o => {
+              root.traverse(o => {
                 const m = o as THREE.Mesh
                 if ((m as unknown as { isMesh?: boolean }).isMesh) {
                   m.geometry?.dispose()
@@ -733,14 +850,15 @@ export function loadNatureKit(): Promise<boolean> {
         if (P0_KEYS.has(key)) { P0_KEYS.delete(key); p0Check() }
       }
     }
-    for (let i = 0; i < NATURE_FILES.length; i += BATCH) {
+    for (let i = 0; i < files.length; i += BATCH) {
       if (performance.now() - _t0 > KIT_DEADLINE) { report('kit deadline hit at batch ' + i); break }
-      await Promise.all(NATURE_FILES.slice(i, i + BATCH).map(loadOne))
+      await Promise.all(files.slice(i, i + BATCH).map(loadOne))
       // v189: отдаём главный поток между батчами (рендер/сеть дышат)
       await new Promise(r => setTimeout(r, 30))
     }
     report('kit done: ok=' + ok + ' packed=' + packed + ' за ' + ((performance.now() - _t0) / 1000).toFixed(1) + 's')
-    console.log('[nature] v189 кит (батчами по ' + BATCH + '):', ok, 'моделей,', packed, 'упаковано (атлас+merge), всего', ((performance.now() - _t0) / 1000).toFixed(1) + 's')
+    console.log('[nature] v189 кит (батчами по ' + BATCH + '):', ok, 'моделей,', packed, 'упаковано (атлас+merge), всего', ((performance.now() - _t0) / 1000).toFixed(1) + 's',
+      winter ? '| ЗИМА: ёлки в ките, общих атласов: ' + atlasShared : '')
     for (const cb of natCbs) { try { cb() } catch (e) { console.warn(e) } }
     natCbs.length = 0
     return ok > 0
@@ -751,6 +869,7 @@ export function loadNatureKit(): Promise<boolean> {
 /** тик анимаций растительности (вызывается из game-loop) */
 export function tickNature(dt: number): void {
   for (let i = 0; i < mixers.length; i++) mixers[i].update(dt)
+  GLOW_TIME.value += dt
 }
 
 export function natureReady(): boolean {
@@ -811,6 +930,7 @@ export function natureProtoStatus(): Record<string, { packed: boolean; h: number
 export function placeNatureInstanced(
   scene: THREE.Scene, key: string,
   x: number, z: number, groundY: number, heightM: number, sink = 0.15,
+  yaw?: number,
 ): boolean {
   const p = protos.get(key)
   placeStats.calls++
@@ -855,7 +975,8 @@ export function placeNatureInstanced(
   }
   if (pool.n >= pool.im.instanceMatrix.count) { placeStats.falsePoolFull++; return false }
   const s = heightM / p.h
-  _m4.makeRotationY(Math.random() * Math.PI * 2)
+  // v244: yaw можно задать (украшения ёлки должны знать поворот ствола)
+  _m4.makeRotationY(yaw ?? Math.random() * Math.PI * 2)
   _m4.scale(_v3.set(s, s, s))
   _m4.setPosition(x, groundY - sink, z)
   pool.im.setMatrixAt(pool.n, _m4)
@@ -877,6 +998,30 @@ export function natureRadius(key: string, heightM: number): number {
   const p = protos.get(key)
   if (!p) return 0.5
   return p.r * (heightM / p.h)
+}
+
+/** v244: профиль кроны — радиус «оболочки» по слоям высоты (доли
+ *  высоты 0..1), в метрах исходника. Берётся 92-й процентиль радиусов
+ *  вершин слоя (не максимум: одна длинная ветка не должна выталкивать
+ *  гирлянду в воздух). Нужно украшениям ёлок (xmas.ts) */
+export function natureProfile(key: string, slices = 12): number[] | null {
+  const p = protos.get(key)
+  if (!p?.packedGeo) return null
+  const pos = p.packedGeo.attributes.position.array as Float32Array
+  const h = p.h
+  const buckets: number[][] = Array.from({ length: slices }, () => [])
+  for (let i = 0; i < pos.length; i += 3) {
+    const t = Math.floor(pos[i + 1] / h * slices)
+    if (t < 0 || t >= slices) continue
+    buckets[t].push(Math.hypot(pos[i], pos[i + 2]))
+  }
+  const out: number[] = []
+  for (const b of buckets) {
+    if (!b.length) { out.push(0); continue }
+    b.sort((a, c) => a - c)
+    out.push(b[Math.min(b.length - 1, Math.floor(b.length * 0.92))])
+  }
+  return out
 }
 
 /** список ключей */

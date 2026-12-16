@@ -41,7 +41,7 @@ import type { Vehicle } from './vehicles'
 import { loadVehicles } from './vehicles3d'
 import { loadWrecks } from './wrecks3d'   // v222: raw-scan развалины
 import { WindfarmHQ } from './windfarmhq'
-import { updateNatureImpostors, disposeNatureImpostors, loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked } from './nature'
+import { updateNatureImpostors, disposeNatureImpostors, loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked, natureProfile, natureRadius } from './nature'
 import { loadProps, buildFerrisWheel } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
@@ -49,6 +49,8 @@ import type { ExplosiveBarrel } from './barrels'
 import { ConeManager, SlalomSystem, setConeGroundSampler, setConeFloorSampler, setConeTerrainSampler } from './cones'
 import { SnowmanManager, DriftManager } from './snowmen'
 import type { Snowman } from './snowmen'
+import { FirDecor, h01, type FirKind } from './xmas'
+import { addCollidersToGrid } from './physics'
 // v189: подземный город УДАЛЁН по решению юзера («удали этот подземный город он не нужен прям вообще»):
 // undercity.ts не собирается, лифты/входы/спавны/дыры убраны из всех точек вызова
 import { SLALOM } from './cones'
@@ -1105,7 +1107,11 @@ export class Game {
   private iceFog: IceFog | null = null
   private snowDrift: SnowDrift | null = null
   private breathSteam: BreathSteam | null = null
-  private icicles: THREE.InstancedMesh | null = null
+  private icicles: THREE.Group | null = null
+  /** v244 «НОВОГОДНИЕ ЁЛКИ»: гирлянды/шары/звёзды пихт (InstancedMesh) */
+  private xmasDecor: FirDecor | null = null
+  /** v244: посаженные ёлки (вид, точка, высота) — для тестов/зонда */
+  readonly xmasTrees: { kind: string; x: number; y: number; z: number; h: number }[] = []
   /** v241 «СНЕГ ИДЁТ»: гало, снег с веток, выхлоп машин, проталины */
   private sunHalo: SunHalo | null = null
   private snowShed: SnowShed | null = null
@@ -1395,7 +1401,8 @@ export class Game {
     // ПОЛНОСТЬЮ: ни одной посадки деревьев не выполняется, свап
     // примитивов не нужен (их больше нет), onNatureP0-хук пуст.
     // Кусты/трава/папоротники/камни/грибы — остаются (не деревья).
-    loadNatureKit().then(ok => {
+    // v244: зимой в кит входят и новогодние ёлки (fir_pack/xmas_tree)
+    loadNatureKit(this.winterMode).then(ok => {
       if (!ok || this.disposed) return
       const ultra = this.settings.quality === 'ultra'
       // v217: деревья-ГЕРОИ (дубы/сосны/рощи/великаны/изгибы) —
@@ -1586,7 +1593,191 @@ export class Game {
       console.log('[nature] v217 ДЕРЕВЬЕВ НЕТ (все удалены):', bushes, 'кустов,', grass, 'аним-трав |',
         'пулы:', JSON.stringify(natureInstCounts()),
         '| ячеек-мешей:', natureCellMeshes(), '(кусты/трава без деревьев)')
+      // v244 «НОВОГОДНИЕ ЁЛКИ»: площади городов + рощицы (только зима)
+      if (this.winterMode) this.placeXmasTrees()
     }).catch(() => { /* природа необязательна */ })
+  }
+
+  /** v244 «НОВОГОДНИЕ ЁЛКИ» (репорт: «ёлки номер 1 и 7 … скачай не
+   *  все ёлки и наряди их»): 1) ЁЛКА-ГЕРОЙ — скан «XMas Tree» (anybody,
+   *  CC-BY-4.0; гирлянда, шары, звезда и подарки уже в модели, 477К
+   *  трис) — по одной на главную площадь каждого города (на «low» —
+   *  только Луговое и Приморск, прочие площадки — наряженная
+   *  пихта); 2) РОЩИЦЫ — объёмные пихты
+   *  пака «Realistic fir trees pack» (LOLIPOP, CC-BY-4.0; LOD0,
+   *  плоских «билбордов» из пака нет) группами по 4-7 у площадей и
+   *  достопримечательностей, украшены генератором xmas.ts (гирлянда по
+   *  реальной оболочке кроны, шары, звезда, отсвет на снегу).
+   *  Точка посадки — только СВОБОДНАЯ: земля есть и ровная, не вода,
+   *  не дом, не дорога, не чужой коллайдер; у ствола — коллайдер.
+   *  Возле ёлок-героев Лугового и Приморска — снеговики (в v243 их
+   *  точки этих двух городов стояли у Центрального — координаты
+   *  были «от нуля карты», а не от центра города). */
+  private placeXmasTrees(): void {
+    const decor = this.xmasDecor
+    if (!decor) return
+    const q = this.settings.quality
+    const heroMax = q === 'ultra' ? 8 : q === 'high' ? 6 : 2   // «low»: Луговое (высадка) и Приморск
+    const meshY = this.world.meshHeight
+    const rand = this.rand
+    const placed: { x: number; z: number; r: number }[] = []
+    const cols: Parameters<typeof addCollidersToGrid>[0] = []
+
+    /** свободна ли точка (возвращает высоту земли или null) */
+    const freeSpot = (x: number, z: number): number | null => {
+      const y = meshY(x, z)
+      if (!isFinite(y) || isWater(x, z)) return null
+      if (this.underRoof(x, -1e9, z)) return null
+      // склон: сумма перепадов высот в пятне ±2 м
+      const slope = Math.abs(meshY(x + 2, z) - y) + Math.abs(meshY(x - 2, z) - y)
+        + Math.abs(meshY(x, z + 2) - y) + Math.abs(meshY(x, z - 2) - y)
+      if (!(slope <= 1.6)) return null
+      for (const rd of ROAD_AXES) {
+        if (distToSeg2D(x, z, rd.ax, rd.az, rd.bx, rd.bz) < rd.hw + 2.5) return null
+      }
+      // чужие коллайдеры (заборы, ящики, машины, снеговики) — не ближе 1.3 м
+      for (const c of collidersNear(x, z)) {
+        if (c.bump) continue
+        if (c.y0 > y + 3 || c.y1 < y + 0.2) continue
+        if (c.kind === 'box') {
+          const dx = Math.max(Math.abs(x - c.cx) - (c.hx ?? 0), 0)
+          const dz = Math.max(Math.abs(z - c.cz) - (c.hz ?? 0), 0)
+          if (Math.hypot(dx, dz) < 1.3) return null
+        } else if (Math.hypot(x - c.cx, z - c.cz) < (c.r ?? 0.5) + 1.3) return null
+      }
+      // не на точке высадки игрока и не в кроне уже посаженной ёлки
+      if (this.freeSpawn && Math.hypot(x - this.freeSpawn.x, z - this.freeSpawn.z) < 4) return null
+      for (const p of placed) {
+        if (Math.hypot(x - p.x, z - p.z) < p.r + 1.2) return null
+      }
+      return y
+    }
+
+    /** посадить пихту вида kind высотой h и украсить её */
+    const plantFir = (kind: FirKind, x: number, z: number, h: number, seed: number): boolean => {
+      const y = freeSpot(x, z)
+      if (y === null) return false
+      const yaw = rand() * Math.PI * 2
+      if (!placeNatureInstanced(this.scene, kind, x, z, y, h, 0.12, yaw)) return false
+      placed.push({ x, z, r: natureRadius(kind, h) })
+      decor.add(kind, x, y - 0.12, z, h, yaw, seed, natureProfile(kind))
+      cols.push({ kind: 'cylinder', cx: x, cz: z, y0: y - 0.5, y1: y + h * 0.6, r: 0.12 + h * 0.022 })
+      this.xmasTrees.push({ kind, x, y, z, h })
+      return true
+    }
+
+    /** самое открытое место вокруг (cx, cz) — «площадь»: максимум
+     *  расстояния до ближайшего дома, при равенстве — ближе к центру */
+    const findSquare = (cx: number, cz: number, radius: number): { x: number; z: number } | null => {
+      let best: { x: number; z: number; d: number } | null = null
+      for (let ring = 1; ring <= 7; ring++) {
+        const dist = radius * ring / 7
+        for (let a = 0; a < 24; a++) {
+          const ang = (a + (ring % 2) * 0.5) / 24 * Math.PI * 2
+          const x = cx + Math.cos(ang) * dist
+          const z = cz + Math.sin(ang) * dist
+          if (freeSpot(x, z) === null) continue
+          let clear = 60
+          for (const t of this.world.towns) {
+            if (Math.hypot(x - t.x, z - t.z) > t.radius + 20) continue
+            for (const b of t.buildings) {
+              const dx = x - b.cx, dz = z - b.cz
+              const c = Math.cos(-b.rot), s = Math.sin(-b.rot)
+              const ex = Math.abs(dx * c - dz * s) - b.w / 2
+              const ez = Math.abs(dx * s + dz * c) - b.d / 2
+              clear = Math.min(clear, Math.hypot(Math.max(ex, 0), Math.max(ez, 0)))
+            }
+          }
+          const d = clear * 10 - dist
+          if (!best || d > best.d) best = { x, z, d }
+        }
+      }
+      return best ? { x: best.x, z: best.z } : null
+    }
+
+    // ---- 1. ЁЛКИ-ГЕРОИ: площади ----
+    // города — по центрам из TOWNS_LAYOUT; парк и санаторий — точками
+    const HERO: { name: string; x: number; z: number; radius: number; snowmen: boolean }[] = []
+    for (const name of ['ЛУГОВОЕ', 'ПРИМОРСК', 'ЦЕНТРАЛЬНЫЙ', 'КАМЕНКА', 'ЖЕЛЕЗНОГОРСК', 'ДУБКИ']) {
+      const t = this.world.towns.find(tw => tw.name === name)
+      if (t) HERO.push({ name, x: t.x, z: t.z, radius: t.radius, snowmen: name === 'ЛУГОВОЕ' || name === 'ПРИМОРСК' })
+    }
+    HERO.push({ name: 'ПАРК «ЛУЧ»', x: PARK.x, z: PARK.z, radius: 46, snowmen: false })
+    HERO.push({ name: 'САНАТОРИЙ', x: 160, z: 195, radius: 34, snowmen: false })
+    let heroes = 0, firs = 0, snowmen = 0
+    for (const [i, a] of HERO.entries()) {
+      const spot = findSquare(a.x, a.z, a.radius)
+      if (!spot) continue
+      const hero = heroes < heroMax
+      const h = hero ? 5.4 : 7.2
+      const yaw = rand() * Math.PI * 2
+      const y = meshY(spot.x, spot.z)
+      if (hero) {
+        if (!placeNatureInstanced(this.scene, 'xmas_tree', spot.x, spot.z, y, h, 0.06, yaw)) continue
+        heroes++
+        decor.addPool(spot.x, y - 0.06, spot.z, 2.6, i * 3.7, [1.0, 0.8, 0.45])
+      } else {
+        if (!placeNatureInstanced(this.scene, 'fir_large', spot.x, spot.z, y, h, 0.12, yaw)) continue
+        decor.add('fir_large', spot.x, y - 0.12, spot.z, h, yaw, i * 3.7, natureProfile('fir_large'))
+        firs++
+      }
+      placed.push({ x: spot.x, z: spot.z, r: 2.2 })
+      cols.push({ kind: 'cylinder', cx: spot.x, cz: spot.z, y0: y - 0.5, y1: y + h * 0.6, r: 0.22 })
+      this.xmasTrees.push({ kind: hero ? 'xmas_tree' : 'fir_large', x: spot.x, y, z: spot.z, h })
+      // снеговики у ёлки (Луговое/Приморск): тройка на свободных местах
+      if (a.snowmen && this.snowmen) {
+        for (const [k, scale] of [1.15, 0.8, 0.55].entries()) {
+          for (let t = 0; t < 24; t++) {
+            const ang = (k * 2.1 + t * 0.618) % (Math.PI * 2)
+            const dist = 4.2 + (t % 5) * 1.1
+            const sx = spot.x + Math.cos(ang) * dist, sz = spot.z + Math.sin(ang) * dist
+            const sy = freeSpot(sx, sz)
+            if (sy === null) continue
+            this.snowmen.spawn(sx, sz, scale, sy)
+            placed.push({ x: sx, z: sz, r: 0.6 })
+            snowmen++
+            break
+          }
+        }
+      }
+    }
+
+    // ---- 2. РОЩИЦЫ у площадей и достопримечательностей ----
+    const GROVES: [number, number, number, number][] = [
+      // [x, z, радиус, число пихт]
+      ...HERO.map(a => [a.x, a.z, a.radius, 5] as [number, number, number, number]),
+      [-262, -292, 22, 5],   // метеостанция «ВЕЕР»
+      [-150, -420, 26, 5],   // обсерватория «ЗЕНИТ»
+      [-110, 205, 24, 4],    // ГЭС
+      [-60, 430, 22, 5],     // разъезд «Полдень»
+      [-768, -135, 22, 4],   // маяк «Румб»
+      [-380, 120, 26, 4],    // пилорама «Лесная»
+      [40, 180, 22, 4],      // ферма «Заречье»
+      [540, 100, 24, 4],     // порт «Затон»
+      [-250, -560, 22, 4],   // руины «Старый форт»
+    ]
+    const KINDS: FirKind[] = ['fir_large', 'fir_mid', 'fir_large2', 'fir_small', 'fir_mid', 'fir_small', 'fir_large2']
+    for (const [gi, [gx, gz, gr, gn]] of GROVES.entries()) {
+      let n = 0
+      for (let t = 0; t < 160 && n < gn; t++) {
+        const ang = (h01(gi * 31 + t) * 7 + t * 0.618) % (Math.PI * 2)
+        const dist = 7 + h01(gi * 17 + t * 3) * (gr - 7)
+        const kind = KINDS[(gi + n) % KINDS.length]
+        const h = kind === 'fir_large' ? 6 + rand() * 2.4
+          : kind === 'fir_large2' ? 5.5 + rand() * 2.4
+          : kind === 'fir_mid' ? 4 + rand() * 2
+          : 1.4 + rand() * 1.1
+        if (plantFir(kind, gx + Math.cos(ang) * dist, gz + Math.sin(ang) * dist, h, gi * 101 + n * 7)) n++
+      }
+      firs += n
+    }
+    addCollidersToGrid(cols)
+    decor.finalize(q)
+    // v244: снег с веток — с реальных крон посаженных ёлок
+    this.snowShed?.setTrees(this.xmasTrees.map(t => ({ x: t.x, z: t.z, base: t.y, top: t.h })))
+    const st = decor.stats()
+    console.log('[xmas] v244 ёлки: героев', heroes, '(лимит', heroMax + ') | пихт', firs, '| снеговиков у ёлок', snowmen,
+      '| украшения: огоньки', st.bulbs, 'шары', st.balls, 'звёзды', st.stars, '| коллайдеров', cols.length)
   }
 
   /** v176 «КОЛЕСО ЗАГРУЗИЛОСЬ» + HQ: 1) колесо обозрения «Припять»
@@ -2402,11 +2593,16 @@ export class Game {
       this.iceFog = new IceFog(this.scene, settings.quality, iceTopAt)
       this.snowDrift = new SnowDrift(this.scene, settings.quality)
       this.breathSteam = new BreathSteam(this.scene)
-      this.icicles = buildIcicles(this.scene, ICICLE_HOMES)
+      // v244: сосульки — по краю кровли, рядами; на «low» реже вдвое
+      this.icicles = buildIcicles(this.scene, ICICLE_HOMES, settings.quality === 'low' ? 0.5 : 1)
+      // v244 «НОВОГОДНИЕ ЁЛКИ»: украшения (гирлянды/шары/звёзды/отсветы)
+      this.xmasDecor = new FirDecor(this.scene)
       // v241 «СНЕГ ИДЁТ»: гало вокруг солнца/луны, снег с веток,
       // выхлоп машин, проталины у топящихся труб
       this.sunHalo = new SunHalo(this.scene)
-      this.snowShed = new SnowShed(this.scene, settings.quality, NATURE_SPOTS)
+      // v244: список деревьев — реальные пихты (setTrees в placeXmasTrees);
+      // NATURE_SPOTS — старый лес, удалённый в v217 (снег сыпался «из воздуха»)
+      this.snowShed = new SnowShed(this.scene, settings.quality, [])
       this.vehicleExhaust = new VehicleExhaust(this.scene, 40)
       this.chimneyMelt = null   // после chimneySmoke.warm() ниже
       for (const t of this.world.towns) {
@@ -6110,8 +6306,10 @@ export class Game {
             }
           }
         }
-        // гул потока — слышен за ~230 м (масштаб как у дождя)
-        audio.waterfallLevel(this.phase === 'playing' && dDam < 230 ? 0.3 * (1 - dDam / 230) : 0)
+        // гул потока — слышен за ~230 м (масштаб как у дождя);
+        // v244: зимой водопад замёрз — тишина (репорт: «звуки воды
+        // нам не нужны зимой»)
+        audio.waterfallLevel(!this.winterMode && this.phase === 'playing' && dDam < 230 ? 0.3 * (1 - dDam / 230) : 0)
       }
     }
 
@@ -6731,6 +6929,8 @@ export class Game {
         const wDir = 0.7   // азимут ветра: запад→восток (как снегопад)
         const wx = Math.cos(wDir) * 0.9, wz = Math.sin(wDir) * 0.9
         this.chimneySmoke?.update(dt, this.camera.position, this.camera.quaternion, wx, wz, this.weather.snowK, this._dayState.nightK)
+        // v244: переливание огоньков на ёлках, яркость ореолов/отсветов
+        this.xmasDecor?.update(dt, this._dayState.nightK)
         const glintK = (1 - this.weather.snowK) * (1 - this._dayState.nightK) * Math.max(0, Math.min(1, this._dayState.sunElev * 3))
         this.snowGlints?.update(dt, this.camera.position, glintK, this.matchTime)
         this.iceFog?.update(dt, this.camera.position, 0.35 + 0.65 * this.weather.snowK, wx, wz)
@@ -6919,7 +7119,7 @@ export class Game {
     // приземлении (как раньше), но теперь и громкость вслед
     // интенсивности (морось шелестит, ливень гремит), и
     // выключается когда фронт ушёл
-    if (!this.rainStarted && wres.rain > 0.12 && this.player.state === 'ground') {
+    if (!this.winterMode && !this.rainStarted && wres.rain > 0.12 && this.player.state === 'ground') {
       this.rainStarted = true
       audio.startRain()
     }
@@ -7863,11 +8063,20 @@ export class Game {
     this.breathSteam?.dispose()
     this.breathSteam = null
     if (this.icicles) {
+      // v244: группа ячеек-InstancedMesh (геометрия и материал общие)
       this.scene.remove(this.icicles)
-      this.icicles.geometry.dispose()
-      ;(this.icicles.material as THREE.Material).dispose()
+      this.icicles.traverse(o => {
+        const im = o as THREE.InstancedMesh
+        if (im.isInstancedMesh) im.dispose()
+      })
+      const first = this.icicles.children[0] as THREE.InstancedMesh | undefined
+      first?.geometry.dispose()
+      ;(first?.material as THREE.Material | undefined)?.dispose()
       this.icicles = null
     }
+    // v244 «НОВОГОДНИЕ ЁЛКИ»
+    this.xmasDecor?.dispose()
+    this.xmasDecor = null
     // v241 «СНЕГ ИДЁТ»
     this.sunHalo?.dispose()
     this.sunHalo = null

@@ -97,3 +97,11 @@ helmet.glb      Olive Green Combat Helmet
 ВНИМАНИЕ: переносная рация и старинный компас — CC BY-NC (только некоммерческое
 использование, обязателна атрибуция). Остальные модели Sketchfab — CC BY либо
 Free Standard (атрибуция авторов обязательна).
+
+МОДЕЛИ ЗИМНЕГО ЛЕСА (новые в v244; данные из license.txt архивов Sketchfab):
+xmas_tree.glb             XMas Tree — нарядная ёлка-герой на площадях
+    автор: anybody | лицензия: CC Attribution (CC-BY-4.0) | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/xmas-tree-97a40736d2e149e5b0af1e856abb00d3
+fir_pack.glb              Realistic fir trees pack (LODS, gameready) — пихты в рощицах
+    автор: LOLIPOP | лицензия: CC Attribution (CC-BY-4.0) | Author must be credited. Commercial use is allowed.
+    https://sketchfab.com/3d-models/realistic-fir-trees-pack-lods-gameready-f58e8b6d733e4b0586e5b7db847b89e7
