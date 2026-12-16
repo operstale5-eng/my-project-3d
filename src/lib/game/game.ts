@@ -134,6 +134,8 @@ export interface HUDState {
   vehicleFuelMax: number
   /** v178 «КПП»: активная передача (0 N, 1..5, -1 R) */
   vehicleGear: number
+  /** v242 «ПРИВОД»: схема привода (4×4 полный / ЗП задний / '' нет) */
+  vehicleDrive: string
   /** v35 «ИСКАТЕЛЬ»: горит фара-прожектор «БАРСА» (ночная поездка) */
   vehicleSpot: boolean
   fps: number
@@ -5633,7 +5635,7 @@ export class Game {
       return 'РЫЧАГ НОРИИ: [F] — ПУСК (приманит ботов)'
     }
     const v = this.vehicles.nearest(this.player.pos, 3.4)
-    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : v.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : 'БАГГИ «ШИЛО»'}`
+    if (v) return `СЕСТЬ: ${v.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : v.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : v.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : v.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : v.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : v.kind === 'sled' ? 'САНКИ «ЛД-1»' : 'БАГГИ «ШИЛО»'}`
     if (this.airdrop && this.airdrop.landed && !this.airdrop.opened
       && Math.hypot(this.player.pos.x - this.airdrop.pos.x, this.player.pos.z - this.airdrop.pos.z) < 2.6) {
       return 'ОТКРЫТЬ АИРДРОП'
@@ -6282,8 +6284,8 @@ export class Game {
       const eye = eye0.clone()
       if (v.kind === 'boat' || v.kind === 'rowboat') eye.y += v.mesh.position.y - v.pos.y
       // v164 «КАМЕРА ПО ГАБАРИТАМ»: дистанции под реальные GLB
-      const back = v.kind === 'truck' ? 8.6 : v.kind === 'boat' ? 6.0 : v.kind === 'rowboat' ? 5.5 : v.kind === 'moto' || v.kind === 'bike' ? 5.2 : v.kind === 'buggy' ? 6.2 : 7.2
-      const up = v.kind === 'truck' ? 3.4 : v.kind === 'boat' ? 2.6 : v.kind === 'rowboat' ? 2.0 : v.kind === 'moto' || v.kind === 'bike' ? 2.2 : v.kind === 'buggy' ? 1.9 : 2.8
+      const back = v.kind === 'truck' ? 8.6 : v.kind === 'boat' ? 6.0 : v.kind === 'rowboat' ? 5.5 : v.kind === 'moto' || v.kind === 'bike' ? 5.2 : v.kind === 'buggy' ? 6.2 : v.kind === 'sled' ? 3.4 : 7.2
+      const up = v.kind === 'truck' ? 3.4 : v.kind === 'boat' ? 2.6 : v.kind === 'rowboat' ? 2.0 : v.kind === 'moto' || v.kind === 'bike' ? 2.2 : v.kind === 'buggy' ? 1.9 : v.kind === 'sled' ? 1.4 : 2.8
       const camYaw = this.player.viewYaw()
       const camPitch = Math.max(-0.9, Math.min(0.55, this.player.viewPitch()))
       if (this.camMode === 'tp') {
@@ -6704,6 +6706,9 @@ export class Game {
           this._exhaustT = 0.3
           for (const v of this.vehicles.vehicles) {
             if (v.fuelMax <= 0 || v.fuel <= 0) continue
+            // v242: вмёрзший в лёд катер НЕ дымит — мотор не заводят
+            // (винт во льду); также не тратим топливо на холостые
+            if (v.kind === 'boat' && iceTopAt(v.pos.x, v.pos.z) !== null) continue
             if (v.pos.distanceToSquared(this.camera.position) > 10000) continue
             const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw)
             const thr = v.occupied && Math.abs(v.speed) > 0.5 ? Math.min(1, Math.abs(v.speed) / v.maxSpeed) : 0.12
@@ -7608,7 +7613,9 @@ export class Game {
       driving: this.player.driving,
       speedKmh: drv ? Math.abs(Math.round(drv.speed * 3.6)) : 0,
       vehicleHp: drv ? Math.max(0, Math.round(drv.hp / drv.maxHp * 100)) : 0,
-      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : drv.kind === 'pickup' ? 'ПИКАП «БАРС»' : drv.kind === 'bike' ? 'ВЕЛОСИПЕД «СТРЕЛА»' : 'БАГГИ «ШИЛО»') : '',
+      vehicleName: drv ? (drv.kind === 'jeep' ? 'ДЖИП «ТАЙГА»' : drv.kind === 'boat' ? 'КАТЕР «СТРИЖ»' : drv.kind === 'rowboat' ? 'ВЁСЕЛЬНАЯ ЛОДКА' : drv.kind === 'moto' ? 'МОТОЦИКЛ «ВЕПРЬ»' : drv.kind === 'truck' ? 'САМОСВАЛ «БЕГЕМОТ»' : drv.kind === 'pickup' ? 'ПИКАП «БАРС»' : drv.kind === 'bike' ? 'ВЕЛОСИПЕД «СТРЕЛА»' : drv.kind === 'sled' ? 'САНКИ «ЛД-1»' : 'БАГГИ «ШИЛО»') : '',
+      // v242 «ПРИВОД»: схема привода для панели машины (бейдж 4×4/ЗП/—)
+      vehicleDrive: drv ? (drv.kind === 'jeep' || drv.kind === 'pickup' ? '4×4' : drv.kind === 'buggy' || drv.kind === 'truck' || drv.kind === 'moto' || drv.kind === 'bike' ? 'ЗП' : '') : '',
       // v178 «ТОПЛИВО»/«КПП»: бак и передача для панели машины
       vehicleFuel: drv ? Math.round(drv.fuel) : 0,
       vehicleFuelMax: drv ? drv.fuelMax : 0,
