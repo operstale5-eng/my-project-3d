@@ -1265,7 +1265,13 @@ export function buildIcicles(scene: THREE.Scene, homes: { x: number; z: number; 
       const wx = home.x + lx * c + lz * sn
       const wz = home.z - lx * sn + lz * c
       const len = 0.18 + det(wx, wz) * 0.57
-      p.set(wx, home.y - 0.03, wz)
+      // v242 БАГФИКС «сосульки над крышей»: кватернион из (up, down)
+      // переворачивает конус вверх ногами — вершина с origin смотрела
+      // ВВЕРХ, и сосулька росла НАД карнизом (y+0.12), а не свисала
+      // с него. Юзер: «опусти столько же, сколько сосулька в длину».
+      // Точный фикс: вершина конуса прижата к карнизу, тело растёт
+      // ВНИЗ на полную длину len
+      p.set(wx, home.y - 0.03 - len, wz)
       qq.setFromUnitVectors(up, new THREE.Vector3(0.02 * (det(wz, wx) - 0.5), -1, 0.02 * (det(wx + 5, wz - 5) - 0.5)).normalize())
       s.set(1, len, 1)
       m.compose(p, qq, s)
@@ -1356,7 +1362,7 @@ export class SunHalo {
   constructor(scene: THREE.Scene) {
     this.ringMat = new THREE.MeshBasicMaterial({
       map: makeHaloRingTexture(), transparent: true, depthWrite: false,
-      depthTest: false, fog: false, toneMapped: false, opacity: 0,
+      depthTest: true, fog: false, toneMapped: false, opacity: 0,
       blending: THREE.AdditiveBlending,
     })
     this.ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.ringMat)
@@ -1366,7 +1372,7 @@ export class SunHalo {
 
     this.colMat = new THREE.MeshBasicMaterial({
       map: makeHaloColumnTexture(), transparent: true, depthWrite: false,
-      depthTest: false, fog: false, toneMapped: false, opacity: 0,
+      depthTest: true, fog: false, toneMapped: false, opacity: 0,
       blending: THREE.AdditiveBlending,
     })
     this.column = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.colMat)
@@ -1375,7 +1381,7 @@ export class SunHalo {
     scene.add(this.column)
 
     this.dogMat = new THREE.MeshBasicMaterial({
-      transparent: true, depthWrite: false, depthTest: false,
+      transparent: true, depthWrite: false, depthTest: true,
       fog: false, toneMapped: false, opacity: 0, blending: THREE.AdditiveBlending,
     })
     for (let i = 0; i < 2; i++) {

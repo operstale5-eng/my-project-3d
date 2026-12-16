@@ -936,8 +936,10 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
       {hud.driving && !hud.riding && !!hud.vehicleName && (
         <div className="absolute bottom-5 right-5 z-10 text-right">
           <div className="text-xs text-white/70 mb-0.5 tracking-widest flex items-center gap-2 justify-end">
-            {/* v35 «ИСКАТЕЛЬ»: фара-прожектор «БАРСА» горит ночью */}
+            {/* v35 «ИСКАТЕЛЬ»: фара-прожектор «БАРС» горит ночью */}
             {hud.vehicleSpot && <span className="text-[10px] text-amber-200 font-bold bg-amber-900/40 border border-amber-400/40 px-1.5 py-0.5 rounded tracking-wider">ИСКАТЕЛЬ ВКЛ · ДЕМАСКАЦИЯ</span>}
+            {/* v242 «ПРИВОД»: схема привода — 4×4 (полный) / ЗП (задний) */}
+            {!!hud.vehicleDrive && <span className="text-[10px] text-sky-200 font-bold bg-sky-900/40 border border-sky-400/40 px-1.5 py-0.5 rounded tracking-wider">{hud.vehicleDrive === '4×4' ? 'ПОЛНЫЙ 4×4' : 'ЗАДНИЙ ПРИВОД'}</span>}
             <span>{hud.vehicleName}</span>
           </div>
           <div className="text-4xl font-bold leading-none flex items-baseline gap-2 justify-end">
