@@ -27,9 +27,11 @@
 
 SmartScreen может предупредить о неизвестном издателе — «Подробнее» → «Выполнить в любом случае».
 
-sha256: 3986ef837baec421482a045aad9688539cd5c167f75cf97809239680228b235e
+## Контрольная сумма
+
+sha256: 6d595990d06f67ba3eebb7bc99723e09a1aeed171abbb52b510815583a845ced
 размер: 315 МБ (330 467 907 байт)
 
-v241_check_zip.py: ВСЁ В ПОРЯДКЕ — 91 проверка OK (архив цел, exe MZ/PE, ASAR,
+Проверка архива: ВСЁ В ПОРЯДКЕ — 91 проверка OK (архив цел, exe MZ/PE, ASAR,
 15 моделей оружия, Draco, лут, маркеры v241: sunHalo/snowShed/vehicleExhaust/
-chimneyMelt/warmHomes/breathSteam + эскейп «СНЕГ»); tsc по src/ — 0 ошибок
+chimneyMelt/warmHomes/breathSteam); проверка типов по src/ — 0 ошибок.
