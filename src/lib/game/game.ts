@@ -47,6 +47,8 @@ import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
 import { ConeManager, SlalomSystem, setConeGroundSampler, setConeFloorSampler, setConeTerrainSampler } from './cones'
+import { SnowmanManager, DriftManager } from './snowmen'
+import type { Snowman } from './snowmen'
 // v189: подземный город УДАЛЁН по решению юзера («удали этот подземный город он не нужен прям вообще»):
 // undercity.ts не собирается, лифты/входы/спавны/дыры убраны из всех точек вызова
 import { SLALOM } from './cones'
@@ -1074,6 +1076,9 @@ export class Game {
   // v152R «ВОССТАНОВЛЕНИЕ»: сбиваемые конусы + слалом v141
   cones: ConeManager
   slalom: SlalomSystem
+  // v243 «СНЕГОВИКИ И СУГРОБЫ»: зимние обитатели острова
+  snowmen: SnowmanManager
+  drifts: DriftManager
   plane: Plane | null = null
   airdrop: Airdrop | null = null
   settings: GameSettings
@@ -2228,6 +2233,19 @@ export class Game {
     }
     this.slalom = new SlalomSystem(this.cones, this.scene)
     this.slalom.build()
+    // v243 «СНЕГОВИКИ И СУГРОБЫ»: снеговики у городов (сносятся
+    // машиной/пулей/взрывом) + сугробы у дорог (машины продираются
+    // с замедлением, пешеход вязнет). Только зимой
+    this.snowmen = new SnowmanManager(this.scene, (x, z) => groundHeight(x, z, 999), this.rand, settings.quality !== 'low')
+    this.snowmen.hooks = {
+      onParticles: (at, color, count, speed) => this.spawnParticles(at, color, count, speed),
+      onSound: (kind, power) => { void kind; audio.crash(power * 0.6) },
+      onSnowmanDown: () => { /* место для будущей статистики */ },
+    }
+    this.drifts = new DriftManager(this.scene, (x, z) => groundHeight(x, z, 999), this.rand)
+    this.drifts.hooks = {
+      onParticles: (at, color, count, speed) => this.spawnParticles(at, color, count, speed),
+    }
     this.barrels.hooks = {
       onExplode: (pos, byPlayer) => this.explosion(pos, 8.5, 100, byPlayer, 'БОЧКА'),
       onParticles: (pos, color, count, speed) => this.spawnParticles(pos, color, count, speed),
@@ -2404,6 +2422,8 @@ export class Game {
         if (this.underRoof(x, y, z) || inTunnelVoid(x, y, z)) return
         this.snowTracks?.addFootprint('boot', x, y, z, yaw)
       }
+      // v243 «СУГРОБЫ»: пешеход вязнет в сугробах (−55% в глубоком)
+      this.player.onDriftSink = (x, z) => this.drifts.sinkAt(x, z)
       // v240: пар дыхания игрока — в общий пул (снос ветром внутри)
       this.player.onBreath = (x, y, z, vx, vy, vz, power) => {
         this.breathSteam?.emit(x, y, z, vx, vy, vz, power)
@@ -3369,6 +3389,12 @@ export class Game {
           this.effects.impact(hitWall.point, hitWall.normal, 'metal')
           this.spawnParticles(hitPoint, 0xffb040, 4, 2)
           audio.metalHit()
+        } else if (hitWall.collider.snowman) {
+          // v243 «СНЕГОВИКИ»: пуля выбивает ком снега (снеговик
+          // рассыпается при 0 HP — 2-3 магазина)
+          const sm = hitWall.collider.snowman as Snowman
+          this.snowmen.damage(sm, w.damage, fromPlayer)
+          this.effects.impact(hitWall.point, hitWall.normal, 'wall')
         } else {
           // след от пули на стене + пыль
           this.effects.impact(hitWall.point, hitWall.normal, 'wall')
@@ -4299,6 +4325,10 @@ export class Game {
     // «ВЗРЫВ БОЧКИ», статы/фраги не росли. Инициатор теперь
     // наследуется по всей цепочке
     this.barrels.chainFrom(at, radius + 3.5, fromPlayer)
+    // v243 «СНЕГОВИКИ И СУГРОБЫ»: взрыв разметает снеговиков
+    // (комьями) и сугробы (в снежную пыль)
+    this.snowmen.blast(at, radius + 1.5, fromPlayer)
+    this.drifts.blast(at, radius + 2)
     // v51 БАГФИКС «взрывы не бьют технику»: единый explosion() (граната
     // 105 / бочка 100 / машина 120 / бомбардировка) полностью обходил
     // транспорт — граната под джипом давала 0, машина таранила бочки
@@ -5766,7 +5796,7 @@ export class Game {
         // звучит постоянно»): амбиент теперь зависит и от ВРЕМЕНИ
         // СУТОК — ночью (nightK>0.45) птицы замолкают, вместо них
         // стрекот насекомых (лес/город/вода); днём — как раньше.
-        audio.setAmbientZone(zone, this._dayState.nightK > 0.45 ? 0.45 : 0.9, this._dayState.nightK > 0.45)
+        audio.setAmbientZone(zone, this._dayState.nightK > 0.45 ? 0.45 : 0.9, this._dayState.nightK > 0.45, this.winterMode)
       }
     }
     // v29 «ЗАКАТ»/v76 «ЦИКЛОН»: состояние дня — в начале кадра (до
@@ -6137,6 +6167,21 @@ export class Game {
     }
 
     this.vehicles.update(dt, this.player, this.bots.bots)
+    // v243 «СНЕГОВИКИ И СУГРОБЫ»: движущийся транспорт сносит
+    // снеговиков (комья снега) и пробивает сугробы (замедление
+    // учтено в vehicles через drifts.resistanceAt, тут — визуал
+    // фонтана снега и звук). Санки сугроб НЕ пробивает, а объезжает
+    // вокруг — полозья скользят поверх
+    if (this.winterMode) {
+      for (const v of this.vehicles.vehicles) {
+        if (v.destroyed || Math.abs(v.speed) < 1.5) continue
+        const ext = vehHalfExtents(v.kind)
+        this.snowmen.vehicleHit(v.pos.x, v.pos.z, v.pos.y, v.yaw, ext.hx, ext.hz, Math.abs(v.speed), v.occupied)
+        if (v.kind !== 'sled' && Math.abs(v.speed) > 2) {
+          this.drifts.vehiclePlow(v.pos.x, v.pos.z, Math.abs(v.speed))
+        }
+      }
+    }
     // v152R: конусы v141 — физика сбитых (полёт/кувырок/лежание) +
     // слалом: детект старта/финиша по аркам, тосты и штрафы
     this.cones.update(dt)
@@ -6791,6 +6836,8 @@ export class Game {
     // v166: АКВАПЛАНИРОВАНИЕ — лужи в полный рост бьют по управляемости
     // (руль/тормоз ×(1 − 0.5·depth), брызги-«фонтан» из-под колёс)
     this.vehicles.puddleDepth = (x, z) => this.weather.puddleDepthAt(x, z)
+    // v243 «СУГРОБЫ»: сопротивление сугробов для машин (зимой)
+    this.vehicles.driftDepth = (x, z) => this.winterMode ? this.drifts.resistanceAt(x, z) : 0
     // v168 «ГРЯЗЕВЫЕ БРЫЗГИ»: мокрость мира и предикат «грунтовка» —
     // карьер/нефтепровод/ГЭС/тропа (полилинии мира, ±7 м; тропа 5 м);
     // асфальт и мосты грязью не считаются (на них — белёсые брызги)

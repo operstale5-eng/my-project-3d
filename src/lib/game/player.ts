@@ -190,6 +190,9 @@ export class PlayerController {
   onBreath?: (x: number, y: number, z: number, vx: number, vy: number, vz: number, power: number) => void
   /** v239: отпечаток ботинка на снегу (x, y, z, yaw) */
   onFootprint?: (x: number, y: number, z: number, yaw: number) => void
+  /** v243 «СУГРОБЫ»: глубина сугроба под ногами 0..1 (game.ts
+   *  подключает из DriftManager.sinkAt) — пешеход вязнет */
+  onDriftSink?: (x: number, z: number) => number
 
   // v17 «ШТОРМА» — ЗАГЛЯДЫВАНИЕ (Q/E): корпус остаётся за укрытием,
   // голова выносится вбок. Стена ограничивает вынос (рейкаст).
@@ -972,6 +975,14 @@ export class PlayerController {
     const wSurf = winterSurfaceAt(this.pos.y, wIceTop)
     if (wSurf === 'snow') speed *= this.sprinting ? 0.72 : 0.78
     this.snowSink += ((wSurf === 'snow' ? 0.06 : 0) - this.snowSink) * Math.min(1, dt * 6)
+    // v243 «СУГРОБЫ»: пешеход ВЯЗНЕТ в сугробе — до −55% скорости и
+    // погружение по пояс (sink до 0.5 м; game.ts подключает колбэк
+    // из DriftManager.sinkAt). Сани не вязнут — их нет в этой ветке
+    const driftSink = this.onDriftSink?.(this.pos.x, this.pos.z) ?? 0
+    if (driftSink > 0.03) {
+      speed *= 1 - 0.55 * driftSink
+      this.snowSink += (driftSink * 0.5 - this.snowSink) * Math.min(1, dt * 4) * Math.min(1, driftSink * 3)
+    }
 
     const len = Math.hypot(mx, mz)
     let moveX = 0, moveZ = 0
