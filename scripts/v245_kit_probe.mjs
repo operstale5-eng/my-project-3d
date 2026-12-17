@@ -10,23 +10,24 @@ import { spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 
 const PORT = 8092
-const OUT = '/tmp/w245/kit'
+const OUT = "/tmp/w246/kit"
 const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', '/home/z/my-project/desktop-web'], { stdio: 'ignore' })
 await new Promise(r => setTimeout(r, 1200))
 
 const { chromium } = await import('/home/z/.npm-global/lib/node_modules/playwright/index.mjs')
 const browser = await chromium.launch({
-  args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--js-flags=--max-old-space-size=2048',
+  args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--js-flags=--max-old-space-size=3072',
     '--disable-dev-shm-usage', '--disable-audio-output'],
 })
 const page = await browser.newPage({ viewport: { width: 480, height: 270 } })
-page.on('console', m => { const t = m.text(); if (!/nature-dbg|Failed to load resource/.test(t)) console.log('[page]', t.slice(0, 180)) })
+page.on('console', m => { const t = m.text(); console.log('[page]', t.slice(0, 180)) })
 page.on('pageerror', e => console.log('[ERR]', String(e).slice(0, 300)))
+page.on('crash', () => console.log('!!! PAGE CRASH'))
 
 const report = {}
 try {
   await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded', timeout: 60000 })
-  await new Promise(r => setTimeout(r, 2500))
+  await new Promise(r => setTimeout(r, 6000))
   // ШАГ 1: летний кит — как его стартует экран загрузки (без аргумента).
   // Хук __loadNatureKitSummer добавлен в nature.ts рядом с зимним.
   const summer = await page.evaluate(async () => {

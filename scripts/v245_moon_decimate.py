@@ -8,7 +8,7 @@
 # Итог: /tmp/w245/moon/moon_low.gltf (+ moon_low.bin), ~52К трис.
 import json, os, struct
 
-SRC = '/tmp/w245/moon'
+SRC = '/tmp/w246/moon'
 KEEP = 0.05
 
 d = json.load(open(os.path.join(SRC, 'scene.gltf'), encoding='utf-8'))

@@ -1710,21 +1710,29 @@ export class Game {
       const spot = findSquare(a.x, a.z, a.radius)
       if (!spot) continue
       const hero = heroes < heroMax
-      const h = hero ? 5.4 : 7.2
+      // v246 «ЁЛКИ ПИКСЕЛЬНЫЕ»: нарядная ёлка-скан «XMas Tree» несёт
+      // текстуру 128×128 (у исходника другой и нет) — вблизи она
+      // мылила. ГЕРОЙ площадей теперь ДЕТАЛЬНАЯ ПИХТА fir_large
+      // (хвоя 2048², атлас 4096); нарядная ёлка остаётся ТОЛЬКО на
+      // двух главных площадях (Луговое/Приморск, туда же снеговики) —
+      // там она «работает» гирляндой издалека
+      const useDecorTree = hero && (a.name === 'ЛУГОВОЕ' || a.name === 'ПРИМОРСК')
+      const kind: FirKind = 'fir_large'
+      const h = useDecorTree ? 5.4 : hero ? 8.0 : 7.2
       const yaw = rand() * Math.PI * 2
       const y = meshY(spot.x, spot.z)
-      if (hero) {
+      if (useDecorTree) {
         if (!placeNatureInstanced(this.scene, 'xmas_tree', spot.x, spot.z, y, h, 0.06, yaw)) continue
         heroes++
         decor.addPool(spot.x, y - 0.06, spot.z, 2.6, i * 3.7, [1.0, 0.8, 0.45])
       } else {
-        if (!placeNatureInstanced(this.scene, 'fir_large', spot.x, spot.z, y, h, 0.12, yaw)) continue
-        decor.add('fir_large', spot.x, y - 0.12, spot.z, h, yaw, i * 3.7, natureProfile('fir_large'))
-        firs++
+        if (!placeNatureInstanced(this.scene, kind, spot.x, spot.z, y, h, 0.12, yaw)) continue
+        decor.add(kind, spot.x, y - 0.12, spot.z, h, yaw, i * 3.7, natureProfile(kind))
+        if (hero) heroes++; else firs++
       }
       placed.push({ x: spot.x, z: spot.z, r: 2.2 })
       cols.push({ kind: 'cylinder', cx: spot.x, cz: spot.z, y0: y - 0.5, y1: y + h * 0.6, r: 0.22 })
-      this.xmasTrees.push({ kind: hero ? 'xmas_tree' : 'fir_large', x: spot.x, y, z: spot.z, h })
+      this.xmasTrees.push({ kind, x: spot.x, y, z: spot.z, h })
       // снеговики у ёлки (Луговое/Приморск): тройка на свободных местах
       if (a.snowmen && this.snowmen) {
         for (const [k, scale] of [1.15, 0.8, 0.55].entries()) {
@@ -7388,13 +7396,12 @@ export class Game {
         w.milky.position.copy(this.camera.position)
         w.milkyMat.opacity = 0.8 * nk
       }
-      // v245 «ЗВЁЗДЫ И ЛУНА»: купол-панорама Млечного Пути (фото
-      // галактики) ЛЕЖИТ над точечной полосой v33 — полоса читается
-      // и как отдельные звёзды, и как туман галактики; в облачную
-      // ночь гаснет сильнее точек
-      if (updateMilkyDome(this.scene, this.camera.position, nk, this.weather.cloudK)) {
-        w.milkyMat.opacity *= 0.55   // точкам остаётся «мерцание»
-      }
+      // v245 «ЗВЁЗДЫ И ЛУНА» + v246 ФИКС «НЕ УВИДЕЛ»: купол-панорама
+      // Млечного Пути (фото галактики) лежит ПОД точечными звёздами
+      // (−97): туман галактики + отдельные яркие звёзды сверху.
+      // Приглушение точек ×0.55 из v245 снято — вместе с ним небо
+      // выглядело пустым, если купол скрыт облаками
+      updateMilkyDome(this.scene, this.camera.position, nk, this.weather.cloudK)
       // ---- v78 «СИЯНИЕ»: северное сияние, метеоры, светлячки ----
       // занавеси-дуги над СЕВЕРНЫМ горизонтом: глухая ночь + ЧИСТОЕ
       // небо (облака 0.55 уже режут наполовину, гроза — закрывает);
