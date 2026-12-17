@@ -144,10 +144,14 @@ const P0_KEYS = new Set(['bush_lod3', 'grass_lod', 'bush_lod2'])
  *  (BLEND, атлас 2048 обязателен), oak_group, tree_scan, birch_twist;
  *  аним-деревья НЕ пакуются в атлас (клон-путь) — HD им не нужен. */
 // v217: stump/stump2/rock_sf_forest сняты из HD (деревьев/леса нет)
+// v246 «ЁЛКИ ПИКСЕЛЬНЫЕ»: пихты пакают в атлас 4096 — хвоя 2048²
+// (пересборка из 4K-исходника) + кора 1024² + нормали: полки атласа
+// 2048 больше не делит четыре сцены пака
 const HD_KEYS = new Set(['bush_lod2', 'bush',
   'rock_moss', 'rock_moss2', 'stones', 'dead_branch',
   'fern_beech', 'fern_polypody', 'fern_grass',
-  'rock_sf_mossy', 'rock_sf_park', 'mushroom'])
+  'rock_sf_mossy', 'rock_sf_park', 'mushroom',
+  'fir_large', 'fir_large2', 'fir_mid', 'fir_small'])
 const p0Cbs: (() => void)[] = []
 let p0Fired = false
 export function onNatureP0(cb: () => void): void {
@@ -246,7 +250,9 @@ function mkCellMesh(scene: THREE.Scene, p: NatureProto, cell: number, castShadow
 // v200: масс-лес — тоже 2048 (репорт: «всё ещё не исходное качество»
 // — 1024-атлас резал исходные текстуры массовых деревьев вдвое)
 const ATLAS = 2048
-const ATLAS_HD = 2048
+// v246: HD-лига 4096 — новогодние пихты (хвоя 2048² + кора 1024²
+// + нормали) не делят полки атласа, иголки не мылят вблизи
+const ATLAS_HD = 4096
 /** v193 ДИАГНОСТИКА: причина последнего pack-фейла (для report) */
 let pkNullReason = ''
 /**
@@ -389,18 +395,22 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
   // текстур модели (+15% на полки), а не всем по 2048 — массовое
   // дерево с 2-3 текстурами 1024² получает 2048 без даунскейла,
   // мелочь (папоротник 1×512) — свои 1024. Память GPU без пустоты.
+  // v246 «ЁЛКИ ПИКСЕЛЬНЫЕ»: потолок 4096 для HD-моделей (пихты 2048²
+  // хвоя + 1024² кора + нормали не лезут в 2048 без дележа полок);
+  // прочие модели остаются в лиге 2048 — VRAM не растёт зря
+  const maxAtlas = atlasSize >= 4096 ? 4096 : 2048
   let useSize = Math.max(atlasSize, texList.length > 2 ? 2048 : atlasSize)
   {
     let area = 0, maxW = 0, maxH = 0
     for (const t of texList) {
       const im = t.image as { width?: number; height?: number } | undefined
-      const w = Math.min(im?.width ?? 256, 2048), h = Math.min(im?.height ?? 256, 2048)
+      const w = Math.min(im?.width ?? 256, maxAtlas), h = Math.min(im?.height ?? 256, maxAtlas)
       area += w * h; maxW = Math.max(maxW, w); maxH = Math.max(maxH, h)
     }
     let want = 1024
-    while (want < 4096 && want * want < area * 1.15) want *= 2
+    while (want < 8192 && want * want < area * 1.15) want *= 2
     if (maxW <= 1024 && maxH <= 1024 && area * 1.15 <= 1024 * 1024) want = 1024
-    useSize = Math.min(2048, Math.max(useSize, want))
+    useSize = Math.min(maxAtlas, Math.max(useSize, want))
   }
   // v244 «ОДИН АТЛАС НА ПАК»: четыре сцены fir_pack.glb несут ОДНИ И ТЕ
   // ЖЕ объекты текстур → атлас baseColor и нормалей строится один раз
