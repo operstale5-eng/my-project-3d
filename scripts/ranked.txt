@@ -1,0 +1,703 @@
+
+=== 1. Маяк ===
+   37.5 | the-lighthouse-1a85945dd2a840f594bf6cb003176a54
+        'The Lighthouse' | лайков 1792 | вершин 7,641 | ~10.1МБ | CC Attribution | rel=Y
+   37.3 | floating-lighthouse-323851f10fd7483aa803594767ba693a
+        'Floating Lighthouse' | лайков 632 | вершин 117,159 | ~141.6МБ | CC Attribution | rel=Y
+   37.1 | lighthouse-3a479e4262384bbb95ff4058565fa6ea
+        'Lighthouse' | лайков 431 | вершин 192,380 | ~57.0МБ | CC Attribution | rel=Y
+   37.1 | lighthouse-dab98033118949728804bfc5f4076b8f
+        'lighthouse' | лайков 397 | вершин 8,243 | ~12.6МБ | CC Attribution | rel=Y
+   37.0 | seven-foot-knoll-lighthouse-949111fbde5b4564811cad303b09727c
+        'Seven Foot Knoll Lighthouse' | лайков 310 | вершин 608,316 | ~86.6МБ | CC Attribution | rel=Y
+   37.0 | village-lighthouse-team-creepy-3eac61535005406885ad708b4eb375e9
+        'Village_lighthouse (Team Creepy)' | лайков 307 | вершин 5,477 | ~13.6МБ | CC Attribution | rel=Y
+
+=== 2. Водонапорная башня ===
+   37.0 | windmill-near-water-11523012f4424ff9acc9b9a3a7d46603
+        'Windmill near Water' | лайков 349 | вершин 37,029 | ~86.6МБ | CC Attribution [ANIM] | rel=Y
+   37.0 | water-tower-water-tanker-14-mb-69811beb5b2d4c31901b3c99e1fcf219
+        'Water Tower Water Tanker_14_MB' | лайков 342 | вершин 8,358 | ~11.5МБ | CC Attribution | rel=Y
+   36.9 | generic-water-tower-free-asset-pack-2a3963db4c1a41b2be7efccccdb0e597
+        'Generic Water Tower [Free Asset Pack]' | лайков 236 | вершин 22,444 | ~7.5МБ | CC Attribution | rel=Y
+   36.8 | water-tower-water-tanker-22-mb-1139e3f5b1714a6bbade36904a51ee0b
+        'Water Tower Water Tanker_22_MB' | лайков 218 | вершин 80,555 | ~22.4МБ | CC Attribution | rel=Y
+   36.5 | low-poly-western-watertower-26d406d97898452f974657d2d2ff4189
+        'Low Poly Western Watertower' | лайков 98 | вершин 5,062 | ~20.6МБ | CC Attribution | rel=Y
+   36.0 | autumn-nest-9ff48b4830e2418f92e1b75afb160a52
+        'Autumn Nest' | лайков 927 | вершин 81,509 | ~55.8МБ | CC Attribution | rel=n
+
+=== 3. Пожарная вышка ===
+   36.8 | forest-loner-diorama-by-arthur-vanneste-f5cb24a4912c47b98c32a5c586abe37d
+        'Forest Loner Diorama by Arthur Vanneste' | лайков 202 | вершин 22,408 | ~34.0МБ | CC Attribution | rel=Y
+   35.9 | old-fire-station-port-of-spain-798593b5510048ae9f3f5ae32478530e
+        'Old Fire Station, Port of Spain' | лайков 24 | вершин 901,481 | ~35.5МБ | CC Attribution | rel=Y
+   35.8 | missoula-montana-fire-lookout-tower-10321bc65499492091b1df4e6b5737a4
+        'Missoula Montana Fire Lookout Tower' | лайков 20 | вершин 503,449 | ~66.2МБ | CC Attribution | rel=Y
+   34.8 | low-poly-watchtower-environment-68810d2e05bf47a4bd6e5aad39369fa4
+        'Low Poly Watchtower Environment' | лайков 1 | вершин 6,391 | ~4.5МБ | CC Attribution | rel=Y
+   34.5 | fire-lookout-tower-f7b4e5e0c64a4ec5a5331609c943ef2f
+        'Fire lookout tower' | лайков 10 | вершин 4,556 | ~0.6МБ | CC Attribution | rel=Y
+   34.2 | ancient-temple-0756d64af1a24f6abefaafba8e83b05f
+        'Ancient Temple' | лайков 16 | вершин 58,649 | ~8.2МБ | CC Attribution | rel=n
+
+=== 4. Радиовышка/мачта ===
+   37.4 | repeater-radio-tower-updated-f17b20e7e13546efac44aff1f097ef25
+        'Repeater Radio Tower (updated)' | лайков 863 | вершин 117,284 | ~28.1МБ | CC Attribution | rel=Y
+   37.3 | broadcast-tower-game-ready-e0bd9e8f693c496280e0afeb32fece26
+        'Broadcast tower (Game ready)' | лайков 653 | вершин 9,297 | ~21.0МБ | CC Attribution | rel=Y
+   36.9 | radio-communications-tower-70a1996b614e4c7ba8f01d4295b8fff4
+        'Radio Communications Tower' | лайков 248 | вершин 6,411 | ~25.9МБ | CC Attribution | rel=Y
+   36.8 | radio-tower-007aa5a3a4124e3f937f031b5cab587e
+        'Radio Tower' | лайков 194 | вершин 104,502 | ~16.7МБ | CC Attribution | rel=Y
+   36.6 | communication-tower-from-halo-73632cf31453417485fbfcb642e6e87f
+        'Communication Tower (from Halo)' | лайков 131 | вершин 5,852 | ~4.1МБ | CC Attribution | rel=Y
+   36.5 | monopole-cell-tower-b8eed63bd8ae4234a187f6b6420d27d5
+        'Monopole Cell Tower' | лайков 90 | вершин 354,261 | ~39.4МБ | CC Attribution | rel=Y
+
+=== 5. Тюремная вышка ===
+   37.1 | loudspeaker-tower-3fc77e2c976246ba9c950fc935a7ab24
+        'Loudspeaker Tower' | лайков 365 | вершин 6,424 | ~10.5МБ | CC Attribution | rel=Y
+   36.2 | round-tower-vyborg-294ddb062b704d46b1daabcbaf516a0e
+        'Round Tower, Vyborg / Круглая башня, Выборг' | лайков 54 | вершин 105,657 | ~24.5МБ | CC Attribution | rel=Y
+   36.1 | low-poly-prison-efe805287cb64c3082437beabbf01b87
+        'Low Poly Prison' | лайков 40 | вершин 9,961 | ~3.0МБ | CC Attribution | rel=Y
+   36.1 | watch-tower-042f327a0f4c4fc9bf458903666bb257
+        'Watch tower' | лайков 398 | вершин 4,178 | ~59.2МБ | CC Attribution | rel=Y
+   36.1 | cliffard-s-tower-in-york-81d42d0399dd45babc7210cf29d367f9
+        "Cliffard's Tower in York" | лайков 36 | вершин 314,714 | ~36.8МБ | CC Attribution | rel=Y
+   35.9 | prison-tower-297014fb7169430080905b73249e9db7
+        'Prison Tower' | лайков 27 | вершин 30,721 | ~3.1МБ | CC Attribution | rel=Y
+
+=== 6. Колесо обозрения ===
+   37.2 | pripyat-ferris-wheel-8e2be4f8958246aea77c868b42bdde6b
+        'Pripyat ferris wheel' | лайков 527 | вершин 103,850 | ~33.4МБ | CC Attribution | rel=Y
+   37.1 | ferris-wheel-bc05f69391814deb8817f75a1df5d046
+        'Ferris wheel' | лайков 402 | вершин 98,858 | ~123.8МБ | CC Attribution | rel=Y
+   37.1 | ferris-wheel-675ab80b477b40f280b7311f81fee730
+        'Ferris wheel' | лайков 388 | вершин 19,139 | ~13.9МБ | CC Attribution [ANIM] | rel=Y
+   37.0 | ferris-wheel-217ecd30faa54f20b03d8f0ad9ece9ee
+        'Ferris Wheel' | лайков 352 | вершин 28,424 | ~1.7МБ | CC Attribution | rel=Y
+   36.8 | old-ferris-wheel-2a2e943624d74d668e5a5bc5cf693843
+        'Old Ferris Wheel' | лайков 187 | вершин 36,795 | ~122.5МБ | CC Attribution [ANIM] | rel=Y
+   35.9 | ferris-wheel-b60e65c418a64872b0dcb236220b0bc9
+        'Ferris Wheel' | лайков 23 | вершин 21,060 | ~5.4МБ | CC Attribution [ANIM] | rel=Y
+
+=== 7. Карусель ===
+   37.1 | christmas-carousel-fa6e353954f8424f9f466571d8ae949e
+        'Christmas Carousel' | лайков 388 | вершин 42,623 | ~18.1МБ | CC Attribution [ANIM] | rel=Y
+   36.7 | wip-cgma-merry-go-round-carousel-ab3bd8f68e3b4ab787961e77eafec4b2
+        'WIP CGMA Merry-go-round carousel' | лайков 171 | вершин 74,243 | ~18.9МБ | CC Attribution [ANIM] | rel=Y
+   36.4 | old-roundabout-merry-go-round-7c236a86366b41b9b037f3a279381101
+        'Old Roundabout / Merry-go-round' | лайков 81 | вершин 10,844 | ~19.0МБ | CC Attribution | rel=Y
+   36.1 | playground-scene-571bbb61dff54df59e3680fe578b3809
+        'Playground Scene' | лайков 37 | вершин 162,468 | ~224.5МБ | CC Attribution | rel=Y
+   35.7 | carousel-43372a3a4f5c4ecbb78566048f26e66b
+        'Carousel' | лайков 164 | вершин 3,496 | ~11.0МБ | CC Attribution | rel=Y
+   35.7 | playground-7901a2157cd94deda3d1e9621f9f04fc
+        'Playground' | лайков 452 | вершин 6,811 | ~30.4МБ | CC Attribution | rel=n
+
+=== 8. Аттракционы парка ===
+   36.5 | swing-ride-day-28-3dinktober2019-ride-129d5b6d34464f8c9b95c2b20d290dfe
+        'Swing Ride - Day 28 #3DInktober2019-Ride' | лайков 111 | вершин 249,888 | ~20.7МБ | CC Attribution | rel=Y
+   36.5 | carousel-rides-670b5427693348d7994f7cacc42abdd8
+        'Carousel Rides' | лайков 91 | вершин 10,303 | ~7.5МБ | CC Attribution [ANIM] | rel=Y
+   36.3 | kids-swing-car-toy-cute-2-8134fdb2f5724eb1ac87d98ccfc87835
+        'Kids Swing Car Toy Cute 2' | лайков 62 | вершин 749,962 | ~103.1МБ | CC Attribution | rel=Y
+   36.2 | ufo-pendulum-flat-ride-2f6ad11285204789b488e4e12fd9b991
+        'UFO Pendulum Flat Ride' | лайков 54 | вершин 98,547 | ~8.6МБ | CC Attribution | rel=Y
+   35.8 | kids-swing-car-toy-cute-1-66f899892be74dc0924240a4768741af
+        'Kids Swing Car Toy Cute 1' | лайков 20 | вершин 749,991 | ~99.6МБ | CC Attribution | rel=Y
+   35.8 | kids-swing-car-toy-cute-8-06b85c785192492ab58eeedb67ebffbc
+        'Kids Swing Car Toy Cute 8' | лайков 20 | вершин 749,994 | ~98.7МБ | CC Attribution | rel=Y
+
+=== 9. Буровая вышка ===
+  (пустые запросы: oil rig pumpjack)
+   36.7 | oil-pumpjack-animated-7c5fdd845bf54d3e80d954bd4b08c5b5
+        'Oil Pumpjack - Animated' | лайков 154 | вершин 13,817 | ~104.1МБ | CC Attribution [ANIM] | rel=Y
+   35.5 | oil-derrick-xyz-a98fc092d9fc480c8da57032f03eb916
+        'Oil derrick XYZ' | лайков 10 | вершин 25,835 | ~2.5МБ | CC Attribution | rel=Y
+   35.3 | black-derrick-wrist-watch-oil-c4a5b06a95874eddb666381ecccde127
+        'Black Derrick Wrist Watch Oil' | лайков 5 | вершин 867,117 | ~78.9МБ | CC Attribution | rel=Y
+   34.3 | oil-pump-jack-08f0fc1d37d74831912c7b9c59c84d5a
+        'Oil Pump Jack' | лайков 19 | вершин 9,266 | ~0.8МБ | CC Attribution | rel=n
+   34.0 | futagami-salvage-tug-at-truk-lagoon-chuuk-c1924ebcb67b4711bc3ca20dd2b7bb6d
+        'Futagami salvage tug at Truk Lagoon (Chuuk)' | лайков 10 | вершин 1,227,377 | ~269.0МБ | CC Attribution | rel=n
+   33.3 | oil-platform-oil-production-zone-d92e22ccc5d244d5ae98ea5b8fdf5916
+        'Oil platform (oil production zone)' | лайков 1 | вершин 615,827 | ~55.6МБ | CC Attribution | rel=n
+
+=== 10. Газовый факел ===
+   36.0 | flare-ethereal-variation-4-7-3b28449528b444079b68d31599be9efc
+        'Flare - Ethereal Variation (4/7)' | лайков 33 | вершин 27,676 | ~55.3МБ | CC Attribution | rel=Y
+   15.7 | varnholt-refinery-fictional-oil-refinery-6292f80bb91e46b19242b6d53aae976b
+        'Varnholt Refinery - fictional oil refinery' | лайков 15 | вершин 381,736 | ~72.1МБ | CC Attribution-NonCommercial | rel=Y
+   14.8 | flare-pix4d-catch-test-740cd8c3231545618d695c57a21e753e
+        'Flare-PIX4D Catch Test' | лайков 1 | вершин 197,217 | ~38.3МБ | CC Attribution-NonCommercial | rel=Y
+   14.1 | morvane-a-fictional-offshore-oil-platform-33fb8915540c4bfdadd440e9af41d2e0
+        'Morvane A - fictional offshore oil platform' | лайков 12 | вершин 116,834 | ~34.5МБ | CC Attribution-NonCommercial [ANIM] | rel=n
+
+=== 11. Экскаватор ===
+   37.2 | hitachi-excavator-3dde2c846cc54a4d9fabcc821c9b9caa
+        'Hitachi excavator' | лайков 512 | вершин 151,616 | ~31.4МБ | CC Attribution | rel=Y
+   37.1 | excavator-cat-5f195244108c46e495a1e78040f02f7e
+        'Excavator (CAT)' | лайков 361 | вершин 47,628 | ~124.2МБ | CC Attribution | rel=Y
+   37.0 | hyundai-excavator-a805e66f565a412682ac8ce45ab9ac3e
+        'Hyundai Excavator' | лайков 327 | вершин 141,419 | ~44.9МБ | CC Attribution | rel=Y
+   37.0 | deep-sea-excavator-20f2991d6a9c4ae4a18c6a9d920a89c0
+        'Deep sea excavator' | лайков 283 | вершин 89,177 | ~36.5МБ | CC Attribution | rel=Y
+   36.8 | excavator-3c4d505819294b4982a67218fa8baaa2
+        'Excavator' | лайков 211 | вершин 107,864 | ~97.9МБ | CC Attribution | rel=Y
+   36.2 | stuck-excavators-on-lake-sairan-almaty-93340ffbaa2d4b36888d771519b2a7c5
+        'Stuck excavators on Lake Sairan. Almaty' | лайков 55 | вершин 263,826 | ~48.2МБ | CC Attribution | rel=Y
+
+=== 12. Козловой/портальный кран ===
+  (пустые запросы: portal crane)
+   36.9 | gantry-crane-76119b46c26f436ba78f4b53c98fc935
+        'Gantry Crane' | лайков 248 | вершин 516,340 | ~36.3МБ | CC Attribution | rel=Y
+   36.4 | gantry-portica-d3b21ab5c67a4f11ae19fdc6a18c5b1a
+        'Gantry Portica' | лайков 73 | вершин 8,183 | ~3.8МБ | CC Attribution | rel=Y
+   35.8 | gantry-crane-de8c4164d41742b395f78c20231d18b8
+        'Gantry crane' | лайков 20 | вершин 11,322 | ~2.7МБ | CC Attribution | rel=Y
+   35.8 | bridge-gantry-crane-b50fabdcf2ff4f1eac82c891fe8127e6
+        '桥式龙门吊；Bridge gantry crane' | лайков 19 | вершин 8,721 | ~23.6МБ | CC Attribution | rel=Y
+   35.2 | gantry-crane-3bf623a3c0c3457297df56ec19554110
+        'Gantry Crane' | лайков 4 | вершин 246,152 | ~15.9МБ | CC Attribution | rel=Y
+   35.1 | gantry-cranes-6tmd-modeling-4c6abbb278334cd2ab7d61e00aef9bbd
+        'Gantry Cranes-6TMD-modeling' | лайков 3 | вершин 149,610 | ~19.6МБ | CC Attribution | rel=Y
+
+=== 13. Портальный кран порта ===
+   37.4 | classic-shipping-container-free-gameready-772f4be391a245f699c54e6cf157c58d
+        'Classic Shipping Container (Free/Gameready)' | лайков 861 | вершин 9,075 | ~12.3МБ | CC Attribution | rel=Y
+   37.1 | harbor-crane-d4d582ebd707426f93f1f5a9cdd0ce03
+        'Harbor crane' | лайков 360 | вершин 132,316 | ~39.8МБ | CC Attribution | rel=Y
+   35.9 | star-citizen-workflow-to-sketchfab-decals-3-47e272a9c055405c82d2a6f54f2f178c
+        'Star Citizen Workflow to Sketchfab  - Decals 3' | лайков 803 | вершин 17,748 | ~49.4МБ | CC Attribution [ANIM] | rel=n
+   35.8 | crates-and-boxes-at-the-back-of-an-asian-store-26f01d69ac8c49b2a4c34e21b68c656f
+        'Crates and boxes at the back of an Asian store' | лайков 565 | вершин 23,216 | ~7.6МБ | CC Attribution | rel=n
+   35.5 | seven-foot-knoll-lighthouse-949111fbde5b4564811cad303b09727c
+        'Seven Foot Knoll Lighthouse' | лайков 310 | вершин 608,316 | ~86.6МБ | CC Attribution | rel=n
+   35.0 | psx-industrial-pack-12cb749961974f94a4063e67dafb2d76
+        'PSX Industrial Pack' | лайков 900 | вершин 4,825 | ~1.3МБ | CC Attribution | rel=n
+
+=== 14. Башенный кран ===
+   37.5 | tower-crane-49851dc7a51b43bda6aea06856c26a85
+        'Tower Crane' | лайков 1129 | вершин 15,385 | ~14.7МБ | CC Attribution | rel=Y
+   37.1 | liebherr-tower-crane-0f8befc223734608a5d54aad4904951f
+        'Liebherr tower crane' | лайков 429 | вершин 104,951 | ~156.8МБ | CC Attribution | rel=Y
+   36.8 | 3d-models-tower-crane-crane-constructions-bc7c7028f0d34b03a2605ba11113f257
+        '3D Models Tower Crane|Crane|Constructions' | лайков 187 | вершин 79,381 | ~17.8МБ | CC Attribution | rel=Y
+   36.4 | tower-crane-kb-674-0667cfae11e44969978ab28eea512d84
+        'Tower crane KB-674' | лайков 79 | вершин 21,600 | ~9.2МБ | CC Attribution | rel=Y
+   36.4 | construction-site-building-site-tower-crane-761633d1be4943e6890c11d7d995b047
+        'Construction site, building site, tower crane' | лайков 78 | вершин 492,995 | ~82.9МБ | CC Attribution | rel=Y
+   36.3 | tower-crane-kb-405-1a4e43ec639d43d29d406a6e52ab7f94
+        'Tower crane KB-405' | лайков 64 | вершин 19,474 | ~4.3МБ | CC Attribution | rel=Y
+
+=== 15. Элеватор/силосы ===
+   36.5 | bunge-silos-f56b660123b542d6b979f775ab157175
+        'Bunge Silos' | лайков 92 | вершин 511,970 | ~38.5МБ | CC Attribution | rel=Y
+   36.5 | panola-grain-bins-342892c5b0ff4519a2327d05316e266c
+        'Panola Grain Bins' | лайков 91 | вершин 252,763 | ~24.9МБ | CC Attribution | rel=Y
+   36.1 | newellton-grain-elevator-114e7e6be5f247aaa92e5ab5d7647b97
+        'Newellton Grain Elevator' | лайков 42 | вершин 751,263 | ~84.0МБ | CC Attribution | rel=Y
+   36.0 | concrete-grain-elevators-21c710f0406a4b109fd0c64bcf6abe1f
+        'Concrete Grain Elevators' | лайков 28 | вершин 243,461 | ~28.2МБ | CC Attribution | rel=Y
+   35.7 | low-poly-silo-a7814afddf2b4736a65e551a4e8ff1ed
+        'Low Poly Silo' | лайков 14 | вершин 5,602 | ~0.3МБ | CC Attribution | rel=Y
+   35.6 | grain-storage-elevator-3f5f963a526c4e2093bb5a130b29e3a4
+        'Grain Storage Elevator' | лайков 11 | вершин 155,909 | ~14.8МБ | CC Attribution | rel=Y
+
+=== 16. Обсерватория ===
+   36.6 | mm-wave-solar-radio-telescope-c26c5d32954a4908a71ff04c1be88bd4
+        'MM wave Solar radio telescope' | лайков 129 | вершин 556,749 | ~54.4МБ | CC Attribution | rel=Y
+   36.4 | little-observatory-054888d178794b49b4c97a2e2a13489b
+        'Little observatory ☽' | лайков 79 | вершин 25,442 | ~2.1МБ | CC Attribution | rel=Y
+   35.2 | free-medieval-observatory-tower-3d-game-asset-e213dfab7f5549fa8ff70c1d73a1b6a5
+        'FREE Medieval Observatory Tower – 3D Game Asset' | лайков 4 | вершин 984,040 | ~107.9МБ | CC Attribution | rel=Y
+   35.1 | comet-seeker-51fbdc98be7c4c968c43bcc6a7526f7f
+        'Comet seeker' | лайков 121 | вершин 138,350 | ~135.7МБ | CC Attribution | rel=n
+   34.8 | futuristic-observatory-with-large-telescope-95cdd1bfbcae44d087a17ac8abbd8dd7
+        'Futuristic Observatory with Large Telescope' | лайков 17 | вершин 2,664 | ~3.4МБ | CC Attribution | rel=Y
+   34.7 | homework-6-part-2-11541e5fe57d472ea8e277cd44bdd5d6
+        'Homework 6 part 2' | лайков 50 | вершин 129,599 | ~8.3МБ | CC Attribution | rel=n
+
+=== 17. Пионерлагерь/бревенчатые домики ===
+   37.4 | log-cabin-free-download-2657189dbdff49fdb20ba33d6ebd5c52
+        'Log Cabin (Free Download)' | лайков 800 | вершин 317,678 | ~35.0МБ | CC Attribution | rel=Y
+   37.4 | log-cabin-f4540e14dd8d447d958336e184ffcf8f
+        'Log Cabin' | лайков 722 | вершин 34,401 | ~19.5МБ | CC Attribution | rel=Y
+   37.1 | house-stone-cabin-modern-log-cabin-03-9e9195dc0a6f44b2baea0def83602dc7
+        'House - Stone Cabin - Modern Log Cabin 03' | лайков 392 | вершин 560,611 | ~75.7МБ | CC Attribution | rel=Y
+   36.9 | log-cabin-dollhouse-a619c05d0c3649258e635d9b0058a559
+        'Log Cabin Dollhouse' | лайков 227 | вершин 43,192 | ~38.0МБ | CC Attribution | rel=Y
+   36.8 | log-cabin-wooden-94ed8fca6efa48eaabe37b62da2fd333
+        'Log Cabin Wooden' | лайков 188 | вершин 6,832 | ~40.1МБ | CC Attribution | rel=Y
+   36.8 | wooden-log-cabin-21bf3df011b147598cdb43fea839cef7
+        'Wooden Log Cabin' | лайков 179 | вершин 7,267 | ~49.9МБ | CC Attribution | rel=Y
+
+=== 18. Метеостанция ===
+  (пустые запросы: weather mast instruments)
+   37.5 | cloud-station-26f81b24d83441ba88c7e80a52adbaaf
+        'Cloud Station' | лайков 2426 | вершин 9,813 | ~8.8МБ | CC Attribution [ANIM] | rel=Y
+   36.7 | abandoned-soviet-gas-station-76f8b45993f14303a5071e456b668290
+        'Abandoned Soviet gas station' | лайков 164 | вершин 7,073 | ~139.4МБ | CC Attribution | rel=Y
+   36.6 | meteorological-research-station-blocking-ad8573d0135f4966951eac528f4c4d65
+        'Meteorological research station (blocking)' | лайков 122 | вершин 51,432 | ~5.1МБ | CC Attribution | rel=Y
+   36.3 | psx-stylized-indian-railway-station-game-ready-36eb6355d3454e3bb16a970dc8c3237c
+        'PSX-Stylized Indian Railway station Game-Ready' | лайков 64 | вершин 7,128 | ~30.1МБ | CC Attribution | rel=Y
+   36.1 | abandoned-gas-station-0720be99fcfd41d9a5772eee5edf5013
+        'Abandoned Gas Station' | лайков 38 | вершин 5,310 | ~265.9МБ | CC Attribution | rel=Y
+   36.0 | office-assets-16c1a779bb0a4055a26367741d39e059
+        'Office - Assets' | лайков 2252 | вершин 17,666 | ~127.0МБ | CC Attribution | rel=n
+
+=== 19. Аэродромный ангар ===
+   36.7 | aircraft-hangar-a5b17ba2e3494873abd313f720097614
+        'Aircraft Hangar' | лайков 164 | вершин 38,503 | ~62.8МБ | CC Attribution | rel=Y
+   36.4 | runway-and-hangar-cf6a8925f591421a9b82c28c61ad4c47
+        'Runway and Hangar' | лайков 76 | вершин 13,652 | ~18.9МБ | CC Attribution | rel=Y
+   35.2 | hangar-bad8c6349749480d85ee58f8d1a9355b
+        'Hangar' | лайков 48 | вершин 3,404 | ~0.3МБ | CC Attribution | rel=Y
+   35.0 | j-type-hanger-d86713d61b4941378a6ad21569e0cbac
+        'j type hanger' | лайков 96 | вершин 9,434 | ~1.1МБ | CC Attribution | rel=n
+   34.7 | cloth-hangar-dd53c69aa57b4c048d32363149b9966c
+        'Cloth Hangar' | лайков 94 | вершин 943 | ~5.7МБ | CC Attribution | rel=Y
+   33.8 | psxprop-hangar-18a42195bd024c00b067be1ca1177ae8
+        'PSXprop - Hangar' | лайков 69 | вершин 108 | ~0.1МБ | CC Attribution | rel=Y
+
+=== 20. Самолёт АН-2 ===
+   37.5 | 1851-colt-navy-revolver-960c842911ac4f278fbebf6cf7b4286b
+        '1851 Colt Navy Revolver' | лайков 1459 | вершин 63,062 | ~34.9МБ | CC Attribution | rel=Y
+   37.2 | colt-m4a1-carbine-fa4a73faf4234e5db4066335074a7655
+        'Colt M4A1 Carbine' | лайков 474 | вершин 42,035 | ~99.7МБ | CC Attribution | rel=Y
+   37.1 | u-s-navy-aircraft-carrier-uss-hornet-cv-8-858bbf73170b47ccb26407ee86d7fa81
+        'U.S. Navy Aircraft Carrier USS Hornet(CV-8)' | лайков 367 | вершин 389,368 | ~69.8МБ | CC Attribution | rel=Y
+   37.0 | mobile-anti-aircraft-gun-40mm-2ca7a58415fb472399716013d4d34785
+        'Mobile Anti Aircraft Gun 40mm' | лайков 326 | вершин 266,032 | ~39.3МБ | CC Attribution | rel=Y
+   36.7 | colt-m11911a1-hitman-style-a98e91fae24440d08dcf410e315033d2
+        'Colt M11911A1 - Hitman Style' | лайков 162 | вершин 32,056 | ~16.4МБ | CC Attribution | rel=Y
+   36.6 | pistol-colt-1911-45-acp-4744ca093e17413390128d92b82c5282
+        'Pistol colt 1911. 45 ACP' | лайков 124 | вершин 14,032 | ~51.7МБ | CC Attribution | rel=Y
+
+=== 21. Дрезина/вагонетка ===
+   36.8 | cleaning-cart-ea42d30fb06443988f443459593cb2af
+        'Cleaning Cart' | лайков 184 | вершин 11,620 | ~23.0МБ | CC Attribution | rel=Y
+   36.7 | iron-ore-cart-3adafd33222d4312b00084215778a88e
+        'Iron Ore Cart' | лайков 173 | вершин 52,662 | ~42.4МБ | CC Attribution | rel=Y
+   36.7 | abandoned-mine-asset-pack-6465b2920db649158e3f06f0434da845
+        'Abandoned Mine Asset Pack' | лайков 169 | вершин 782,433 | ~92.1МБ | CC Attribution | rel=Y
+   36.4 | antique-luggage-carts-type-c-813a160ac0ba41eeb302ce395a73eb65
+        'Antique Luggage Carts Type C' | лайков 84 | вершин 57,925 | ~193.2МБ | CC Attribution | rel=Y
+   36.4 | mining-trolley-3912b1c58fab411f8f5d1f12efb4fa3a
+        'Mining trolley' | лайков 71 | вершин 31,166 | ~17.9МБ | CC Attribution | rel=Y
+   36.1 | high-resiina-handcar-98e4e35e21444a32a3e63008cc975ac7
+        'HIGH Resiina - Handcar' | лайков 35 | вершин 492,256 | ~54.7МБ | CC Attribution | rel=Y
+
+=== 22. Узкоколейка ===
+  (пустые запросы: ku railways locomotive)
+   37.2 | wwi-trench-locomotive-4579db0196964cca89d322bfb930f67d
+        'WWI Trench Locomotive' | лайков 537 | вершин 24,720 | ~44.2МБ | CC Attribution | rel=Y
+   37.0 | narrow-gauge-electric-locomotive-9863ce9aa4c449758a304a92dbb03d6f
+        'Narrow gauge electric locomotive' | лайков 300 | вершин 15,536 | ~108.1МБ | CC Attribution | rel=Y
+   36.2 | upnor-railway-tracks-529de5a2bb9f46fbbf9768a5c29a4b47
+        'Upnor Railway Tracks' | лайков 51 | вершин 185,324 | ~47.0МБ | CC Attribution | rel=Y
+   36.1 | talyllyn-railway-no-2-dolgoch-locomotive-3030b8cbf0eb41d28635caa897595b8a
+        'Talyllyn Railway No.2 Dolgoch Locomotive' | лайков 35 | вершин 86,543 | ~8.9МБ | CC Attribution | rel=Y
+   35.9 | rzd-tu2-class-diesel-locomotive-1f0fbb5604b743eba471223a10788594
+        'RZD TU2 class diesel locomotive' | лайков 26 | вершин 149,941 | ~30.1МБ | CC Attribution | rel=Y
+   35.6 | darjeeling-class-b-locomotives-fbaec6d99aa74878983ba1761c285934
+        'Darjeeling Class B locomotives' | лайков 13 | вершин 69,873 | ~8.2МБ | CC Attribution | rel=Y
+
+=== 23. Водокачка ж/д ===
+   36.2 | bankside-crane-bases-and-water-inlets-a503e8ee15da44a898bbef29ef4ce40f
+        'Bankside Crane Bases And Water Inlets' | лайков 47 | вершин 991,530 | ~94.9МБ | CC Attribution | rel=Y
+   34.5 | rzd-water-tower-chulkovo-vladimir-oblast-0048da8a48f14bf1ba7ad6a5389ef0e4
+        'RZD Water Tower Chulkovo Vladimir Oblast' | лайков 0 | вершин 28,444 | ~16.2МБ | CC Attribution | rel=Y
+   34.0 | meish-line-series-fb9e2908e429445f93e6133d6fe9facf
+        'Meishō Line SeriesⅠ' | лайков 10 | вершин 156,404 | ~17.0МБ | CC Attribution | rel=n
+   34.0 | model-32a9380a778d4ace85f8ca8e2995869b
+        'напојник, железнича станица Прокупље' | лайков 10 | вершин 259,733 | ~530.6МБ | CC Attribution | rel=n
+   34.0 | military-rail-yard-intact-and-destroyed-d2f9266579ff4d08b985352c7a14104f
+        'Military Rail Yard — Intact and Destroyed' | лайков 9 | вершин 181,126 | ~28.6МБ | CC Attribution | rel=n
+   33.8 | marron-water-tower-6a7b2f2030344892a9bc16532c180e07
+        'Marron Water Tower' | лайков 1 | вершин 4,208 | ~0.8МБ | CC Attribution | rel=Y
+
+=== 24. Мотодельтаплан ===
+  (пустые запросы: powered paraglider trike, trike aircraft)
+   34.8 | heinkel-he-111z-zwilling-ba00eadb9ffd4437aa34a6024799d9a7
+        'Heinkel He 111Z Zwilling' | лайков 68 | вершин 58,103 | ~4.7МБ | CC Attribution | rel=n
+   34.7 | alpi-pioneer-200-b655fc12d7784997987fdb2a6c8961b0
+        'Alpi Pioneer 200' | лайков 45 | вершин 22,526 | ~2.5МБ | CC Attribution | rel=n
+   34.5 | tecnam-p-92-4b1c90cce7f14fa3bcbade0bb8c3d855
+        'TECNAM P.92' | лайков 32 | вершин 32,741 | ~3.4МБ | CC Attribution | rel=n
+   34.4 | ornitottero-4ff3b11a3e9e4742a6b1bd976c59e20e
+        'Ornitottero' | лайков 27 | вершин 26,716 | ~5.6МБ | CC Attribution | rel=n
+   34.4 | fk9-mk2-55b29e08a0c940d7a2c20a3c66b1ccd7
+        'FK9-Mk2' | лайков 26 | вершин 15,905 | ~1.4МБ | CC Attribution | rel=n
+   34.4 | tecnam-p-92-amphibius-ef5ba88af2c84ee8b1e8d08de262b8c2
+        'TECNAM P.92 Amphibius' | лайков 26 | вершин 34,601 | ~3.6МБ | CC Attribution | rel=n
+
+=== 25. Кабина канатной дороги ===
+  (пустые запросы: ropeway cabin)
+   37.5 | futuristic-cable-car-5eda363ec26d4d1d86f39e7c1b0fdbb6
+        'Futuristic cable car' | лайков 1402 | вершин 92,715 | ~40.7МБ | CC Attribution | rel=Y
+   36.6 | poppy-playtime-chapter-3-cable-car-ac67f5b003e143d5adb6ae11e9e35def
+        'Poppy Playtime: Chapter 3 - Cable Car' | лайков 113 | вершин 13,549 | ~17.5МБ | CC Attribution | rel=Y
+   36.5 | ski-gongola-and-lift-station-detailed-drafts-a8fabd3e955643a2a9e9f09bd46635db
+        'Ski gongola and lift station detailed drafts' | лайков 98 | вершин 35,410 | ~3.1МБ | CC Attribution | rel=Y
+   36.5 | poppy-playtime-chapter-3-cable-car-ebe5332f7c9e43158b2b407a3653ee18
+        'Poppy Playtime Chapter 3 : Cable Car' | лайков 95 | вершин 10,145 | ~24.4МБ | CC Attribution | rel=Y
+   35.8 | gondola-cable-car-old-powered-by-hand-pedals-2e8a21577f354e17975c675f44861508
+        'Gondola Cable Car - Old, Powered by Hand Pedals' | лайков 21 | вершин 268,760 | ~72.1МБ | CC Attribution | rel=Y
+   35.5 | baltimore-traction-co-678480493ca643d0994d140d9d120840
+        'Baltimore Traction Co.' | лайков 345 | вершин 692,435 | ~122.5МБ | CC Attribution | rel=n
+
+=== 26. Санки/снегоход ===
+   37.1 | pink-winter-boot-89783e744f7249ffa9eedcee69c760ee
+        'Pink Winter Boot' | лайков 370 | вершин 14,664 | ~45.6МБ | CC Attribution | rel=Y
+   36.7 | ski-patrol-snowmobile-medpoly-96eca5d1835441f39eae83cb67f80529
+        'Ski Patrol Snowmobile MEDPOLY' | лайков 169 | вершин 17,237 | ~25.9МБ | CC Attribution | rel=Y
+   36.6 | hcr2-snowmobile-b401b7ee6127461bb338ec1ab2c6e9c9
+        'HCR2 Snowmobile' | лайков 123 | вершин 13,193 | ~1.6МБ | CC Attribution | rel=Y
+   36.5 | snow-globe-candy-house-59301c700ac14a47b560451333270b4a
+        'Snow Globe - Candy House' | лайков 95 | вершин 303,121 | ~75.0МБ | CC Attribution | rel=Y
+   36.3 | low-poly-winter-sled-6f521686830b42728a1b9bf300a2e62a
+        'Low Poly Winter Sled' | лайков 58 | вершин 18,925 | ~38.4МБ | CC Attribution | rel=Y
+   36.1 | sports-snowmobile-576b2616bcfd4582a726fbce35aeeaee
+        'Sports Snowmobile' | лайков 43 | вершин 16,371 | ~2.3МБ | CC Attribution | rel=Y
+
+=== 27. Пляжный зонт/шезлонг ===
+   37.1 | beach-kit-6e0e5cc33a1542679f8383e9e260eb90
+        'Beach kit' | лайков 364 | вершин 24,639 | ~24.7МБ | CC Attribution | rel=Y
+   36.9 | low-poly-beach-assets-66c18ecd7a834d4a99dabc46b5ee6e4a
+        'Low Poly Beach Assets' | лайков 267 | вершин 7,423 | ~1.1МБ | CC Attribution | rel=Y
+   36.9 | beach-chair-b1e7c2810f8340a982d138d0349111b5
+        'Beach chair' | лайков 228 | вершин 26,853 | ~1.5МБ | CC Attribution [ANIM] | rel=Y
+   36.5 | beach-scene-9e8908ceb2074ced9c1050be9b07811a
+        'Beach Scene' | лайков 89 | вершин 6,630 | ~5.1МБ | CC Attribution | rel=Y
+   35.8 | beach-umbrella-1014ad7c8a4c4aa8ba5e88fc6151aa4f
+        'Beach Umbrella' | лайков 204 | вершин 2,146 | ~0.1МБ | CC Attribution | rel=Y
+   35.8 | chinese-pagoda-9368be07f47949e2b6eaa962ea9c58ad
+        'Chinese pagoda' | лайков 569 | вершин 272,077 | ~44.5МБ | CC Attribution | rel=n
+
+=== 28. Скамейка/урна/уличная мебель ===
+   37.4 | street-exterior-dead-end-1836a0d439dd4f77bb777349288697d0
+        'Street Exterior Dead End' | лайков 873 | вершин 76,659 | ~13.4МБ | CC Attribution | rel=Y
+   37.4 | street-props-741e544242a9481fa54c1f7bca6e92b2
+        'Street Props' | лайков 716 | вершин 16,594 | ~3.2МБ | CC Attribution | rel=Y
+   37.2 | park-bench-84426d6537ac4cdc837d602ccabe7036
+        'Park Bench' | лайков 490 | вершин 52,030 | ~10.1МБ | CC Attribution | rel=Y
+   37.0 | fancy-bench-82cadef8dfb24c0784eefff7be71610c
+        'Fancy Bench' | лайков 345 | вершин 49,802 | ~25.7МБ | CC Attribution | rel=Y
+   37.0 | bench-park-14mb-6081a54e64a94edda2c444d81e8aec2c
+        'Bench_ Park - 14MB' | лайков 307 | вершин 11,114 | ~15.7МБ | CC Attribution | rel=Y
+   36.3 | classic-park-bench-low-poly-01a5b64427984632bb44242da3813bb1
+        'Classic Park Bench (Low Poly)' | лайков 577 | вершин 2,680 | ~21.2МБ | CC Attribution | rel=Y
+
+=== 29. Детская площадка ===
+   37.2 | playground-7901a2157cd94deda3d1e9621f9f04fc
+        'Playground' | лайков 452 | вершин 6,811 | ~30.4МБ | CC Attribution | rel=Y
+   36.9 | slide-playground-e59c8559ba42463881732790dcbfbb3c
+        'Slide PlayGround' | лайков 268 | вершин 39,368 | ~4.8МБ | CC Attribution | rel=Y
+   36.9 | baby-horse-swing-3d-scan-d651d2c7e8f74732a61fdbeace61f86c
+        'Baby Horse Swing 3D scan' | лайков 263 | вершин 20,171 | ~18.2МБ | CC Attribution | rel=Y
+   36.9 | swing-set-8712f53da0e04736802f1bc84ca7df97
+        'Swing Set' | лайков 249 | вершин 38,192 | ~11.7МБ | CC Attribution | rel=Y
+   36.7 | playground-11d6c39627f0491895cf2f776949ed6a
+        'Playground' | лайков 157 | вершин 219,040 | ~28.6МБ | CC Attribution | rel=Y
+   36.6 | playground-realistic-withered-version-ae5be1653d794902b651299114c5bbb3
+        'Playground (Realistic/withered version)' | лайков 125 | вершин 25,546 | ~150.5МБ | CC Attribution | rel=Y
+
+=== 30. Топиарий/садовые фигуры ===
+   35.9 | scifi-garden-pot-low-poly-dbc1c6b23c3d4b51894c4b63d1016edd
+        'SciFi Garden Pot Low Poly' | лайков 228 | вершин 3,710 | ~11.0МБ | CC Attribution | rel=Y
+   35.5 | topiary-3dst29-0e0f299c08a848048a8f39aaeac111ec
+        'Topiary #3DST29' | лайков 9 | вершин 222,582 | ~30.8МБ | CC Attribution | rel=Y
+   35.4 | textured-commercial-building-9e32430bcdfb4ee5aabcfdea64c6ee65
+        'Textured Commercial Building' | лайков 232 | вершин 114,353 | ~110.9МБ | CC Attribution | rel=n
+   35.3 | topiary-bush-bell-shape-sceaux-park-ac98e638a0994e9e96884d7189af56eb
+        'Topiary bush - Bell shape - Sceaux Park' | лайков 5 | вершин 15,730 | ~23.9МБ | CC Attribution | rel=Y
+   35.1 | magick-farm-garden-stuff-minecraft-pack-61fcd27e9ef14ef6977d92fc5ce4308e
+        'Magick Farm Garden Stuff Minecraft Pack' | лайков 42 | вершин 3,597 | ~0.5МБ | CC Attribution | rel=Y
+   35.0 | swordtember-2022-day-17-smoke-topiary-9a5e9c7d7e8a4d2294d1d492af2aab99
+        'Swordtember 2022: Day 17: Smoke × Topiary' | лайков 2 | вершин 11,037 | ~0.9МБ | CC Attribution | rel=Y
+
+=== 31. Автобусная остановка ===
+   37.3 | bus-stop-619d27fc93f24be1a7d6994906ca4620
+        'Bus stop' | лайков 565 | вершин 8,133 | ~2.1МБ | CC Attribution | rel=Y
+   37.0 | bus-stop-2-6cc9ea3b4d5b42628b19de84997f89ed
+        'Bus stop 2' | лайков 351 | вершин 6,286 | ~4.8МБ | CC Attribution | rel=Y
+   36.4 | old-soviet-bus-stop-fe4d132434c24e1c8447a6d1190e8c6d
+        'Old Soviet Bus Stop' | лайков 868 | вершин 2,354 | ~7.9МБ | CC Attribution | rel=Y
+   36.1 | kyoto-cityscene-bus-stop-5eb07fc3b28f474dbf15b1bbac814c82
+        'Kyoto Cityscene: Bus Stop' | лайков 367 | вершин 4,326 | ~2.6МБ | CC Attribution | rel=Y
+   35.7 | modular-city-road-pack-game-ready-d9df5cfa079f4da8a18ef1372c00d01c
+        'Modular City Road Pack – Game Ready' | лайков 505 | вершин 5,356 | ~3.0МБ | CC Attribution | rel=n
+   35.7 | a-small-graffiti-marked-bus-shelter-8300e1b82ff54794ad539c624cbee7da
+        'A small graffiti-marked bus shelter.' | лайков 15 | вершин 59,980 | ~10.9МБ | CC Attribution | rel=Y
+
+=== 32. Дорожные знаки ===
+   37.5 | road-signs-c39bf97110494b5db3de84165211f592
+        'Road Signs' | лайков 1447 | вершин 7,724 | ~20.1МБ | CC Attribution | rel=Y
+   37.5 | japanese-traffic-assets-1a4833770ace4df6aecfdabb76e36d60
+        'Japanese Traffic Assets' | лайков 1022 | вершин 16,366 | ~61.0МБ | CC Attribution | rel=Y
+   37.3 | traffic-cones-e03b1d2dfdc0416bb8324d15573ea60c
+        'Traffic Cones' | лайков 705 | вершин 10,115 | ~49.0МБ | CC Attribution | rel=Y
+   37.3 | barrier-traffic-cone-pack-23c4dfca76a24bf0b21894847867af2a
+        'Barrier & Traffic Cone Pack' | лайков 680 | вершин 5,093 | ~79.9МБ | CC Attribution | rel=Y
+   37.3 | worn-street-signs-e8a1cfe8e0254e4e8b9edaf96c23e259
+        'Worn street signs' | лайков 626 | вершин 9,244 | ~14.9МБ | CC Attribution | rel=Y
+   37.2 | street-and-city-props-dumpster-traffic-light-27a6775c51e44bfda8e1ac8725eb3e9e
+        'Street and City Props Dumpster Traffic Light' | лайков 464 | вершин 9,664 | ~11.3МБ | CC Attribution | rel=Y
+
+=== 33. Телефонная будка/киоск ===
+  (пустые запросы: newsstand kiosk, kiosk newsstand)
+   37.5 | post-apocalyptic-phone-booth-825cbc3f3b4c4862820e1e20c7113eba
+        'Post Apocalyptic Phone Booth' | лайков 1844 | вершин 56,187 | ~123.5МБ | CC Attribution [ANIM] | rel=Y
+   37.3 | lowpoly-berlin-street-at-night-a5334d969ce64891ba8b19c66f846428
+        'Lowpoly Berlin street at night' | лайков 657 | вершин 7,701 | ~57.3МБ | CC Attribution | rel=Y
+   37.3 | phone-booth-f52615a329da4908a42f5fae1d0f37d1
+        'Phone booth' | лайков 617 | вершин 5,352 | ~95.0МБ | CC Attribution | rel=Y
+   37.1 | cyberpunk-noodle-kiosk-environment-prop-443d2448daf441ffa7cfdcce8169610e
+        'Cyberpunk Noodle Kiosk – Environment Prop' | лайков 371 | вершин 108,129 | ~109.5МБ | CC Attribution | rel=Y
+   36.6 | london-phone-booth-0c21f6ac8d44452197751910527c3b0f
+        'London phone booth' | лайков 130 | вершин 65,832 | ~11.6МБ | CC Attribution | rel=Y
+   36.4 | street-of-some-city-6609c4a2719c4677923da917da6cdbbc
+        'Street of some city ...' | лайков 80 | вершин 767,827 | ~53.8МБ | CC Attribution | rel=Y
+
+=== 34. Хижина рыбака ===
+   37.0 | fishing-hut-53893f30793b40bd9a26089955b58705
+        'Fishing hut' | лайков 322 | вершин 12,024 | ~47.4МБ | CC Attribution | rel=Y
+   36.9 | stylized-fishing-boat-eb459efb50d643a2b5112806e5530bef
+        'Stylized fishing boat' | лайков 235 | вершин 8,065 | ~38.5МБ | CC Attribution | rel=Y
+   36.4 | aztec-fishing-hut-inspired-by-albion-online-04ed348fa2fa43f6945777ec0948336c
+        'Aztec Fishing Hut - Inspired by Albion Online' | лайков 72 | вершин 7,879 | ~3.1МБ | CC Attribution | rel=Y
+   36.2 | fisherman-s-adventure-kit-c71ab8c8cafd48b99e2e17cf2dad3bee
+        "Fisherman's adventure kit." | лайков 52 | вершин 116,952 | ~51.0МБ | CC Attribution | rel=Y
+   35.8 | fisherman-s-hut-351c92f6c0274fb39b24bd2668eaabae
+        "fisherman's hut" | лайков 19 | вершин 426,438 | ~54.7МБ | CC Attribution | rel=Y
+   35.7 | medieval-port-city-e66255aa77c041ed9517426ee0926856
+        'Medieval Port City' | лайков 500 | вершин 1,842,887 | ~421.0МБ | CC Attribution | rel=n
+
+=== 35. Пирс/причал ===
+   36.4 | fishing-and-shipping-marina-32003039ff8a4a83842c0fd5ba87b848
+        'Fishing and Shipping Marina' | лайков 87 | вершин 107,176 | ~9.3МБ | CC Attribution | rel=Y
+   36.2 | old-pier-game-ready-3c21842960a74452a13609a584f38762
+        'Old pier (Game ready)' | лайков 516 | вершин 4,628 | ~13.2МБ | CC Attribution | rel=Y
+   36.1 | sea-pier-319d7bbfc0774ec29f7503d3d393857a
+        'sea pier' | лайков 36 | вершин 260,623 | ~19.7МБ | CC Attribution | rel=Y
+   35.4 | charlton-auxiliary-pumping-station-66828558c20947ee99b28186bd4ed990
+        'Charlton Auxiliary Pumping Station' | лайков 242 | вершин 767,942 | ~75.7МБ | CC Attribution | rel=n
+   35.2 | simple-wooden-pier-or-dock-5bf117cb734a46559d10971c3098165c
+        'Simple Wooden Pier or Dock' | лайков 54 | вершин 3,078 | ~1.6МБ | CC Attribution | rel=Y
+   35.2 | stylized-pirate-island-pack-low-poly-3d-assets-77d8d91e3fb14ef289850bc59d8683d6
+        'Stylized Pirate Island Pack – Low Poly 3D Assets' | лайков 142 | вершин 7,297 | ~10.2МБ | CC Attribution | rel=n
+
+=== 36. Ферма ===
+   37.4 | low-poly-farm-v2-0e91a96ca6ee44569cf94972e30b5be4
+        'Low Poly Farm V2' | лайков 840 | вершин 28,963 | ~4.3МБ | CC Attribution | rel=Y
+   37.1 | low-poly-farm-879d61d8dfc048548ee380cace6f79d3
+        'Low Poly Farm' | лайков 379 | вершин 22,968 | ~2.4МБ | CC Attribution | rel=Y
+   37.0 | windmill-near-water-11523012f4424ff9acc9b9a3a7d46603
+        'Windmill near Water' | лайков 349 | вершин 37,029 | ~86.6МБ | CC Attribution [ANIM] | rel=Y
+   36.9 | windmill-92f751dab03e4a2792348a21b3673ec1
+        'Windmill' | лайков 265 | вершин 13,219 | ~447.6МБ | CC Attribution [ANIM] | rel=Y
+   36.8 | wheat-farm-at-sunset-a324ba0bdf95402ba61f153852dc3312
+        'Wheat Farm At Sunset' | лайков 209 | вершин 31,000 | ~4.6МБ | CC Attribution | rel=Y
+   36.5 | farm-village-stylized-medieval-farm-ec7d278b163a4afdbe7b210d6c2b7715
+        'Farm Village – Stylized Medieval Farm' | лайков 98 | вершин 1,422,901 | ~135.4МБ | CC Attribution [ANIM] | rel=Y
+
+=== 37. Ветряная мельница ===
+   37.1 | low-poly-farm-879d61d8dfc048548ee380cace6f79d3
+        'Low Poly Farm' | лайков 379 | вершин 22,968 | ~2.4МБ | CC Attribution | rel=Y
+   37.0 | windmill-near-water-11523012f4424ff9acc9b9a3a7d46603
+        'Windmill near Water' | лайков 349 | вершин 37,029 | ~86.6МБ | CC Attribution [ANIM] | rel=Y
+   36.9 | windmill-92f751dab03e4a2792348a21b3673ec1
+        'Windmill' | лайков 265 | вершин 13,219 | ~447.6МБ | CC Attribution [ANIM] | rel=Y
+   36.8 | wheat-farm-at-sunset-a324ba0bdf95402ba61f153852dc3312
+        'Wheat Farm At Sunset' | лайков 209 | вершин 31,000 | ~4.6МБ | CC Attribution | rel=Y
+   36.5 | farm-village-stylized-medieval-farm-ec7d278b163a4afdbe7b210d6c2b7715
+        'Farm Village – Stylized Medieval Farm' | лайков 98 | вершин 1,422,901 | ~135.4МБ | CC Attribution [ANIM] | rel=Y
+   35.9 | village-town-assets-adf2e5a787804ffcaaa1ad6d541278d5
+        'Village / Town Assets' | лайков 786 | вершин 264,887 | ~17.4МБ | CC Attribution | rel=n
+
+=== 38. Свая/док ===
+   36.7 | docked-venetian-boat-low-poly-from-scan-free-53af885edaf044ac8d375b29305fe9ac
+        'Docked venetian boat - low poly from scan - free' | лайков 169 | вершин 10,320 | ~49.1МБ | CC Attribution | rel=Y
+   36.5 | titan-docked-165153ef35f548219be4b26bf599a5f7
+        'Titan Docked' | лайков 93 | вершин 19,099 | ~61.3МБ | CC Attribution | rel=Y
+   36.4 | rustic-wooden-dock-a2d3be37c4184bc79480912a625a50f1
+        'Rustic Wooden Dock' | лайков 83 | вершин 12,526 | ~16.2МБ | CC Attribution | rel=Y
+   36.0 | froggie-pie-by-lemonscribs-41e0a74b920f4934ade4e420ee1cd48c
+        'Froggie Pie!! by Lemonscribs' | лайков 925 | вершин 12,363 | ~1.8МБ | CC Attribution | rel=n
+   35.9 | greenland-dock-mooring-post-23f5c3552c5e4cd783e1fafb2f704a91
+        'Greenland Dock Mooring Post' | лайков 24 | вершин 499,850 | ~39.9МБ | CC Attribution | rel=Y
+   35.8 | st-katharine-docks-bollard-c4c3548d6aab46c9ae40a2c86ea01c3f
+        'St Katharine Docks Bollard' | лайков 17 | вершин 499,788 | ~41.0МБ | CC Attribution | rel=Y
+
+=== 39. Химзавод/завод ===
+   37.5 | industrial-buildings-set-low-poly-models-e0b0d0342be24e6c923319991a2a4d3d
+        'Industrial Buildings Set - Low poly models' | лайков 1322 | вершин 22,173 | ~21.1МБ | CC Attribution | rel=Y
+   37.5 | old-industrial-building-0dafa7aaadfd4666bb4a32776c84b14e
+        'Old Industrial Building' | лайков 982 | вершин 36,280 | ~92.2МБ | CC Attribution | rel=Y
+   37.3 | abandoned-factory-c08537c06acd46bba24ad8251bcdf941
+        'Abandoned factory' | лайков 660 | вершин 129,978 | ~35.2МБ | CC Attribution | rel=Y
+   36.5 | psx-industrial-pack-12cb749961974f94a4063e67dafb2d76
+        'PSX Industrial Pack' | лайков 900 | вершин 4,825 | ~1.3МБ | CC Attribution | rel=Y
+   36.2 | factory-low-poly-7d3bc4d7ce6d48d9986a664d48f3cca1
+        'Factory Low-Poly' | лайков 492 | вершин 3,524 | ~188.9МБ | CC Attribution | rel=Y
+   36.0 | construction-site-asset-pack-a6cccf5af6514f2f9289beeead38fe1b
+        'Construction Site Asset Pack' | лайков 1064 | вершин 14,085 | ~123.9МБ | CC Attribution | rel=n
+
+=== 40. Подстанция/трансформатор ===
+   37.2 | power-lines-electric-transformer-8560cc18ba4a443096e94584d215dea5
+        'Power Lines - Electric Transformer' | лайков 526 | вершин 99,404 | ~6.4МБ | CC Attribution | rel=Y
+   36.9 | electrical-substation-drone-scan-fd01521490ec4cabba4c89d113fdde23
+        'Electrical Substation [Drone Scan]' | лайков 247 | вершин 20,330 | ~88.4МБ | CC Attribution | rel=Y
+   36.7 | optimus-prime-jetpower-ececc52856864e15b477163725a35e12
+        'Optimus Prime Jetpower' | лайков 173 | вершин 13,011 | ~6.3МБ | CC Attribution | rel=Y
+   36.7 | power-transformer-building-roof-top-electricity-3d4e139c064143ee891caa01dc3c0213
+        'Power transformer Building roof top Electricity' | лайков 170 | вершин 5,102 | ~11.3МБ | CC Attribution | rel=Y
+   36.6 | soviet-electrical-substation-old-687f2d25e1e24d1386b4cbd3f7986eb6
+        'Soviet Electrical Substation Old' | лайков 124 | вершин 92,769 | ~51.7МБ | CC Attribution | rel=Y
+   36.4 | power-transformer-electrical-substation-3148acbe83a14abd8c3bf5c3b4b3f57a
+        'Power Transformer Electrical Substation' | лайков 71 | вершин 1,827,797 | ~130.5МБ | CC Attribution | rel=Y
+
+=== 41. Контейнер морской ===
+   37.5 | container-pack-0d416a9bcfc14978aa50e80281dfe9a5
+        'Container Pack' | лайков 1083 | вершин 223,679 | ~644.0МБ | CC Attribution | rel=Y
+   37.4 | classic-shipping-container-free-gameready-772f4be391a245f699c54e6cf157c58d
+        'Classic Shipping Container (Free/Gameready)' | лайков 861 | вершин 9,075 | ~12.3МБ | CC Attribution | rel=Y
+   37.2 | apocalypse-scene-shipping-container-port-e7a7c37fae2246fea091e5139dfde925
+        'Apocalypse Scene. Shipping container port' | лайков 547 | вершин 57,305 | ~26.1МБ | CC Attribution | rel=Y
+   37.2 | container-ship-aaa41cca946b4a08bc08cf692b7757be
+        'Container Ship' | лайков 446 | вершин 101,260 | ~33.8МБ | CC Attribution | rel=Y
+   37.1 | freight-shipping-container-rusted-2b787d1a02174d0bbca9eac34eb3a486
+        'Freight shipping container - Rusted' | лайков 427 | вершин 5,768 | ~93.8МБ | CC Attribution | rel=Y
+   37.0 | container-scan-no-8-f237d79d2a934a7589b9d9f1bdc42638
+        'Container scan No. 8' | лайков 294 | вершин 55,135 | ~22.1МБ | CC Attribution | rel=Y
+
+=== 42. Ящик военный ===
+   37.4 | military-character-kit-1-1-cc0-bf37b98b99534ed2b5eb4507f0564e1d
+        'Military Character Kit 1.1 (CC0)' | лайков 834 | вершин 721,998 | ~41.5МБ | CC Attribution | rel=Y
+   37.4 | military-landvehicle-kit-1-2-cc0-91f495435f624d8b97a768f692aa6ce9
+        'Military Landvehicle Kit 1.2 (CC0)' | лайков 780 | вершин 1,771,495 | ~133.1МБ | CC Attribution | rel=Y
+   37.2 | military-truck-1-2-ton-5d19c751b12849eeb390d637b2b686a1
+        'Military Truck 1/2 Ton' | лайков 557 | вершин 9,604 | ~5.0МБ | CC Attribution | rel=Y
+   37.1 | simple-wooden-crates-type-c-18c4b24cec7948a7930a3bc3ef1b0c33
+        'Simple Wooden Crates Type C' | лайков 397 | вершин 17,255 | ~60.6МБ | CC Attribution | rel=Y
+   37.1 | ammo-boxes-pack-low-poly-game-ready-bb1f5649dfa74315977e9706d5079a6f
+        'Ammo Boxes Pack (low-poly, game-ready)' | лайков 379 | вершин 5,364 | ~6.7МБ | CC Attribution | rel=Y
+   36.9 | ammo-box-remington-xleanbore-45-acp-97d78683f9024a7d9d6f87aa5e130c83
+        'Ammo box Remington XLEANBORE 45 ACP' | лайков 273 | вершин 75,906 | ~107.8МБ | CC Attribution | rel=Y
+
+=== 43. Палатка/бивак ===
+   37.4 | military-tactical-suit-lowpolygameready-ef698ce36b1545a78ce592dd3db4c7ed
+        'Military tactical suit (LowPolyGameReady)' | лайков 826 | вершин 16,207 | ~126.5МБ | CC Attribution [ANIM] | rel=Y
+   37.1 | tent-military-e06d68ead08a4c44bfd5f826ecca4987
+        'Tent_Military' | лайков 361 | вершин 19,436 | ~9.3МБ | CC Attribution | rel=Y
+   36.9 | top-down-low-poly-medieval-camp-65ccfee9ef124bd98f7c402c485e9049
+        'Top down low poly medieval camp' | лайков 270 | вершин 61,550 | ~113.7МБ | CC Attribution | rel=Y
+   36.9 | camp-props-dfdaa75f24cb4d1eb1916834c0477af1
+        'Camp Props' | лайков 254 | вершин 538,097 | ~98.8МБ | CC Attribution | rel=Y
+   36.9 | tent-441936f01497461cb226624da9a168db
+        'Tent' | лайков 225 | вершин 8,462 | ~7.6МБ | CC Attribution | rel=Y
+   36.7 | modern-camping-tent-3f624d58d582430595179bdf9a156be3
+        'Modern Camping Tent' | лайков 147 | вершин 18,184 | ~4.0МБ | CC Attribution | rel=Y
+
+=== 44. Зиплайн/скалодром ===
+   35.9 | weisse-wand-mountain-peek-2517-m-8257-ft-cddef5cc80bc4aab8be65b38c29987fa
+        'Weisse Wand Mountain peek 2517 m 8257 ft' | лайков 743 | вершин 223,112 | ~102.8МБ | CC Attribution | rel=n
+   35.6 | medieval-steps-dinan-9229ddcda83d4461a762d83e88ba493e
+        'Medieval Steps - Dinan' | лайков 431 | вершин 443,945 | ~48.0МБ | CC Attribution | rel=n
+   35.6 | collapsed-gothic-chapel-ruin-993a5bada2bd4f34846051f497eb38b3
+        'Collapsed Gothic Chapel Ruin' | лайков 402 | вершин 909,208 | ~125.8МБ | CC Attribution | rel=n
+   35.4 | nike-react-presto-running-shoes-c9b878b60d524413becd63dae298b027
+        'NIKE REACT PRESTO RUNNING SHOES' | лайков 256 | вершин 126,954 | ~27.0МБ | CC Attribution | rel=n
+   35.3 | sonic-zipline-3e1ef67fb4f947a0bedae9036169bd73
+        'SONIC ZIPLINE' | лайков 5 | вершин 8,658 | ~1.3МБ | CC Attribution | rel=Y
+   35.2 | rope-course-11c417737bd541299f8de68a09f80946
+        'Rope course' | лайков 4 | вершин 260,538 | ~35.1МБ | CC Attribution | rel=Y
+
+=== 45. Сейф/шкаф ===
+   37.1 | vault-door-20d25f3bae24417a9b6cc5ba690c62f5
+        'Vault Door' | лайков 362 | вершин 8,470 | ~99.0МБ | CC Attribution [ANIM] | rel=Y
+   36.9 | rusty-metal-warehouse-shelving-ccc250d7e54e4e4399ca3a8c2b477020
+        'Rusty Metal Warehouse Shelving' | лайков 261 | вершин 16,870 | ~17.7МБ | CC Attribution | rel=Y
+   36.9 | metal-cabinet-cc5b9909588c45a48f44df00b5a6de83
+        'Metal Cabinet' | лайков 236 | вершин 9,453 | ~14.2МБ | CC Attribution | rel=Y
+   36.8 | metal-storage-cabinet-4d49691a269745cabe0e1d5c1c3bef9b
+        'Metal Storage Cabinet' | лайков 210 | вершин 5,910 | ~3.2МБ | CC Attribution | rel=Y
+   36.0 | metal-cabinet-8fcdd67e60284665afe48710d0087fd2
+        'Metal Cabinet' | лайков 328 | вершин 4,194 | ~47.3МБ | CC Attribution | rel=Y
+   36.0 | 90s-retro-office-pack-dadca97505214b9481d35e22c48e18df
+        '90s Retro Office Pack' | лайков 1183 | вершин 25,504 | ~53.9МБ | CC Attribution | rel=n
+
+=== 46. Гараж-ракушка ===
+   37.0 | garage-roof-metal-frame-trusses-and-tiles-4cc44fc1b4994744ba15094bb52047c4
+        'Garage roof metal frame trusses and tiles' | лайков 333 | вершин 129,476 | ~15.0МБ | CC Attribution | rel=Y
+   36.8 | metal-storage-cabinet-4d49691a269745cabe0e1d5c1c3bef9b
+        'Metal Storage Cabinet' | лайков 210 | вершин 5,910 | ~3.2МБ | CC Attribution | rel=Y
+   36.8 | dirty-metal-garage-doors-04d7e0fc5aa4442290a1fda78880d7e5
+        'Dirty metal garage doors' | лайков 207 | вершин 11,740 | ~53.2МБ | CC Attribution | rel=Y
+   36.8 | commercial-front-with-garage-door-philippines-a1ecd9e87c95444dbff19cfb82c4020b
+        'Commercial Front With Garage Door, Philippines' | лайков 183 | вершин 35,741 | ~12.2МБ | CC Attribution | rel=Y
+   36.5 | metal-garage-roofing-carport-3bee1e6181e24c87b0284e55923bc15e
+        'Metal Garage Roofing, Carport' | лайков 94 | вершин 345,683 | ~44.5МБ | CC Attribution | rel=Y
+   36.1 | warehouse-lowpoly-garage-carport-6a41040d37d04f2db74412013072f46f
+        'warehouse lowpoly Garage carport' | лайков 36 | вершин 5,876 | ~0.6МБ | CC Attribution | rel=Y
+
+=== 47. Колонка бензиновая старая ===
+   36.5 | vintage-gas-pump-7c188bdd8a8d4b9c8f5f6652009bd18c
+        'Vintage Gas Pump' | лайков 104 | вершин 43,167 | ~48.2МБ | CC Attribution | rel=Y
+   36.5 | vintage-gas-station-10812390a8ca490881c2ea0d2249de57
+        'Vintage Gas Station' | лайков 92 | вершин 11,613 | ~35.8МБ | CC Attribution | rel=Y
+   36.1 | shell-self-service-gas-pump-4096px-4c6112baf2ff4d45aceaaf95bcf352e9
+        'Shell Self-Service Gas Pump - 4096px²' | лайков 42 | вершин 17,575 | ~43.3МБ | CC Attribution | rel=Y
+   36.1 | gas-station-petrol-pump-777b6f55e7584abeab2eb59b6b7fd06d
+        'Gas Station / PETROL PUMP' | лайков 37 | вершин 331,222 | ~40.7МБ | CC Attribution | rel=Y
+   36.0 | gas-pump-b76163947c394e86b5c71c93bfa0f171
+        'Gas Pump' | лайков 32 | вершин 15,671 | ~100.8МБ | CC Attribution | rel=Y
+   36.0 | pompe-total-gas-pump-69e3ffed06e2445eb4317b17a767d23b
+        'Pompe Total , gas pump' | лайков 28 | вершин 698,843 | ~39.7МБ | CC Attribution | rel=Y
+
+=== 48. Велосипед ===
+   37.2 | classic-bicycle-lowpoly-game-ready-da6507928c0c4a5c8776008cdb9f747e
+        'Classic Bicycle | LowPoly | Game ready' | лайков 461 | вершин 10,735 | ~45.3МБ | CC Attribution | rel=Y
+   37.1 | santa-cruz-v10-downhill-mountain-bicycle-65e16e9785de4a019e35f599e47c9ee6
+        'Santa Cruz V10 Downhill Mountain Bicycle' | лайков 360 | вершин 309,577 | ~103.8МБ | CC Attribution | rel=Y
+   37.0 | bicycle-25aa85eeba944baea33ce5cde985ca49
+        'Bicycle' | лайков 319 | вершин 11,183 | ~11.6МБ | CC Attribution | rel=Y
+   36.9 | vintage-bicycle-1795f6e907634afda88fdaf45f67b279
+        'Vintage Bicycle' | лайков 274 | вершин 26,768 | ~33.9МБ | CC Attribution | rel=Y
+   36.0 | retro-bike-d9c4d3b44b2e4e4aa24e360c9830c0a1
+        'Retro  bike' | лайков 1146 | вершин 289,271 | ~24.1МБ | CC Attribution | rel=n
+   35.5 | coursework-draft-62344643241940929b3329020f545d04
+        'coursework draft' | лайков 311 | вершин 227,383 | ~17.6МБ | CC Attribution | rel=n
+
+=== 49. Мотоцикл ===
+   37.5 | scifi-motorcycle-project-mx-689d42690adf436fa781aee367d533e3
+        'Scifi Motorcycle Project_MX' | лайков 1739 | вершин 156,550 | ~125.2МБ | CC Attribution | rel=Y
+   36.7 | sidecar-motorcycle-dnepr-e432ce10cdc948bc9398cc40e0bd3880
+        'Sidecar_motorcycle_Dnepr' | лайков 153 | вершин 26,675 | ~88.8МБ | CC Attribution | rel=Y
+   36.0 | the-terminus-enforcer-283aa589cca54e03b3c2396179eabbe8
+        'The Terminus Enforcer' | лайков 1544 | вершин 79,093 | ~153.3МБ | CC Attribution | rel=n
+   36.0 | cyberpunk-bike-concept-design-99290272e69d4cd8a56af2d2e1274e0d
+        'Cyberpunk Bike Concept Design' | лайков 1119 | вершин 41,994 | ~41.5МБ | CC Attribution | rel=n
+   36.0 | lowpoly-city-street-pack-buildings-stylized-8e1ba8a437c4460eaaa643953eaf79d0
+        'LOWPOLY CITY STREET PACK BUILDINGS STYLIZED' | лайков 1059 | вершин 42,579 | ~19.3МБ | CC Attribution | rel=n
+   36.0 | spy-hypersport-158b48d550144451a59731720f63650a
+        'SPY-HYPERSPORT' | лайков 1823 | вершин 133,502 | ~79.4МБ | CC Attribution | rel=n
+
+=== 50. Плот/лодка рыбацкая ===
+   37.5 | gislinge-viking-boat-01098ad7973647a9b558f41d2ebc5193
+        'Gislinge Viking Boat' | лайков 1255 | вершин 15,398 | ~27.1МБ | CC Attribution | rel=Y
+   37.2 | fisher-boat-385b039e95754dca8d8c045ed0c515cf
+        'Fisher boat' | лайков 457 | вершин 5,260 | ~24.1МБ | CC Attribution | rel=Y
+   36.9 | fishing-boat-6e33005fba3542a2aa61e187321d465e
+        'Fishing Boat' | лайков 277 | вершин 15,265 | ~5.6МБ | CC Attribution | rel=Y
+   36.9 | svitzer-gelliswick-fishing-boat-3d-scan-172f7b2cddb942c4a6867e55bea4c47a
+        'Svitzer Gelliswick - Fishing boat 3D Scan' | лайков 239 | вершин 74,927 | ~37.7МБ | CC Attribution | rel=Y
+   36.9 | stylized-fishing-boat-eb459efb50d643a2b5112806e5530bef
+        'Stylized fishing boat' | лайков 235 | вершин 8,065 | ~38.5МБ | CC Attribution | rel=Y
+   36.9 | fishing-ship-game-ready-asset-f791868a8b5f4996a49a3c8cd99336f6
+        'Fishing Ship game-ready asset' | лайков 234 | вершин 12,006 | ~99.5МБ | CC Attribution | rel=Y

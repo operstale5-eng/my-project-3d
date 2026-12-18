@@ -241,7 +241,7 @@ export class LootManager {
     onLootGlbsLoaded(() => this.refreshMassLoot())
     // прогрев: первые ключи грузим сразу (лут виден с 1-го кадра
     // процедурным, GLB подменит его через секунды)
-    for (const k of ['ammo_9mm', 'ammo_rifle', 'firstaid', 'vest', 'helmet']) lootGlbModel(k)
+    for (const k of ['ammo_9mm', 'ammo_rifle', 'firstaid', 'firstaid_molle', 'vest', 'helmet', 'milcrate', 'foodpack']) lootGlbModel(k)
   }
 
   /** v235.1: держатель массового лута — Group (в нём позиция предмета
@@ -377,6 +377,18 @@ export class LootManager {
       // не каждый спот используется (кроме гарантированных — v24:
       // фирменные точки локаций, например баржа-земснаряд в карьере)
       if (!s.guaranteed && this.rand() < 0.22) continue
+      // v248 «ЛУТ ПОЛЬЗОВАТЕЛЯ»: военные споты в 1 случае из 3 —
+      // декоративный ящик-припас PH (61.3) + рядом «долгие припасы»
+      // (66.3) — не вместо лута, а декорацией военных точек
+      if (s.tier === 'military' && this.rand() < 0.33) {
+        this.spawn({ kind: 'prop', id: 'milcrate', amount: 1 } as LootItem, s.x, s.y, s.z, s.tier)
+        if (this.rand() < 0.6) {
+          const fa = this.rand() * Math.PI * 2
+          this.spawn({ kind: 'prop', id: 'foodpack', amount: 1 } as LootItem,
+            s.x + Math.cos(fa) * 0.8, s.y, s.z + Math.sin(fa) * 0.8, s.tier)
+        }
+        continue
+      }
       const item = makeLootItem(s.tier, this.rand)
       this.spawn(item, s.x, s.y, s.z, s.tier)
     }
@@ -396,6 +408,8 @@ export class LootManager {
       // v37 «ЗАПАДНЯ»: диск-мина с усиками-датчиками (лежащий
       // в луте вариант: заметен, но без LED — LED только у
       // поставленной в мире мины)
+      // v249.3: GLB-мина (landmine, SF); фолбэк — диск v37
+      mesh = this.massModel(lootGlbModel('mine'), () => {
       const g = new THREE.Group()
       const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.07, 10), this.mat(0x4a5a3a))
       disc.position.y = 0.045
@@ -407,8 +421,8 @@ export class LootManager {
         whisker.rotation.set(Math.sin(ang) * 0.5, 0, Math.cos(ang) * 0.5)
         g.add(whisker)
       }
-      mesh = g
-      mesh.rotation.y = this.rand() * Math.PI * 2
+      return g
+      })
     } else if (item.kind === 'heal' && item.id === 'mushroom') {
       // v50 «ГРИБ»: семейка трёх грибов (белый/подберёзовик/лисичка)
       // растёт ИЗ ЗЕМЛИ (не бокс на 0.18 м): кольцо — у самой земли
@@ -435,6 +449,8 @@ export class LootManager {
     } else if (item.kind === 'drone') {
       // v63 «ФИЛИН»: компактный квадрокоптер в луте — корпус,
       // 4 руки с дисками-винтами, объектив, LED
+      // v249.3: GLB-дрон (drone, SF); фолбэк — квадрокоптер v63
+      mesh = this.massModel(lootGlbModel('drone'), () => {
       const g = new THREE.Group()
       const dark = this.mat(0x23282e)
       const grey = this.mat(0x3a4048)
@@ -459,8 +475,8 @@ export class LootManager {
       const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), this.mat(0x30ff60))
       led.position.set(0, 0.06, 0.17)
       g.add(led)
-      mesh = g
-      mesh.rotation.y = this.rand() * Math.PI * 2
+      return g
+      })
     } else if (item.kind === 'pnv') {
       // v38 «СОВА»: очки-прибор — два тубуса с объективами
       // и мостиком (лежит, как бинокль — сосед по оптике)
@@ -553,6 +569,7 @@ export class LootManager {
         switch (item.id) {
           case 'bandage': return buildBandage()
           case 'firstaid': return buildFirstaid()
+          case 'firstaid_molle': return buildFirstaid(0x5a6b4a)   // v249.2 (65.1) армейская
           case 'medkit': return buildMedkit()
           case 'energy': return buildEnergy()
           case 'painkiller': return buildPainkiller()

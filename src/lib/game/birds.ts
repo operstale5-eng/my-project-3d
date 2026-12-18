@@ -451,6 +451,12 @@ export class ButterflySystem {
   butterflies: Butterfly[] = []
   private scene: THREE.Scene
   private rand: () => number
+  /** v249 «БАБОЧКА ПОЛЬЗОВАТЕЛЯ» (выбор 50.1): Animated Flying
+   *  Butterfly Loop (SF CC-BY, 9,4К трис, клип полёта) — пока GLB
+   *  не пришёл, летают прежние процедурные Plane-крылья */
+  private hqProto: THREE.Group | null = null
+  private hqClip: THREE.AnimationClip | null = null
+  private mixers: THREE.AnimationMixer[] = []
 
   constructor(scene: THREE.Scene, rand: () => number) {
     this.scene = scene
@@ -493,10 +499,49 @@ export class ButterflySystem {
         wingR,
       })
     }
+    this.requestHQ()
+  }
+
+  /** v249: подменить Plane-крылья на HQ-скан (анимация полёта) */
+  private requestHQ(): void {
+    if (typeof window === 'undefined') return
+    import('./gltfLoaders').then(({ getGLTFLoader }) => {
+      getGLTFLoader().load('/models/fauna/butterfly.glb', g => {
+        try {
+          const root = g.scene
+          const b = new THREE.Box3().setFromObject(root)
+          const sz = b.getSize(new THREE.Vector3())
+          // масштаб к размаху ~9 см (как прежние), репивот в центр
+          root.scale.setScalar(0.09 / Math.max(sz.x, sz.y, sz.z))
+          const b2 = new THREE.Box3().setFromObject(root)
+          const c = b2.getCenter(new THREE.Vector3())
+          root.position.sub(c)
+          this.hqProto = root
+          this.hqClip = g.animations?.[0] ?? null
+          // подмена в живых бабочках
+          for (const bf of this.butterflies) {
+            for (const piv of [bf.wingL, bf.wingR]) piv.visible = false
+            const m = this.hqProto.clone(true)
+            m.name = 'butterfly_hq'
+            bf.group.add(m)
+            if (this.hqClip) {
+              const mix = new THREE.AnimationMixer(m)
+              mix.clipAction(this.hqClip).play()
+              this.mixers.push(mix)
+            }
+          }
+          console.log('[butterfly] v249 HQ-скан: подменено', this.butterflies.length, 'шт, клип:', this.hqClip?.name ?? '—')
+        } catch (e) {
+          console.warn('[butterfly] HQ fail:', (e as Error).message?.slice(0, 60))
+        }
+      }, undefined, () => { /* остаёмся процедурными */ })
+    })
   }
 
   update(dt: number, playerPos: THREE.Vector3) {
     const t = performance.now() * 0.001
+    // v249: анимация полёта HQ-бабочек (машет крыльями по клипу)
+    for (const mix of this.mixers) mix.update(dt)
     for (const bf of this.butterflies) {
       const distP = Math.hypot(bf.pos.x - playerPos.x, bf.pos.z - playerPos.z)
       if (distP > 70) { bf.group.visible = false; continue }

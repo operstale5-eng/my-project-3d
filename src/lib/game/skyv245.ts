@@ -1,32 +1,71 @@
-// v245 «ЗВЁЗДЫ И ЛУНА» — высококачественное ночное небо (репорт юзера:
-// «нам нужно скачать звёзды и луну высококачественные как наши модели»).
-// ЛУНА — NASA CGI Moon Kit (Thomas Flynn, CC-BY-4.0): сфера 51,6К трис
-// с текстурой кратеров NASA (упрощено из 1,03М трис, Draco). МЛЕЧНЫЙ
-// ПУТЬ — панорама Milky Way Skybox HDRI panorama (CC-BY-4.0): сфера
-// с эмиссивной фотопанорамой галактики. Оба — БЕЗ замены старых
-// процедурных звёзд v33 (900 точек остаются: панорама даёт ПОЛОСУ
-// галактики, точки — мерцание отдельных звёзд).
-// Маркеры для чек-скрипта: v245Sky, loadMoon, loadMilkyDome, moonHiQ.
+// v247 «НЕБО: ЛУНА И МЛЕЧНЫЙ ПУТЬ — НАСТОЯЩИЕ» (репорт юзера: «где луна
+// и млечный путь … я так и не увидел»).
+//
+// ЧТО БЫЛО НЕ ТАК (проверено зондом на реальных модулях, v247):
+//  1. ЛУНА. У NASA CGI Moon Kit (Thomas Flynn, CC-BY-4.0) БЛИЖНЯЯ
+//     сторона («моря») смотрит вдоль +X, а код разворачивал модель к
+//     камере стороной +Z → игроку показывали ОБРАТНУЮ сторону Луны,
+//     на которой «морей» почти нет — «ровный белый диск». Теперь
+//     модель повернута: +X → к камере, север (+Y) сверху.
+////  2. РАЗВЁРТКА ЛУНЫ. В moon.glb после упрощения 1,03М→51,6К трис и
+//     Draco развёртка атласа NASA разрушена (зонд: диск = «вязаный
+//     шум», VLM). Поэтому из ОРИГИНАЛЬНОЙ модели запечена обычная
+//     экваториальная карта /models/sky/moon_albedo.webp 4096×2048
+//     (scripts/v247_bake_src/bake.ts), луна — SphereGeometry + карта.
+//  3. МЛЕЧНЫЙ ПУТЬ. public/models/sky/milkyway.glb после конвертации
+//     v245 содержал МУСОР в буферах вершин (668 из 1677 координат —
+//     значения порядка 1e+27) — купол физически не мог нарисоваться.
+//     GLB больше не нужен: купол собирается из сферы + оригинальной
+//     панорамы Milky Way Skybox HDRI panorama (Aliaksandr.melas,
+//     CC-BY-4.0) — /models/sky/milkyway.webp.
+//  4. ЗИМА. Первая ночь матча — ЯСНАЯ (weather.ts: снегопад на старте
+//     днём, фронты возвращаются со второго дня) — иначе луну и
+//     галактику закрывал стартовый снеговой фронт.
+// Маркеры для чек-скрипта: v245Sky, v247Sky, loadMoon, loadMilkyDome, moonHiQ, milkyDome.
 import * as THREE from 'three'
-import { getGLTFLoader } from './gltfLoaders'
+
+/** настройки неба (зонд меняет на лету — игра оставляет по умолчанию) */
+export const SKY_TUNE = {
+  /** поворот модели луны вокруг Y: −90° = ближняя сторона (+X) к камере */
+  moonYaw: -Math.PI / 2,
+  /** яркость луны (множитель карты в линейном свете) */
+  moonI: 1.3,
+  /** яркость купола галактики */
+  milkyBoost: 1.5,
+  /** перевернуть купол (тёмная половина панорамы вверх) */
+  milkyFlip: false,
+}
 
 /** луна NASA на небе (null, пока GLB не догрузился) */
 let moonHiQ: THREE.Group | null = null
-/** купол Млечного Пути (null, пока GLB не догрузился) */
+/** купол Млечного Пути (null, пока текстура не догрузилась) */
 let milkyDome: THREE.Mesh | null = null
 /** состояние: 0 — не начали, 1 — грузится, 2 — готово/провал */
 let moonState = 0
 let milkyState = 0
+/** карта луны (готова = сфера собрана) */
+let moonTex: THREE.Texture | null = null
 
-/** мягкая радиальная текстура для гало луны (canvas, без внешних файлов) */
+/** азимут луны в игре (daycycle.moonDirAt: azim 3.70) — купол галактики
+ *  наклоняется так, чтобы полоса проходила над луной */
+const MOON_AZ = 3.70
+const DEG = Math.PI / 180
+
+/** мягкая радиальная текстура для гало луны (canvas, без внешних файлов).
+ *  v247: КОЛЬЦО вокруг лимба — спрайт (300 м) шире диска (радиус 92 м =
+ *  0,613 полуразмера спрайта), и прежний градиент «от центра» светил
+ *  ПОВЕРХ диска, заливая «моря» (зонд: контраст падал). Внутри 0,60
+ *  прозрачен, свечение — только снаружи лимба */
 function makeHaloTexture(): THREE.Texture {
   const cv = document.createElement('canvas')
   cv.width = cv.height = 128
   const c = cv.getContext('2d')!
   const grad = c.createRadialGradient(64, 64, 0, 64, 64, 64)
-  grad.addColorStop(0, 'rgba(255,255,255,0.9)')
-  grad.addColorStop(0.25, 'rgba(210,225,250,0.4)')
-  grad.addColorStop(0.6, 'rgba(180,205,240,0.12)')
+  grad.addColorStop(0, 'rgba(255,255,255,0)')
+  grad.addColorStop(0.6, 'rgba(255,255,255,0)')
+  grad.addColorStop(0.635, 'rgba(220,232,252,0.5)')
+  grad.addColorStop(0.72, 'rgba(190,212,244,0.2)')
+  grad.addColorStop(0.86, 'rgba(170,198,240,0.06)')
   grad.addColorStop(1, 'rgba(160,190,235,0)')
   c.fillStyle = grad
   c.fillRect(0, 0, 128, 128)
@@ -35,136 +74,118 @@ function makeHaloTexture(): THREE.Texture {
   return tex
 }
 
-/** загрузить луну и купол Млечного Пути (однократно, из /models/sky) */
+/** загрузить луну (однократно): сфера + запечённая карта NASA.
+ *  Геометрия — обычная SphereGeometry(96×64): развёртка стандартная
+ *  (u — долгота, v — широта, верх картинки = север), поэтому «вязаного
+ *  шума» от разрушенной развёртки GLB больше нет в принципе. */
 export function loadMoon(scene: THREE.Scene): void {
   if (moonState > 0 || typeof window === 'undefined') return
   moonState = 1
-  const loader = getGLTFLoader()
-  fetch('/models/sky/moon.glb')
-    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer() })
-    .then(buf => new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-      const tm = setTimeout(() => reject(new Error('parse timeout')), 60_000)
-      loader.parse(buf, '', g => { clearTimeout(tm); resolve(g as { scene: THREE.Group }) }, e => { clearTimeout(tm); reject(e) })
-    }))
-    .then(g => {
-      const root = g.scene
-      // модель радиусом ~10 → 92 (как прежний диск v33 на 1250 м)
-      root.scale.setScalar(92 / 10)
-      // материал: текстура кратеров, БЕЗ реакций на свет сцены —
-      // яркость рулит nightK через opacity/цвет ниже
-      root.traverse(o => {
-        const m = o as THREE.Mesh
-        if ((m as unknown as { isMesh?: boolean }).isMesh) {
-          m.castShadow = false
-          m.receiveShadow = false
-          m.frustumCulled = false
-          const mats = Array.isArray(m.material) ? m.material : [m.material]
-          for (const mat of mats) {
-            const std = mat as THREE.MeshStandardMaterial
-            std.transparent = true
-            std.opacity = 0
-            std.depthWrite = false
-            std.fog = false
-            // луна светится сама (эмиссив из текстуры базового цвета)
-            const tex = std.map ?? std.emissiveMap
-            if (tex) std.emissiveMap = tex
-            std.emissive = new THREE.Color(0xffffff)
-            std.emissiveIntensity = 1
-            std.toneMapped = false   // v246: кратеры без ACES-приглушения
-            std.userData.baseOpacity = 0.98
-          }
-        }
-      })
-      const grp = new THREE.Group()
-      grp.name = 'moonHiQ'
-      grp.add(root)
-      grp.visible = false
-      // v246 ФИКС «ЛУНУ НЕ ВИДЕЛ»: renderOrder −95 ставил сферу НИЖЕ
-      // полупрозрачных облаков (облака — 0, старая луна v33 жила на
-      // 1-4) — ночью луна пряталась за облачной пеленой. Луна — ВЕРХНИЙ
-      // слой неба (4, над «морями» v33), у каждого меша свой порядок
-      grp.renderOrder = 4
-      root.traverse(o => {
-        const m = o as THREE.Mesh
-        if ((m as unknown as { isMesh?: boolean }).isMesh) m.renderOrder = 4
-      })
-      // мягкое гало вокруг: ночное «сияние» луны, сглаживает переход
-      // к небу (аддитивный спрайт чуть больше сферы)
-      const haloMat = new THREE.SpriteMaterial({
-        map: makeHaloTexture(), color: 0xbdd0e8, transparent: true,
-        opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
-      })
-      const halo = new THREE.Sprite(haloMat)
-      halo.scale.setScalar(300)
-      halo.renderOrder = 3.5
-      halo.name = 'moonHalo'
-      halo.userData.baseOpacity = 0.34
-      grp.add(halo)
-      scene.add(grp)
-      moonHiQ = grp
-      moonState = 2
-      console.log('[v245Sky] луна NASA готова (51,6К трис)')
+  new THREE.TextureLoader().load('/models/sky/moon_albedo.webp', tex => {
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.anisotropy = 8
+    // материал: только карта кратеров, БЕЗ реакции на свет сцены
+    // (MeshBasic) — яркость рулит nightK через color/opacity ниже
+    const basic = new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, opacity: 0, depthWrite: false, fog: false, toneMapped: false,
     })
-    .catch(e => { moonState = 2; console.warn('[v245Sky] луна не загрузилась:', (e as Error).message?.slice(0, 80)) })
+    // радиус 92 на дистанции 1250 = угловой диск 8,4° (как прежде)
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(92, 96, 64), basic)
+    mesh.name = 'moonSphere'
+    mesh.frustumCulled = false
+    mesh.renderOrder = 4
+    // v247: БЛИЖНЯЯ сторона к камере (см. шапку). lookAt() группы
+    // разворачивает к камере +Z → точка (0°,0°) карты (+X сферы) → +Z,
+    // север (+Y) сверху: rotation.y = −90° переводит +X в +Z
+    mesh.rotation.y = SKY_TUNE.moonYaw
+    const root = new THREE.Group()
+    root.name = 'moonModel'
+    root.add(mesh)
+    const grp = new THREE.Group()
+    grp.name = 'moonHiQ'
+    grp.add(root)
+    grp.visible = false
+    // луна — ВЕРХНИЙ слой неба (4, над «морями» v33 и облаками)
+    grp.renderOrder = 4
+    // мягкое гало вокруг: ночное «сияние» луны
+    const haloMat = new THREE.SpriteMaterial({
+      map: makeHaloTexture(), color: 0xbdd0e8, transparent: true,
+      opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    })
+    const halo = new THREE.Sprite(haloMat)
+    halo.scale.setScalar(300)
+    halo.renderOrder = 3.5
+    halo.name = 'moonHalo'
+    haloMat.userData.baseOpacity = 0.34
+    grp.add(halo)
+    scene.add(grp)
+    moonHiQ = grp
+    moonTex = tex
+    moonState = 2
+    console.log('[v247Sky] луна готова: сфера 96×64 + карта NASA 4096×2048, ближняя сторона к камере')
+  }, undefined, () => {
+    moonState = 2
+    console.warn('[v245Sky] луна не загрузилась')
+  })
 }
 
-/** загрузить купол Млечного Пути (однократно) */
+/** направление «азимут/высота» в системе игры (как daycycle.moonDirAt) */
+function dirOf(az: number, el: number, out: THREE.Vector3): THREE.Vector3 {
+  return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el))
+}
+
+/** загрузить купол Млечного Пути (однократно): сфера + панорама */
 export function loadMilkyDome(scene: THREE.Scene): void {
   if (milkyState > 0 || typeof window === 'undefined') return
   milkyState = 1
-  const loader = getGLTFLoader()
-  fetch('/models/sky/milkyway.glb')
-    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer() })
-    .then(buf => new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-      const tm = setTimeout(() => reject(new Error('parse timeout')), 60_000)
-      loader.parse(buf, '', g => { clearTimeout(tm); resolve(g as { scene: THREE.Group }) }, e => { clearTimeout(tm); reject(e) })
-    }))
-    .then(g => {
-      let mesh: THREE.Mesh | null = null
-      g.scene.traverse(o => {
-        const m = o as THREE.Mesh
-        if (!mesh && (m as unknown as { isMesh?: boolean }).isMesh) mesh = m
-      })
-      const msh = mesh as THREE.Mesh | null
-      if (!msh) throw new Error('меш не найден')
-      // сфера радиусом 1 → 1380 (купол звёзд v33 на 1400)
-      msh.scale.setScalar(1380)
-      msh.frustumCulled = false
-      const mat = (Array.isArray(msh.material) ? msh.material[0] : msh.material) as THREE.MeshStandardMaterial
-      mat.transparent = true
-      mat.opacity = 0
-      mat.depthWrite = false
-      mat.fog = false
-      mat.side = THREE.BackSide   // панорама — ИЗНУТРИ сферы
-      // v246 ФИКС «МЛЕЧНЫЙ ПУТЬ НЕ УВИДЕЛ»: у панорамы из GLB НЕТ
-      // baseColor-карты — только emissiveTexture (так устроен исходник
-      // Milky Way Skybox HDRI). Прежний код копировал map→emissiveMap,
-      // но map=null, и emissiveMap перезаписывался пустым → купол был
-      // ТЁМНЫМ. Теперь: берём ту карту, что есть (emissiveMap уже
-      // назначен загрузчиком из GLB; если его нет — берём map)
-      if (!mat.emissiveMap && mat.map) { mat.emissiveMap = mat.map }
-      mat.emissive = new THREE.Color(0xffffff)
-      mat.emissiveIntensity = 2.4   // v246: полоса галактики ×72 ярче фона — поднимаем до «фото»
-      mat.color = new THREE.Color(0x000000)
-      mat.toneMapped = false   // фотопанорама без ACES-приглушения
-      const dome = new THREE.Group()
-      dome.name = 'milkyDome'
-      dome.add(msh)
-      dome.visible = false
-      dome.renderOrder = -97
-      scene.add(dome)
-      milkyDome = msh
-      milkyState = 2
-      console.log('[v245Sky] купол Млечного Пути готов')
+  new THREE.TextureLoader().load('/models/sky/milkyway.webp', tex => {
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.wrapS = THREE.RepeatWrapping
+    tex.anisotropy = 4
+    // аддитивный «свет» поверх неба и звёзд v33: панорама НЕ закрывает
+    // небо (чёрные области ничего не добавляют)
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex, side: THREE.BackSide, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
+      color: 0x000000,
     })
-    .catch(e => { milkyState = 2; console.warn('[v245Sky] Млечный Путь не загрузился:', (e as Error).message?.slice(0, 80)) })
+    const msh = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 40), mat)
+    msh.scale.setScalar(1380)   // купол звёзд v33 — 1400, небо — 1500
+    msh.frustumCulled = false
+    // ОРИЕНТАЦИЯ как в реальном небе ~56° с.ш.: полоса галактики —
+    // большой круг, поднятый до 63° над горизонтом в стороне луны;
+    // полюс полосы — вниз (−27°) к азимуту луны. Ось Y сферы (полюс
+    // панорамы) → n, ось X (центр панорамы, «балдж») → b
+    const n = dirOf(MOON_AZ, -27 * DEG, new THREE.Vector3())
+    const b = dirOf(MOON_AZ + 80 * DEG, 17 * DEG, new THREE.Vector3())
+    b.addScaledVector(n, -b.dot(n)).normalize()
+    const y = SKY_TUNE.milkyFlip ? n.clone().negate() : n.clone()
+    const basis = new THREE.Matrix4().makeBasis(b, y, new THREE.Vector3().crossVectors(b, y))
+    msh.quaternion.setFromRotationMatrix(basis)
+    // v247 ФИКС: в v245/v246 группа купола оставалась visible=false
+    // навсегда (видимость переключали у вложенного меша) — купол не
+    // рисовал ни одного кадра. Видимость ведёт сам меш, порядок тоже
+    // (renderOrder группы на детей не наследуется)
+    msh.renderOrder = -97
+    const dome = new THREE.Group()
+    dome.name = 'milkyDome'
+    dome.add(msh)
+    scene.add(dome)
+    milkyDome = msh
+    milkyState = 2
+    console.log('[v245Sky] купол Млечного Пути готов (сфера 64×40 + панорама 2048)')
+  }, undefined, () => {
+    milkyState = 2
+    console.warn('[v245Sky] Млечный Путь не загрузился')
+  })
 }
 
-/** каждый кадр: позиция/яркость луны и купола (вызывается из блока
- *  «НОЧНАЯ СМЕНА» game.ts, когда nightK > 0). Возвращает true, если
- *  луна-модель готова и нарисована (иначе рисует старый диск). */
+/** каждый кадр: позиция/яркость луны (вызывается из блока «НОЧНАЯ
+ *  СМЕНА» game.ts, когда nightK > 0). Возвращает true, если
+ *  луна-модель готова и нарисована (иначе рисует старый диск).
+ *  cloudK — облачность: в снегопад луна тусклее (но не пропадает). */
 export function updateMoonHiQ(
-  scene: THREE.Scene, camPos: THREE.Vector3, moonDir: THREE.Vector3, nightK: number,
+  scene: THREE.Scene, camPos: THREE.Vector3, moonDir: THREE.Vector3, nightK: number, cloudK = 0,
 ): boolean {
   if (moonState === 0) loadMoon(scene)
   if (!moonHiQ) return false
@@ -172,25 +193,23 @@ export function updateMoonHiQ(
   if (!moonHiQ.visible) return true
   moonHiQ.position.copy(camPos).addScaledVector(moonDir, 1250)
   moonHiQ.lookAt(camPos)
+  // за плотной облачностью луна «в молоке»: ×0.45 при снегопаде
+  const cloudy = Math.min(1, Math.max(0, (cloudK - 0.3) / 0.7))
+  const dim = 1 - 0.55 * cloudy
+  const mesh = moonHiQ.getObjectByName('moonSphere')
+  if (mesh) mesh.rotation.y = SKY_TUNE.moonYaw
   moonHiQ.traverse(o => {
-    // v246: гало (Sprite) и сфера — общий nightK, у каждого своя база
-    const base = (o.userData.baseOpacity as number) ?? null
-    if (base !== null) {
-      if ((o as THREE.Sprite).isSprite) {
-        const sm = (o as THREE.Sprite).material as THREE.SpriteMaterial
-        sm.opacity = base * nightK
-      }
+    if ((o as THREE.Sprite).isSprite) {
+      const sm = (o as THREE.Sprite).material as THREE.SpriteMaterial
+      sm.opacity = ((sm.userData.baseOpacity as number) ?? 0.34) * nightK * (1 - 0.4 * cloudy)
       return
     }
     const m = o as THREE.Mesh
-    if (!(m as unknown as { isMesh?: boolean }).isMesh) return
-    const mats = Array.isArray(m.material) ? m.material : [m.material]
-    for (const mat of mats) {
-      const std = mat as THREE.MeshStandardMaterial
-      std.opacity = ((std.userData.baseOpacity as number) ?? 0.98) * nightK
-      // v246: ярче к полуночи — кратеры читаются, но не «фонарь»
-      std.emissiveIntensity = 0.65 + 0.75 * nightK
-    }
+    if (!m.isMesh) return
+    const basic = m.material as THREE.MeshBasicMaterial
+    basic.opacity = 0.98 * nightK
+    // карта луны × яркость; на исходе ночи гаснет вместе с небом
+    basic.color.setScalar(SKY_TUNE.moonI * dim * (0.35 + 0.65 * nightK))
   })
   return true
 }
@@ -201,22 +220,19 @@ export function updateMilkyDome(
 ): boolean {
   if (milkyState === 0) loadMilkyDome(scene)
   if (!milkyDome) return false
-  const k = nightK * Math.max(0, 1 - 1.35 * cloudK)
-  milkyDome.visible = k > 0.03
+  // облака гасят галактику быстрее, чем луну: полоса — слабый свет
+  const k = nightK * Math.max(0, 1 - 1.35 * cloudK) * SKY_TUNE.milkyBoost
+  milkyDome.visible = k > 0.02
   if (!milkyDome.visible) return true
   milkyDome.position.copy(camPos)
-  const mat = (Array.isArray(milkyDome.material) ? milkyDome.material[0] : milkyDome.material) as THREE.MeshStandardMaterial
-  // v246: купол ЯРЧЕ (0.85→1.0, эмиссив 1.35) — панорама галактики
-  // читается и при лёгкой дымке, полоса не «проваливается»
-  mat.opacity = Math.min(1, 1.0 * k)
-  mat.emissiveIntensity = 2.4
-  // медленный дрейф купола — небо «живёт»
-  const parent = milkyDome.parent
-  if (parent) parent.rotation.y = performance.now() * 0.0000035
+  const mat = (Array.isArray(milkyDome.material) ? milkyDome.material[0] : milkyDome.material) as THREE.MeshBasicMaterial
+  mat.color.setScalar(k)
   return true
 }
 
 /** для тестов/зонда: готова ли луна */
 export function moonHiQReady(): boolean { return moonState === 2 && !!moonHiQ }
-/** для тестов/зондов: готов ли купол */
+/** для тестов/зонда: готов ли купол */
 export function milkyDomeReady(): boolean { return milkyState === 2 && !!milkyDome }
+/** для тестов/зонда: загрузилась ли карта 4096×2048 */
+export function moonTexReady(): boolean { return !!moonTex }

@@ -70,10 +70,8 @@ const NATURE_FILES: { key: string; file: string; scene?: number; winter?: boolea
   { key: 'stones_lod', file: 'stones_lod.glb' },         // 16К
   // v217: пни (stump_lod/stump2_lod) СНЯТЫ — остатки деревьев
   // ---- v198: СВЕЖИЕ 4K-СКАНЫ Sketchfab (базовые CC-BY) ----
-  // папоротники — массив подлеска (лёгкие, cutout-листва)
-  { key: 'fern_beech', file: 'fern_beech.glb' },         // 4К трис, скан
-  { key: 'fern_polypody', file: 'fern_polypody.glb' },   // 1.2К трис
-  { key: 'fern_grass', file: 'fern_grass.glb' },         // 2.1К трис
+  // v248: папоротники fern_beech/fern_polypody/fern_grass СНЯТЫ —
+  // юзер их ни разу не видел в игре (репорт), подлесок снова кусты
   // грибы 2K PBR — лесной декор (672 трис, группами у деревьев)
   { key: 'mushroom', file: 'mushroom.glb' },
   // камни-сканы 4K PBR — «герои» (1-3 на локацию, 55-67К трис)
@@ -86,6 +84,17 @@ const NATURE_FILES: { key: string; file: string; scene?: number; winter?: boolea
   // v217: пни-герои (stump/stump2) СНЯТЫ — «дерево без кроны,
   // срубленное дерево»: без леса не имеет смысла (репорт v217)
   { key: 'dead_branch', file: 'dead_branch.glb' },       // герой
+  // ---- v249 «ПРИРОДА ПОЛЬЗОВАТЕЛЯ» (Sketchfab CC-BY, выбор из
+  // каталога: 7.1 пень / 8.1 валежник / 9.1 мох-камень) ----
+  // зимний пень-скан (Stump in winter 01, 57К трис): «вернуть пень
+  // в лес» — герой-экземпляры у опушек, не для массы
+  { key: 'stump_sf', file: 'stump_winter.glb', winter: true },
+  // валежник (Pine Fallen Trunk Scan 02, 49К трис): лежащие стволы
+  // в чаще — вариация к v210 dry_branch_ph
+  { key: 'fallen_sf', file: 'fallen_trunk.glb' },
+  // мшистый камень у воды (Stone Oxy Moss Water, 239К→simplify 20%):
+  // герой-валун у ручьёв/берегов
+  { key: 'mossrock_sf', file: 'moss_stone.glb' },
   // ---- v244 «НОВОГОДНИЕ ЁЛКИ» (только зимний режим: winter=true) ----
   // №7 «Realistic fir trees pack» (LOLIPOP, CC-BY-4.0): ОДИН файл =
   // 4 сцены (по объёмной ёлке LOD0); плоские LOD3-билборды пака
@@ -100,6 +109,12 @@ const NATURE_FILES: { key: string; file: string; scene?: number; winter?: boolea
   // (emissive → «огоньки»), шары, звезда, подарки; 477К трис → только
   // одиночные экземпляры на площадях
   { key: 'xmas_tree', file: 'xmas_tree.glb', winter: true },
+  // v248 «ЁЛКА ПОЛЬЗОВАТЕЛЯ» (выбор 1.4): PolyHaven fir_tree_01, CC0,
+  // фотореалистичный скан 7,8М трис → simplify 4% = 226К трис, 8.7 МБ.
+  // ГЕРОЙ зимнего леса (рощицы у достопримечательностей): не для массы
+  // — 226К трис на экземпляр; клонится как xmas_tree (авторские
+  // материалы, без атласа — хвоя PH несёт нормали+AO в текстурах)
+  { key: 'fir_ph', file: 'fir_ph.glb', winter: true },
 ]
 
 interface NatureProto {
@@ -112,7 +127,18 @@ interface NatureProto {
   /** v179: упакованная статика (одна геометрия + атлас-материал) */
   packedGeo?: THREE.BufferGeometry
   packedMat?: THREE.MeshStandardMaterial
+  /** v247: нижняя точка исходника (м) — для установки «клона» на землю */
+  y0?: number
 }
+
+/** v247 «ГЕРОИ-КЛОНЫ»: эти ключи ставятся ОРИГИНАЛЬНОЙ сценой GLB со всеми
+ *  материалами автора, а не упаковкой. Нарядная ёлка несёт 8 материалов
+ *  (стальная мишура metalness 0.92, золотые шары 0.9, самосветящиеся
+ *  огоньки и звезда, подарки двух цветов), а упаковка сливает их в один
+ *  матовый MeshStandard (metalness 0, roughness 0.9, цвет вершинами) —
+ *  «не в исходном качестве». Геометрия та же (477К трис), рисуется
+ *  13-ю мешами вместо одного; экземпляров в мире два — площадям можно */
+const HERO_CLONE = new Set(['xmas_tree', 'fir_ph'])
 
 const protos = new Map<string, NatureProto>()
 let natPromise: Promise<boolean> | null = null
@@ -135,6 +161,8 @@ const natCbs: (() => void)[] = []
 // Аним-деревья в P0 НЕ нужны: они ставятся клонами после всего кита
 // (buildNatureInstance), свап масс-леса их не ждёт.
 const P0_KEYS = new Set(['bush_lod3', 'grass_lod', 'bush_lod2'])
+/** результат разбора GLB (GLTFLoader.parse): сцены + клипы */
+type GLTFParsed = { scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }
 /** v205: эти ключи — ПОЛНЫЕ сканы из v178-ссылок: атлас 2048 им
  *  положен обязательно (их ставим «как в исходнике»); и при
  *  упаковке им нужны нормали (полные сканы несут normalMap).
@@ -147,9 +175,13 @@ const P0_KEYS = new Set(['bush_lod3', 'grass_lod', 'bush_lod2'])
 // v246 «ЁЛКИ ПИКСЕЛЬНЫЕ»: пихты пакают в атлас 4096 — хвоя 2048²
 // (пересборка из 4K-исходника) + кора 1024² + нормали: полки атласа
 // 2048 больше не делит четыре сцены пака
+// v248 «ПОЛЬЗОВАТЕЛЬ НЕ ВИДЕЛ» (репорт: «Папоротник я никогда не
+// видел в этой игре»): fern_beech/fern_polypody/fern_grass СНЯТЫ из
+// кита вместе с рассадкой (каждый 3-й куст в подлеске был ими);
+// файлы остаются на диске на случай возврата. v207: полные сканы
+// birch_twist/tree_scan и oak_sf СНЯТЫ из кита по репорту юзера.
 const HD_KEYS = new Set(['bush_lod2', 'bush',
   'rock_moss', 'rock_moss2', 'stones', 'dead_branch',
-  'fern_beech', 'fern_polypody', 'fern_grass',
   'rock_sf_mossy', 'rock_sf_park', 'mushroom',
   'fir_large', 'fir_large2', 'fir_mid', 'fir_small'])
 const p0Cbs: (() => void)[] = []
@@ -323,6 +355,24 @@ function packShelf(
       } catch { /* хост не достался — прямоугольник прозрачный */ }
     }
     try { ctx.drawImage(it.tex.image as CanvasImageSource, x, y, w, h) } catch { /* битая картинка */ }
+    // v247 ФИКС «ПЛОТНЫЕ КАРТОЧКИ» (корень «сильно отличается от
+    // Sketchfab», «плоские/бумажные» кроны с v195): «хост-цвет» (заливка
+    // выше) делал весь прямоугольник НЕПРОЗРАЧНЫМ — source-over не
+    // трогает альфу фона под прозрачными иголками. Зонд: в атласе пака
+    // ёлок непрозрачны 31,3 % пикселей (= ровно площадь двух
+    // прямоугольников, промежуточной альфы 0) → alphaTest 0.4 не вырезал
+    // ничего: ветки-карточки рендерились плотными пластинами (зелёными,
+    // со снегом — белыми), а не хвоей. Третий проход destination-in
+    // возвращает альфу исходной текстуры, оставляя RGB пустот
+    // залитыми хост-цветом (мипы по-прежнему не темнеют кромкой).
+    // clip обязателен: destination-in «вне нарисованного» очищает ВЕСЬ
+    // канвас — без него затирались ранее уложенные текстуры (ёлки
+    // исчезали, оставались стволы — проверено зондом)
+    ctx.save()
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip()
+    ctx.globalCompositeOperation = 'destination-in'
+    try { ctx.drawImage(it.tex.image as CanvasImageSource, x, y, w, h) } catch { /* битая картинка */ }
+    ctx.restore()
     // v214 «НЕ БУМАГА В АТЛАСЕ»: квантование альфы полупрозрачных
     // (BLEND) лиственных текстур при упаковке в атлас. Корень «бумаги»
     // всех сессий: у BLEND-листвы альфа ~0.3-0.7 — мипы атласа
@@ -681,7 +731,34 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
   // v244 «ОГОНЬКИ»: гирлянда ёлки-героя светится (после fade-цепочки,
   // чтобы не затереть её onBeforeCompile)
   if (glowAny) applyGlow(mat, 2.4)
+  if (needsCutout) applyCutoutLod(mat, useSize)
   return { geo: merged, mat }
+}
+
+/** v247 «НЕ ТАЯТЬ ВДАЛИ» (следствие фикса альфы атласа): вырезанная
+ *  хвоя/листва на грубых мипах усредняет альфу — ветка с покрытием 30 %
+ *  на мип-уровне 6 даёт α≈0.3 < alphaTest 0.4 и ВЕСЬ карточный фрагмент
+ *  отбрасывается: зонд — ёлка 7 м держит силуэт до 120 м и исчезает
+ *  к 240 м (tree·d²: 3040 → 460 → 0). Решение стандартное для
+ *  alpha-tested листвы — порог мягче на грубых мипах: альфа
+ *  умножается на 1 + 0.35·(уровень мипа − 3). Уровень считается по
+ *  производным UV атласа (без textureQueryLod — его нет в GLSL ES 3.0) */
+function applyCutoutLod(mat: THREE.Material, atlasTexels: number): void {
+  const prevCompile = mat.onBeforeCompile
+  mat.onBeforeCompile = (shader, renderer) => {
+    prevCompile?.call(mat, shader, renderer)
+    shader.uniforms.uAtlasTexels = { value: atlasTexels }
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uAtlasTexels;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        #if defined( USE_ALPHATEST ) && defined( USE_MAP )
+          float natLod = log2(max(max(length(dFdx(vMapUv)), length(dFdy(vMapUv))) * uAtlasTexels, 1e-6));
+          diffuseColor.a = min(1.0, diffuseColor.a * (1.0 + 0.35 * max(0.0, natLod - 3.0)));
+        #endif`)
+  }
+  const prevKey = mat.customProgramCacheKey
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|natcut`
+  mat.needsUpdate = true
 }
 
 // ------------------------------------------------------------
@@ -736,7 +813,12 @@ function applyGlow(mat: THREE.Material, k: number): void {
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         if (vGlow > 0.001) {
           float glowTw = 0.78 + 0.22 * sin(uGlowTime * 2.4 + vGlowP.x * 2.3 + vGlowP.y * 3.9 + vGlowP.z * 1.7);
-          totalEmissiveRadiance += vColor * (vGlow * uGlowK * glowTw);
+          // v247 ФИКС «ЁЛКА-ГЕРОЙ ИСЧЕЗЛА»: в three r186 vColor — vec4
+          // (color_pars_fragment), а totalEmissiveRadiance — vec3:
+          // «+= vColor * …» не компилировалось (Shader Error 0,
+          // cannot convert vec4 → vec3) → материал нарядной ёлки
+          // падал целиком. Берём .rgb
+          totalEmissiveRadiance += vColor.rgb * (vGlow * uGlowK * glowTw);
         }`)
   }
   const prevKey = mat.customProgramCacheKey
@@ -749,8 +831,10 @@ function applyGlow(mat: THREE.Material, k: number): void {
 export const _debugPack = (o: THREE.Object3D) => { try { return packModel(o, false) } catch { return null } }
 
 /** грузить набор (однократно); false — вне браузера или все загрузились.
- *  winter — режим «ЗИМА» (в кит входят новогодние ёлки) */
-export function loadNatureKit(winter = false): Promise<boolean> {
+ *  winter — режим «ЗИМА» (в кит входят новогодние ёлки).
+ *  only — фильтр ключей (только для зонда v247: полный кит в 4-ГБ
+ *  песочнице не выживает; игра фильтр не передаёт) */
+export function loadNatureKit(winter = false, only?: (key: string) => boolean): Promise<boolean> {
   // v245 ФИКС «ЁЛКИ НЕ ПОЯВИЛИСЬ» (репорт юзера): кит — СИНГЛТОН,
   // но экран загрузки вызывает loadNatureKit() БЕЗ аргумента ещё в
   // меню — кит навсегда стартовал «летним» (34 модели), и winter-
@@ -793,9 +877,30 @@ export function loadNatureKit(winter = false): Promise<boolean> {
     const KIT_DEADLINE = 900_000
     const BATCH = 3
     // v244: зимние модели (ёлки) грузятся только в зимнем режиме
-    const files = NATURE_FILES.filter(f => !f.winter || winter)
+    const files = NATURE_FILES.filter(f => (!f.winter || winter) && (!only || only(f.key)))
     // v244: один файл — несколько сцен (fir_pack.glb) → байты качаем один раз
     const bufCache = new Map<string, ArrayBuffer>()
+    // v247 ФИКС «ОДИН АТЛАС НА ПАК» (v244 не срабатывал): каждая сцена
+    // пака парсилась ЗАНОВО из тех же байтов → свой комплект объектов
+    // текстур → атлас-кэш (sameTex) их не узнавал и строил четыре
+    // атласа 4096² + четыре атласа нормалей (≈0,7 ГБ VRAM на 4 ёлки;
+    // в 4-ГБ песочнице — падение вкладки). Теперь байты разбираются
+    // ОДИН раз на файл: все сцены делят объекты текстур, атлас один.
+    // Кэш локальный (живёт пока грузится кит) — разобранные сцены
+    // не удерживаются в памяти после упаковки
+    const parseCache = new Map<string, Promise<GLTFParsed>>()
+    const parseOnce = (file: string, buf: ArrayBuffer): Promise<GLTFParsed> => {
+      let p = parseCache.get(file)
+      if (!p) {
+        p = new Promise<GLTFParsed>((resolve, reject) => {
+          const fail = (e: unknown) => { parseCache.delete(file); reject(e) }
+          const tm = setTimeout(() => fail(new Error('parse timeout ' + (MODEL_TIMEOUT / 1000) + 's')), MODEL_TIMEOUT)
+          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as unknown as GLTFParsed) }, e => { clearTimeout(tm); fail(e) })
+        })
+        parseCache.set(file, p)
+      }
+      return p
+    }
     const loadOne = async ({ key, file, scene }: { key: string; file: string; scene?: number }): Promise<void> => {
       const _s = performance.now()
       try {
@@ -806,10 +911,7 @@ export function loadNatureKit(winter = false): Promise<boolean> {
           buf = await res.arrayBuffer()
           bufCache.set(file, buf)
         }
-        const g = await new Promise<{ scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }>((resolve, reject) => {
-          const tm = setTimeout(() => reject(new Error('parse timeout ' + (MODEL_TIMEOUT / 1000) + 's')), MODEL_TIMEOUT)
-          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
-        })
+        const g = await parseOnce(file, buf)
         report('load ok: ' + key)
         console.log('[nature-dbg] load ok', key, ((performance.now() - _s) / 1000).toFixed(1) + 's')
         // v244: сцена файла по номеру (пак ёлок: 4 сцены в одном GLB)
@@ -820,9 +922,10 @@ export function loadNatureKit(winter = false): Promise<boolean> {
           group: root,
           h: Math.max(0.01, size.y),
           r: Math.max(0.2, Math.max(size.x, size.z) * 0.5),
+          y0: bb.min.y,
           clip: g.animations[0] ?? null,
         }
-        if (!p.clip) {
+        if (!p.clip && !HERO_CLONE.has(key)) {
           try {
             // v186: трава/кусты — с дистанционным фейдом (120-150 м)
             const fade = key.startsWith('grass') || key.startsWith('bush')
@@ -905,6 +1008,8 @@ function loadWinterExtra(baseOk: boolean): Promise<boolean> {
     const loader = getGLTFLoader()
     const files = NATURE_FILES.filter(f => f.winter)
     const bufCache = new Map<string, ArrayBuffer>()
+    // v247: разбор один раз на файл (см. loadNatureKit)
+    const parseCache = new Map<string, Promise<GLTFParsed>>()
     let ok = 0
     for (let i = 0; i < files.length; i++) {
       const { key, file, scene } = files[i]
@@ -917,15 +1022,18 @@ function loadWinterExtra(baseOk: boolean): Promise<boolean> {
           buf = await res.arrayBuffer()
           bufCache.set(file, buf)
         }
-        const g = await new Promise<{ scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }>((resolve, reject) => {
-          const tm = setTimeout(() => reject(new Error('parse timeout')), 60_000)
-          loader.parse(buf, '', gg => { clearTimeout(tm); resolve(gg as { scene: THREE.Group; scenes?: THREE.Group[]; animations: THREE.AnimationClip[] }) }, e => { clearTimeout(tm); reject(e) })
+        const g = await new Promise<GLTFParsed>((resolve, reject) => {
+          const cached = parseCache.get(file)
+          if (cached) { cached.then(resolve, reject); return }
+          const fail = (e: unknown) => { parseCache.delete(file); reject(e) }
+          const tm = setTimeout(() => fail(new Error('parse timeout')), 60_000)
+          loader.parse(buf, '', gg => { clearTimeout(tm); const r = gg as unknown as GLTFParsed; parseCache.set(file, Promise.resolve(r)); resolve(r) }, e => { clearTimeout(tm); fail(e) })
         })
         const root: THREE.Group = scene !== undefined ? (g.scenes?.[scene] ?? g.scene) : g.scene
         const bb = new THREE.Box3().setFromObject(root)
         const size = bb.getSize(new THREE.Vector3())
-        const p: NatureProto = { group: root, h: Math.max(0.01, size.y), r: Math.max(0.2, Math.max(size.x, size.z) * 0.5), clip: g.animations[0] ?? null }
-        const pk = packModel(root, false, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
+        const p: NatureProto = { group: root, h: Math.max(0.01, size.y), r: Math.max(0.2, Math.max(size.x, size.z) * 0.5), y0: bb.min.y, clip: g.animations[0] ?? null }
+        const pk = HERO_CLONE.has(key) ? null : packModel(root, false, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
         if (pk) { p.packedGeo = pk.geo; p.packedMat = pk.mat }
         protos.set(key, p)
         ok++
@@ -997,7 +1105,7 @@ export const placeStats = { calls: 0, falseNoProto: 0, falsePoolFull: 0, ok: 0 }
 /** v193 ДЕБАГ: статус прототипов (packed?) для живой консоли */
 export function natureProtoStatus(): Record<string, { packed: boolean; h: number }> {
   const out: Record<string, { packed: boolean; h: number }> = {}
-  for (const [k, p] of protos) out[k] = { packed: !!p.packedGeo, h: Math.round(p.h) }
+  for (const [k, p] of protos) out[k] = { packed: !!p.packedGeo || (HERO_CLONE.has(k) && !!p.group), h: Math.round(p.h) }
   return out
 }
 
@@ -1008,6 +1116,25 @@ export function placeNatureInstanced(
 ): boolean {
   const p = protos.get(key)
   placeStats.calls++
+  // v247: герой-клон — оригинальная сцена (материалы автора), см. HERO_CLONE
+  if (p?.group && HERO_CLONE.has(key)) {
+    const s = heightM / p.h
+    const c = p.group.clone(true)
+    c.name = 'hero:' + key
+    c.position.set(x, groundY - sink - (p.y0 ?? 0) * s, z)
+    c.scale.setScalar(s)
+    c.rotation.y = yaw ?? Math.random() * Math.PI * 2
+    c.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      m.castShadow = heightM > 2.5
+      m.receiveShadow = false
+      m.frustumCulled = true
+    })
+    scene.add(c)
+    placeStats.ok++
+    return true
+  }
   if (!p?.packedGeo || !p?.packedMat) { placeStats.falseNoProto++; return false }
   const cell = cellIndex(x, z)
   let cells = instPools.get(key)

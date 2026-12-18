@@ -141,7 +141,7 @@ console.log('[assets] копирование моделей...')
 // интегрированы в игру — в resources.neu им не место; копируем
 // игровые каталоги явно, чтобы свежескачанное не раздувало зип
 // v245 «ЗВЁЗДЫ И ЛУНА»: + sky (moon.glb, milkyway.glb)
-for (const d of ['items', 'nature', 'weapons', 'wrecks', 'vehicles', 'props', 'fauna', 'anims', 'draco', 'sky']) {
+for (const d of ['items', 'nature', 'weapons', 'wrecks', 'vehicles', 'props', 'fauna', 'anims', 'draco', 'sky', 'buildings']) {
   // v236-ФИКС: Swat.fbx лежит в корне public/models — солдат (тело
   // игрока в 3-м лице, боты) не попадал в десктоп-сборку и bundle
   { const s = path.join(ROOT, 'public/models/Swat.fbx'); if (existsSync(s)) cpSync(s, path.join(OUT, 'models/Swat.fbx')) }

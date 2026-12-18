@@ -70,7 +70,10 @@ let colliderGrid: Map<number, Collider[]> = new Map()
 export function buildColliderGrid(colliders: Collider[]) {
   colliderGrid = new Map()
   for (const c of colliders) {
-    const ext = (c.hx ?? c.r ?? 0.5) + 2
+    // v249.3: вытянутые боксы (гаражи-ряд 10×24 м, ангар): раньше
+    // экстент брался только по hx — дальние клетки по Z не получали
+    // коллайдер, и сквозь торец ряда можно было пройти
+    const ext = Math.max(c.hx ?? 0, c.hz ?? 0, c.r ?? 0.5) + 2
     const gx0 = Math.floor((c.cx - ext) / CELL), gx1 = Math.floor((c.cx + ext) / CELL)
     const gz0 = Math.floor((c.cz - ext) / CELL), gz1 = Math.floor((c.cz + ext) / CELL)
     for (let gx = gx0; gx <= gx1; gx++) {
@@ -96,7 +99,7 @@ export function collidersNear(x: number, z: number): Collider[] {
  *  отрисованного дерева — слепых «капсул Unity» больше нет */
 export function addCollidersToGrid(cols: Collider[]): void {
   for (const c of cols) {
-    const ext = (c.hx ?? c.r ?? 0.5) + 2
+    const ext = Math.max(c.hx ?? 0, c.hz ?? 0, c.r ?? 0.5) + 2
     const gx0 = Math.floor((c.cx - ext) / CELL), gx1 = Math.floor((c.cx + ext) / CELL)
     const gz0 = Math.floor((c.cz - ext) / CELL), gz1 = Math.floor((c.cz + ext) / CELL)
     for (let gx = gx0; gx <= gx1; gx++) {

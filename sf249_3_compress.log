@@ -1,0 +1,41 @@
+[готово] amanita
+[нет сырья] an2
+[ok] backpack_soviet           40.1 →   1.92 МБ tris 15К tex≤4096 items/  resize
+[нет сырья] boar_anim
+[готово] bus_stop_soviet
+[ok-anim] carousel_xmas             18.1 →   2.68 МБ tris 81К tex≤2048 buildings/  
+[ok] dnepr_sidecar             88.8 →   2.31 МБ tris 52К tex≤4096 vehicles/  resize
+[нет сырья] drone
+[ok] farm_set                   4.3 →   0.26 МБ tris 48К tex≤64 props/  
+[ok] fire_lookout              66.2 →   2.28 МБ tris 1000К tex≤1 buildings/  simplify 0.1
+[нет сырья] fisher_boat
+[ok-anim] fishing_rod               23.5 →   1.04 МБ tris 23К tex≤4096 items/  resize
+[нет сырья] flashlight_soviet
+[нет сырья] fox_standing
+[ok] furniture_soviet          22.4 →   1.13 МБ tris 6К tex≤8192 props/  resize
+[ok] garages_soviet           146.3 →   3.42 МБ tris 9К tex≤4096 buildings/  resize
+[ok] gas_station_soviet       139.4 →   5.91 МБ tris 12К tex≤4096 buildings/  resize
+[ok] grain_elevator            28.2 →   1.04 МБ tris 467К tex≤512 buildings/  simplify 0.4
+[готово] icicles
+[ok] industrial_set            21.1 →   9.11 МБ tris 30К tex≤2048 props/  
+[нет сырья] knife_hunting
+[нет сырья] landmine
+[ok] meteo_station              5.1 →   0.18 МБ tris 98К tex≤1 buildings/  
+[нет сырья] observatory
+[ok] old_pier                  13.2 →   2.21 МБ tris 9К tex≤2048 buildings/  
+[нет сырья] paramotor
+[готово] park_bench
+[нет сырья] raven
+[ok] residential_old          131.0 →   6.13 МБ tris 276К tex≤4096 buildings/  resize simplify 0.5
+[ok] rock_snow                 60.4 →   2.12 МБ tris 777К tex≤2048 nature/  simplify 0.15
+[нет сырья] seagull
+[ok] shop_soviet               96.6 →   7.69 МБ tris 17К tex≤4096 buildings/  resize
+[нет сырья] ski_gondola_station
+[ok] snow_bush                 58.9 →   3.10 МБ tris 800К tex≤1 nature/  simplify 0.15
+[ok] snow_pile                 65.6 →   1.95 МБ tris 1000К tex≤1 nature/  simplify 0.12
+[нет сырья] snowman
+[ok] substation_soviet         51.7 →   1.11 МБ tris 184К tex≤8192 buildings/  resize simplify 0.35
+[нет сырья] traffic_cones
+[нет сырья] vault_door
+[ok] xmas_tree_decorated       16.6 →   1.55 МБ tris 176К tex≤2048 nature/  simplify 0.5
+=== 115 с ===

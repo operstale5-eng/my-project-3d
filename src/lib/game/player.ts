@@ -1830,7 +1830,7 @@ export class PlayerController {
     if (id === 'medBottle') { this.inv.heals.bandage += 2; return 'Лекарства +2 бинта' }
     if (id === 'morphine' || id === 'pills1') { this.inv.heals.painkiller += 1; return 'Обезболивающее +1' }
     // НОЖИ: оружие ближнего боя в слот 4 (вместо кулаков, после мачете)
-    if (id === 'knife1' || id === 'knife2') {
+    if (id === 'knife1' || id === 'knife2' || id === 'knife3') { // v249.3: knife3 — тот же слот [4]
       if (this.inv.slots[3].weaponId === 'fists' || this.inv.slots[3].weaponId === null) this.inv.slots[3].weaponId = 'machete'
       return 'Нож — слот [4] ближний бой'
     }
@@ -1838,10 +1838,11 @@ export class PlayerController {
     if (id === 'soda1' || id === 'soda2') { this.inv.heals.energy += 1; return 'Энергетик +1' }
     if (id === 'can1' || id === 'pacans') { this.inv.heals.fish += 1; return 'Еда (консервы) +1' } // консервы = еда как рыба/дичь
     // СНАРЯЖЕНИЕ/РАЗНОЕ: флаги (смыслы — ниже в HUD/механиках)
-    if (id === 'flashlight') return 'Фонарь (в рюкзаке)'
+    if (id === 'flashlight' || id === 'flashlight2') return 'Фонарь (в рюкзаке)'
     if (id === 'compass1' || id === 'compass2') return 'Компас (в кармане)'
     if (id === 'baofeng' || id === 'radio2') return 'Рация (в рюкзаке)'
     if (id === 'backpack') return 'Рюкзак (носится)'
+    if (id === 'backpack2') return 'Советский рюкзак (носится)' // v249.3 (51.1): отдельный предмет
     if (id === 'zippo1' || id === 'zippo2') return 'Зажигалка (в кармане)'
     if (id === 'jerrycan1') { this.inv.fuelcans += 1; return 'Канистра 20 л · [G] У МАШИНЫ' }
     // ЦИНКИ/ЯЩИКИ: тара — патроны своего калибра (9мм цинк и т.п.)

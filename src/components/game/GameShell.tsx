@@ -10,6 +10,7 @@ import type { GameSettings } from '@/lib/game/game'
 import { terrainHeight } from '@/lib/game/world'
 import { audio, menuMusic } from '@/lib/game/audio'
 import { useGameStore } from '@/store/gameStore'
+import { installProbeGame, installProbeGlobals, probeSettings } from '@/lib/game/probe247'
 import HUD from './HUD'
 import RadioPanel from './RadioPanel'
 import InventoryUI from './InventoryUI'
@@ -55,6 +56,7 @@ export default function GameShell() {
 
   useEffect(() => {
     window.__gameRef = gameRef
+    installProbeGlobals()   // v247: стор для зонда (только при #probe)
     // v15 БАГФИКС «ESC не открывает паузу»: при захваченной мыши браузер
     // ПЕРВЫЙ ESC съедает сам (выход из lock) — keydown до страницы не
     // доходит, и обещанная подсказкой пауза не открывалась. Теперь потеря
@@ -175,7 +177,9 @@ export default function GameShell() {
     // собирался в меню, но нигде не использовался (килл-фид всегда «ВЫ»)
     let nick = 'ВЫ'
     try { nick = (window.localStorage.getItem('br_nick') ?? '').trim().toUpperCase() || 'ВЫ' } catch { /* noop */ }
-    const s: GameSettings = { ...st0.settings, nick }
+    const s0: GameSettings = { ...st0.settings, nick }
+    // v247: настройки зонда из хеша (#probe&mode=winter&quality=low)
+    const s: GameSettings = probeSettings(s0)
     // v61 «ПУСК»: ЛЮБАЯ ошибка создания мира (WebGL недоступен,
     // сбой GPU/драйвера, OOM на слабой машине, битые настройки
     // после стрима превью в чате) раньше роняла ВЕСЬ React-апгрейд
@@ -212,6 +216,7 @@ export default function GameShell() {
     }
     const game1 = game
     gameRef.current = game1
+    installProbeGame(game1)
     game1.start()
 
     // v61 «ПУСК»: исключение в кадре (граничный случай физики, битые

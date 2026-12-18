@@ -6,7 +6,7 @@
 /** v210: единый источник версии игры. Меняется ЗДЕСЬ, виден в
  * меню (MainMenu) и паспорте релиза. До этого в MainMenu был
  * жёсткий «v16.0 ЗАПРАВКА», протухший после ~200 релизов. */
-export const GAME_VERSION = 'v246 «ЗИМА · НЕБО И ЁЛКИ HD»'
+export const GAME_VERSION = 'v249.5 «ЛОСЬ — ОТДЕЛЬНЫЙ ВИД»'
 
 export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket' | 'bolt' | 'flare'
 export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular' | 'crossbow' | 'flare'
@@ -382,6 +382,9 @@ export interface HealDef {
 export const HEALS: Record<string, HealDef> = {
   bandage: { id: 'bandage', name: 'Бинт', useTime: 4, kind: 'hp', value: 10, hpCap: 75, color: 0xe8e0d0 },
   firstaid: { id: 'firstaid', name: 'Аптечка', useTime: 6, kind: 'hp', value: 75, hpCap: 75, color: 0xd05050 },
+  // v249.2 (выбор 65.1 «дополнением, не на замену»): армейская
+  // аптечка Molle — лечит как аптечка, но быстрее (профессиональная)
+  firstaid_molle: { id: 'firstaid_molle', name: 'Аптечка Molle', useTime: 4, kind: 'hp', value: 75, hpCap: 80, color: 0x5a6b4a },
   medkit: { id: 'medkit', name: 'Медпакет', useTime: 8, kind: 'hp', value: 100, hpCap: 100, color: 0xe04040 },
   energy: { id: 'energy', name: 'Энергетик', useTime: 3, kind: 'boost', value: 40, color: 0xe8a030 },
   painkiller: { id: 'painkiller', name: 'Обезболивающее', useTime: 5, kind: 'boost', value: 60, color: 0xd8b840 },
@@ -538,6 +541,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'ammo', id: '12g', weight: 4 },
     { kind: 'heal', id: 'bandage', weight: 12 },
     { kind: 'heal', id: 'firstaid', weight: 10 },
+    { kind: 'heal', id: 'firstaid_molle', weight: 3 },   // v249.2 (65.1) дополнение
     { kind: 'heal', id: 'energy', weight: 10 },
     { kind: 'heal', id: 'painkiller', weight: 6 },
     { kind: 'vest', id: 'vest1', weight: 5 },
@@ -578,6 +582,11 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'prop', id: 'zippo1', weight: 3 },
     { kind: 'prop', id: 'zippo2', weight: 2 },
     { kind: 'prop', id: 'jerrycan1', weight: 3 },
+    // v249.3 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (докачанное): 51.1 отдельный
+    // советский рюкзак, 50.1 фонарь, 57.0 охотничий нож — дополнения
+    { kind: 'prop', id: 'backpack2', weight: 2 },
+    { kind: 'prop', id: 'flashlight2', weight: 3 },
+    { kind: 'prop', id: 'knife3', weight: 3 },
   ],
   military: [
     { kind: 'weapon', id: 'flare', weight: 5 }, // v61 «ЗАРНИЦА»: тактическая вызывная ракета
@@ -608,6 +617,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'ammo', id: '12g', weight: 10 }, // v30 «ВЕТЕР»: картечь в военном тиру
     { kind: 'ammo', id: 'bolt', weight: 6 }, // v31 «ЗАСОВ»: болты (подбираются из стен)
     { kind: 'heal', id: 'firstaid', weight: 14 },
+    { kind: 'heal', id: 'firstaid_molle', weight: 6 },   // v249.2 (65.1) дополнение
     { kind: 'heal', id: 'medkit', weight: 6 },
     { kind: 'heal', id: 'painkiller', weight: 10 },
     { kind: 'heal', id: 'energy', weight: 10 },
