@@ -380,7 +380,14 @@ export function patchSnowMaterial(mat: THREE.Material | undefined, opts: SnowOpt
         #ifdef USE_INSTANCING
           snN = mat3(instanceMatrix) * snN;
         #endif
-        vSnowUp = normalize(mat3(modelMatrix) * snN).y;`)
+        vSnowUp = normalize(mat3(modelMatrix) * snN).y;
+        // v247: вырезанная листва/хвоя — карточки двусторонние, у части
+        // авторов нормали веток смотрят ВНИЗ (маленькая пихта пака: 85 %
+        // вершин) — снег на неё не ложился никогда. Для alpha-test
+        // материалов «вверх» — по модулю: иголки карточки в снегу с обеих сторон
+        #ifdef USE_ALPHATEST
+          vSnowUp = abs(vSnowUp);
+        #endif`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vec4 snP = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING

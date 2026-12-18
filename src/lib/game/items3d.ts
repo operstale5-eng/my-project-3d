@@ -47,6 +47,19 @@ export const ITEM_GLBS: Record<string, string> = {
   compass2: 'compass.glb',
   zippo1: 'zippo1.glb',
   zippo2: 'zippo_vietnam.glb',
+  // v248 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (PolyHaven CC0, выбор 61.3 + 66.3)
+  milcrate: 'old_military_crate_ph.glb',
+  foodpack: 'long_life_food_ph.glb',
+  // v249 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (Sketchfab CC-BY, выбор из каталога)
+  firstaidMolle: 'firstaid_molle.glb',   // 65.1 аптечка Molle
+  binocB8: 'binoculars_b8.glb',          // 67.1 бинокль Б-8 СССР
+  cartridgesSF: 'cartridges.glb',        // 72.1 патроны россыпью
+  tentMil: 'tent_military.glb',          // 75.1 военная палатка
+  oilBarrelSF: 'oil_barrel.glb',         // 60.2 взрывная бочка
+  // v249.3 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (докачанное, Sketchfab CC-BY)
+  backpack2: 'backpack_soviet.glb',      // 51.1 отдельный советский рюкзак
+  flashlight2: 'flashlight_soviet.glb',  // 50.1 фонарь советский
+  knife3: 'knife_hunting.glb',           // 57.0 охотничий нож
 }
 
 // ----------процедурные фолбэки (v230; на время загрузки GLB)----------
@@ -244,6 +257,21 @@ export const ITEMS3D: Record<string, Item3dDef> = {
   compass2:    D('compass2', 'Компас', 'Снаряжение', 0.6, 0.02, buildStun),
   zippo1:      D('zippo1', 'Зажигалка «Зиппо»', 'Разное', 0.5, 0.02, buildZippo),
   zippo2:      D('zippo2', 'Зажигалка «Зиппо» (Вьетнам)', 'Разное', 0.5, 0.02, buildZippo),
+  // v248 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (PolyHaven CC0): ящик-припас 61.3 и
+  // «долгие припасы» 66.3 — декор военных точек лута
+  milcrate:    D('milcrate', 'Армейский ящик-припас', 'Боеприпасы', 1.15, 0, buildAmmo40),
+  foodpack:    D('foodpack', 'Припасы (банки/галеты)', 'Еда и напитки', 0.45, 0, buildPacans),
+  // v249 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (SF CC-BY): 65.1/67.1/72.1/75.1/60.2
+  firstaidMolle: D('firstaidMolle', 'Аптечка Molle', 'Медикаменты', 0.9, 0.02, buildFirstAidBox),
+  binocB8:     D('binocB8', 'Бинокль «Б-8»', 'Снаряжение', 0.7, 0.02, buildStun),
+  cartridgesSF: D('cartridgesSF', 'Патроны (россыпь)', 'Боеприпасы', 0.6, 0, buildAmmoCrate),
+  tentMil:     D('tentMil', 'Военная палатка', 'Снаряжение', 1.6, 0, buildAmmo40),
+  oilBarrelSF: D('oilBarrelSF', 'Бочка (взрывная)', 'Разное', 1.7, 0, buildAmmoCrate),
+  // v249.3 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (докачанное): 51.1 рюкзак — ОТДЕЛЬНЫЙ
+  // предмет (не замена backpack), 50.1 фонарь, 57.0 охотничий нож
+  backpack2:   D('backpack2', 'Советский рюкзак', 'Снаряжение', 1.0, 0, buildAmmo40),
+  flashlight2: D('flashlight2', 'Фонарь советский', 'Снаряжение', 0.7, 0.02, buildStun),
+  knife3:      D('knife3', 'Нож охотничий', 'Инструменты', 0.9, 0, buildKnife),
 }
 
 // ----------------GLB-кэш и ленивая загрузка----------------

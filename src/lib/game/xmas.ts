@@ -11,7 +11,7 @@
 // ============================================================
 import * as THREE from 'three'
 
-export type FirKind = 'fir_large' | 'fir_large2' | 'fir_mid' | 'fir_small'
+export type FirKind = 'fir_large' | 'fir_large2' | 'fir_mid' | 'fir_small' | 'fir_ph'
 
 /** [высота исходника, м; запасной радиус кроны у земли, м] — если
  *  профиль из геометрии недоступен */
@@ -20,6 +20,9 @@ export const FIR_PROTO: Record<FirKind, [number, number]> = {
   fir_large2: [9.229, 2.477],
   fir_mid: [6.592, 2.259],
   fir_small: [1.531, 0.811],
+  // v248: ёлка PolyHaven fir_tree_01 (CC0), после simplify 4%:
+  // 226К трис, высота исходника 18.94 м, крона у земли ~3.2 м
+  fir_ph: [18.94, 3.2],
 }
 
 /** схемы гирлянды: тёплая, мультицвет, красно-золотая */

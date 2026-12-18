@@ -1,3 +1,4 @@
+import os
 #!/usr/bin/env python3
 """v179-СВЕРКА: качество 13 nature-моделей против Sketchfab-оригиналов.
 Для каждой модели: её UID (из v178-файла ссылок) → API v3/models/{uid}
@@ -7,7 +8,7 @@
 Выход: таблица в консоль + download/v179_сверка_качества.md"""
 import json, struct, os, subprocess, sys
 
-TOKEN = 'ee780f53a8aa4ed1b0d3e2cc31102cbd'
+TOKEN = os.environ.get('SF_TOKEN', '')
 
 # ключ → (файл, URL Sketchfab)
 MODELS = {

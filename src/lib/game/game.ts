@@ -23,8 +23,9 @@ import { dayStateAt, mkDayState, nightVisionMul, flashVisMul, spotVisMul, DAY_LO
 import type { DayState } from './daycycle'
 // v239 «ЗИМА»: следы на снегу, снегопад, снег на материалах, зимний свет
 // v240 «СВЕЖИЙ СНЕГ»: дым труб, блёстки, ледяной туман, позёмка, сосульки, пар дыхания
-import { SnowTracks, Snowfall, applySnowShaders, clearSnowShaders, winterizeDay, winterTempC, setWinter, ChimneySmoke, SnowGlints, IceFog, SnowDrift, BreathSteam, buildIcicles, SunHalo, SnowShed, VehicleExhaust, ChimneyMelt } from './winter'
+import { isWinter, SnowTracks, Snowfall, applySnowShaders, clearSnowShaders, winterizeDay, winterTempC, setWinter, ChimneySmoke, SnowGlints, IceFog, SnowDrift, BreathSteam, buildIcicles, SunHalo, SnowShed, VehicleExhaust, ChimneyMelt } from './winter'
 import type { FootKind } from './winter'
+import { probeLite } from './probe247'
 import type { WorldData, TurretVisual } from './world'
 import { LootManager, Airdrop, makeLootItem, crateWoodMat } from './loot'
 import type { LootEntity } from './loot'
@@ -42,7 +43,7 @@ import { loadVehicles } from './vehicles3d'
 import { loadWrecks } from './wrecks3d'   // v222: raw-scan развалины
 import { WindfarmHQ } from './windfarmhq'
 import { updateNatureImpostors, disposeNatureImpostors, loadNatureKit, onNatureP0, buildNatureInstance, tickNature, placeNatureInstanced, placeStats, natureProtoStatus, natureInstCounts, natureCellMeshes, updateNatureShadowCulling, updateNatureCellVisibility, naturePacked, natureProfile, natureRadius } from './nature'
-import { loadProps, buildFerrisWheel } from './props'
+import { loadProps, buildFerrisWheel, loadCityProps, buildCityProp, loadWorldProps, buildWorldProp, getWorldPropClip } from './props'
 import { bridgeDeckY } from './bridges'
 import { BarrelManager } from './barrels'
 import type { ExplosiveBarrel } from './barrels'
@@ -1368,6 +1369,12 @@ export class Game {
   }
 
   private initNatureIsland(): void {
+    // v249.3 ЛАЙТ-ЗОНД (#probe?lite=1 — только автотест, в игре флага
+    // нет): кит природы (37 моделей, ~1.5 ГБ декодированных текстур)
+    // не грузится — иначе headless-рендер в песочнице 4 ГБ падает по
+    // OOM раньше, чем соберётся паспорт расстановки. Вороны — пустые
+    // (update их перебирает без проверки на null)
+    if (probeLite()) { this.crows = []; return }
     // v193 ФИКС «СВАП ЖДАЛ ВЕСЬ КИТ»: регистрация onNatureP0 была
     // ВНУТРИ loadNatureKit().then(...) — .then резолвится после ВСЕХ
     // 37 моделей (герои 792К трис парсятся минутами; на headless до
@@ -1411,23 +1418,15 @@ export class Game {
       // ---- 3. КУСТЫ ПО ВСЕМУ ОСТРОВУ (v186: кустов ×3 от v185;
       // масса — bush_lod3 2.3К трис, каждый 12-й детальный bush_lod2
       // 17.6К, каждый ~60-й — полный куст-скан 135К, герой) ----
-      // v198: 30% подлеска — ПАПОРОТНИКИ-СКАНЫ (4K PBR, Sketchfab
-      // CC-BY: beech fern 4К / polypody 1.2К / fern-grass 2.1К трис)
-      // — подлесок перестаёт быть «сферами одного вида»: в лесу
-      // появляется ярус папоротника, как в реальном лесу
+      // v248: папоротники СНЯТЫ (юзер: «никогда не видел в этой
+      // игре») — подлесок снова кусты трёх LOD-уровней; зимний
+      // вариант ёлки-героя fir_ph добавлен в initNatureIsland
       let bushes = 0
       let bushI = 0
-      const FERNS = ['fern_beech', 'fern_polypody', 'fern_grass'] as const
       for (const sp of BUSH_SPOTS) {
         const y = meshY(sp.x, sp.z)
         if (!isFinite(y)) continue
         const m = bushI++
-        // v198: каждый 3-й — папоротник (высота 0.6-1.1 м — нижний
-        // ярус), вариация вида детерминирована индексом точки
-        if (m % 3 === 0) {
-          const fk = FERNS[m % FERNS.length]
-          if (placeNatureInstanced(this.scene, fk, sp.x, sp.z, y, 0.6 + rand() * 0.5, 0.05)) { bushes++; continue }
-        }
         const key = m % 60 === 0 ? 'bush' : m % 12 === 0 ? 'bush_lod2' : 'bush_lod3'
         if (placeNatureInstanced(this.scene, key, sp.x, sp.z, y, 1.1 + rand() * 0.9, 0.08)) bushes++
       }
@@ -1450,6 +1449,28 @@ export class Game {
           if (placeNatureInstanced(this.scene, rk, sp.x, sp.z, y, 1.2 + rand() * 1.6, 0.45)) sfRocks++
           if (sfRocks >= 24) break
         }
+      }
+      // ---- 3b-SF. v249 «ПРИРОДА ПОЛЬЗОВАТЕЛЯ»: пень-герой (7.1),
+      // валежник (8.1), мшистый валун у воды (9.1) ----
+      // пень — у каждой 89-й лесной точки (зимний скан, герои);
+      // валежник — у каждой 53-й, лежит плашмя (rotation.y рандом);
+      // мох-валун — у воды: высота рельефа < 3 м (берега/ручьи)
+      {
+        let stumps = 0, fallen = 0, mossrocks = 0
+        let si = 0
+        for (const sp of NATURE_SPOTS) {
+          const y = meshY(sp.x, sp.z)
+          if (!isFinite(y)) continue
+          const i = si++
+          if (i % 89 === 0 && stumps < 18) {
+            if (placeNatureInstanced(this.scene, 'stump_sf', sp.x, sp.z, y, 0.7 + rand() * 0.5, 0.05)) stumps++
+          } else if (i % 53 === 2 && fallen < 30) {
+            if (placeNatureInstanced(this.scene, 'fallen_sf', sp.x, sp.z, y, 3.5 + rand() * 2.5, 0.04)) fallen++
+          } else if (i % 211 === 5 && mossrocks < 10 && y < 3) {
+            if (placeNatureInstanced(this.scene, 'mossrock_sf', sp.x, sp.z, y, 1.5 + rand() * 1.4, 0.4)) mossrocks++
+          }
+        }
+        console.log('[nature] v249 SF-декор: пней', stumps, '| валежника', fallen, '| мох-валунов', mossrocks)
       }
       // ---- 3c. v199: ГРИБЫ — лесной ярус у деревьев ----
       // (mushroom 2K PBR 672 трис: семейки по 2-4 у каждого 23-го
@@ -1771,8 +1792,13 @@ export class Game {
       for (let t = 0; t < 160 && n < gn; t++) {
         const ang = (h01(gi * 31 + t) * 7 + t * 0.618) % (Math.PI * 2)
         const dist = 7 + h01(gi * 17 + t * 3) * (gr - 7)
-        const kind = KINDS[(gi + n) % KINDS.length]
-        const h = kind === 'fir_large' ? 6 + rand() * 2.4
+        // v248 «ЁЛКА ПОЛЬЗОВАТЕЛЯ» (выбор 1.4): в каждой роще ПЕРВОЕ
+        // дерево — PH-скан fir_ph 226К трис (герой, клоны), остальные —
+        // массовые пихты fir_pack (инстансы). Высота PH 9-12 м: она
+        // заметно крупнее соседей, читается «главной ёлкой» рощи
+        const kind: FirKind = n === 0 && gi % 2 === 0 ? 'fir_ph' : KINDS[(gi + n) % KINDS.length]
+        const h = kind === 'fir_ph' ? 9 + rand() * 3
+          : kind === 'fir_large' ? 6 + rand() * 2.4
           : kind === 'fir_large2' ? 5.5 + rand() * 2.4
           : kind === 'fir_mid' ? 4 + rand() * 2
           : 1.4 + rand() * 1.1
@@ -1856,6 +1882,567 @@ export class Game {
       // (Colin.Greenall) вешались НАКЛАДНЫМИ на фронтон поверх стены —
       // и перекрывали вид. Прозрачные стёкла теперь только в ПРОЁМАХ
       // (wallWithWindowOpenings, v219). v175-накладки снесены полностью.
+      // ---- 4. v248 «ГОРОДСКИЕ ПРОПЫ ПОЛЬЗОВАТЕЛЯ» (PolyHaven CC0):
+      // гидрант (42.1-доп), бетонный барьер (52.1), камеры (53.1) ----
+      loadCityProps().then(ready => {
+        if (!ready || this.disposed) return
+        let placed = 0
+        const put = (key: string, x: number, z: number, h: number, yaw: number): void => {
+          const y = this.world.meshHeight(x, z)
+          if (!isFinite(y)) return
+          const b = buildCityProp(key, h)
+          if (!b) return
+          b.group.position.set(x, y, z)
+          b.group.rotation.y = yaw
+          this.scene.add(b.group)
+          placed++
+        }
+        for (const [ti, t] of this.world.towns.entries()) {
+          // гидранты: 1-2 на город, у края дороги (сдвиг от центра)
+          const nh = t.radius > 60 ? 2 : 1
+          for (let i = 0; i < nh; i++) {
+            const a = (ti * 2.3 + i * 2.9) % (Math.PI * 2)
+            put('hydrant', t.x + Math.cos(a) * (t.radius * 0.55), t.z + Math.sin(a) * (t.radius * 0.55), 0.75, a + Math.PI / 2)
+          }
+          // камеры: на столбах въездов (каждый город, 1 шт) — на
+          // высоте 3.4 м: строим мини-столб + камеру сверху
+          const ac = (ti * 1.7 + 0.9) % (Math.PI * 2)
+          const cx = t.x + Math.cos(ac) * (t.radius + 8)
+          const cz = t.z + Math.sin(ac) * (t.radius + 8)
+          const cyc = this.world.meshHeight(cx, cz)
+          if (isFinite(cyc)) {
+            const pole = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.05, 0.06, 3.5, 6),
+              new THREE.MeshLambertMaterial({ color: 0x3a4048 }))
+            pole.position.set(cx, cyc + 1.75, cz)
+            pole.castShadow = false
+            this.scene.add(pole)
+            const cam = buildCityProp('security_camera', 0.24)
+            if (cam) {
+              cam.group.position.set(cx, cyc + 3.55, cz)
+              cam.group.rotation.y = ac + Math.PI // смотрит в город
+              this.scene.add(cam.group)
+              placed++
+            }
+          }
+        }
+        // барьеры: вдоль трассы Р-1 у КАМЕНКИ (знакомое место) —
+        // 5 секций с шагом 2 м, поворот вдоль дороги
+        const cam = this.world.towns.find(tw => tw.name === 'КАМЕНКА')
+        if (cam) {
+          for (let i = 0; i < 5; i++) {
+            put('road_barrier', cam.x + 14 + i * 2.1, cam.z + cam.radius * 0.3, 0.85, 0.12)
+          }
+        }
+        console.log('[props] v248 городские пропы:', placed, 'шт (гидранты/камеры/барьеры)')
+      }).catch(() => { /* пропы необязательны */ })
+
+      // ---- 5. v249 «ЗДАНИЯ ПОЛЬЗОВАТЕЛЯ» (Sketchfab CC-BY) ----
+      loadWorldProps().then(ready => {
+        if (!ready || this.disposed) return
+        const meshY = this.world.meshHeight
+        // v249.1 «КАПСУЛА» (репорт: «прохожу сквозь дачу»), v249.2 ПЕРЕДЕЛКА
+        // (репорт: «из-за коллайдера не могу зайти и приблизиться»):
+        // глухая коробка вокруг целого дома перекрыла вход. Теперь:
+        //  - ENTERABLE (дача, сруб) — «обод» из 4 тонких стен по периметру
+        //    с ПРОЁМОМ-дверью (2.2 м) в стороне +x; крыши нет — на дом
+        //    можно запрыгнуть сверху (соседние крыши так и работают)
+        //  - TOWER (маяк/вышки/кран/качалка) — цилиндр-«нога» радиусом
+        //    0.35·ширины: к стене подходит, под кронами проходит
+        //  - остальные (контейнер/бочка/палатка/снегоход/забор…) —
+        //    коробка по bbox, но hx/hz ≤ 6 (защита от кривых bbox)
+        // v249.3 «ДОКАЧАННОЕ»: те же три класса + два дополнения:
+        //  - ENTER_DOOR_Z — обод с дверью в стене +z (магазин: двери
+        //    и прилавок модели смотрят на +z);
+        //  - CYL — цилиндр по стволу (нарядная ёлка);
+        //  - BIG — коробка без обрезки hx/hz ≤ 6 (гаражи 19 м,
+        //    элеватор 68 м, ангар-самолёт 18 м);
+        //  - пожарная вышка — «нога»-цилиндр (под ней проходится)
+        const ENTERABLE = new Set(['dacha_sf', 'logcabin_sf', 'shop_sf'])
+        const ENTER_DOOR_Z = new Set(['shop_sf'])
+        const TOWER = new Set(['lighthouse_sf', 'watertower_sf', 'radiotower_sf', 'watchtower_sf',
+          'crane_sf', 'pumpjack_sf', 'fire_lookout_sf', 'radiotelescope_sf'])
+        const CYL = new Set(['xmas_decorated_sf'])
+        const BIG = new Set(['garages_sf', 'gasstation_sf', 'substation_sf', 'residential_sf', 'grain_elevator_sf',
+          'ski_gondola_sf', 'industrial_sf', 'farm_set_sf', 'an2_sf', 'shop_sf'])
+        const SOLID = new Set([...ENTERABLE, ...TOWER, 'excavator_sf', 'hangar_sf',
+          'container_sf', 'snowmobile_sf', 'handcar_sf', 'oil_barrel_sf', 'tent_military_sf',
+          'beach_kit_sf', 'fence_sf', 'bus_stop_sf', 'garages_sf', 'gasstation_sf', 'substation_sf',
+          'residential_sf', 'grain_elevator_sf', 'old_pier_sf', 'snowman_sf', 'cones_sf', 'dnepr_sf',
+          'fisher_boat_sf', 'an2_sf', 'ski_gondola_sf', 'vault_door_sf', 'furniture_sf', 'industrial_sf',
+          'farm_set_sf', 'meteo_sf', 'carousel_sf', 'xmas_decorated_sf', 'rock_snow_sf'])
+        const lateCols: Parameters<typeof addCollidersToGrid>[0] = []
+        // v249.3: паспорт поставленных моделей для живого зонда
+        // (window.__sf249_3): вода/уклон/дорога/наложение на статику
+        const sfList: { key: string; x: number; z: number; y: number; hx: number; hz: number; warn: string }[] = []
+        const staticXZ: number[] = []
+        for (const m of this.world.staticMeshes) {
+          const p = m.getWorldPosition(new THREE.Vector3())
+          staticXZ.push(p.x, p.z)
+        }
+        type PutOpt = { y?: number; dry?: boolean; rx?: number; sink?: number; anim?: boolean; shell?: boolean; slab?: boolean }
+        const putW = (key: string, x: number, z: number, height: number, yaw = 0, opt: PutOpt = {}): boolean => {
+          const g = meshY(x, z)
+          if (!isFinite(g)) return false
+          if (opt.dry && waterSurfaceAt(x, z) !== null) return false
+          const b = buildWorldProp(key, height)
+          if (!b) return false
+          const y = opt.y ?? g
+          b.group.position.set(x, y - (opt.sink ?? 0.15), z)
+          b.group.rotation.y = yaw
+          if (opt.rx) b.group.rotation.x = opt.rx
+          this.scene.add(b.group)
+          if (opt.slab) {
+            // v249.3: мебельный набор стоит на чёрной плите-подставке
+            // (диорама) — снимаем плиту, предметы опускаем на землю
+            b.group.updateMatrixWorld(true)
+            const gb = new THREE.Box3().setFromObject(b.group)
+            const gs = gb.getSize(new THREE.Vector3())
+            const drop: THREE.Object3D[] = []
+            b.group.traverse(o => {
+              const m = o as THREE.Mesh
+              if (!m.isMesh) return
+              const ms = new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3())
+              if (ms.y < gs.y * 0.2 && ms.x > gs.x * 0.8 && ms.z > gs.z * 0.8) drop.push(m)
+            })
+            for (const m of drop) m.parent?.remove(m)
+            if (drop.length) {
+              b.group.updateMatrixWorld(true)
+              const fb = new THREE.Box3().setFromObject(b.group)
+              b.group.position.y -= Math.max(0, fb.min.y - (y - (opt.sink ?? 0.15)))
+            }
+          }
+          // анимированные (карусель «Take 001», дверь «loop») — клип
+          // из прототипа (клоны три.js не переносят анимации)
+          if (opt.anim) {
+            const clip = getWorldPropClip(key)
+            if (clip) { const mx = new THREE.AnimationMixer(b.group); mx.clipAction(clip).play(); this.sfMixers.push(mx) }
+          }
+          if (SOLID.has(key)) {
+            b.group.updateMatrixWorld(true)
+            const bb = new THREE.Box3().setFromObject(b.group)
+            const sz = bb.getSize(new THREE.Vector3())
+            const cy = bb.getCenter(new THREE.Vector3())
+            const cos = Math.abs(Math.cos(yaw)), sin = Math.abs(Math.sin(yaw))
+            const hx = (sz.x * cos + sz.z * sin) / 2
+            const hz = (sz.x * sin + sz.z * cos) / 2
+            const y0 = Math.min(bb.min.y, y - 0.2), y1 = bb.max.y
+            // v249.3: паспорт (уклон под подошвой, вода, дорога, статики)
+            {
+              let lo = Infinity, hi = -Infinity, wet = 0
+              for (const [sx, sz2] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]] as [number, number][]) {
+                const px = x + sx * hx, pz = z + sz2 * hz
+                const h = meshY(px, pz)
+                if (isFinite(h)) { lo = Math.min(lo, h); hi = Math.max(hi, h) }
+                if (waterSurfaceAt(px, pz) !== null) wet++
+              }
+              let road = Infinity
+              for (const r of ROAD_AXES) {
+                const d = distToSeg2D(x, z, r.ax, r.az, r.bx, r.bz)
+                if (d < road) road = d
+              }
+              let over = 0
+              const rr = Math.max(hx, hz)
+              for (let i = 0; i < staticXZ.length; i += 2) {
+                const dx = staticXZ[i] - x, dz = staticXZ[i + 1] - z
+                if (dx * dx + dz * dz < rr * rr && Math.abs(dx) < hx && Math.abs(dz) < hz) over++
+              }
+              let own = 0
+              for (const c of collidersNear(x, z)) {
+                const q = c as { cx: number; cz: number; hx?: number; hz?: number; r?: number }
+                const ex = q.hx ?? q.r ?? 0, ez = q.hz ?? q.r ?? 0
+                if (Math.abs(q.cx - x) < ex && Math.abs(q.cz - z) < ez) own++
+              }
+              const warn: string[] = []
+              if (!Number.isFinite(lo)) warn.push('нет земли')
+              if (wet) warn.push(`вода ${wet}/5`)
+              if (hi - lo > 1.2) warn.push(`уклон ${(hi - lo).toFixed(1)} м`)
+              if (road < rr + 3.5) warn.push(`дорога ${road.toFixed(0)} м`)
+              if (over > 3) warn.push(`статика ${over}`)
+              if (own > 0) warn.push(`коллайдер ${own}`)
+              sfList.push({ key, x, z, y: bb.min.y, hx, hz, warn: warn.join(', ') })
+            }
+            if (opt.shell) {
+              // v249.3: наружная ОБОЛОЧКА интерьера магазина (в GLB только
+              // пол, прилавок и стеллажи — ни стен, ни потолка): 4 стены
+              // с проёмом-дверью 2.4 м в стене +z и плоская крыша со
+              // свесом; стены — снаружи bbox интерьера (только yaw = 0)
+              const T = 0.3, cx0 = (bb.min.x + bb.max.x) / 2, cz0 = (bb.min.z + bb.max.z) / 2
+              const hw = (bb.max.x - bb.min.x) / 2, hd = (bb.max.z - bb.min.z) / 2
+              const base = y - (opt.sink ?? 0.15), top = bb.max.y + 0.5, wh = top - base
+              const door = 1.2
+              const yc = base + wh / 2
+              const mat = new THREE.MeshStandardMaterial({ color: 0xa79c88, roughness: 0.92 })
+              const roofMat = new THREE.MeshStandardMaterial({ color: 0x4e5357, roughness: 0.85 })
+              const slab = (w: number, h: number, d: number, px: number, py: number, pz: number, m: THREE.Material) => {
+                const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m)
+                mesh.position.set(px, py, pz)
+                mesh.castShadow = true
+                mesh.receiveShadow = true
+                this.scene.add(mesh)
+              }
+              slab(2 * hw + 2 * T, wh, T, cx0, yc, cz0 - hd - T / 2, mat)                     // −z
+              slab(T, wh, 2 * hd, cx0 - hw - T / 2, yc, cz0, mat)                              // −x
+              slab(T, wh, 2 * hd, cx0 + hw + T / 2, yc, cz0, mat)                              // +x
+              slab(hw - door, wh, T, cx0 + (hw + door) / 2, yc, cz0 + hd + T / 2, mat)         // +z, справа от двери
+              slab(hw - door, wh, T, cx0 - (hw + door) / 2, yc, cz0 + hd + T / 2, mat)         // +z, слева от двери
+              slab(2 * door, wh - 2.3, T, cx0, top - (wh - 2.3) / 2, cz0 + hd + T / 2, mat)   // перемычка над дверью
+              slab(2 * hw + 2 * T + 1.4, 0.3, 2 * hd + 2 * T + 1.4, cx0, top + 0.15, cz0, roofMat) // крыша
+            }
+            if (ENTERABLE.has(key)) {
+              // v249.2 «обод» стен с дверным проёмом: стена +x из двух
+              // кусков вокруг проёма 2.2 м по центру, остальные 3 глухие;
+              // в локальных осях модели (yaw учтён поворотом координат)
+              const rot = (lx: number, lz: number): [number, number] =>
+                [x + lx * Math.cos(yaw) + lz * Math.sin(yaw),
+                 z - lx * Math.sin(yaw) + lz * Math.cos(yaw)]
+              const H = 0.15                       // полутолщина стены
+              const doorW = 1.1                    // полуширина проёма
+              const wall = (cx0: number, cz0: number, lx: number, lz: number) => {
+                const [wx, wz] = rot(cx0, cz0)
+                // OBB-стенка → консервативная AABB по проекциям
+                const ax = Math.abs(lx), az = Math.abs(lz)
+                lateCols.push({
+                  kind: 'box', cx: wx, cz: wz, y0, y1,
+                  hx: (ax * cos + az * sin) / 2 + H, hz: (ax * sin + az * cos) / 2 + H,
+                })
+              }
+              // стена +x с дверью: дверь в ТОРЦЕ (проём по z от
+              // -doorW до +doorW, эффект. ширина 1.9 м), два куска
+              // по бокам от неё, ЛЕЖАТ на грани +x
+              if (ENTER_DOOR_Z.has(key)) {
+                // v249.3: дверь в стене +z — два куска вдоль x по
+                // бокам проёма, остальные три стены глухие
+                wall((doorW + hx) / 2, hz - H / 2, hx - doorW, 2 * H)     // +z, справа
+                wall(-(doorW + hx) / 2, hz - H / 2, hx - doorW, 2 * H)    // +z, слева
+                wall(hx - H / 2, 0, 2 * H, 2 * hz)                        // +x
+                wall(-(hx - H / 2), 0, 2 * H, 2 * hz)                     // −x
+                wall(0, -(hz - H / 2), 2 * hx, 2 * H)                     // −z
+              } else {
+                wall(hx - H / 2, (doorW + hz) / 2, 2 * H, hz - doorW)   // +x, дальняя часть
+                wall(hx - H / 2, -(doorW + hz) / 2, 2 * H, hz - doorW)  // +x, ближняя часть
+                wall(0, hz - H / 2, 2 * hx, 2 * H)        // +z
+                wall(0, -(hz - H / 2), 2 * hx, 2 * H)     // −z
+                wall(-(hx - H / 2), 0, 2 * H, 2 * hz)     // −x
+              }
+            } else if (TOWER.has(key)) {
+              // v249.2 нога-цилиндр: к вышке можно подойти вплотную
+              lateCols.push({
+                kind: 'cylinder', cx: x, cz: z, y0, y1,
+                r: Math.max(0.8, Math.min(hx, hz) * 0.35),
+              })
+            } else if (CYL.has(key)) {
+              // v249.3: ёлка — ствол-цилиндр, крона не блокирует
+              lateCols.push({
+                kind: 'cylinder', cx: x, cz: z, y0, y1,
+                r: Math.max(0.35, Math.min(hx, hz) * 0.12),
+              })
+            } else {
+              const lim = BIG.has(key) ? 60 : 6
+              lateCols.push({
+                kind: 'box', cx: cy.x, cz: cy.z, y0, y1,
+                hx: Math.min(hx, lim), hz: Math.min(hz, lim),
+              })
+            }
+          }
+          return true
+        }
+        let n = 0
+        // 15.2 МАЯК «РУМБ» — детальный скан РЯДОМ с процедурным
+        // (не сносим коллайдеры/луч/посадку катера — новая башня
+        // стоит на берегу в 26 м к югу, как «старый маяк»)
+        if (putW('lighthouse_sf', -768, -135 + 26, 24, 0.4)) n++
+        // 16.1 ВОДОНАПОРНАЯ БАШНЯ — у АРТЕЗИАНА (процедурная стоит
+        // на -30,-360; SF-скан на восточной окраине Лугового)
+        if (putW('watertower_sf', -38, -348, 16, 0.2)) n++
+        // 18.1 РАДИОВЫШКА — «ГОРИЗОНТ» (225, 50)
+        if (putW('radiotower_sf', 213, 78, 30, 0.9)) n++
+        // 19.1 КАРАУЛКА — юго-восточный угол ТЮРЬМЫ «ЮЖНАЯ» (-60, 620)
+        if (putW('watchtower_sf', -36, 588, 11, 2.4)) n++
+        // 24.1 КАЧАЛКА-АНИМАЦИЯ — нефтепромысел (60, 360): качает!
+        {
+          const b = buildWorldProp('pumpjack_sf', 7)
+          const y = meshY(60 + 14, 360 - 10)
+          if (b && isFinite(y)) {
+            b.group.position.set(60 + 14, y - 0.15, 360 - 10)
+            this.scene.add(b.group)
+            // v249.1: коробка-коллайдер (низ качалки — тумба)
+            b.group.updateMatrixWorld(true)
+            const bb = new THREE.Box3().setFromObject(b.group)
+            const cy = bb.getCenter(new THREE.Vector3())
+            const sz = bb.getSize(new THREE.Vector3())
+            lateCols.push({ kind: 'box', cx: cy.x, cz: cy.z, y0: bb.min.y, y1: bb.min.y + 1.2, hx: Math.min(sz.x / 2, 6), hz: Math.min(sz.z / 2, 6) })
+            // анимация качания: клип из GLB (запускается сразу)
+            const mixer = new THREE.AnimationMixer(b.group)
+            // у клонов три.js анимации не переносятся — берём из прототипа
+            const proto = getWorldPropClip('pumpjack_sf')
+            if (proto) { mixer.clipAction(proto).play(); this.pumpjackMixer = mixer }
+            n++
+          }
+        }
+        // 25.2 ПОРТОВЫЙ КРАН — порт «ЗАТОН» (540, 100): у причала
+        if (putW('crane_sf', 502, 120, 26, -0.6)) n++
+        // 26.2 ЭКСКАВАТОР — карьер «ГЛУБИННЫЙ» (-455, -75): на уступе
+        if (putW('excavator_sf', -437, -17, 6.5, 2.1)) n++
+        // 28.1 АНГАР — аэродром «БЕРЁЗА» (560, -80): у ВПП
+        if (putW('hangar_sf', 470, -52, 12, 1.57)) n++
+        // 39.1 СРУБ — пионерлагерь «ВЁСНА»: корпуса (брёвнышки)
+        // 14.2 ДАЧА — «Деревенские дома»: 3 дачи по деревням
+        for (const [i, tn] of ['ЛУГОВОЕ', 'КАМЕНКА', 'ДУБКИ'].entries()) {
+          const t = this.world.towns.find(tw => tw.name === tn)
+          if (!t) continue
+          const a = i * 2.1 + 0.7
+          const dx = Math.cos(a) * (t.radius * 0.7), dz = Math.sin(a) * (t.radius * 0.7)
+          if (i === 0 ? putW('logcabin_sf', t.x + dx + 6, t.z + dz - 10, 6.5, a) : putW('dacha_sf', t.x + dx, t.z + dz, 7, a)) n++
+        }
+        // 47.1 КОНТЕЙНЕРЫ — порт «ЗАТОН»: стопка 2+1
+        if (putW('container_sf', 545.1, 122.6, 5.9, 0.3)) n++
+        if (putW('container_sf', 560, 118, 5.9, 0.33)) n++
+        if (putW('container_sf', 574.9, 113.4, 5.9, 0.28)) n++
+        // 32.2 ЗАБОР ПО-2 — по периметру БАЗЫ «ЩИТ» (углы)
+        {
+          const sh = this.world.towns.find(tw => tw.name.includes('ЩИТ'))
+          if (sh) {
+            for (const [fx, fz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as [number, number][]) {
+              if (putW('fence_sf', sh.x + fx * 34, sh.z + fz * 34, 2.5, fx > 0 ? 0.785 : -2.356)) n++
+            }
+          }
+        }
+        // 41.1 СНЕГОХОД — у ФАКЕЛА (498, -235): стоит во дворе вышки
+        if (putW('snowmobile_sf', 498 + 8, -235 + 6, 2.2, 1.2)) n++
+        // 46.4 ДРЕЗИНА — разъезд «ПОЛДЕНЬ» (-60, 442): на путях
+        if (putW('handcar_sf', -60 - 6, 442 + 3, 3.2, 1.15)) n++
+        // 3.1 ГИРЛЯНДА Fairy Lights — на ёлках площадей (зима).
+        // v249.1 ФИКС «СЛИШКОМ БОЛЬШИЕ ЛАМПЫ» (репорт со скрином):
+        // было height = t.h*1.05 → растяжка дуги 0.63 м на 10 м =
+        // лампы с голову. Теперь РЕАЛЬНЫЙ масштаб уличной гирлянды:
+        // дуга ~4.6 м, лампы ~5-7 см. Ставим ПРОЗРАЧНО над ёлкой
+        // (y + 0.55·h), дуга обнимает крону
+        if (this.xmasTrees.length > 0) {
+          const heroesTrees = this.xmasTrees.filter(t => t.h > 8).slice(0, 6)
+          for (const t of heroesTrees) {
+            const b = buildWorldProp('fairy_lights_sf', 0)   // 0 = масштаб исходника
+            const y = meshY(t.x, t.z)
+            if (b && isFinite(y)) {
+              b.group.position.set(t.x, y + t.h * 0.55, t.z)
+              b.group.rotation.y = Math.random() * Math.PI
+              this.scene.add(b.group)
+              n++
+            }
+          }
+        }
+        // 76.1/76.2 ПЛЯЖ САНАТОРИЯ (145, 178): зонты + шезлонги
+        if (putW('beach_kit_sf', 165, 206, 4.2, 0.4)) n++
+        if (putW('beach_umbrella_sf', 145 + 20, 178 + 14, 2.6, 1.1)) n++
+        // 60.2 ВЗРЫВНЫЕ БОЧКИ — промзона Железногорска + промысел
+        {
+          const zh = this.world.towns.find(tw => tw.name === 'ЖЕЛЕЗНОГОРСК')
+          if (zh) { if (putW('oil_barrel_sf', zh.x + 10, zh.z + 8, 1.15, 0)) n++; if (putW('oil_barrel_sf', zh.x + 11.2, zh.z + 8.4, 1.15, 1.2)) n++ }
+          if (putW('oil_barrel_sf', 60 + 20, 360 + 14, 1.15, 2.4)) n++
+        }
+        // 55.1 ЩУКА — «ожившая» рыба: у пирса санатория, в воде
+        // (мелководье, кружит у свай — видна с променада)
+        if (putW('pike_sf', 145 + 30, 178 + 6, 0.85, 2.2)) n++
+        // 56.1 КРАБ — на каменистом берегу у КАМЕНКИ (смотрит в море)
+        if (putW('crab_sf', -640 + 12, 60 + 5, 0.55, 0.4)) n++
+        // ============ v249.3 «ДОКАЧАННОЕ С SKETCHFAB» (39 моделей) ============
+        // Ориентация моделей проверена по видам сверху в headless-
+        // просмотрщике: длинная ось Z у гаражей / автобусной остановки /
+        // элеватора / старого пирса, ось X у канатной станции / скамейки /
+        // «Днепра»; «перед» +Z у АЗС, жилого дома и двери-анимации; двери
+        // гаражей и открытая сторона остановки — +X.
+        const rnd = mulberryRandom(2493)
+        // высота, при которой ПОЛОВИНА габарита модели по X/Z = half
+        const fitH = (key: string, half: number): number => {
+          const b = buildWorldProp(key, 1)
+          return b ? half / Math.max(b.size.x, b.size.z, 0.01) : 1
+        }
+        // точка сбоку от дороги A→B (t — доля пути, off — отступ от оси);
+        // yaw разворачивает «перед» модели (+z) К дороге
+        const roadside = (ax: number, az: number, bx: number, bz: number, t: number, off: number): [number, number, number] => {
+          const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz) || 1
+          const nx = -dz / L, nz = dx / L
+          const s = off >= 0 ? -1 : 1
+          return [ax + dx * t + nx * off, az + dz * t + nz * off, Math.atan2(s * nx, s * nz)]
+        }
+        // длинная ось Z — ВДОЛЬ дороги, открытая сторона (+X) — к дороге
+        const alongRoad = (ax: number, az: number, bx: number, bz: number, t: number, off: number): [number, number, number] => {
+          const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz) || 1
+          const nx = -dz / L, nz = dx / L
+          return [ax + dx * t + nx * off, az + dz * t + nz * off, Math.atan2(dx / L, dz / L) + (off > 0 ? 0 : Math.PI)]
+        }
+        // --- ЗДАНИЯ ---
+        // 17.0 ГАРАЖИ — ГСК «КОНТУР» (-614, -110): два ряда воротами
+        // (двери +X) друг к другу, между ними двор
+        if (putW('garages_sf', -566, -110, 3.2, 0, { dry: true })) n++
+        if (putW('garages_sf', -556, -110, 3.2, Math.PI, { dry: true })) n++
+        // 18.0 АЗС (перед +Z) — трасса Центральный → Железногорск
+        {
+          // v249.3: площадка АЗС фиксированная — сухая и ровная (roadside давал (204,247): лёд озера, уклон 9.2 м)
+          const yaw = roadside(0, 0, 350, 380, 0.62, 17)[2]
+          if (putW('gasstation_sf', 176, 173, 5, yaw, { dry: true })) n++
+        }
+        // 19.0 ЖИЛОЙ ДОМ СТАРОГО ФОНДА (перед +Z) — окраины Железногорска и Каменки
+        if (putW('residential_sf', 272, 396, 15, Math.atan2(100, -44), { dry: true })) n++
+        if (putW('residential_sf', -556, 520, 15, Math.atan2(72, -42), { dry: true })) n++
+        // 22.0 ПОДСТАНЦИЯ (дверь +Z) — у ГЭС «Заречье»
+        if (putW('substation_sf', 18, 170, 0, 0.9, { dry: true })) n++
+        // 21.0 ЗЕРНОВОЙ ЭЛЕВАТОР (длинная ось Z, реальный масштаб,
+        // h=22 м → 75 м вдоль Z) — восточнее посёлка «Элеватор»
+        if (putW('grain_elevator_sf', 466, -38, 22, 0, { dry: true })) n++
+        // 23.0 МАГАЗИН «ПРОДУКТЫ» — интерьер GLB + наша оболочка
+        // (дверь +z, вход свободен: прилавок у дальней стены) — Центральный
+        if (putW('shop_sf', -64, 76, 0, 0, { dry: true, shell: true })) n++
+        // 24.0 МЕТЕОСТАНЦИЯ — двор у вышки «МЕТЕО» (-265, -296)
+        if (putW('meteo_sf', -264, -280, 1.9, 0.6, { dry: true, sink: 0.4 })) n++
+        // 24.1 РАДИОТЕЛЕСКОП «MM WAVE SOLAR» (32.2, v249.4) — научный двор
+        // «МЕТЕО»: 40 м от метеостанции, тарелка смотрит на юго-запад
+        if (putW('radiotelescope_sf', -294, -208, 7, Math.PI * 0.75, { dry: true, sink: 0.6 })) n++
+        // 25.0 СТАНЦИЯ КАНАТНОЙ ДОРОГИ (длинная ось X, платформа −X,
+        // h=10 → 34 м) — у верхней станции подъёмника
+        if (putW('ski_gondola_sf', -105 - 58, -385 - 4, 10, 0, { dry: true })) n++
+        // 26.0 ПОЖАРНАЯ ВЫШКА (нога-цилиндр: под ней проходится) — у «ВЫСОТКИ»
+        if (putW('fire_lookout_sf', 428, 450, 14, 0.4, { dry: true, sink: 0.6 })) n++
+        // 27.0 КАРУСЕЛЬ «НОВОГОДНЯЯ» (анимация «Take 001») — парк «ЛУЧ»
+        if (putW('carousel_sf', 118, 456, 0, 0.3, { dry: true, anim: true })) n++
+        // 28.0 ДВЕРЬ БУНКЕРА (анимация «loop», перед +Z) — база «ЩИТ»
+        if (putW('vault_door_sf', 14, -104, 0, 0, { dry: true, anim: true })) n++
+        // --- ПРОМЗОНА / ФЕРМА / МЕБЕЛЬ ---
+        // 30.0 ПРОМЗАВОДСКОЙ НАБОР (резервуары/ эстакады, ~45×35 м) —
+        // восточная окраина Железногорска
+        if (putW('industrial_sf', 416, 360, 6, 0.5, { dry: true })) n++
+        // 31.0 ФЕРМА (амбар + постройки, фасад амбара +X) — за Заречьем
+        if (putW('farm_set_sf', 50, 200, 8, 0, { dry: true })) n++
+        // 29.0 СОВЕТСКАЯ МЕБЕЛЬ (плита-подставка снята) — свалка и гаражный двор
+        if (putW('furniture_sf', -596, 83, 0, 0.4, { dry: true, slab: true })) n++
+        if (putW('furniture_sf', -567, -124, 0, 2.2, { dry: true, slab: true })) n++
+        // --- ГОРОДСКИЕ МЕЛОЧИ ---
+        // 32.0 АВТОБУСНЫЕ ОСТАНОВКИ — у Железногорска, Лугового, Полдня
+        // и на трассе «Аэродром — Порт»
+        for (const r of [
+          [0, 0, 350, 380, 0.86, 8], [0, 0, -180, -160, 0.8, -8],
+          [-60, 430, 0, 0, 0.14, 8], [540, 100, 560, -80, 0.3, -8],
+        ] as [number, number, number, number, number, number][]) {
+          const [x, z, yaw] = alongRoad(r[0], r[1], r[2], r[3], r[4], r[5])
+          if (putW('bus_stop_sf', x, z, 2.5, yaw, { dry: true })) n++
+        }
+        // 33.0 СКАМЕЙКИ — променад санатория, парк, маяк
+        if (putW('bench_sf', 127, 208, 0, 0, { dry: true })) n++
+        if (putW('bench_sf', 121, 214, 0, 0.3, { dry: true })) n++
+        if (putW('bench_sf', 92, 500, 0, 0.2, { dry: true })) n++
+        if (putW('bench_sf', -762, -104, 0, 1.2, { dry: true })) n++
+        // 34.0 ТРАНСПОРТНЫЕ КОНУСЫ — блокпост на дороге к «ЩИТУ» и карьер
+        for (const [cx, cz, yaw] of [[-8, -62, 0.2], [-5, -66, 0.9], [-2, -70, 1.7],
+          [-448, -38, 0.5], [-444, -42, 1.3], [-440, -46, 2.2]] as [number, number, number][]) {
+          if (putW('cones_sf', cx, cz, 0.8, yaw, { dry: true })) n++
+        }
+        // --- ТРАНСПОРТ ---
+        // 35.0 «ДНЕПР» С ЛЮЛЬКОЙ (нос +X, реальный масштаб) — гаражный двор
+        if (putW('dnepr_sf', -567, -103, 1.2, 0.9, { dry: true })) n++
+        // 36.0 АН-2 (нос +Z, размах 18 м) — стоянка аэродрома «Берёза»
+        if (putW('an2_sf', 596, -150, 0, 2.4, { dry: true })) n++
+        // 37.0 СТАРЫЙ ПИРС + ЛОДКА + УДИЛКА — берег у рыбного места: идём
+        // от места рыбака в сторону заброса до первой воды, пирс
+        // наполовину на берегу (сваи уходят под воду), лодка — у свай
+        let piers = 0
+        for (const fs of FISHING_SPOTS) {
+          if (piers >= 2) break
+          if (fs.pier) continue
+          const dx = Math.sin(fs.yaw), dz = Math.cos(fs.yaw)
+          let wx = NaN, wz = 0, wy = 0
+          for (let s = 2; s < 46; s++) {
+            const px = fs.x + dx * s, pz = fs.z + dz * s
+            const w = waterSurfaceAt(px, pz)
+            if (w !== null) { wx = px; wz = pz; wy = w; break }
+          }
+          if (!isFinite(wx)) continue
+          const yaw = Math.atan2(dx, dz)
+          if (putW('old_pier_sf', wx + dx * 2.6, wz + dz * 2.6, 2.0, yaw, { y: wy - 0.9, sink: 0 })) {
+            piers++
+            n++
+            putW('fisher_boat_sf', wx + dx * 5.5 - dz * 3.4, wz + dz * 5.5 + dx * 3.4, 2.4, yaw + 0.4, { y: wy - 0.5, sink: 0 })
+            putW('fishing_rod_sf', wx - dx * 3.4 + dz * 1.5, wz - dz * 3.4 - dx * 1.5, 1.5, yaw + 0.6, { rx: -0.35 })
+          }
+        }
+        // --- ЛЕТАЮЩИЕ: 2 чайки, параплан, дрон — кружат (update: sfFlyers);
+        // face — поправка «носа» модели к касательной круга ---
+        // (нос +Z у чайки/дрона: face 0 или π, у параплана крыло вдоль Z,
+        // летит по X: face ±π/2)
+        const flyer = (key: string, h: number, cx: number, cz: number, r: number, alt: number, w: number, face: number) => {
+          const b = buildWorldProp(key, h)
+          const g = meshY(cx, cz)
+          if (!b || !isFinite(g)) return
+          this.scene.add(b.group)
+          this.sfFlyers.push({ obj: b.group, cx, cz, y: Math.max(g, waterSurfaceAt(cx, cz) ?? g) + alt, r, w, ph: rnd() * 6.28, face })
+        }
+        flyer('seagull_sf', 0.7, 540, 100, 30, 20, 0.42, 0)
+        flyer('seagull_sf', 0.7, 145, 178, 24, 14, -0.5, Math.PI)
+        flyer('paramotor_sf', 9, 560, -80, 95, 46, 0.22, -Math.PI / 2)
+        flyer('drone_sf', 0, 225, 50, 15, 24, 0.9, 0)
+        // --- ЖИВОТНЫЕ-ДЕКОР ---
+        // 38.0 ВОРОН (сидит на подставке, голова +X) — свалка
+        if (putW('raven_sf', -604, 100, 0.6, 2.2, { dry: true })) n++
+        // 39.0 ЛИСА (стоячая, голова +X) — лесопилка
+        if (putW('fox_standing_sf', -352, 96, 0.6, -0.8, { dry: true })) n++
+        // --- СЕЗОННОЕ: зимний режим «ЗИМА» (v239) ---
+        if (isWinter()) {
+          // 7.1 НАРЯДНАЯ ЁЛКА (ствол-цилиндр, крона не блокирует) — площади
+          for (const [tx, tz] of [[-16, 12], [-538, 468], [366, 362]] as [number, number][]) {
+            if (putW('xmas_decorated_sf', tx, tz, 9, rnd() * 3, { dry: true })) n++
+          }
+          // 40.0 СНЕГОВИКИ — дворы
+          for (const [sx, sz] of [[22, -18], [-502, 468], [332, 398], [54, 192]] as [number, number][]) {
+            if (putW('snowman_sf', sx, sz, 2, rnd() * 6.28, { dry: true })) n++
+          }
+          // 41.0 НАЛЕДЬ-СОСУЛЬКИ (модель — «сталагмиты» льда от основания,
+          // ставим на землю у стен домов с сосульками на карнизах)
+          let ic = 0
+          for (const e of ICICLE_HOMES) {
+            if (ic >= 14) break
+            const ex = (e.x1 + e.x2) / 2, ez = (e.z1 + e.z2) / 2
+            if (waterSurfaceAt(ex, ez) !== null) continue
+            if (putW('icicles_sf', ex, ez, 0.6, Math.atan2(e.x2 - e.x1, e.z2 - e.z1), { sink: 0 })) ic++
+          }
+          // 42.0 СУГРОБЫ (длинная ось вдоль дороги) — обочины трасс
+          for (const r of [
+            [0, 0, 350, 380, 0.3, 5.5], [0, 0, 350, 380, 0.5, -5.5], [0, 0, 350, 380, 0.72, 5.5],
+            [0, 0, -180, -160, 0.35, -5.5], [0, 0, -180, -160, 0.6, 5.5],
+            [-60, 430, 0, 0, 0.4, 5.5], [-60, 430, 0, 0, 0.7, -5.5],
+          ] as [number, number, number, number, number, number][]) {
+            const [x, z, yaw] = alongRoad(r[0], r[1], r[2], r[3], r[4], r[5])
+            if (putW('snow_pile_sf', x, z, 0, yaw)) n++
+          }
+          // 43.0 ЗАСНЕЖЕННЫЕ ВАУЛЫ / КУСТЫ — по лесным точкам (каждая N-я)
+          let rk = 0, sb = 0
+          for (const sp of BUSH_SPOTS) {
+            if (rk % 211 === 0 && rk <= 211 * 6 && waterSurfaceAt(sp.x + 4, sp.z - 3) === null) {
+              if (putW('rock_snow_sf', sp.x + 4, sp.z - 3, 2 + rnd() * 1.4, rnd() * 3, { sink: 0.4 })) n++
+            }
+            if (sb % 97 === 0 && sb <= 97 * 14 && waterSurfaceAt(sp.x, sp.z) === null) {
+              if (putW('snow_bush_sf', sp.x, sp.z, 2 + rnd() * 1.2, rnd() * 6.28, { sink: 0.2 })) n++
+            }
+            rk++
+            sb++
+          }
+        } else {
+          // 44.0 МУХОМОРЫ (не зимой) — под хвойными, каждая 57-я точка
+          let am = 0, ai = 0
+          for (const sp of NATURE_SPOTS) {
+            if (am >= 12) break
+            if (!sp.conifer || ai++ % 57 !== 0) continue
+            if (putW('amanita_sf', sp.x + 2.4, sp.z + 1.6, 0.32, rnd() * 6.28, { dry: true })) { am++; n++ }
+          }
+        }
+        // v249.1: регистрируем коробки-коллайдеры (сетка уже
+        // построена — добавляем в живую сетку, как лифты v179)
+        if (lateCols.length) {
+          addCollidersToGrid(lateCols)
+          console.log('[props] v249.1 коллайдеры SF-зданий:', lateCols.length, 'шт')
+        }
+        console.log('[props] v249 мировые здания:', n, 'шт; v249.3 паспорт:', sfList.length, 'моделей, предупреждений:',
+          sfList.filter(s => s.warn).length)
+        ;(window as unknown as { __sf249_3?: unknown }).__sf249_3 = sfList
+      }).catch(() => { /* здания необязательны */ })
     }).catch(() => { /* HQ-пропы необязательны */ })
   }
 
@@ -1884,6 +2471,13 @@ export class Game {
     }
     console.log('[props] процедурное колесо снято:', removed, 'мешей опор/оси')
   }
+  /** v249: микшер качалки-анимации (нефтепромысел) — тикает в update */
+  private pumpjackMixer: THREE.AnimationMixer | null = null
+  /** v249.3: микшеры анимированных SF-пропов (карусель, дверь
+   *  бункера) и «кружальщики» — чайки/параплан/дрон (update) */
+  private sfMixers: THREE.AnimationMixer[] = []
+  private sfFlyers: { obj: THREE.Object3D; cx: number; cz: number; y: number; r: number; w: number; ph: number; face: number }[] = []
+  private sfT = 0
   private _dayAmbI = 1
   /** v29: состояние дня — считается ОДИН раз в начале кадра
    * (предвыделено — без аллокаций), дальше им пользуются и
@@ -2252,7 +2846,7 @@ export class Game {
 
     // ---------- системы ----------
     this.loot = new LootManager(this.scene, this.rand)
-    this.loot.spawnAll(this.world.lootSpots)
+    if (!probeLite(3)) this.loot.spawnAll(this.world.lootSpots)   // v249.3: лайт-зонд lite=3 — без лута
     this.zone = new ZoneManager(this.scene, this.rand)
     // v75 «СВОБОДНЫЙ МИР»: стены зоны не рисуем (синий цилиндр
     // вокруг острова торчал бы из воды у берега); сам менеджер
@@ -2267,7 +2861,7 @@ export class Game {
     this.fauna = new FaunaSystem(this.scene, this.rand)
     // v200 «HQ-ФАУНА»: олень-elk (53 анимации), кабан, заяц — GLB
     // CC-BY вместо процедурных боксов; до загрузки — процедурные
-    this.fauna.requestHQ()
+    if (!probeLite(2)) this.fauna.requestHQ()   // v249.3: лайт-зонд lite=2 — процедурная фауна
     // v47 «СТАЯ»: 16 птиц (2 стаи чаек над бухтами + 2 стаи ворон
     // над лесами) + 10 бабочек на лугах; птицы отстреливаются
     this.birds = new BirdSystem(this.scene, this.rand)
@@ -2560,8 +3154,8 @@ export class Game {
             resolveCollisions(a.pos, 0.4, 1.0, a.pos.y)
             if (byPlayer) this.player.stats.damage += res.actual
             if (res.killed) {
-              const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
-              const n = a.kind === 'deer' ? 3 : a.kind === 'fox' ? 1 : 1
+              const label = a.kind === 'elk' ? 'ЛОСЬ' : a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'fox' ? 'ЛИСА' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+              const n = a.kind === 'elk' ? 5 : a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
               for (let i = 0; i < n; i++) {
                 const ang = this.rand() * Math.PI * 2
                 this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -2578,7 +3172,7 @@ export class Game {
     // v80 «СТВОЛЫ КАК В РЕАЛЕ»: настоящий арсенал (Quaternius, CC0)
     // грузится локально из /models/weapons; боты ждут его вместе с
     // солдатским китом, вьюмодель и лут подписаны сами (singleton)
-    loadRealGuns()
+    if (!probeLite(2)) loadRealGuns()   // v249.3: лайт-зонд lite=2 — без арсенала
     // v171 «KENNEY-ПРИРОДА»: тест-зона — деревья/кусты/трава/цветы
     // из Nature Kit (CC0, стиль = парк машин); поляна за ЛУГОВЫМ,
     // решение «оставить по всей карте» — за игроком
@@ -2642,8 +3236,8 @@ export class Game {
             fx * 0.5, 0.3, fz * 0.5, 0.5)
         }
         if (this.underRoof(a.pos.x, a.pos.y, a.pos.z)) return
-        const kind: FootKind = a.kind === 'deer' ? 'hoof' : a.kind === 'hare' ? 'hare' : 'paw'
-        const lat = a.kind === 'hare' ? 0.05 : a.kind === 'deer' ? 0.17 : 0.09
+        const kind: FootKind = a.kind === 'deer' || a.kind === 'elk' || a.kind === 'boar' ? 'hoof' : a.kind === 'hare' ? 'hare' : 'paw'   // v249.3: кабан — копытный
+        const lat = a.kind === 'hare' ? 0.05 : a.kind === 'elk' ? 0.22 : a.kind === 'deer' ? 0.17 : a.kind === 'boar' ? 0.14 : 0.09
         const fx = Math.sin(a.yaw), fz = Math.cos(a.yaw)
         this.snowTracks?.addFootprint(kind, a.pos.x + fx * 0.2 + fz * side * lat, a.pos.y,
           a.pos.z + fz * 0.2 - fx * side * lat, a.yaw, 0.72)
@@ -3539,8 +4133,8 @@ export class Game {
         this.spawnParticles(hitPoint, 0x8a2020, 5, 0.7)
         if (res.killed) {
           // v43: лейбл и дичь по виду зверя (заяц — 1 кусок)
-          const label = hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : hitAnimal.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
-          const n = hitAnimal.kind === 'deer' ? 3 : hitAnimal.kind === 'fox' ? 1 : 1
+          const label = hitAnimal.kind === 'elk' ? 'ЛОСЬ' : hitAnimal.kind === 'deer' ? 'ОЛЕНЬ' : hitAnimal.kind === 'fox' ? 'ЛИСА' : hitAnimal.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+          const n = hitAnimal.kind === 'elk' ? 5 : hitAnimal.kind === 'deer' ? 3 : hitAnimal.kind === 'boar' ? 2 : 1
           for (let i = 0; i < n; i++) {
             const ang = this.rand() * Math.PI * 2
             this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -3639,7 +4233,7 @@ export class Game {
     for (const a of this.fauna.animals) {
       if (!a.alive) continue
       // v43: центр корпуса по виду (заяц приземистый)
-      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'fox' ? 0.5 * a.scale : 0.3 * a.scale
+      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'boar' ? 0.55 * a.scale : a.kind === 'fox' ? 0.5 * a.scale : 0.3 * a.scale
       const d = a.pos.clone().add(new THREE.Vector3(0, bodyY, 0)).sub(origin)
       const dist = d.length()
       if (dist < w.range + 0.4) {
@@ -3696,8 +4290,8 @@ export class Game {
       this.hitKillFlag = res.killed
       this.hitSeqVal++
       if (res.killed) {
-        const label = a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
-        const n = a.kind === 'deer' ? 3 : a.kind === 'fox' ? 1 : 1
+        const label = a.kind === 'elk' ? 'ЛОСЬ' : a.kind === 'deer' ? 'ОЛЕНЬ' : a.kind === 'fox' ? 'ЛИСА' : a.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+        const n = a.kind === 'elk' ? 5 : a.kind === 'deer' ? 3 : a.kind === 'boar' ? 2 : 1
         for (let i = 0; i < n; i++) {
           const ang2 = this.rand() * Math.PI * 2
           this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -4072,8 +4666,8 @@ export class Game {
           this.hitSeqVal++
           this.spawnParticles(hitP, 0x8a2020, 5, 0.7)
           if (res.killed) {
-            const label = fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : fa.animal.kind === 'fox' ? 'ЛИСА' : 'ЗАЯЦ'
-            const n = fa.animal.kind === 'deer' ? 3 : fa.animal.kind === 'fox' ? 1 : 1
+            const label = fa.animal.kind === 'elk' ? 'ЛОСЬ' : fa.animal.kind === 'deer' ? 'ОЛЕНЬ' : fa.animal.kind === 'fox' ? 'ЛИСА' : fa.animal.kind === 'boar' ? 'КАБАН' : 'ЗАЯЦ'
+            const n = fa.animal.kind === 'deer' ? 3 : fa.animal.kind === 'boar' ? 2 : 1
             for (let k = 0; k < n; k++) {
               const ang = this.rand() * Math.PI * 2
               this.loot.spawn({ kind: 'heal', id: 'meat', amount: 1 },
@@ -5963,6 +6557,19 @@ export class Game {
     this.matchTime += dt
     // v173: анимации растительности (травы со скринов юзера)
     tickNature(dt)
+    // v249: качалка нефтепромысла (SF-анимация «качает»)
+    if (this.pumpjackMixer) this.pumpjackMixer.update(dt)
+    // v249.3: карусель/дверь-анимации + кружащие чайки, параплан, дрон
+    // (нос модели — к касательной круга; w<0 — против часовой, face=π)
+    if (this.sfMixers.length) {
+      for (const mx of this.sfMixers) mx.update(dt)
+      this.sfT += dt
+      for (const f of this.sfFlyers) {
+        const a = f.ph + this.sfT * f.w
+        f.obj.position.set(f.cx + Math.cos(a) * f.r, f.y + Math.sin(this.sfT * 0.6 + f.ph) * 0.6, f.cz + Math.sin(a) * f.r)
+        f.obj.rotation.y = -a + f.face
+      }
+    }
     // v186 «ТЕНИ ПО ДИСТАНЦИИ»: castShadow только у ячеек леса
     // в 260 м от игрока (теневая камера 300×300 м дальше не видит,
     // а вершинный теневой проход по всему лесу — двойная цена кадра)
@@ -7390,18 +7997,18 @@ export class Game {
         w.stars.position.copy(this.camera.position)
         w.starsMat.opacity = 0.92 * nk
       }
-      // Млечный Путь — плотная полоса, чуть крупнее
-      w.milky.visible = nk > 0.02
+      // Млечный Путь — плотная полоса точек v33: теперь только
+      // фолбэк до загрузки настоящего купола-панорамы (иначе на небе
+      // две полосы в разных местах)
+      // v245 «ЗВЁЗДЫ И ЛУНА» + v247: купол-панорама Млечного Пути
+      // (сфера + обработанная панорама галактики) лежит ПОД точечными
+      // звёздами (−97): туман галактики + отдельные яркие звёзды сверху
+      const milkyHiQ = updateMilkyDome(this.scene, this.camera.position, nk, this.weather.cloudK)
+      w.milky.visible = nk > 0.02 && !milkyHiQ
       if (w.milky.visible) {
         w.milky.position.copy(this.camera.position)
         w.milkyMat.opacity = 0.8 * nk
       }
-      // v245 «ЗВЁЗДЫ И ЛУНА» + v246 ФИКС «НЕ УВИДЕЛ»: купол-панорама
-      // Млечного Пути (фото галактики) лежит ПОД точечными звёздами
-      // (−97): туман галактики + отдельные яркие звёзды сверху.
-      // Приглушение точек ×0.55 из v245 снято — вместе с ним небо
-      // выглядело пустым, если купол скрыт облаками
-      updateMilkyDome(this.scene, this.camera.position, nk, this.weather.cloudK)
       // ---- v78 «СИЯНИЕ»: северное сияние, метеоры, светлячки ----
       // занавеси-дуги над СЕВЕРНЫМ горизонтом: глухая ночь + ЧИСТОЕ
       // небо (облака 0.55 уже режут наполовину, гроза — закрывает);
@@ -7443,10 +8050,11 @@ export class Game {
         }
       }
       // луна: вечерняя — поднимается на ЗАПАДЕ, следует за камерой.
-      // v245 «ЗВЁЗДЫ И ЛУНА»: если модель NASA (CGI Moon Kit)
-      // догрузилась — рисуем ЕЁ (сфера 51,6К трис с кратерами),
-      // прежний диск v33 остаётся фолбэком до загрузки/при ошибке
-      const moonNASA = updateMoonHiQ(this.scene, this.camera.position, day.moonDir, nk)
+      // v245 «ЗВЁЗДЫ И ЛУНА» + v247: если сфера NASA с запечённой картой
+      // (ближняя сторона к камере) готова — рисуем ЕЁ, прежний диск
+      // v33 остаётся фолбэком до загрузки/при ошибке. cloudK: в
+      // снегопад луна «в молоке» (×0.45), но не пропадает
+      const moonNASA = updateMoonHiQ(this.scene, this.camera.position, day.moonDir, nk, this.weather.cloudK)
       w.moonGroup.visible = nk > 0.02 && !moonNASA
       if (w.moonGroup.visible) {
         w.moonGroup.position.copy(this.camera.position).addScaledVector(day.moonDir, 1250)

@@ -46,6 +46,9 @@ export const LOOT_GLBS: Record<string, LootGlbDef> = {
   ammo_old:   { file: 'ammo_old.glb',     h: 0.28, rot: [0, 0.4, 0] }, // 12к — дерев. ящик
   // --- медицина (SF) ---
   firstaid:   { file: 'first_aid_box.glb', h: 0.3 },
+  // v249.2 «ДОПОЛНЕНИЕ, НЕ НА ЗАМЕНУ» (репорт: 65.1 не на замену):
+  // аптечка Molle — второй вид аптечки в мире (редкая, +больше HP)
+  firstaid_molle: { file: 'firstaid_molle.glb', h: 0.3 },
   medkit:     { file: 'aid_kit_ai.glb',    h: 0.3 },
   pills:      { file: 'pill_bottle.glb',   h: 0.22 },
   energy:     { file: 'hexaberry_soda.glb', h: 0.26 },
@@ -61,6 +64,17 @@ export const LOOT_GLBS: Record<string, LootGlbDef> = {
   helmet:     { file: 'helmet.glb', h: 0.3 },
   // --- гранаты (SF РГД-5) ---
   grenade:    { file: 'grenade_rgd_5.glb', h: 0.22 },
+  // --- v248 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (PolyHaven CC0: выбор 61.3 + 66.3) ---
+  // армейский ящик-припас — военные точки лута (ключ 'milcrate'
+  // использует loot.ts в spawnLoot для military-tier ящиков)
+  milcrate:   { file: 'old_military_crate_ph.glb', h: 0.55, rot: [0, 0.4, 0] },
+  // «долгие припасы» (банки/галеты) — гроздь рядом с военными
+  // ящиками и у костровых мест лагерей («дополнения к нашим»)
+  foodpack:   { file: 'long_life_food_ph.glb', h: 0.22 },
+  // v249.3 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (докачанное, Sketchfab): визуалы
+  // мины «ЛЕПЕСТОК» (диск ~34 см) и дрона «ФИЛИН» (квадрокоптер 50 см)
+  mine:       { file: 'landmine.glb', h: 0.34 },
+  drone:      { file: 'drone.glb', h: 0.5 },
 }
 
 // ----------------кэш + ленивая загрузка (как items3d)----------------
@@ -144,6 +158,7 @@ export function lootGlbKey(kind: string, id: string): string | null {
     case 'heal':
       switch (id) {
         case 'firstaid': return 'firstaid'
+        case 'firstaid_molle': return 'firstaid_molle'   // v249.2 (65.1)
         case 'medkit': return 'medkit'
         case 'painkiller': return 'pills'
         case 'energy': return 'energy'
@@ -153,6 +168,8 @@ export function lootGlbKey(kind: string, id: string): string | null {
     case 'vest': return 'vest'
     case 'helmet': return 'helmet'
     case 'grenade': return 'grenade'
+    case 'mine': return 'mine'       // v249.3: GLB «Лепесток»
+    case 'drone': return 'drone'     // v249.3: GLB «Филин»
     default: return null                // дым/мины/молотов/флэш — v234
   }
 }

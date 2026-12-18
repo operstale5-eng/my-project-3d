@@ -36,7 +36,10 @@ import { isWinter } from './winter'
 import { getGLTFLoader } from './gltfLoaders'
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
-export type AnimalKind = 'deer' | 'fox' | 'hare'
+export type AnimalKind = 'deer' | 'elk' | 'fox' | 'hare' | 'boar'   // v249.3 кабан, v249.5 лось — отдельные виды
+/** v249.3: кабан ведёт себя как лиса-одиночка (v201): подкрадывается,
+ *  отрывается зигзагом — все «лисьи» ветки фауны идут через это */
+const isFoxLike = (k: AnimalKind): boolean => k === 'fox' || k === 'boar'
 export type AnimalState = 'graze' | 'wander' | 'flee' | 'stalk' | 'retreat' | 'dead'
 
 export interface Animal {
@@ -109,6 +112,14 @@ const DEER_HERDS: { x: number; z: number }[] = [
                         // западное стадо накрыл НЕФТЕПРОМЫСЕЛ «ВЫМПЕЛ»
                         // r+25; вышка (0,500) — 85 м, театр охоты сохранён)
 ]
+/** v249.5 (51.1): лосиное стадо — ОТДЕЛЬНЫЙ вид (не замена оленям):
+ *  северо-западный лес у Маяка (геройское стадо, 6 особей) и южный
+ *  луг над Тюрьмой (4 особи). Точки — те же луга, что у оленей,
+ *  сдвинуты на 80-100 м, чтобы стада не смешивались. */
+const ELK_HERDS: { x: number; z: number; n: number }[] = [
+  { x: -520, z: -140, n: 6 },  // лес за Маяком (оленьи точки -600,-80 — сдвиг 100 м)
+  { x: 140, z: 480, n: 4 },    // южный луг (оленье стадо 60,560 — сдвиг 90 м)
+]
 /** кабаны-одиночки */
 const FOX_SPOTS: { x: number; z: number }[] = [
   // v59: точка (-580,120) накрыта СВАЛКОЙ «ОТВАЛ» (r+25=55,
@@ -126,6 +137,15 @@ const FOX_SPOTS: { x: number; z: number }[] = [
   { x: 100, z: -300 },  // северо-восточный берег пролива
   { x: 20, z: -420 },   // северные леса под Ветропарком
   { x: -200, z: -330 }, // v49: кабанья тропа у вышки (-150,-325) — 60 м
+]
+/** v249.3: кабаны-одиночки — сухой лес/высокие склоны, вне городов
+ *  (r+25) и дорог (spawnOk): северо-восточные леса, гребень к северу
+ *  от Дубков, западная роща над Тюрьмой, восточная целина */
+const BOAR_SPOTS: { x: number; z: number }[] = [
+  { x: -420, z: 40 },
+  { x: 300, z: -300 },
+  { x: -260, z: 640 },
+  { x: 480, z: 560 },
 ]
 /** v43: зайцы — луга/опушки (ближе к людям, чем олени); точки
  *  отобраны сеткой: h≥2.5, вне городов (r+25), вне полотна (≥7 м),
@@ -148,12 +168,12 @@ const HARE_COLORS = { body: 0x9a8a72, belly: 0xc8beb0, ear: 0x8a7a64, tail: 0xe8
 // фазы ног (FL, FR, HL, HR) — доля цикла; амплитуда; частота (цикл/с)
 interface GaitSpec { phases: [number, number, number, number]; amp: number; freq: number }
 function gaitFor(kind: AnimalKind, speed: number): GaitSpec {
-  if (kind === 'deer') {
+  if (kind === 'deer' || kind === 'elk') {
     if (speed < 2.4) return { phases: [0, 0.5, 0.25, 0.75], amp: 0.45, freq: 1.35 }   // шаг: 4 такта
     if (speed < 5.4) return { phases: [0, 0.5, 0.5, 0], amp: 0.62, freq: 2.1 }        // рысь: диагональ
     return { phases: [0.12, 0, 0.5, 0.62], amp: 0.78, freq: 2.8 }                     // галоп: пары (v47: 0.95→0.78 — «шпагат» VLM)
   }
-  if (kind === 'fox') {
+  if (isFoxLike(kind)) {
     if (speed < 2.0) return { phases: [0, 0.5, 0.5, 0], amp: 0.5, freq: 1.5 }          // рысца
     if (speed < 5.6) return { phases: [0, 0.5, 0.5, 0], amp: 0.66, freq: 2.3 }         // рысь
     return { phases: [0.1, 0, 0.5, 0.6], amp: 0.74, freq: 2.9 }                        // «бросок» (v47: 0.9→0.74)
@@ -189,15 +209,30 @@ export class FaunaSystem {
     if (this.hqRequested) return
     this.hqRequested = true
     const FILES: [AnimalKind, string][] = [
-      ['deer', '/models/fauna/elk_hq.glb'],
+      // v249.5 (51.1 «отдельным, не на замену»): вид 'deer' снова
+      // ПРОЦЕДУРНЫЙ (тело/рога/хвост v43), elk_hq — ОТДЕЛЬНЫЙ вид 'elk'
+      ['elk', '/models/fauna/elk_hq.glb'],
       ['fox', '/models/fauna/fox_hq.glb'],
       ['hare', '/models/fauna/hare_hq.glb'],
+      // v249.3: кабан (boar_anim, 73 клипа Eat/Idle/Walk/Run/Death)
+      ['boar', '/models/fauna/boar_anim.glb'],
     ]
     for (const [kind, file] of FILES) {
       getGLTFLoader().load(file, g => {
         try {
           const root = g.scene
           // нормализация: репивот (низ в 0, центр в 0), вперёд +Z
+          // v249.3: boar_anim без текстур (белый) — тонируем в буро-серый
+          if (kind === 'boar') {
+            root.traverse(o => {
+              const m = o as THREE.Mesh
+              if (!(m as unknown as { isMesh?: boolean }).isMesh) return
+              for (const mt of (Array.isArray(m.material) ? m.material : [m.material])) {
+                const sm = mt as THREE.MeshStandardMaterial
+                if (!sm.map) sm.color = new THREE.Color(0x6b5544)
+              }
+            })
+          }
           const box = new THREE.Box3().setFromObject(root)
           const size = box.getSize(new THREE.Vector3())
           const c = box.getCenter(new THREE.Vector3())
@@ -206,10 +241,29 @@ export class FaunaSystem {
           wrap.add(root)
           // масштаб к игровой высоте вида: олень ~1.9 м в холке,
           // кабан ~0.9, заяц ~0.4 (по box.size.y прототипа)
-          const targetH = kind === 'deer' ? 1.9 : kind === 'fox' ? 0.55 : 0.42
+          const targetH = kind === 'elk' ? 2.35 : kind === 'boar' ? 0.95 : kind === 'fox' ? 0.55 : 0.42
           wrap.scale.setScalar(targetH / Math.max(0.01, size.y))
           wrap.updateMatrixWorld(true)
           this.hqProto[kind] = { root: wrap, clips: g.animations }
+          // v249 «ЗАЯЦ БЕЖИТ» (выбор 53.1): hare_hq не имеет RUN-клипа
+          // (idle/walk/lookaround/eat/death). Hare (animated) SF несёт
+          // run/walk — вливаем недостающие слоты в прототип hare
+          if (kind === 'hare') {
+            getGLTFLoader().load('/models/fauna/hare_anim.glb', g2 => {
+              try {
+                const p2 = this.hqProto['hare']
+                if (!p2) return
+                for (const c of g2.animations || []) {
+                  const nm = (c.name || '').toLowerCase()
+                  const slot = nm.includes('run') ? 'run' : nm.includes('walk') ? 'walk2' : null
+                  if (slot === 'run' && !p2.clips.some(x => (x.name || '').toLowerCase().includes('run'))) {
+                    p2.clips.push(c)
+                    console.log('[fauna] v249 заяц: RUN-клип добавлен из hare_anim')
+                  }
+                }
+              } catch { /* необязательно */ }
+            }, undefined, () => { /* файл необязателен */ })
+          }
           console.log('[fauna] v200 HQ-прототип готов:', kind, '| анимаций:', g.animations.length)
           // заменить уже заспавненных процедурных на HQ
           this.retrofitHQ(kind)
@@ -258,7 +312,13 @@ export class FaunaSystem {
       ['trot',  ['trot', 'run', 'running', 'gallop', 'jump', 'hop', 'foxx']],
       ['death', ['death', 'dead', 'die', 'lying']],
     ]
-    for (const [slot, needles] of clipMap) {
+    // v249.3: кабачьи клипы — точные (Arm_Boar|Eat_loop_1 / Idle_1 /
+    // Walk_F_IP / Run_F_IP / Death_L), иначе «walk» цеплял Dig_walk_IP
+    const boarMap: [string, string[]][] = [
+      ['eat', ['eat_loop_1', 'eat']], ['idle', ['idle_1', 'idle']],
+      ['walk', ['walk_f_ip', 'walk']], ['trot', ['run_f_ip', 'run']], ['death', ['death_l', 'death']],
+    ]
+    for (const [slot, needles] of (a.kind === 'boar' ? boarMap : clipMap)) {
       const c = find(...needles)
       if (c) {
         const act = a.mixer.clipAction(c)
@@ -311,6 +371,18 @@ export class FaunaSystem {
       const mother = herd[1]
       if (fawn && mother) fawn.mother = mother
     }
+    // v249.5: лоси — отдельным видом, стадами у Маяка и на южном лугу
+    for (const h of ELK_HERDS) {
+      const herd: Animal[] = []
+      for (let i = 0; i < h.n; i++) {
+        const isBuck = i === 0
+        const isFawn = false            // лосята не спавним: вид редкий, Hero-стадо
+        herd.push(this.spawn('elk', h.x + (rand() - 0.5) * 22, h.z + (rand() - 0.5) * 22, isBuck, isFawn))
+      }
+      const fawn = herd[herd.length - 1]
+      const mother = herd[1]
+      if (fawn && mother) fawn.mother = mother
+    }
     for (const b of FOX_SPOTS) {
       // v56: ретраи от воды (как у зайцев — джиттер ±5 может
       // закинуть в чашу у берега)
@@ -335,6 +407,17 @@ export class FaunaSystem {
       // в паре видно их чаще, охота живее
       this.spawn('fox', x, z, false, false)
       this.spawn('fox', x + 6 + rand() * 8, z + (rand() - 0.5) * 10, false, false)
+    }
+    // v249.3 «КАБАН ВЕРНУЛСЯ» (boar_anim.glb — выбор юзера из каталога):
+    // 4 секрета-одиночки на сухих точках вне городов/дорог (spawnOk);
+    // мокрая точка после ретраев — пропуск (как у лис v59)
+    for (const b of BOAR_SPOTS) {
+      let x = b.x + (rand() - 0.5) * 10, z = b.z + (rand() - 0.5) * 10
+      for (let tries = 0; tries < 6 && !this.spawnOk(x, z); tries++) {
+        x = b.x + (rand() - 0.5) * 10
+        z = b.z + (rand() - 0.5) * 10
+      }
+      if (this.spawnOk(x, z)) this.spawn('boar', x, z, false, false)
     }
     for (const h of HARE_SPOTS) {
       // джиттер ±14 может закинуть на полотно/в воду — до 6 ретраев
@@ -372,9 +455,11 @@ export class FaunaSystem {
     let neck: THREE.Object3D | null = null
     let headPivot: THREE.Object3D | null = null
     let tail: THREE.Object3D | null = null
-    const s = kind === 'deer' ? (fawn ? 0.55 : buck ? 1.12 : 0.95) : kind === 'fox' ? 0.9 : (fawn ? 0.75 : 0.95)
+    const s = kind === 'elk' ? (buck ? 1.44 : 1.22)
+      : kind === 'deer' ? (fawn ? 0.55 : buck ? 1.12 : 0.95)
+      : kind === 'boar' ? 0.95 : kind === 'fox' ? 0.9 : (fawn ? 0.75 : 0.95)
 
-    if (kind === 'deer') {
+    if (kind === 'deer' || kind === 'elk') {
       // v47: геометрия ВПЕРЁД ПО +Z (длина по Z, ширина по X)
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 1.05), this.mats.body)
       body.position.y = 0.92
@@ -430,7 +515,7 @@ export class FaunaSystem {
         g.add(leg)
         legs.push(leg)
       }
-    } else if (kind === 'fox') {
+    } else if (isFoxLike(kind)) {
       // v201: ЛИСА (fallback-геометрия до загрузки fox_hq.glb) —
       // стройная, рыжая, пышный хвост-метёлка, острые уши
       const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.85), this.mats.body)
@@ -530,8 +615,8 @@ export class FaunaSystem {
       kind,
       pos: g.position.clone(),
       yaw: g.rotation.y,
-      hp: kind === 'deer' ? 70 : kind === 'fox' ? 45 : 30,
-      maxHp: kind === 'deer' ? 70 : kind === 'fox' ? 45 : 30,
+      hp: kind === 'elk' ? 110 : kind === 'deer' ? 70 : kind === 'boar' ? 60 : kind === 'fox' ? 45 : 30,
+      maxHp: kind === 'elk' ? 110 : kind === 'deer' ? 70 : kind === 'boar' ? 60 : kind === 'fox' ? 45 : 30,
       alive: true,
       state: 'graze',
       stateT: 0,
@@ -576,11 +661,11 @@ export class FaunaSystem {
     for (const a of this.animals) {
       if (!a.alive) continue
       if (a.pos.distanceToSquared(origin) > 160 * 160) continue
-      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : a.kind === 'fox' ? 0.5 * a.scale : 0.3 * a.scale
-      const headY = a.kind === 'deer' ? 1.45 * a.scale : a.kind === 'fox' ? 0.75 * a.scale : 0.5 * a.scale
+      const bodyY = a.kind === 'deer' ? 0.9 * a.scale : isFoxLike(a.kind) ? 0.5 * a.scale : 0.3 * a.scale
+      const headY = a.kind === 'deer' ? 1.45 * a.scale : isFoxLike(a.kind) ? 0.75 * a.scale : 0.5 * a.scale
       const bodyC = new THREE.Vector3(a.pos.x, a.pos.y + bodyY, a.pos.z)
       const headC = new THREE.Vector3(a.pos.x, a.pos.y + headY, a.pos.z)
-      const rB = (a.kind === 'deer' ? 0.62 : a.kind === 'fox' ? 0.45 : 0.32) * a.scale
+      const rB = (a.kind === 'deer' ? 0.62 : isFoxLike(a.kind) ? 0.45 : 0.32) * a.scale
       const rH = (a.kind === 'hare' ? 0.16 : 0.24) * a.scale
       // сфера тела (вытянутая — 2 сферы вдоль корпуса)
       let dist = -1, head = false
@@ -609,7 +694,7 @@ export class FaunaSystem {
     }
     // раненое животное: олень/заяц бежит, кабан — таранит обидчика
     // v201: лиса не таранит — раненая уходит в отрыв зигзагом
-    if (a.kind === 'fox') { a.state = 'flee'; a.stateT = 0; a.zigT = 0 }
+    if (isFoxLike(a.kind)) { a.state = 'flee'; a.stateT = 0; a.zigT = 0 }
     else { a.state = 'flee'; a.stateT = 0 }
     return { killed: false, actual }
   }
@@ -621,7 +706,7 @@ export class FaunaSystem {
       const d = Math.hypot(a.pos.x - x, a.pos.z - z)
       if (a.kind === 'deer' && d < 130) { a.state = 'flee'; a.stateT = 0 }
       else if (a.kind === 'hare' && d < 70) { a.state = 'flee'; a.stateT = 0; a.zigT = 0 }
-      else if (a.kind === 'fox' && d < 90 && a.state !== 'stalk') { a.state = 'retreat'; a.stateT = 0 }
+      else if (isFoxLike(a.kind) && d < 90 && a.state !== 'stalk') { a.state = 'retreat'; a.stateT = 0 }
     }
   }
 
@@ -684,8 +769,8 @@ export class FaunaSystem {
       }
 
       const distP = Math.hypot(a.pos.x - playerPos.x, a.pos.z - playerPos.z)
-      const speedRun = a.kind === 'deer' ? 8.6 : a.kind === 'fox' ? 9.0 : 9.4
-      const speedWalk = a.kind === 'deer' ? 1.5 : a.kind === 'fox' ? 1.3 : 0.9
+      const speedRun = a.kind === 'deer' ? 8.6 : isFoxLike(a.kind) ? 9.0 : 9.4
+      const speedWalk = a.kind === 'deer' ? 1.5 : isFoxLike(a.kind) ? 1.3 : 0.9
 
       // --- страх/агрессия ---
       if (a.kind === 'deer') {
@@ -694,7 +779,7 @@ export class FaunaSystem {
         if (a.mother && a.mother.state === 'flee' && a.state !== 'flee') { a.state = 'flee'; a.stateT = 0 }
       } else if (a.kind === 'hare') {
         if (playerAlive && distP < 15 && a.state !== 'flee') { a.state = 'flee'; a.stateT = 0; a.zigT = 0 }
-      } else if (a.kind === 'fox') {
+      } else if (isFoxLike(a.kind)) {
         // v201: лиса ЛЮБОПЫТНА (как у домов на скрине юзера): при 8-25 м
         // замирает и смотрит (stalk), ближе 8 м — уходит в отрыв
         if (playerAlive && distP < 25 && distP > 8 && a.state !== 'flee' && a.chargeCd <= 0) {
@@ -825,7 +910,7 @@ export class FaunaSystem {
             // (олень 0.75 м, лиса 0.5 м, заяц 0.42 м; чередование сторон)
             if (isWinter() && this.onTrack) {
               a.trackAcc = (a.trackAcc ?? 0) + step
-              const half = a.kind === 'hare' ? 0.42 : a.kind === 'fox' ? 0.5 : 0.75
+              const half = a.kind === 'hare' ? 0.42 : isFoxLike(a.kind) ? 0.5 : 0.75
               if (a.trackAcc >= half) {
                 a.trackAcc = 0
                 a.trackSide = -(a.trackSide ?? 1)
@@ -965,7 +1050,7 @@ export class FaunaSystem {
     if (a.headPivot) {
       // кабан: рыхление носом / голова низко в таране; заяц: кормление
       let tgtPitch = 0
-      if (a.kind === 'fox') {
+      if (isFoxLike(a.kind)) {
         // лиса: нюхает в пастьбе, нос к земле в подкрадывании
         if (a.state === 'graze') tgtPitch = 0.5 + Math.sin(t * 5.1 + a.legPhase0) * 0.09
         else if (a.state === 'stalk') tgtPitch = 0.55
@@ -992,7 +1077,7 @@ export class FaunaSystem {
     for (let i = 0; i < a.ears.length; i++) {
       const ear = a.ears[i]
       const sgn = i % 2 === 0 ? -1 : 1
-      const base = sgn * (a.kind === 'deer' ? 0.5 : a.kind === 'fox' ? 0.4 : 0.18)
+      const base = sgn * (a.kind === 'deer' ? 0.5 : isFoxLike(a.kind) ? 0.4 : 0.18)
       const scared = a.state === 'flee' || a.state === 'stalk'
       // прижаты к телу при бегстве / подняты «локаторами» в покое
       const tgtX = scared ? base * 0.35 : base

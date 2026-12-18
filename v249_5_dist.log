@@ -1,0 +1,13 @@
+=== dist-final ===
+total 455200
+drwxr-xr-x 2 z z      4096 Dec 18 11:46 .
+drwxr-xr-x 5 z z      4096 Dec 18 11:46 ..
+-rw-r--r-- 1 z z     32664 Dec 18 11:46 README-запуск.txt
+-rw-r--r-- 1 z z   2455040 Dec 18 11:46 StalnoyRevers-win_x64.exe
+-rw-r--r-- 1 z z 463608755 Dec 18 11:46 resources.neu
+-rw-r--r-- 1 z z      9678 Dec 18 11:46 ЛИЦЕНЗИИ-модели.txt
+445M	dist-final
+[zip] ../StalnoyRevers-win_x64_v249.5.zip 400390481 байт; файлов: 4
+=== архив ===
+-rw-r--r-- 1 z z 400390481 Dec 18 11:47 ../StalnoyRevers-win_x64_v249.5.zip
+cp: error copying '../StalnoyRevers-win_x64_v249.5.zip' to '/home/z/my-project/download/StalnoyRevers-win_x64_v249.5.zip': No space left on device

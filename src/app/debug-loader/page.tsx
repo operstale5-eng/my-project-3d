@@ -46,7 +46,7 @@ export default function DebugLoaderPage() {
 
       // 3) природа — 37 GLB FileLoader параллельно (как loadNatureKit)
       out('-- фаза 3: 37 nature GLB через FileLoader (параллельно) --')
-      const NAT = ['oak_scan', 'oak_group', 'pine_scan', 'birch_scan', 'tree_scan', 'birch_twist', 'bush_scan', 'pine_scan_lod', 'oak_scan_lod', 'tree_scan_lod', 'bush_scan_lod', 'birch_twist_lod', 'bush_lod2', 'pine_lod2', 'oak_group_lod', 'birch_scan_lod', 'bush_lod3', 'grass_lod', 'oak_group_lod2', 'birch_lod2', 'oak_wind', 'blossom_wind', 'grass_anim', 'grass_yard', 'node_oak_wind', 'node_tree_wind', 'rock_moss_set', 'rock_moss_set2', 'stones_set', 'tree_stump', 'tree_stump2', 'dead_branch', 'rock_moss_lod', 'rock_moss2_lod', 'stones_lod', 'stump_lod', 'stump2_lod']
+      const NAT = ['oak_scan', 'oak_group', 'pine_scan', 'birch_scan', 'tree_scan', 'bush_scan', 'pine_scan_lod', 'oak_scan_lod', 'tree_scan_lod', 'bush_scan_lod', 'bush_lod2', 'pine_lod2', 'oak_group_lod', 'birch_scan_lod', 'bush_lod3', 'grass_lod', 'oak_group_lod2', 'birch_lod2', 'oak_wind', 'blossom_wind', 'grass_anim', 'grass_yard', 'node_oak_wind', 'node_tree_wind', 'rock_moss_set', 'rock_moss_set2', 'stones_set', 'tree_stump', 'tree_stump2', 'dead_branch', 'rock_moss_lod', 'rock_moss2_lod', 'stones_lod', 'stump_lod', 'stump2_lod']
       let nOk = 0
       const t3 = performance.now()
       await Promise.all(NAT.map(f => new Promise<void>(res => {

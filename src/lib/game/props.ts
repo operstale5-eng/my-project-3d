@@ -173,6 +173,268 @@ export function getWoodWindowProto(): { group: THREE.Group; w: number; h: number
   return { group: windowProto.group.clone(true), w: windowProto.w, h: windowProto.h }
 }
 
+// ------------------------------------------------------------
+// v248 «ГОРОДСКИЕ ПРОПЫ ПОЛЬЗОВАТЕЛЯ» (PolyHaven, CC0): гидрант
+// (выбор 42.1-доп), дорожный барьер (52.1), камера наблюдения
+// (53.1). Прототип: репивот (низ на 0, центр XZ в 0) + нормировка
+// к 1 м высоты — игровой размер задаётся в placeCityProp.
+// ------------------------------------------------------------
+interface CityPropProto {
+  group: THREE.Group
+  /** высота прототипа после нормировки к 1 м */
+  h: number
+  /** радиус ножевой точки (для коллайдера), м */
+  r: number
+}
+const cityProps = new Map<string, CityPropProto>()
+let cityPropsPromise: Promise<boolean> | null = null
+
+/** грузить городские пропы (однократно, после loadProps) */
+export function loadCityProps(): Promise<boolean> {
+  if (cityPropsPromise) return cityPropsPromise
+  if (typeof window === 'undefined') {
+    cityPropsPromise = Promise.resolve(false)
+    return cityPropsPromise
+  }
+  cityPropsPromise = (async () => {
+    const loader = getGLTFLoader()
+    // [ключ, файл, ножевой радиус коллайдера в масштабе 1 м]
+    const defs: [string, string, number][] = [
+      ['hydrant', 'fire_hydrant_ph.glb', 0.16],
+      ['road_barrier', 'road_barrier_ph.glb', 0.75],
+      ['security_camera', 'security_camera_ph.glb', 0.1],
+    ]
+    for (const [key, file, r] of defs) {
+      try {
+        const g = await loader.loadAsync('/models/props/' + file)
+        const first = g.scene.getObjectByName('GLTF_SceneRootNode') ?? g.scene
+        const wrap = new THREE.Group()
+        wrap.add(first)
+        const b = new THREE.Box3().setFromObject(wrap)
+        const c = b.getCenter(new THREE.Vector3())
+        first.position.sub(c)
+        first.position.y += b.getSize(new THREE.Vector3()).y / 2
+        // нормировка к высоте 1 м (как окна v179 — сюрпризов с
+        // масштабом модели нет, размер задаёт рассадка)
+        const b2 = new THREE.Box3().setFromObject(wrap)
+        const h = b2.getSize(new THREE.Vector3()).y
+        first.scale.setScalar(1 / h)
+        cityProps.set(key, { group: wrap, h: 1, r: r })
+        console.log('[props] v248 city-prop', key, 'готов')
+      } catch (e) {
+        console.warn('[props] v248', key, 'load fail:', (e as Error).message?.slice(0, 80))
+      }
+    }
+    return cityProps.size > 0
+  })()
+  return cityPropsPromise
+}
+
+export function cityPropsReady(): boolean {
+  return cityProps.size > 0
+}
+
+/** клон городского пропа высотой h метров; null — не загружен.
+ *  Возвращает { group, r } — r: ножевой радиус для коллайдера в метрах */
+export function buildCityProp(key: string, h: number): { group: THREE.Group; r: number } | null {
+  const p = cityProps.get(key)
+  if (!p) return null
+  const g = p.group.clone(true)
+  g.scale.setScalar(h)
+  g.name = 'cityprop:' + key
+  g.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) return
+    m.castShadow = true
+    m.receiveShadow = false
+    m.frustumCulled = true
+  })
+  return { group: g, r: p.r * h }
+}
+
+// ------------------------------------------------------------
+// v249 «ЗДАНИЯ ПОЛЬЗОВАТЕЛЯ» (Sketchfab CC-BY, выбор из каталога):
+// маяк 15.2, водобашня 16.1, радиовышка 18.1, караулка 19.1,
+// качалка-анимация 24.1, портовый кран 25.2, экскаватор 26.2,
+// ангар 28.1, сруб 39.1, дача 14.2, контейнер 47.1, забор-ПО2
+// 32.2, снегоход 41.1, дрезина 46.4, гирлянда 3.1, пляж 76.1/76.2.
+// Отличие от cityProps: прототип НЕ нормируется к 1 м — модель
+// ставится в МИРОВОМ масштабе по фактической высоте исходника
+// (repivot: низ на 0, центр XZ в 0), отдельные ключи масштаба.
+// ------------------------------------------------------------
+interface WorldPropProto {
+  group: THREE.Group
+  /** фактический размер原型а, м (после опционального доп-масштаба) */
+  size: THREE.Vector3
+}
+const worldProps = new Map<string, WorldPropProto>()
+/** v249: анимации прототипов (клоны их не несут — берём отсюда) */
+const worldPropClips = new Map<string, THREE.AnimationClip[]>()
+let worldPropsPromise: Promise<boolean> | null = null
+
+/** [ключ, файл, каталог, доп.масштаб, tint?] — масштаб <1 уменьшает
+ *  модель; v249.3: 5-й элемент (необязательный) — цвет материала для
+ *  БЕСТЕКСТУРНЫХ моделей («глиняный» белый → крашеный металл) */
+type WorldPropDef = [string, string, string, number, number?]
+const WORLD_PROP_DEFS: WorldPropDef[] = [
+  ['lighthouse_sf', 'lighthouse.glb', 'buildings', 1],
+  ['watertower_sf', 'water_tower.glb', 'buildings', 1],
+  ['radiotower_sf', 'radio_tower.glb', 'buildings', 1],
+  ['watchtower_sf', 'watch_tower.glb', 'buildings', 1],
+  ['pumpjack_sf', 'pumpjack.glb', 'buildings', 1],      // АНИМ (1 клип)
+  ['crane_sf', 'harbor_crane.glb', 'buildings', 1],
+  ['excavator_sf', 'excavator.glb', 'vehicles', 1],
+  ['hangar_sf', 'hangar.glb', 'buildings', 1],
+  ['logcabin_sf', 'log_cabin.glb', 'buildings', 1],
+  ['dacha_sf', 'soviet_dacha.glb', 'buildings', 1],
+  ['container_sf', 'container.glb', 'props', 1],
+  ['fence_sf', 'fence_po2.glb', 'props', 1],
+  ['snowmobile_sf', 'snowmobile.glb', 'vehicles', 1],
+  ['handcar_sf', 'handcar.glb', 'vehicles', 1],
+  ['fairy_lights_sf', 'fairy_lights.glb', 'props', 1],
+  ['beach_kit_sf', 'beach_kit.glb', 'props', 1],
+  ['beach_umbrella_sf', 'beach_umbrella.glb', 'props', 1],
+  ['oil_barrel_sf', 'oil_barrel.glb', 'props', 1],
+  // v249 фауна-декор (выбор 55.1 щука / 56.1 краб)
+  ['pike_sf', 'pike.glb', 'fauna', 1],
+  ['crab_sf', 'crab.glb', 'fauna', 1],
+  // ---- v249.3 «ДОКАЧКА ВЫБОРА ИГРОКА» (42 модели каталога v249,
+  // Sketchfab CC-BY; выбор игрока: первый вариант каждой категории) ----
+  // городское / советское
+  ['bus_stop_sf', 'bus_stop_soviet.glb', 'props', 1],
+  ['bench_sf', 'park_bench.glb', 'props', 1],
+  ['garages_sf', 'garages_soviet.glb', 'buildings', 1],
+  ['gasstation_sf', 'gas_station_soviet.glb', 'buildings', 1],
+  ['substation_sf', 'substation_soviet.glb', 'buildings', 1],
+  ['residential_sf', 'residential_old.glb', 'buildings', 1],
+  ['shop_sf', 'shop_soviet.glb', 'buildings', 1],
+  ['grain_elevator_sf', 'grain_elevator.glb', 'buildings', 1],
+  ['old_pier_sf', 'old_pier.glb', 'buildings', 1],
+  ['meteo_sf', 'meteo_station.glb', 'buildings', 1, 0xb9c2c6],   // без текстур — «крашеный металл»
+  ['radiotelescope_sf', 'radio_telescope.glb', 'buildings', 1],  // v249.4: 32.2 «MM wave Solar» — 0.8 МБ, 126К трис
+  ['fire_lookout_sf', 'fire_lookout.glb', 'buildings', 1],
+  ['ski_gondola_sf', 'ski_gondola_station.glb', 'buildings', 1],
+  ['observatory_sf', 'observatory.glb', 'buildings', 1],
+  ['carousel_sf', 'carousel_xmas.glb', 'buildings', 1],        // АНИМ (1 клип)
+  ['vault_door_sf', 'vault_door.glb', 'buildings', 1],          // АНИМ
+  ['furniture_sf', 'furniture_soviet.glb', 'props', 1],
+  ['industrial_sf', 'industrial_set.glb', 'props', 1],
+  ['farm_set_sf', 'farm_set.glb', 'props', 1],
+  ['snowman_sf', 'snowman.glb', 'props', 1],
+  ['cones_sf', 'traffic_cones.glb', 'props', 1],
+  ['xmas_decorated_sf', 'xmas_tree_decorated.glb', 'nature', 1],
+  ['icicles_sf', 'icicles.glb', 'nature', 1],
+  ['snow_pile_sf', 'snow_pile.glb', 'nature', 1],
+  ['rock_snow_sf', 'rock_snow.glb', 'nature', 1],
+  ['amanita_sf', 'amanita.glb', 'nature', 1],
+  ['snow_bush_sf', 'snow_bush.glb', 'nature', 1],
+  // транспорт (декор): мотоцикл с коляской, лодка, Ан-2, мотодельтаплан
+  ['dnepr_sf', 'dnepr_sidecar.glb', 'vehicles', 1],
+  ['fisher_boat_sf', 'fisher_boat.glb', 'vehicles', 1],
+  ['an2_sf', 'an2.glb', 'vehicles', 1],
+  ['paramotor_sf', 'paramotor.glb', 'vehicles', 1],
+  // фауна: ворон/чайка (АНИМ-полёт), лиса стоящая, дрон, удочка (риг)
+  ['raven_sf', 'raven.glb', 'fauna', 1],
+  ['seagull_sf', 'seagull.glb', 'fauna', 1],
+  ['fox_standing_sf', 'fox_standing.glb', 'fauna', 1],
+  ['drone_sf', 'drone.glb', 'fauna', 1],
+  ['fishing_rod_sf', 'fishing_rod.glb', 'items', 1],
+]
+
+/** v249.3: слушатели «прототип готов» (посадка пропов по мере
+ *  загрузки — зданиям не нужно ждать всего кита) */
+const onWorldPropReady: ((key: string) => void)[] = []
+export function onWorldPropLoaded(fn: (key: string) => void): () => void {
+  onWorldPropReady.push(fn)
+  return () => { const i = onWorldPropReady.indexOf(fn); if (i >= 0) onWorldPropReady.splice(i, 1) }
+}
+
+/** грузить мировые здания (однократно) */
+export function loadWorldProps(): Promise<boolean> {
+  if (worldPropsPromise) return worldPropsPromise
+  if (typeof window === 'undefined') {
+    worldPropsPromise = Promise.resolve(false)
+    return worldPropsPromise
+  }
+  worldPropsPromise = (async () => {
+    const loader = getGLTFLoader()
+    // v249.3: загрузка ПУЛОМ по 4 (как кит природы v179.1, но с лимитом):
+    // 70 моделей подряд тянулись бы 30-60 с, поэтому сетевые потоки
+    // перекрываются, каждое здание встаёт в мир по мере готовности.
+    // Лимит 4 обязателен: полный Promise.all на 70+ моделях держит
+    // одновременно все Draco-декоды и все ImageBitmap — пик памяти
+    // +2 ГБ (headless-рендер падал по OOM именно здесь), на слабой
+    // машине это вклад в «выкинуло из игры»
+    const loadOne = async ([key, file, dir, scale, tint]: WorldPropDef) => {
+      if (worldProps.has(key)) return
+      try {
+        const g = await loader.loadAsync(`/models/${dir}/${file}`)
+        const first = g.scene.getObjectByName('GLTF_SceneRootNode') ?? g.scene
+        const wrap = new THREE.Group()
+        wrap.add(first)
+        if (tint !== undefined) {
+          first.traverse(o => {
+            const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+            if (!mat) return
+            for (const m of Array.isArray(mat) ? mat : [mat]) {
+              const cm = m as THREE.MeshStandardMaterial
+              if (cm.color && !('map' in cm && cm.map)) cm.color.setHex(tint)
+            }
+          })
+        }
+        const b = new THREE.Box3().setFromObject(wrap)
+        const c = b.getCenter(new THREE.Vector3())
+        first.position.sub(c)
+        first.position.y += b.getSize(new THREE.Vector3()).y / 2
+        if (scale !== 1) first.scale.setScalar(scale)
+        wrap.updateMatrixWorld(true)
+        const b2 = new THREE.Box3().setFromObject(wrap)
+        worldProps.set(key, { group: wrap, size: b2.getSize(new THREE.Vector3()) })
+        if (g.animations?.length) worldPropClips.set(key, g.animations)
+        onWorldPropReady.forEach(fn => { try { fn(key) } catch { /* soft */ } })
+      } catch (e) {
+        console.warn('[props] v249', key, 'fail:', (e as Error).message?.slice(0, 70))
+      }
+    }
+    const queue = [...WORLD_PROP_DEFS]
+    const worker = async (): Promise<void> => { while (queue.length) await loadOne(queue.shift() as WorldPropDef) }
+    await Promise.all([worker(), worker(), worker(), worker()])
+    console.log('[props] v249 мировые здания:', worldProps.size, '/', WORLD_PROP_DEFS.length)
+    return worldProps.size > 0
+  })()
+  return worldPropsPromise
+}
+
+/** клон мирового здания; height — ЦЕЛЕВАЯ высота в метрах (0 = как
+ *  есть, в масштабе исходника). Возвращает { group, size } */
+export function buildWorldProp(key: string, height = 0): { group: THREE.Group; size: THREE.Vector3 } | null {
+  const p = worldProps.get(key)
+  if (!p) return null
+  const g = p.group.clone(true)
+  // у анимированных клонов — поднять анимацию (миксеры создаёт звавший)
+  if (height > 0) g.scale.setScalar(height / p.size.y)
+  g.name = 'worldprop:' + key
+  const size = p.size.clone()
+  if (height > 0) size.multiplyScalar(height / p.size.y)
+  g.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) return
+    m.castShadow = true
+    m.receiveShadow = true
+  })
+  return { group: g, size }
+}
+
+/** есть ли прототип (для рассадки: не ставить, если не загрузился) */
+export function worldPropReady(key: string): boolean {
+  return worldProps.has(key)
+}
+
+/** v249: анимационный клип прототипа (для миксера клона) */
+export function getWorldPropClip(key: string, idx = 0): THREE.AnimationClip | null {
+  return worldPropClips.get(key)?.[idx] ?? null
+}
+
 /** колесо в масштабе мира.
  *  Возвращает { spin, support, gondolas, cabinWorldR, hubLift }:
  *   spin/support — pivot в центре колеса (позиция = ступица),
