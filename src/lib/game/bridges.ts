@@ -8,11 +8,11 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT, tunnelAt } from './world'
-import { undercityHoleAt, ventShaftOpenAt, undercityFloorAt } from './undercity'
+import { terrainHeight, ROAD_LINKS, TOWNS_LAYOUT, tunnelAt, iceTopAt } from './world'
+// v189: undercity удалён — импорт снят
 import type { Collider } from './physics'
 import type { Town } from './world'
-import { makeConcreteTexture, applyWorldTexture } from './textures'
+import { makeConcreteTexture, applyWorldTexture, loadPhotoTexture } from './textures'
 
 export interface BridgeInfo {
   name: string            // «КАМЕНСКИЙ МОСТ»
@@ -316,21 +316,7 @@ export function setTerrainMeshSampler(fn: (x: number, z: number) => number): voi
 export function groundHeight(x: number, z: number, feetY?: number): number {
   const t = tunnelAt(x, z)
   if (t && feetY !== undefined && feetY < t.ceilY) return t.floorY
-  // v113 «ПОДЗЕМНЫЙ ГОРОД» (проводка восстановлена в v158): стволы
-  // входов/вентшахт — ФИЗИЧЕСКИЕ дыры: внутри радиуса земли нет
-  // (undercityHoleAt), ноги ниже кромки проваливаются к полу −9
-  // (его поднимут коллайдеры станций через floorHeight). Без этого
-  // осиротевшая проверка не вызывалась нигде: телепорт на этаж
-  // подземки выдавливал игрока/ботов на рельеф наверху
-  if (feetY !== undefined && undercityHoleAt(x, z, feetY)) return -Infinity
-  if (feetY === undefined && ventShaftOpenAt(x, z)) return -Infinity
-  // v158 «СТОРОЖА»: пол подземки — ноги в диапазоне этажа (−9…−5):
-  // отдаём пол, а не рельеф сверху (станции/коридоры — прямоугольники
-  // UNDERCITY_FLOORS, как TUNNEL у v34-«ПОДКОПА»)
-  if (feetY !== undefined) {
-    const uc = undercityFloorAt(x, z, feetY)
-    if (uc !== null) return uc
-  }
+  // v189: подземный город удалён — дыры/полы подземки больше не считаются
   const b = bridgeAt(x, z)
   let th = terrainHeight(x, z)
   // v179: земля = видимый рельеф (меш). Дыры (-Infinity) не трогаем.
@@ -338,6 +324,11 @@ export function groundHeight(x: number, z: number, feetY?: number): number {
     const mh = terrainMeshSample(x, z)
     if (isFinite(mh)) th = Math.max(th, mh)
   }
+  // v239 «ЗИМА»: лёд — ТВЁРДАЯ опора: по морю, «ТИХОМУ», каналу ГЭС и
+  // пруду карьера ходим и ездим ПО ЛЬДУ (верх льда выше дна).
+  // Палубы мостов выше льда — как и были
+  const iceTop = iceTopAt(x, z)
+  if (iceTop !== null && iceTop > th) th = iceTop
   if (!b) return th
   const deck = bridgeDeckY(b, x, z)
   if (feetY !== undefined && feetY < deck - 0.9) return th
@@ -362,10 +353,11 @@ export function buildBridges(
   ensureDetected()
 
   // материалы (в кэше статики склеятся в несколько мешей)
+  // v188: фото-бетон PolyHaven (пиксельный canvas — в fallback)
   const concreteMat = new THREE.MeshLambertMaterial({ color: 0x8f8d86 })
-  applyWorldTexture(concreteMat, makeConcreteTexture(), 0.24, 0.34, 'xz')
+  applyWorldTexture(concreteMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.24, 0.34, 'xz')
   const deckMat = new THREE.MeshLambertMaterial({ color: 0x9a978f })
-  applyWorldTexture(deckMat, makeConcreteTexture(), 0.3, 0.4, 'xz')
+  applyWorldTexture(deckMat, loadPhotoTexture('concrete_diff.webp', makeConcreteTexture), 0.3, 0.4, 'xz')
   const steelMat = new THREE.MeshLambertMaterial({ color: 0x46525c })
   const railMat = new THREE.MeshLambertMaterial({ color: 0xb4b9be })
   const lampPoleMat = new THREE.MeshLambertMaterial({ color: 0x4a4f54 })

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>test meshopt file</title></head>
+<body style="background:#222;color:#eee;font-family:monospace;font-size:13px">
+<pre id="out"></pre>
+<script type="module">
+import { GLTFLoader } from '/debug/GLTFLoader.js'
+import { DRACOLoader } from '/debug/DRACOLoader.js'
+const out = (s) => { document.getElementById('out').textContent += s + '\n' }
+const draco = new DRACOLoader()
+draco.setDecoderPath('/models/draco/gltf/')
+const loader = new GLTFLoader()
+loader.setDRACOLoader(draco)
+const MESHOPT = window.__md
+import('/debug/dbg-bundle-md.js').catch(()=>{})
+</script>
+</body></html>

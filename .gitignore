@@ -1,67 +1,71 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
 node_modules
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
-
-# testing
-/coverage
-
-# next.js
-/.next/
-/out/
-
-# production
-/build
-
-# misc
-.DS_Store
-*.pem
-
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-
-# env files (can opt-in for committing if needed)
-.env*
-
-# vercel
-.vercel
-
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-local-*
-.claude
-.z-ai-config
-*.log
+.next
+.zcode-site
+/tmp/render
+sf_raw/
+.ghtoken
+.ghtoken-cred
+.backup_models/
+desktop-web/
+download/*.zip
 dev.log
-dev.out.log
-test
-prompt
-
-server.log
-# Skills directory
-/skills/tool-results/
-
-# v88 «СБОРКА ПАДАЛА»: tailwind-oxide сканировал КОРЕНЬ (2.3 ГБ —
-# node_modules/upload/download/public/.git) — PostCSS-воркер умирал
-# OOM (exit 137), Turbopack паниковал «failed to receive message»,
-# страница отдавала 500. Oxide читает .gitignore — исключаем
-# тяжёлые НЕ-код директории из скана кандидатов утилит
-upload
-download
-public
-skills
-scripts
+# v209.2: артефакты десктоп-сборки и входы песочницы — в git не идут
+# (exceeds GitHub 100MB: resources.neu, зипы; кеш нейтрало воспроизводим)
+desktop-app/
 cache/
-.zcode-site/
+# v235: CLI Neutralino ставится внутрь проекта (scripts/v235_tools.sh) —
+# переживает перезапуск /tmp; в git не идёт
+.tools/
+upload/
+# v224.2: ПАДЕНИЕ СЕССИИ СТЁРЛО КАТАЛОГИ v224 — в git их не было:
+# «download/» игнорировала ЦЕЛИКОМ весь каталог, а отрицание
+# «!download/README.md» внутрь него не проникало (git не заходит
+# в игнорируемый каталог). Теперь игнорируем СОДЕРЖИМОЕ (download/*),
+# а не сам каталог — отрицания «!v224*» работают, файлы в репо,
+# любая откатка восстанавливается git checkout.
+download/*
+!download/README.md
+!download/v224_каталог_звуков.html
+!download/v224_постройки_для_замены.html
+!download/v224_ссылки_на_постройки.md
+# v237: отчёт и пруфы — в git (зипы остаются вне git)
+!download/v237_отчёт_оружие_в_руках.md
+!download/v237_оружие_в_руках_галерея.jpg
+!download/v237_акм_в_руках.jpg
+!download/v238_uzi_галерея.jpg
+!download/v238_отчёт_uzi.md
+# v235: пруфы релиза — в git (зип и крупные снимки остаются вне git)
+!download/v235_пруф_модели_лута.jpg
+!download/v235_пруф_жилет_камера_игрока.jpg
+!download/v235_пруф_жилет_с_другой_стороны.jpg
+!download/v235_пруф_жилет_было_камера_игрока.jpg
+!download/v235_пруф_аудит.json
+!download/v235_тест_логики.txt
+!download/v235_модели_лицензии.txt
+!download/v235_релиз_проверка.txt
+!download/v235_пруф_запросы_моделей.txt
+
+
+# краш-мусор ffmpeg (155М ELF-дамп)
+core
+*.core
+
+# секреты — НИКОГДА в git
+.ghtokenc
+.sftokenc
+upload/*.mp4
+# v235: дистрибутив (310 МБ) лежит только в download/ и в релизе GitHub
+/StalnoyRevers-win_x64_*.zip
+
+# v236: каталог звуков животных и окружения + лицензии + пруф проверок (не игнорировать)
+!download/v236_*.html
+!download/v236_*.txt
+!download/v236_отчёт_*.md
+
+# v236: оригиналы записей (230 МБ, Wikimedia Commons) и нарезки каталога
+# в git не лежат — восстановление одной командой (URL и лицензии в scripts/v236_meta.json):
+#   python3 -I scripts/v236_sounds_fetch.py --dl      # оригиналы → .v236_raw/
+#   python3 -I scripts/v236_catalog.py                # нарезки → .v236_clips/, каталог в download/
+.v236_raw/
+.v236_clips/
+upload/VID_*.mp4

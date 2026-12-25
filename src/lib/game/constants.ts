@@ -3,6 +3,11 @@
 // Оригинальная игра в жанре battle royale (офлайн, с ботами)
 // ============================================================
 
+/** v210: единый источник версии игры. Меняется ЗДЕСЬ, виден в
+ * меню (MainMenu) и паспорте релиза. До этого в MainMenu был
+ * жёсткий «v16.0 ЗАПРАВКА», протухший после ~200 релизов. */
+export const GAME_VERSION = 'v283 «БЕЗ РУК И РАЗНОТРАВЬЕ»'
+
 export type AmmoType = '9mm' | '45acp' | '556' | '545' | '762' | '12g' | '300mag' | '939' | 'rocket' | 'bolt' | 'flare'
 export type WeaponClass = 'melee' | 'pistol' | 'smg' | 'ar' | 'lmg' | 'sniper' | 'shotgun' | 'dmr' | 'launcher' | 'binocular' | 'crossbow' | 'flare'
 export type FireMode = 'single' | 'auto' | 'bolt'
@@ -151,6 +156,27 @@ export const WEAPONS: Record<string, WeaponDef> = {
     id: 'akm', name: 'АК-М', cls: 'ar', ammo: '762',
     damage: 47, headMul: 2.3, rof: 0.1, magSize: 30, reloadTime: 2.5,
     bulletSpeed: 715, adsZoom: 1.55, spread: 0.016, recoil: 0.017, range: 250, tier: 'mid',
+  },
+  // v283 «НОВЫЙ АРСЕНАЛ» (6 стволов от юзера, upload/)
+  aks74: {
+    id: 'aks74', name: 'АКС-74', cls: 'ar', ammo: '545',
+    damage: 42, headMul: 2.3, rof: 0.099, magSize: 30, reloadTime: 2.4,
+    bulletSpeed: 900, adsZoom: 1.55, spread: 0.014, recoil: 0.014, range: 260, tier: 'mid',
+  },
+  ak74m: {
+    id: 'ak74m', name: 'АК-74М', cls: 'ar', ammo: '545',
+    damage: 44, headMul: 2.3, rof: 0.099, magSize: 30, reloadTime: 2.5,
+    bulletSpeed: 900, adsZoom: 1.55, spread: 0.013, recoil: 0.013, range: 270, tier: 'mid',
+  },
+  sv99: {
+    id: 'sv99', name: 'СВ-99 «СНАЙПЕР»', cls: 'sniper', ammo: '762',
+    damage: 88, headMul: 2.6, rof: 1.3, magSize: 5, reloadTime: 3.8,
+    bulletSpeed: 850, adsZoom: 2.8, spread: 0.002, recoil: 0.03, range: 600, tier: 'military',
+  },
+  tt43: {
+    id: 'tt43', name: 'ТТ-43 «ТАКТИК»', cls: 'pistol', ammo: '762',
+    damage: 45, headMul: 2.2, rof: 0.19, magSize: 12, reloadTime: 2.3,
+    bulletSpeed: 440, adsZoom: 1.4, spread: 0.011, recoil: 0.016, range: 70, tier: 'mid',
   },
   sks: {
     id: 'sks', name: 'СКС-10', cls: 'dmr', ammo: '762',
@@ -377,6 +403,9 @@ export interface HealDef {
 export const HEALS: Record<string, HealDef> = {
   bandage: { id: 'bandage', name: 'Бинт', useTime: 4, kind: 'hp', value: 10, hpCap: 75, color: 0xe8e0d0 },
   firstaid: { id: 'firstaid', name: 'Аптечка', useTime: 6, kind: 'hp', value: 75, hpCap: 75, color: 0xd05050 },
+  // v249.2 (выбор 65.1 «дополнением, не на замену»): армейская
+  // аптечка Molle — лечит как аптечка, но быстрее (профессиональная)
+  firstaid_molle: { id: 'firstaid_molle', name: 'Аптечка Molle', useTime: 4, kind: 'hp', value: 75, hpCap: 80, color: 0x5a6b4a },
   medkit: { id: 'medkit', name: 'Медпакет', useTime: 8, kind: 'hp', value: 100, hpCap: 100, color: 0xe04040 },
   energy: { id: 'energy', name: 'Энергетик', useTime: 3, kind: 'boost', value: 40, color: 0xe8a030 },
   painkiller: { id: 'painkiller', name: 'Обезболивающее', useTime: 5, kind: 'boost', value: 60, color: 0xd8b840 },
@@ -455,7 +484,7 @@ export const DIFFICULTIES: DifficultyDef[] = [
 // ------------------------------------------------------------
 // Лут-таблицы по тиру
 // ------------------------------------------------------------
-export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan'; id?: string; weight: number }
+export interface LootEntry { kind: 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan' | 'prop'; id?: string; weight: number }
 
 export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
   common: [
@@ -499,6 +528,14 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'compensator', weight: 5 },
     { kind: 'attach', id: 'extmag', weight: 3 },
     { kind: 'attach', id: 'suppressor', weight: 2 },
+    // v230 «28 ПРЕДМЕТОВ» (выбор юзера из каталога v229): бытовая
+    // мелочёвка стартового тира — газировка/зиппо/нож-2 (без военки)
+    { kind: 'prop', id: 'soda1', weight: 3 },
+    { kind: 'prop', id: 'can1', weight: 3 },
+    { kind: 'prop', id: 'knife2', weight: 3 },
+    { kind: 'prop', id: 'zippo1', weight: 3 },
+    { kind: 'prop', id: 'ammo9', weight: 2 },
+    { kind: 'prop', id: 'pills1', weight: 2 },
   ],
   mid: [
     { kind: 'weapon', id: 'ump', weight: 11 },
@@ -525,6 +562,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'ammo', id: '12g', weight: 4 },
     { kind: 'heal', id: 'bandage', weight: 12 },
     { kind: 'heal', id: 'firstaid', weight: 10 },
+    { kind: 'heal', id: 'firstaid_molle', weight: 3 },   // v249.2 (65.1) дополнение
     { kind: 'heal', id: 'energy', weight: 10 },
     { kind: 'heal', id: 'painkiller', weight: 6 },
     { kind: 'vest', id: 'vest1', weight: 5 },
@@ -542,6 +580,36 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'suppressor', weight: 6 },
     { kind: 'attach', id: 'scope4x', weight: 4 },
     { kind: 'fuelcan', id: 'fuelcan', weight: 5 }, // v178 «ТОПЛИВО»: канистра у дорог/деревень
+    // v230 «28 ПРЕДМЕТОВ» (каталог v229, выбор юзера): гражданские
+    // вещи для середины матча — еда/инструменты/снаряжение
+    { kind: 'prop', id: 'knife1', weight: 3 }, // нож — как мачете, только в mid
+    { kind: 'prop', id: 'soda1', weight: 5 },
+    { kind: 'prop', id: 'soda2', weight: 5 },
+    { kind: 'prop', id: 'can1', weight: 5 },
+    { kind: 'prop', id: 'pacans', weight: 3 },
+    { kind: 'prop', id: 'medBottle', weight: 4 },
+    { kind: 'prop', id: 'morphine', weight: 3 },
+    { kind: 'prop', id: 'firstAidBox', weight: 4 },
+    { kind: 'prop', id: 'aidKitAI', weight: 3 },
+    { kind: 'prop', id: 'ammo9', weight: 4 },
+    { kind: 'prop', id: 'ammo40', weight: 3 },
+    { kind: 'prop', id: 'ammoOld', weight: 3 },
+    { kind: 'prop', id: 'backpack', weight: 3 },
+    { kind: 'prop', id: 'flashlight', weight: 4 },
+    { kind: 'prop', id: 'baofeng', weight: 3 },
+    { kind: 'prop', id: 'radio2', weight: 2 },
+    { kind: 'prop', id: 'compass1', weight: 3 },
+    { kind: 'prop', id: 'compass2', weight: 2 },
+    { kind: 'prop', id: 'zippo1', weight: 3 },
+    { kind: 'prop', id: 'zippo2', weight: 2 },
+    { kind: 'prop', id: 'jerrycan1', weight: 3 },
+    // v249.3 «ЛУТ ПОЛЬЗОВАТЕЛЯ» (докачанное): 51.1 отдельный
+    // советский рюкзак, 50.1 фонарь, 57.0 охотничий нож — дополнения
+    { kind: 'prop', id: 'backpack2', weight: 2 },
+    { kind: 'prop', id: 'flashlight2', weight: 3 },
+    { kind: 'prop', id: 'knife3', weight: 3 },
+    // v282: военная палатка — в лут (репорт: «эти я не видел»)
+    { kind: 'prop', id: 'tentMil', weight: 2 },
   ],
   military: [
     { kind: 'weapon', id: 'flare', weight: 5 }, // v61 «ЗАРНИЦА»: тактическая вызывная ракета
@@ -550,6 +618,10 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'fuelcan', id: 'fuelcan', weight: 2 }, // v178 «ТОПЛИВО»: канистра в военных ящиках
     { kind: 'weapon', id: 'm416', weight: 16 },
     { kind: 'weapon', id: 'akm', weight: 14 },
+    { kind: 'weapon', id: 'aks74', weight: 10 },   // v283
+    { kind: 'weapon', id: 'ak74m', weight: 9 },    // v283
+    { kind: 'weapon', id: 'sv99', weight: 4 },     // v283
+    { kind: 'weapon', id: 'tt43', weight: 6 },     // v283
     { kind: 'weapon', id: 'bizon', weight: 9 },
     { kind: 'weapon', id: 'sks', weight: 10 },
     { kind: 'weapon', id: 'kar98', weight: 9 },
@@ -572,6 +644,7 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'ammo', id: '12g', weight: 10 }, // v30 «ВЕТЕР»: картечь в военном тиру
     { kind: 'ammo', id: 'bolt', weight: 6 }, // v31 «ЗАСОВ»: болты (подбираются из стен)
     { kind: 'heal', id: 'firstaid', weight: 14 },
+    { kind: 'heal', id: 'firstaid_molle', weight: 6 },   // v249.2 (65.1) дополнение
     { kind: 'heal', id: 'medkit', weight: 6 },
     { kind: 'heal', id: 'painkiller', weight: 10 },
     { kind: 'heal', id: 'energy', weight: 10 },
@@ -590,6 +663,13 @@ export const LOOT_TABLES: Record<LootTier, LootEntry[]> = {
     { kind: 'attach', id: 'suppressor', weight: 8 },
     { kind: 'attach', id: 'compensator', weight: 6 },
     { kind: 'attach', id: 'reddot', weight: 6 },
+    // v230 «28 ПРЕДМЕТОВ»: военная часть выбора юзера — новые
+    // гранаты (Ф-1/РГД-5/светошумовая как предметы) + редкости
+    { kind: 'prop', id: 'f1', weight: 7 },
+    { kind: 'prop', id: 'rgd5', weight: 6 },
+    { kind: 'prop', id: 'stun', weight: 5 },
+    { kind: 'prop', id: 'ammoWood', weight: 5 },
+    { kind: 'prop', id: 'ammoStack', weight: 3 },
   ],
 }
 
@@ -615,6 +695,7 @@ export const WEAPON_COLORS: Record<string, number> = {
   aks74u: 0x5a4a3a, // v25 «ЗЕНИТ»
   binoc: 0x3a4a5a, // v25 «ЗЕНИТ»
   crossbow: 0x5a4a3a, // v31 «ЗАСОВ»
+  aks74: 0x6a5240, ak74m: 0x4a4f42, sv99: 0x3e4a56, tt43: 0x3a3d3f, // v283
   flare: 0xb03418, // v61 «ЗАРНИЦА»: фирменная алая рукоять — видна в луте
 }
 
@@ -747,6 +828,8 @@ export const CONTROLS_LIST: [string, string][] = [
   ['SPACE', 'Прыжок · тормоз в машине'],
   ['C', 'Присесть'],
   ['Z', 'Лечь (меньше разброс, дальше не видно)'],
+  ['X', 'На одно колено (точнее стрельба, ниже приседа)'],
+  ['A+SPACE', 'Перекат лёжа ВЛЕВО (Space лёжа — вправо/по взгляду)'],
   ['ЛКМ', 'Огонь'],
   ['ПКМ', 'Прицеливание (ADS)'],
   ['R', 'Перезарядка'],

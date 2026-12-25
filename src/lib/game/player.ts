@@ -6,10 +6,12 @@ import * as THREE from 'three'
 import { WEAPONS, HEALS, VESTS, HELMETS, ATTACHMENTS, NV } from './constants'
 import type { AmmoType, WeaponDef, AttachId } from './constants'
 import { DRONE } from './drone'
-import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt } from './world'
+import { terrainHeight, floorHeight, resolveCollisions, groundHeight, raycastColliders, waterSurfaceAt, bridgeAt, roadSurfaceY, inTunnelVoid, iceTopAt, TOWNS_LAYOUT } from './world'
+// v239 «ЗИМА»: снег/лёд под ногами
+import { isWinter, winterSurfaceAt } from './winter'
 import type { GameAudio } from './audio'
 import type { LootEntity, LootItem, LootManager } from './loot'
-import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions, fpsGunProto, isFpsGunId } from './weapons3d'
+import { buildWeaponModel, applyAttachments, onRealGunsLoaded, weaponLength, realGunIds, animGunActions, fpsGunProto, isFpsGunId, hasLiveFpsKit, liveFpsClone } from './weapons3d'
 
 export interface WeaponSlot {
   weaponId: string | null
@@ -148,9 +150,45 @@ export class PlayerController {
   pitch = 0
   hp = 100
   boost = 0
+  // v260 «ДЫХАНИЕ»: Shift в ADS = задержать дыхание (стабильный
+  // прицел ~4 с за стамину); _breathDebt — «кислородный долг»:
+  // тряска усиленная, пока не выдохнешь (2.2 с после истощения)
+  private _breathHold = false
+  private _breathDebt = 0
+  /** v260 «ЭХО»: игрок в жилой застройке? (город/деревня/санаторий —
+   *  стены отражают звук). Кэш на 0.5 с — TOWNS_LAYOUT перебирать
+   *  на каждый выстрел не хотим */
+  private _townCheck = 0
+  private _townCache = false
+  _inTown(): boolean {
+    const now = performance.now()
+    if (now - this._townCheck < 500) return this._townCache
+    this._townCheck = now
+    this._townCache = false
+    for (const t of TOWNS_LAYOUT) {
+      if (t.kind !== 'town' && t.kind !== 'village' && t.kind !== 'sanatorium' && t.kind !== 'highrise') continue
+      if (Math.hypot(t.x - this.pos.x, t.z - this.pos.z) < t.radius + 25) { this._townCache = true; break }
+    }
+    return this._townCache
+  }
+  /** v260: множитель разброса от дыхания (см. spreadDyn) */
+  _breathMul(): number {
+    if (this._breathDebt > 0) return 0.35 * 1.5   // долг: тряска сильнее обычного
+    if (this._breathHold) return 0.35 * 0.45      // задержал — почти идеально
+    return 0.35                                    // свободное дыхание — базовый ADS
+  }
+  /** v260: состояние дыхания для HUD ('hold'/'debt'/'free') */
+  breathState(): 'hold' | 'debt' | 'free' {
+    if (this._breathDebt > 0) return 'debt'
+    if (this._breathHold) return 'hold'
+    return 'free'
+  }
   state: PlayerState = 'plane'
   crouched = false
   prone = false            // позиция «лёжа» (Z)
+  /** v286 «КОЛЕНО»: стойка на одном колене (X) — ниже приседа,
+   *  точнее стрельба (стабилизация), медленнее ходьба */
+  kneel = false
   sprinting = false
   grounded = true
   eyeH = 1.62
@@ -172,6 +210,25 @@ export class PlayerController {
   // «пульсировать» на нулевой выносливости)
   stamina = 100
   private sprintLock = false
+
+  // v239 «ЗИМА»: скольжение по льду — горизонтальная скорость ТЕЛА
+  // (м/с). На льду она меняется медленно (опора не держит: разгон
+  // 2.4 м/с², торможение 0.6 м/с²), на снегу гаснет сразу
+  slideX = 0
+  slideZ = 0
+  /** «проваливание» в снег (м): камера ниже, бег по снегу дороже */
+  snowSink = 0
+  private printDist = 0
+  private printSide = 1
+  /** v240 «СВЕЖИЙ СНЕГ»: пар дыхания — метр темпа (клубы печатает
+   *  хук onBreath в game.ts: пул BreathSteam живёт там) */
+  private breathT = 0
+  onBreath?: (x: number, y: number, z: number, vx: number, vy: number, vz: number, power: number) => void
+  /** v239: отпечаток ботинка на снегу (x, y, z, yaw) */
+  onFootprint?: (x: number, y: number, z: number, yaw: number) => void
+  /** v243 «СУГРОБЫ»: глубина сугроба под ногами 0..1 (game.ts
+   *  подключает из DriftManager.sinkAt) — пешеход вязнет */
+  onDriftSink?: (x: number, z: number) => number
 
   // v17 «ШТОРМА» — ЗАГЛЯДЫВАНИЕ (Q/E): корпус остаётся за укрытием,
   // голова выносится вбок. Стена ограничивает вынос (рейкаст).
@@ -207,6 +264,11 @@ export class PlayerController {
   bank = 0                        // визуальный крен купола (±1)
   lastLanding: LandingInfo | null = null
   onLanding?: (l: LandingInfo) => void
+  /** v285 «ПЕРЕКАТ ЛЁЖА»: Space лёжа — фронт нажатия (не удержание),
+   *  подписчик game.ts играет клип Rifle_Prone_Roll + рывок корпуса */
+  onProneRoll?: () => void
+  /** v285: Space был зажат в прошлом кадре (детектор фронта) */
+  private spaceWasDown = false
 
   inv: PlayerInventory = {
     slots: [
@@ -241,6 +303,9 @@ export class PlayerController {
   healItemId: string | null = null
   fireCooldown = 0
   switchTimer = 0
+  /** v270 «ОТДЫХ У КОСТРА»: >0 = игрок в зоне живого костра (сек
+   *  грейса, ставится game.ts каждый кадр по дистанции) */
+  campfireWarm = 0
 
   // ввод
   keys: Record<string, boolean> = {}
@@ -366,10 +431,12 @@ export class PlayerController {
     this.vmGun.visible = true
     let model = this.weaponModels.get(id)
     if (!model) {
-      // v88 «АРСЕНАЛ ИГРОКА»: вьюмодель берёт FPS-комплект со
-      // Sketchfab (если загружен; статика — обычный clone), мир
-      // остаётся при своём облике
-      model = fpsGunProto(id) ? fpsGunProto(id)!.clone() : buildWeaponModel(id)
+      // v282 «ЖИВЫЕ АНИМАЦИИ ОРУЖИЯ»: вьюмодель — ЖИВОЙ FPS-кит
+      // (скины+клипы+РУКИ АВТОРА, SkeletonUtils-клон); если живого
+      // нет — запечённый v88; иначе процедурный облик
+      model = hasLiveFpsKit(id) ? liveFpsClone(id)!
+        : fpsGunProto(id) ? fpsGunProto(id)!.clone()
+        : buildWeaponModel(id)
       // v80: у настоящего ствола — СВОИ руки на его точках хвата +
       // лёгкий кант (как в настоящих шутерах): кисть выходит в кадр,
       // не прячется под стволом
@@ -385,7 +452,11 @@ export class PlayerController {
       // короткие (пистолеты, ~0.3 м) — полный −0.12; длинные —
       // пропорционально меньше, дуло остаётся у линии взгляда
       const L = weaponLength(id)
-      model!.rotation.z = -0.12 * Math.min(1, 0.45 / Math.max(0.25, L))
+      // v282: ЖИВОЙ кит стоит в позе автора (руки+ствол уже в кадре) —
+      // кант v96 не нужен, ломает FPS-позу; запечённым остаётся
+      if (!model!.userData.liveFps) {
+        model!.rotation.z = -0.12 * Math.min(1, 0.45 / Math.max(0.25, L))
+      }
         // v82 «оружие в носу камеры»: центр модели сидел в VM_POS — у
         // длинных стволов рукоять оказывалась в ~10 см от камеры и
         // клипалась near-plane'ом (замер проекции: NDC z=−1.45!).
@@ -684,8 +755,9 @@ export class PlayerController {
   }
 
   /** Стойка: для HUD и заметности ботами */
-  stance(): 'stand' | 'crouch' | 'prone' {
+  stance(): 'stand' | 'crouch' | 'kneel' | 'prone' {
     if (this.prone) return 'prone'
+    if (this.kneel) return 'kneel'
     if (this.crouched) return 'crouch'
     return 'stand'
   }
@@ -704,8 +776,13 @@ export class PlayerController {
       reload: w.reloadTime,
       silenced: !!w.silenced,
       scope: !!w.scoped,
-      stanceMul: this.prone ? 0.5 : this.crouched ? 0.75 : 1,
-      spreadDyn: (this.ads ? 0.35 : 1) * (this.sprinting ? 1.8 : 1) * (1 + this.moveBlend * 0.9),
+      stanceMul: this.prone ? 0.5 : this.kneel ? 0.65 : this.crouched ? 0.75 : 1,
+      // v260 «ДЫХАНИЕ»: в прицеливании стрелок дышит — лёгкое
+      // покачивание прицела. Зажатый Shift в ADS = ЗАДЕРЖАТЬ ДЫХАНИЕ
+      // (снайперская практика): 4 с идеальной стабилизации (×0.45)
+      // за счёт стамины, потом кислород кончается — тряска сильнее
+      // обычного (×1.5), пока не отпустишь и не выдохнешь
+      spreadDyn: (this.ads ? this._breathMul() : 1) * (this.sprinting ? 1.8 : 1) * (1 + this.moveBlend * 0.9),
       hearRadius: w.cls === 'launcher' ? 320 : w.cls === 'sniper' ? 150 : w.cls === 'dmr' ? 110 : w.cls === 'crossbow' ? 24 : w.cls === 'flare' ? 140 : 90,
     }
     for (const id of atts) {
@@ -745,7 +822,18 @@ export class PlayerController {
     // с очередями 12,7 мм — турель + «невидимка» одновременно
     if (this.state !== 'ground' || this.driving || this.riding || this.manning) return
     this.prone = !this.prone
-    if (this.prone) this.crouched = false
+    if (this.prone) { this.crouched = false; this.kneel = false }
+    this.audio.click()
+  }
+
+  /** v286 «КОЛЕНО»: стойка на одном колене (X) — переход ниже
+   *  приседа (стабильнее стрельба stanceMul 0.65), ходьба медленная.
+   *  Из КОЛЕНА: X — встать, Z — лёжа (через proneToKneel-клип),
+   *  C — присед */
+  toggleKneel() {
+    if (this.state !== 'ground' || this.driving || this.riding || this.manning) return
+    this.kneel = !this.kneel
+    if (this.kneel) { this.crouched = false; this.prone = false }
     this.audio.click()
   }
 
@@ -799,7 +887,7 @@ export class PlayerController {
   eyePos(): THREE.Vector3 {
     // v17 «ШТОРМА»: при заглядывании глаза выносятся вбок (до 0.42 м)
     // и чуть опускаются — стрельба идёт ИЗ-ЗА угла, а не сквозь стену
-    const eyeH2 = (this.crouched || this.prone) ? this.eyeCur : this.eyeH
+    const eyeH2 = (this.crouched || this.prone || this.kneel) ? this.eyeCur : this.eyeH
     const p = new THREE.Vector3(this.pos.x, this.pos.y + eyeH2 - Math.abs(this.leanCur) * 0.08, this.pos.z)
     if (this.leanCur !== 0) p.addScaledVector(this.rightVec(), this.leanCur * 0.42)
     return p
@@ -808,6 +896,41 @@ export class PlayerController {
   // ------------------------------------------------------------
   // Обновление (земля)
   // ------------------------------------------------------------
+  /** v219 «АРЕНА»: материал под ногами для звука шага */
+  private stepSurface(): 'grass' | 'metal' | 'wood' | 'dirt' | 'gravel' | 'concrete' | 'water' | 'snow' | 'ice' | undefined {
+    try {
+      const { x, y, z } = this.pos
+      // мосты: палуба — металл (у всех наших мостов стальная);
+      // v239 «ЗИМА»: зимой палуба под снегом
+      const b = bridgeAt(x, z)
+      if (b) {
+        const deckY = roadSurfaceY(x, z)
+        if (deckY !== null && Math.abs(y - deckY) < 2.5) return isWinter() ? 'snow' : 'metal'
+      }
+      // вода (мелководье: брод/кромка)
+      const ws = waterSurfaceAt(x, z)
+      if (ws !== null && y < ws + 0.25) return 'water'
+      // пол interiors (floorHeight учитывает этажи/лифты) — доски
+      const fy = floorHeight(x, z, y)
+      if (fy !== y && y - fy < 3.2 && y - fy > -0.1) {
+        // в здании: дерево (жилые) — упрощённо; бетон складов различаем по рельефу ниже
+        return 'wood'
+      }
+      // подземка — бетонный пол
+      if (inTunnelVoid(x, y, z)) return 'concrete'
+      // v239 «ЗИМА»: под открытым небом — лёд (звон) или снег (хруст)
+      if (isWinter()) {
+        const it = iceTopAt(x, z)
+        if (it !== null && y <= it + 0.35) return 'ice'
+        return 'snow'
+      }
+      // дорога/асфальт около городов: грубая проверка — высота рельефа
+      // совпадает с terrainHeight в пределах 0.3 (пологая площадка) —
+      // у нас асфальт не размечен в data, поэтому городу = бетон
+      return 'grass'
+    } catch { return undefined }
+  }
+
   update(dt: number, canMove: boolean) {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt)
     this.switchTimer = Math.max(0, this.switchTimer - dt)
@@ -832,12 +955,24 @@ export class PlayerController {
       if (this.hp < 100) this.hp = Math.min(100, this.hp + drain * (this.boost > 60 ? 1.4 : this.boost > 30 ? 0.9 : 0.5))
     }
 
+    // v270 «ОТДЫХ У КОСТРА»: у живого костра (флаг ставит game.ts по
+    // дистанции до campfire.pos, только стоя на земле и не в бою)
+    // HP капает 3/с — вдвое медленнее аптечки (6 HP/с), но БЕЗ
+    // расхода предметов: правильная петля «выжил в перестрелке →
+    // отошёл к сигнальному костру поста → передышка». Буст-реген
+    // НЕ складывается с костром (берется max, не сумма) — иначе
+    // у костра с энергетиком лечилось бы 4.4+ HP/с
+    if (this.campfireWarm > 0 && this.hp < 100 && this.hp > 0) {
+      this.hp = Math.min(100, this.hp + dt * 3)
+    }
+
     if (this.state === 'ground' && canMove) this.updateGround(dt)
     if (this.state === 'freefall') this.updateFreefall(dt)
     if (this.state === 'parachute') this.updateParachute(dt)
 
     // плавная смена высоты глаз (стоя → сидя → лёжа)
-    const targetEye = this.prone ? 0.45 : this.crouched ? 1.05 : this.eyeH
+    // v239 «ЗИМА»: в снегу ноги утопают — глаза на 6 см ниже
+    const targetEye = (this.prone ? 0.45 : this.kneel ? 1.15 : this.crouched ? 1.05 : this.eyeH) - this.snowSink
     this.eyeCur += (targetEye - this.eyeCur) * Math.min(1, dt * 7)
 
     // v17: сглаживание выноса заглядывания (возврат к 0 — тоже плавно);
@@ -875,26 +1010,36 @@ export class PlayerController {
     if (k['KeyA']) mx -= 1
     if (k['KeyD']) mx += 1
 
-    this.crouched = !!k['KeyC'] && !this.prone
+    this.crouched = !!k['KeyC'] && !this.prone && !this.kneel
     // v15: спринт требует выносливости; блок до 25% после полного
     // исчерпания — бег становится ресурсом, а не «зажал Shift и forgot».
     // Порог > 0 (а не > 1): иначе у нуля возникало бы «дрожание»
     // спринт↔реген и блокировка никогда не включалась
     if (this.sprintLock && this.stamina >= 25) this.sprintLock = false
-    const wantSprint = !!k['ShiftLeft'] && mz > 0 && !this.crouched && !this.prone && !this.ads
+    const wantSprint = !!k['ShiftLeft'] && mz > 0 && !this.crouched && !this.prone && !this.kneel && !this.ads
     this.sprinting = wantSprint && !this.sprintLock && this.stamina > 0
     if (this.sprinting) {
-      this.stamina = Math.max(0, this.stamina - dt * 9)
+      // v239 «ЗИМА»: бег по снегу — выносливость тратится на 30% быстрее
+      this.stamina = Math.max(0, this.stamina - dt * 9 * (this.snowSink > 0.02 ? 1.3 : 1))
       if (this.stamina <= 0) { this.stamina = 0; this.sprintLock = true; this.sprinting = false }
+    } else if (this._breathHold && this.ads) {
+      // v260 «ДЫХАНИЕ»: задержка дыхания в прицеле — тратит стамину
+      // (дышать тяжело — ресурс тот же, что у бега); в долг — тряска
+      this.stamina = Math.max(0, this.stamina - dt * 10)
+      if (this.stamina <= 0) { this.stamina = 0; this._breathDebt = 2.2 }
     } else {
       // буст > 30 — как энергетик: дыхание восстанавливается быстрее
       const moving = mz !== 0 || mx !== 0
-      const regen = (this.crouched || this.prone) ? 14 : moving ? 7 : 11
+      const regen = (this.crouched || this.prone || this.kneel) ? 14 : moving ? 7 : 11
       this.stamina = Math.min(100, this.stamina + dt * regen * (this.boost > 30 ? 1.4 : 1))
     }
+    // v260 «ДЫХАНИЕ»: фазы — свободное дыхание (Shift в ADS — держим),
+    // кислородный долг после истощения (усиленная тряска, выдохни)
+    this._breathHold = this.ads && !!k['ShiftLeft'] && this._breathDebt <= 0 && this.stamina > 0
+    if (this._breathDebt > 0) this._breathDebt = Math.max(0, this._breathDebt - dt)
 
     const boostSpeed = this.boost > 50 ? 1.08 : 1
-    let speed = this.prone ? 1.6 : this.crouched ? 3.1 : this.sprinting ? 8.6 : 5.5
+    let speed = this.prone ? 1.6 : this.kneel ? 2.4 : this.crouched ? 3.1 : this.sprinting ? 8.6 : 5.5
     if (this.ads) speed *= 0.6
     if (this.healTimer > 0 || this.reloadTimer > 0) speed *= 0.65
     // в воде плывём медленнее (на мосту — как на суше: v10 groundHeight;
@@ -910,30 +1055,108 @@ export class PlayerController {
     const waterTh = floorHeight(this.pos.x, this.pos.z, this.pos.y + 0.3)
     if (wsSpd !== null && waterTh < wsSpd + 0.2) speed *= 0.52
     speed *= boostSpeed
+    // v239 «ЗИМА»: снег вязнет — шаг −22%, бег −28% (ноги тонут);
+    // лёд замедления не даёт (зато скользит — ниже). На палубе моста
+    // и на полу дома снега нет — там летняя скорость
+    const wIceTop = isWinter() ? iceTopAt(this.pos.x, this.pos.z) : null
+    const wSurf = winterSurfaceAt(this.pos.y, wIceTop)
+    if (wSurf === 'snow') speed *= this.sprinting ? 0.72 : 0.78
+    this.snowSink += ((wSurf === 'snow' ? 0.06 : 0) - this.snowSink) * Math.min(1, dt * 6)
+    // v243 «СУГРОБЫ»: пешеход ВЯЗНЕТ в сугробе — до −55% скорости и
+    // погружение по пояс (sink до 0.5 м; game.ts подключает колбэк
+    // из DriftManager.sinkAt). Сани не вязнут — их нет в этой ветке
+    const driftSink = this.onDriftSink?.(this.pos.x, this.pos.z) ?? 0
+    if (driftSink > 0.03) {
+      speed *= 1 - 0.55 * driftSink
+      this.snowSink += (driftSink * 0.5 - this.snowSink) * Math.min(1, dt * 4) * Math.min(1, driftSink * 3)
+    }
 
     const len = Math.hypot(mx, mz)
     let moveX = 0, moveZ = 0
+    let vx = 0, vz = 0
     if (len > 0) {
       mx /= len; mz /= len
       const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw)
       // вперёд = -Z в локальных координатах
       moveX = (mx * cos - mz * sin)
       moveZ = (-mx * sin - mz * cos)
+      vx = moveX * speed
+      vz = moveZ * speed
+    }
+    // v239 «ЗИМА»: на льду тело несёт ИНЕРЦИЯ — скорость догоняет
+    // ввод медленно (разгон/поворот с запаздыванием), после
+    // отпускания клавиш игрок скользит ещё 2-4 с. Снег/лето: скорость
+    // следует за вводом мгновенно (как до v239)
+    const sliding = isWinter() && (wSurf === 'ice' || Math.hypot(this.slideX, this.slideZ) > 0.04)
+    if (sliding) {
+      const onIce = wSurf === 'ice'
+      const rate = len > 0 ? (onIce ? 2.4 : 12) : (onIce ? 0.6 : 10)
+      const f = 1 - Math.exp(-rate * dt)
+      this.slideX += (vx - this.slideX) * f
+      this.slideZ += (vz - this.slideZ) * f
+      vx = this.slideX
+      vz = this.slideZ
+    } else {
+      this.slideX = 0
+      this.slideZ = 0
+    }
+    const vSpd = Math.hypot(vx, vz)
+    if (len > 0 || vSpd > 0.04) {
+      const ux = vSpd > 0 ? vx / vSpd : 0
+      const uz = vSpd > 0 ? vz / vSpd : 0
       // движение подтактами (≤0.22 м за такт): стены нельзя «проскочить»
       // ни на каком FPS, коллизия решается на каждом подтакте
-      const dist = speed * dt
+      const dist = vSpd * dt
       const steps = Math.max(1, Math.min(24, Math.ceil(dist / 0.22)))
       for (let s = 0; s < steps; s++) {
-        this.pos.x += moveX * dist / steps
-        this.pos.z += moveZ * dist / steps
-        resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+        this.pos.x += ux * dist / steps
+        this.pos.z += uz * dist / steps
+        resolveCollisions(this.pos, 0.33, 1.8, this.pos.y)
       }
+      // v239 «ЗИМА»: СЛЕДЫ — каждый полушаг печатает одну ногу
+      // (лево/право чередуются), носок по ходу движения
+      if (wSurf === 'snow' && len > 0) {
+        this.printDist += vSpd * dt
+        const half = (this.sprinting ? 2.6 : this.crouched ? 3.4 : 2.0) / 2
+        if (this.printDist >= half) {
+          this.printDist = 0
+          this.printSide = -this.printSide
+          const lx = uz * this.printSide * 0.13
+          const lz = -ux * this.printSide * 0.13
+          this.onFootprint?.(this.pos.x + ux * 0.22 + lx, this.pos.y, this.pos.z + uz * 0.22 + lz, Math.atan2(ux, uz))
+        }
+      }
+    }
+    if (len > 0) {
       // шаги
-      this.stepDist += speed * dt
+      this.stepDist += vSpd * dt
       const stepLen = this.sprinting ? 2.6 : this.crouched ? 3.4 : 2.0
       if (this.stepDist > stepLen) {
         this.stepDist = 0
-        this.audio.footstep(this.sprinting)
+        // v219 «АРЕНА»: шаги по МАТЕРИАЛУ — металл/дерево/земля/бетон/вода.
+        // Порядок: мост-палуба (металл) > пол этажа (дерево) > вода >
+        // подземка (бетон) > асфальт-мост (бетон) > трава по умолчанию
+        this.audio.footstep(this.sprinting, this.stepSurface())
+      }
+    }
+
+    // v240 «СВЕЖИЙ СНЕГ»: пар дыхания на морозе. Темп: стоя — редкие
+    // клубы каждые ~3.4 с, шаг ~2.4 с, бег ~1.5 с (дышится чаще),
+    // после спринта (stamina < 55%) — «пар изо рта» ещё чаще. Клуб
+    // летит вперёд-вверх от лица по вектору взгляда со скоростью
+    // выдоха, в ветер его сносит. Печать только в зимнем режиме и
+    // не под водой (state 'ground' — сухопутная жизнь)
+    if (isWinter() && this.state === 'ground') {
+      const effort = this.sprinting ? 1 : len > 0 ? 0.45 : 0
+      const tired = this.stamina < 55 ? 0.5 : 0
+      this.breathT += dt * (0.30 + effort * 0.42 + tired * 0.28)
+      if (this.breathT >= 1) {
+        this.breathT = 0
+        const d = this.lookDir()
+        const eye = this.pos.y + (this.crouched || this.prone ? this.eyeCur : this.eyeH) - 0.12
+        const power = 0.55 + effort * 0.45 + tired * 0.25
+        this.onBreath?.(this.pos.x + d.x * 0.25, eye, this.pos.z + d.z * 0.25,
+          d.x * 0.85, 0.34 + d.y * 0.5, d.z * 0.85, Math.min(1.25, power))
       }
     }
 
@@ -960,7 +1183,15 @@ export class PlayerController {
 
     // гравитация и прыжок (лёжа не встаём в прыжок)
     const floorY = floorHeight(this.pos.x, this.pos.z, this.pos.y)
-    if (this.grounded && k['Space'] && !this.crouched && !this.prone) {
+    if (this.grounded && k['Space'] && this.prone) {
+      // v285 «ПЕРЕКАТ ЛЁЖА»: Space в prone — не прыжок, а ролл:
+      // ФРОНТ нажатия (не удержание — иначе ролл каждый кадр),
+      // сигнал в game.ts (там разовый клип Rifle_Prone_Roll +
+      // рывок корпуса в сторону движения / назад на месте)
+      if (!this.spaceWasDown && this.onProneRoll) this.onProneRoll()
+    }
+    this.spaceWasDown = !!k['Space']
+    if (this.grounded && k['Space'] && !this.crouched && !this.prone && !this.kneel) {
       this.vel.y = 5.8
       this.grounded = false
     }
@@ -1027,7 +1258,7 @@ export class PlayerController {
     }
 
     // коллизии
-    resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+    resolveCollisions(this.pos, 0.33, 1.8, this.pos.y)
 
     // вода — плаваем: тело погружено, глаза над поверхностью
     // v55: уровень — из waterSurfaceAt (море 0 / «ТИХОЕ» 6.5)
@@ -1051,7 +1282,15 @@ export class PlayerController {
     // растёт как (v/vTerm)² — на терминале они равны → скорость
     // стабилизируется (пузо 52 / пике 82 м/с)
     const ay = -25 * (1 - (vy0 / vTerm) * (vy0 / vTerm))
-    this.ffVel.y = Math.max(-vTerm, Math.min(4, vy0 + ay * dt))
+    // v272 БАГФИКС (аудит): был жёсткий кламп Math.max(-vTerm, ...) —
+    // при смене позы взглядом (пике 82 → «пузо» 52) vTerm падал
+    // мгновенно, и кламп обрезал 30 м/с за ОДИН кадр — видимый рывок.
+    // Но ay уже честно тормозит квадратично (при vy быстрее терминала
+    // ay положителен: 82/52 даёт +37 м/с² — перестроение ~0.8 с,
+    // как реальный переход в «пузо»). Верхний кламп +4 (не улетать
+    // вверх) остаётся; ускорение из медленного к терминалу вниз —
+    // тоже плавное (разгон пике ~1.2 с), как в реале.
+    this.ffVel.y = Math.min(4, vy0 + ay * dt)
     // трек телом: [WASD] отклоняет тело — разгон 12 м/с² до 17 м/с
     // (в пике — до 24, тело «пронизывает» поток); без управления —
     // поток плавно тормозит дрейф (раньше: телепорт 34 м/с по взгляду)
@@ -1094,7 +1333,7 @@ export class PlayerController {
     // (посадка на перекрытие без дверей — чит-вход в крепости).
     // Выталкиваемся тем же резолвером, что и на земле; при ударе
     // слегка гасим горизонтальную скорость (ощущение удара)
-    const rcFf = resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+    const rcFf = resolveCollisions(this.pos, 0.33, 1.8, this.pos.y)
     if (rcFf.hit) {
       this.ffVel.x *= 0.88
       this.ffVel.z *= 0.88
@@ -1220,7 +1459,7 @@ export class PlayerController {
     // резолвим горизонталь во ВСЕХ фазах купола (сосиска/наполнение/
     // полёт) — врезался в стену — чуть гасим снос
     {
-      const rcCh = resolveCollisions(this.pos, 0.4, 1.8, this.pos.y)
+      const rcCh = resolveCollisions(this.pos, 0.33, 1.8, this.pos.y)
       if (rcCh.hit) {
         this.chVel.x *= 0.85
         this.chVel.y *= 0.85
@@ -1435,7 +1674,12 @@ export class PlayerController {
     // v23 «ГОРН»: у РПГ свой звук запуска (в game.fireRocket) —
     // обычный выстрел не играем; v61 «ЗАРНИЦА»: у сигнальной — свой
     // (audio.flareShot в game.fireFlare)
-    if (w.cls !== 'launcher' && w.cls !== 'flare') this.audio.gunshot(w.cls, 0, 0, eff.silenced)
+    // v260 «ЭХО»: в застройке выстрел отдаётся от стен — игрок
+    // рядом с домами? (ближайшая локация с kind жилой/городской)
+    if (w.cls !== 'launcher' && w.cls !== 'flare') {
+      const env = this._inTown() ? 'town' : 'field'
+      this.audio.gunshot(w.cls, 0, 0, eff.silenced, env)
+    }
     // вспышка на дуле активной модели (глушитель — слабая и короткая)
     if (this.vmFlash) {
       const fm = this.vmFlash.material as THREE.MeshBasicMaterial
@@ -1674,7 +1918,48 @@ export class PlayerController {
         const label = this.attachModule(item.id)
         return label // null — не подошло ни к одному стволу
       }
+      // v230 «28 ПРЕДМЕТОВ»: предметы каталога v229. Семантика
+      // подбора — по типажу: ножи → слот оружия (ближний бой),
+      // аптечки/медикаменты → лечение, гранаты → боезапас метаемого,
+      // прочее (снаряжение/еда/разное) → инвентарь счётчиком
+      case 'prop': {
+        return this.pickupProp(item.id, item.amount)
+      }
     }
+  }
+
+  /** v230: подбор предмета из каталога по типажу */
+  pickupProp(id: string, amount: number): string | null {
+    // ГРАНАТЫ: Ф-1/РГД-5 — в карман гранат, светошум — во «флешки»
+    if (id === 'f1' || id === 'rgd5') { this.inv.grenades += amount; return (id === 'f1' ? 'Ф-1' : 'РГД-5') + ` · граната +${amount}` }
+    if (id === 'stun') { this.inv.flashes += amount; return `Светошумовая +${amount}` }
+    // МЕДИКАМЕНТЫ: лечение как одноимённые хилки из HEALS
+    if (id === 'firstAidBox' || id === 'aidKitAI') { this.inv.heals.firstaid += 1; return 'Аптечка +1' }
+    if (id === 'medBottle') { this.inv.heals.bandage += 2; return 'Лекарства +2 бинта' }
+    if (id === 'morphine' || id === 'pills1') { this.inv.heals.painkiller += 1; return 'Обезболивающее +1' }
+    // НОЖИ: оружие ближнего боя в слот 4 (вместо кулаков, после мачете)
+    if (id === 'knife1' || id === 'knife2' || id === 'knife3') { // v249.3: knife3 — тот же слот [4]
+      if (this.inv.slots[3].weaponId === 'fists' || this.inv.slots[3].weaponId === null) this.inv.slots[3].weaponId = 'machete'
+      return 'Нож — слот [4] ближний бой'
+    }
+    // ЕДА/НАПИТКИ: лечение-энергия из HEALS
+    if (id === 'soda1' || id === 'soda2') { this.inv.heals.energy += 1; return 'Энергетик +1' }
+    if (id === 'can1' || id === 'pacans') { this.inv.heals.fish += 1; return 'Еда (консервы) +1' } // консервы = еда как рыба/дичь
+    // СНАРЯЖЕНИЕ/РАЗНОЕ: флаги (смыслы — ниже в HUD/механиках)
+    if (id === 'flashlight' || id === 'flashlight2') return 'Фонарь (в рюкзаке)'
+    if (id === 'compass1' || id === 'compass2') return 'Компас (в кармане)'
+    if (id === 'baofeng' || id === 'radio2') return 'Рация (в рюкзаке)'
+    if (id === 'backpack') return 'Рюкзак (носится)'
+    if (id === 'backpack2') return 'Советский рюкзак (носится)' // v249.3 (51.1): отдельный предмет
+    if (id === 'zippo1' || id === 'zippo2') return 'Зажигалка (в кармане)'
+    if (id === 'jerrycan1') { this.inv.fuelcans += 1; return 'Канистра 20 л · [G] У МАШИНЫ' }
+    // ЦИНКИ/ЯЩИКИ: тара — патроны своего калибра (9мм цинк и т.п.)
+    if (id === 'ammo9') { this.inv.ammo['9mm'] += 30; return 'Цинк 9мм: патроны +30' }
+    if (id === 'ammo40') { this.inv.ammo['45acp'] += 25; return 'Ящик .40: патроны +25' }
+    if (id === 'ammoOld') { this.inv.ammo['762'] += 20; return 'Цинк: патроны 7.62 +20' }
+    if (id === 'ammoWood') { this.inv.ammo['556'] += 20; return 'Ящик: патроны 5.56 +20' }
+    if (id === 'ammoStack') { this.inv.ammo['12g'] += 12; return 'Стопка: патроны 12к +12' }
+    return null
   }
 
   // ------------------------------------------------------------
@@ -1737,13 +2022,18 @@ export class PlayerController {
         a.timeScale = Math.max(0.2, a.getClip().duration / Math.max(0.35, this.reloadTimer))
         a.play()
       }
-      // выстрел: клип Fire (длинные — у AKM 1.1 с — ускоряем в рывок)
+      // выстрел: клип Fire. v284 «НЕ УСКОРЯТЬ ×17»: мега-клипы уже
+      // порезаны в fire-субклипы ~0.5 с (weapons3d.extractFireSubclip)
+      // — их играем как есть (timeScale=1, длительность ≤ 0.6 с);
+      // если длиннее (редкие живые киты 1-2 с) — мягко ужать до
+      // 0.45 с (timeScale = d/0.45). LoopOnce + clampWhenFinished=
+      // false вернёт вьюмодель в bind-позу — прыжка позы нет
       if (this.vmAnimFireT > 0 && this.vmFireAction) {
         this.vmAnimFireT = 0
         const a = this.vmFireAction
         a.reset()
         const d = a.getClip().duration
-        a.timeScale = d > 0.55 ? d / 0.45 : 1
+        a.timeScale = d > 0.6 ? d / 0.45 : 1
         a.play()
       }
       this.vmMixer.update(dt)

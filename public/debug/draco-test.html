@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Draco/GLTF debug</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/debug/three.module.js",
+    "three/webgpu": "/debug/three.module.js",
+    "three/tsl": "/debug/three.module.js"
+  }
+}
+</script>
+</head>
+<body style="background:#222;color:#eee;font-family:monospace;font-size:13px">
+<pre id="out"></pre>
+<script>
+  document.title = 'MARKER-RAN';
+  window.__marker = 'plain-script-ok';
+</script>
+<script type="module" id="app">
+const out = (s) => {
+  document.getElementById('out').textContent += s + '\n';
+  console.log('[dbg]', s);
+};
+out('страница загрузилась ' + new Date().toLocaleTimeString());
+import * as THREE from '/debug/three.module.js';
+import { GLTFLoader } from '/debug/GLTFLoader.js';
+import { DRACOLoader } from '/debug/DRACOLoader.js';
+out('модули импортированы');
+
+const draco = new DRACOLoader();
+draco.setDecoderPath('/models/draco/gltf/');
+out('DRACOLoader создан, decoderPath=/models/draco/gltf/');
+
+const loader = new GLTFLoader();
+loader.setDRACOLoader(draco);
+out('GLTFLoader готов');
+
+// Тест 1: маленький Draco-файл (pine_lod2.glb, 487К)
+out('--- тест 1: pine_lod2.glb (Draco) ---');
+const t1 = performance.now();
+loader.loadAsync('/models/nature/pine_lod2.glb').then(g => {
+  out('OK pine_lod2: ' + ((performance.now() - t1) / 1000).toFixed(2) + 's, трис~' + g.scene.children.length + ' детей');
+}).catch(e => out('FAIL pine_lod2: ' + (e && e.message ? e.message.slice(0, 100) : String(e))));
+
+// Тест 2: НЕ-Draco файл (oak_scan.glb)
+out('--- тест 2: oak_scan.glb (без Draco) ---');
+const t2 = performance.now();
+loader.loadAsync('/models/nature/oak_scan.glb').then(g => {
+  out('OK oak_scan: ' + ((performance.now() - t2) / 1000).toFixed(2) + 's');
+}).catch(e => out('FAIL oak_scan: ' + (e && e.message ? e.message.slice(0, 100) : String(e))));
+
+// Тест 3: прямой fetch (проверка сети)
+fetch('/models/nature/pine_lod2.glb').then(r => {
+  out('fetch статус: ' + r.status + ', ok=' + r.ok);
+  return r.arrayBuffer();
+}).then(b => out('fetch прочитал байтов: ' + b.byteLength)).catch(e => out('fetch FAIL: ' + String(e)));
+
+// сторожевой таймер: если через 20с ни один тест не завершился — выводим вердикт
+let done1 = false, done2 = false;
+const iv = setInterval(() => {
+  if (done1 && done2) { clearInterval(iv); return; }
+  if (performance.now() - t1 > 20000 && !done1) {
+    out('!!! pine_lod2 (Draco) НЕ завершился за 20с — воркер завис');
+    done1 = true;
+  }
+}, 1000);
+</script>
+</body>
+</html>

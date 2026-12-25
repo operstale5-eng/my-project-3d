@@ -38,6 +38,9 @@ export interface ParkAnimRef {
   wheel: THREE.Group; gondolas: THREE.Group[]
   carousel: THREE.Group; horses: THREE.Group[]; horseBaseY: number[]
   wheelSpin: number; carouselSpin: number
+  /** v254: карусель-МОДЕЛЬ (carousel_sf) — вращение и прыжки фигур
+   *  делает родной клип GLB; game.ts сам ничего не крутит */
+  clipSpin?: boolean
   jet?: THREE.Mesh | null
   balloons?: THREE.Group | null
 }
@@ -77,17 +80,21 @@ export class RideSystem {
 
   /** мировая точка сиденья кабинки idx (низ кабинки).
    *  v175: обёртки HQ-кабинок лежат в масштабированном спине —
-   *  localToWorld умножит drop на масштаб родителя, компенсируем */
+   *  localToWorld умножит drop на масштаб родителя, компенсируем.
+   *  v272 ПЕРФ (аудит «ПРОКАЧАЙ ИГРУ»): updateMatrixWorld(true)
+   *  УБРАН отсюда — его делает boardable ОДИН раз до циклов.
+   *  Раньше: 8 гондол + 6 лошадок = 14 полных обходов поддерева
+   *  парка с force за кадр, пока игрок в 45 м (boardable зовётся
+   *  каждый кадр из промпта game.ts). */
   gondolaSeat(idx: number, out: THREE.Vector3): THREE.Vector3 {
-    this.pa.wheel.updateMatrixWorld(true)
     const sc = this.pa.gondolas[idx].parent?.scale.x || 1
     out.set(0, -RIDE.wheelSeatDrop / sc, 0)
     return this.pa.gondolas[idx].localToWorld(out)
   }
 
-  /** мировая точка седла лошадки idx */
+  /** мировая точка седла лошадки idx.
+   *  v272 ПЕРФ: updateMatrixWorld — в boardable (см. gondolaSeat) */
   horseSeat(idx: number, out: THREE.Vector3): THREE.Vector3 {
-    this.pa.carousel.updateMatrixWorld(true)
     out.set(0, -RIDE.horseSeatDrop, 0)
     return this.pa.horses[idx].localToWorld(out)
   }
@@ -96,7 +103,12 @@ export class RideSystem {
   boardable(pos: THREE.Vector3): RideTicket | null {
     // дешёвый гейт: парк далеко — даже матрицы не трогаем
     const dx0 = pos.x - PARK.x, dz0 = pos.z - PARK.z
-    if (dx0 * dx0 + dz0 * dz0 > 45 * 45) return null
+    if (dx0 * dx0 + dz0 > 45 * 45) return null
+    // v272 ПЕРФ: ОДНО обновление мира на кадр вместо 14
+    // (было: gondolaSeat/horseSeat звали updateMatrixWorld(true)
+    // на каждую из 8 гондол и 6 лошадок — каждый кадр)
+    this.pa.wheel.updateMatrixWorld(true)
+    this.pa.carousel.updateMatrixWorld(true)
     // колесо: ждём кабинку в нижней зоне (сиденье ≤ ног+1)
     let best: RideTicket | null = null
     let bd = RIDE.wheelBoardR * RIDE.wheelBoardR
@@ -122,8 +134,10 @@ export class RideSystem {
   board(t: RideTicket, player: PlayerController): string {
     this.ride = t
     player.riding = true
-    // в кабинке сидим (глаз — в поясе окон); на лошадке — как есть
-    player.crouched = t.kind === 'wheel'
+    // в кабинке сидим (глаз — в поясе окон); на лошадке — как есть;
+    // v254: на оленях/санях модели тоже сидим (глаз 1.05 над ногами) —
+    // иначе голова игрока в крыше модели (кромка на 3.5 м)
+    player.crouched = t.kind === 'wheel' || !!this.pa.clipSpin
     player.prone = false
     player.cancelActions()
     this.syncPlayer(player)
@@ -139,8 +153,18 @@ export class RideSystem {
 
   private syncPlayer(player: PlayerController) {
     if (!this.ride) return
-    if (this.ride.kind === 'wheel') this.gondolaSeat(this.ride.idx, this._v)
-    else this.horseSeat(this.ride.idx, this._v)
+    // v272: обновление матриц перенесено из сидений (см. boardable).
+    // Здесь — точечно для АКТИВНОГО аттракциона (один вызов на кадр,
+    // только пока игрок катается): rotation уже новый из анимации
+    // парка, а matrixWorld обновится лишь при рендере — без этого
+    // localToWorld брал бы матрицы прошлого кадра (отставание ~2 см)
+    if (this.ride.kind === 'wheel') {
+      this.pa.wheel.updateMatrixWorld(true)
+      this.gondolaSeat(this.ride.idx, this._v)
+    } else {
+      this.pa.carousel.updateMatrixWorld(true)
+      this.horseSeat(this.ride.idx, this._v)
+    }
     player.pos.set(this._v.x, this._v.y, this._v.z)
   }
 
