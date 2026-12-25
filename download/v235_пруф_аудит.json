@@ -1,0 +1,139 @@
+{
+ "total": 854,
+ "holders": 264,
+ "shared": 0,
+ "stat": {
+  "ammo:9mm→ammo_9mm": {
+   "glb": 0,
+   "fb": 44,
+   "none": 0,
+   "nomesh": 0
+  },
+  "grenade:grenade→grenade": {
+   "glb": 0,
+   "fb": 15,
+   "none": 0,
+   "nomesh": 0
+  },
+  "vest:vest1→vest": {
+   "glb": 0,
+   "fb": 8,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:556→ammo_rifle": {
+   "glb": 0,
+   "fb": 26,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:545→ammo_rifle": {
+   "glb": 0,
+   "fb": 25,
+   "none": 0,
+   "nomesh": 0
+  },
+  "vest:vest2→vest": {
+   "glb": 0,
+   "fb": 11,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:762→ammo_rifle": {
+   "glb": 0,
+   "fb": 23,
+   "none": 0,
+   "nomesh": 0
+  },
+  "helmet:helm1→helmet": {
+   "glb": 0,
+   "fb": 12,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:939→ammo_rifle": {
+   "glb": 0,
+   "fb": 9,
+   "none": 0,
+   "nomesh": 0
+  },
+  "heal:painkiller→pills": {
+   "glb": 5,
+   "fb": 0,
+   "none": 0,
+   "nomesh": 0
+  },
+  "heal:firstaid→firstaid": {
+   "glb": 0,
+   "fb": 20,
+   "none": 0,
+   "nomesh": 0
+  },
+  "helmet:helm2→helmet": {
+   "glb": 0,
+   "fb": 9,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:12g→ammo_old": {
+   "glb": 0,
+   "fb": 19,
+   "none": 0,
+   "nomesh": 0
+  },
+  "heal:energy→energy": {
+   "glb": 0,
+   "fb": 12,
+   "none": 0,
+   "nomesh": 0
+  },
+  "ammo:45acp→ammo_45": {
+   "glb": 0,
+   "fb": 17,
+   "none": 0,
+   "nomesh": 0
+  },
+  "vest:vest3→vest": {
+   "glb": 0,
+   "fb": 2,
+   "none": 0,
+   "nomesh": 0
+  },
+  "heal:medkit→medkit": {
+   "glb": 0,
+   "fb": 6,
+   "none": 0,
+   "nomesh": 0
+  },
+  "helmet:helm3→helmet": {
+   "glb": 0,
+   "fb": 1,
+   "none": 0,
+   "nomesh": 0
+  }
+ },
+ "sizes": {
+  "pills": {
+   "size": [
+    0.168,
+    0.22,
+    0.168
+   ],
+   "low": 0
+  }
+ },
+ "other": {
+  "weapon": 241,
+  "attach": 54,
+  "prop": 104,
+  "heal": 120,
+  "molotov": 19,
+  "smoke": 10,
+  "flash": 22,
+  "fuelcan": 6,
+  "ammo": 9,
+  "mine": 2,
+  "pnv": 2,
+  "drone": 1
+ }
+}

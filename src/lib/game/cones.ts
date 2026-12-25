@@ -33,6 +33,10 @@
 import * as THREE from 'three'
 import { dynamicColliders, resolveCollisions } from './physics'
 import type { Collider } from './physics'
+// v193 «ФОТО-ПРЕДМЕТЫ»: плоские Lambert-цвета конуса выглядели
+// «пиксельными» рядом с ГЛБ-моделями — множим цвет фото-текстурой
+// пластика с краской (PolyHaven CC0, /assets/v191)
+import { applyWorldTexture, loadPhotoTexture, makeMetalTexture } from './textures'
 
 export interface Cone {
   mesh: THREE.Group
@@ -105,9 +109,15 @@ export class ConeManager {
     const body = new THREE.ConeGeometry(0.24, 0.62, 10)
     body.translate(0, 0.31, 0)
     this.protoGeo = body
-    this.protoMat = new THREE.MeshLambertMaterial({ color: 0xd9502a })
-    this.stripeMat = new THREE.MeshLambertMaterial({ color: 0xf2eee6 })
-    this.baseMat = new THREE.MeshLambertMaterial({ color: 0xc44a26 })
+    this.protoMat = applyWorldTexture(
+      new THREE.MeshLambertMaterial({ color: 0xd9502a }),
+      loadPhotoTexture('metal_painted_diff.webp', makeMetalTexture, 4), 2.5, 0.5)
+    this.stripeMat = applyWorldTexture(
+      new THREE.MeshLambertMaterial({ color: 0xf2eee6 }),
+      loadPhotoTexture('metal_painted_diff.webp', makeMetalTexture, 4), 2.5, 0.45)
+    this.baseMat = applyWorldTexture(
+      new THREE.MeshLambertMaterial({ color: 0xc44a26 }),
+      loadPhotoTexture('metal_painted_diff.webp', makeMetalTexture, 4), 3.0, 0.45)
   }
 
   /** расставить конус по точке (из world.ts: ворксайты v136) */

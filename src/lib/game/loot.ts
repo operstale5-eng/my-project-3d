@@ -6,10 +6,45 @@ import * as THREE from 'three'
 import { WEAPONS, VESTS, HELMETS, HEALS, LOOT_TABLES, AMMO_PACKS, AMMO_COLORS, WEAPON_COLORS, RARITY_COLORS, ATTACHMENTS } from './constants'
 import type { AmmoType, LootTier, LootEntry, AttachId } from './constants'
 import type { LootSpot } from './world'
-import { buildWeaponModel, onRealGunsLoaded } from './weapons3d'
+import { buildWeaponModel, buildGroundGun, onRealGunsLoaded } from './weapons3d'
+// v230 «28 ПРЕДМЕТОВ»: новые предметы из каталога v229 —
+// GLB с HF-Objaverse / процедурные копии
+// v231: GLB с Sketchfab в исходном качестве + подмена фолбэков
+import { ITEMS3D, buildItem3d, onItemsLoaded, refreshItemLoot } from './items3d'
+// v234 «ЛУТ КАК В БОЛЬШИХ BR»: массовый лут (патроны/бинты/жилет/
+// шлем/энергетик/гранаты/дымы) — узнаваемые процедурные модели,
+// больше НЕ цветной бокс (принцип PUBG: силуэт+цвет+масштаб)
+import {
+  buildAmmoPack, buildBandage, buildFirstaid, buildMedkit,
+  buildEnergy, buildPainkiller, buildVest, buildHelmet,
+  buildGrenadeLoot, buildSmokeLoot,
+} from './lootmodels'
+// v235 «МАССОВЫЙ ЛУТ В ИСХОДНОМ КАЧЕСТВЕ»: GLB-оригиналы
+// (SF v231 + Summer Engine v235) с фолбэком на процедурные v234
+import { lootGlbModel, lootGlbKey, refreshLootGlb, onLootGlbsLoaded } from './lootglb'
 import { resolveCollisions } from './physics'
+// v193 «ФОТО-ПРЕДМЕТЫ»: ящики лута/смерти/аирдропа были плоским
+// цветом («пиксельные» рядом с ГЛБ-моделями) — множим цвет
+// фото-текстурами (PolyHaven CC0, /assets/v191): дерево/рифлёный
+// металл. Лениво: первый спавн строит материал, дальше шарится.
+import { applyWorldTexture, loadPhotoTexture, makePlankTexture, makeMetalTexture } from './textures'
 
-export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan'
+let woodCrateMat: THREE.Material | null = null
+export function crateWoodMat(): THREE.Material {
+  if (!woodCrateMat) woodCrateMat = applyWorldTexture(
+    new THREE.MeshLambertMaterial({ color: 0x9a7a50 }),
+    loadPhotoTexture('planks_oak_diff.webp', makePlankTexture, 4), 2.2, 0.55)
+  return woodCrateMat
+}
+let dropCrateMat: THREE.Material | null = null
+function crateDropMat(): THREE.Material {
+  if (!dropCrateMat) dropCrateMat = applyWorldTexture(
+    new THREE.MeshLambertMaterial({ color: 0xb03a2e }),
+    loadPhotoTexture('diamond_plate_diff.webp', makeMetalTexture, 4), 2.0, 0.5)
+  return dropCrateMat
+}
+
+export type LootKind = 'weapon' | 'ammo' | 'vest' | 'helmet' | 'heal' | 'grenade' | 'smoke' | 'molotov' | 'flash' | 'mine' | 'pnv' | 'attach' | 'drone' | 'fuelcan' | 'prop'
 
 export interface LootItem {
   kind: LootKind
@@ -27,6 +62,82 @@ export interface LootEntity {
   mesh: THREE.Object3D
   alive: boolean
   tier: LootTier
+}
+
+// ------------------------------------------------------------
+// v236 «ОРУЖИЕ НА ЗЕМЛЕ В ИСХОДНОМ КАЧЕСТВЕ» (репорт: «сделай так с
+// оружиями — исходное качество на земле, как с предметами»): лут
+// оружия получает ТЕКСТУРНЫЕ комплекты — те же меши с картами, что
+// вьюмодель игрока (weapons/anim/*.glb), без рук и вспышки. Раньше на
+// земле лежал только слитый меш с цветами материалов (у стволов из
+// models/weapons/*.glb текстур нет) — рядом с текстурными предметами
+// v235 он читался «пластиковым». У комплекта 4-10 драв-коллов против
+// одного у слитого меша, поэтому оба облика живут в одном держателе:
+// ближе GUN_HQ_DIST м — текстурный, дальше — слитый меш (переключение
+// в update() по дистанции). Система координат одна (дуло −Z, длина
+// weaponLength, центр в 0) — кольцо, подбор и позиция не меняются.
+// ------------------------------------------------------------
+// v285: 40 → 60 — слитый VC-меш с 40+ м читался «пиксельным», текстурный
+// комплект теперь есть у всех китовых стволов (см. weapons3d v285).
+// Расход: 4-10 draw calls на ствол × типичные 10-15 стволов в кадре
+// = +30-60 calls — приемлемо против качества (цензус сцены ~1000)
+export const GUN_HQ_DIST = 60
+
+interface GunLod { hq: THREE.Object3D; flat: THREE.Object3D; near: boolean }
+
+/** слитый меш ствола в системе держателя: на боку (как v80) */
+function flatGunModel(id: string): THREE.Group {
+  const wm = buildWeaponModel(id)
+  wm.rotation.z = Math.PI / 2
+  wm.position.y = 0.14
+  // вспышка луту не нужна — прячем (минус draw call с каждого)
+  const fl = wm.getObjectByName('flash') as THREE.Mesh | null
+  if (fl) fl.visible = false
+  const scale = ['p92', 'uzi', 'mk23'].includes(id) ? 1.15 : 1.0
+  wm.scale.setScalar(scale)
+  return wm
+}
+
+/** держатель оружия-лута: слитый меш + текстурный комплект (если загружен) */
+export function buildWeaponLootHolder(id: string, yaw: number): THREE.Group {
+  const g = new THREE.Group()
+  refreshWeaponLootHolder(g, id)
+  g.rotation.y = yaw
+  return g
+}
+
+/** заменить слитый меш (настоящий арсенал загрузился) и перевесить
+ *  текстурный комплект; кольцо и прочие дети держателя не трогает */
+export function refreshWeaponLootHolder(g: THREE.Object3D, id: string): void {
+  const old = g.children.find(c => (c.name || '').startsWith('weapon_'))
+  if (old) g.remove(old)
+  const flat = flatGunModel(id)
+  g.add(flat)
+  const prev = g.userData.gunhq as GunLod | undefined
+  if (prev) prev.hq.removeFromParent()
+  const hq = buildGroundGun(id)
+  if (!hq) {
+    g.userData.gunhq = null
+    return
+  }
+  // поза «плашмя на боку» уже в повороте комплекта (buildGroundGun:
+  // главные оси геометрии), держателю остаётся высота парения
+  hq.position.y = 0.14
+  hq.scale.copy(flat.scale)
+  hq.visible = false
+  g.add(hq)
+  g.userData.gunhq = { hq, flat, near: false } satisfies GunLod
+}
+
+/** вид оружия по квадрату дистанции до игрока (каждый кадр, без аллокаций) */
+export function updateGunLod(g: THREE.Object3D, d2: number): void {
+  const gl = g.userData.gunhq as GunLod | null | undefined
+  if (!gl) return
+  const near = d2 < GUN_HQ_DIST * GUN_HQ_DIST
+  if (near === gl.near) return
+  gl.near = near
+  gl.hq.visible = near
+  gl.flat.visible = !near
 }
 
 function rollTable(tier: LootTier, rand: () => number): LootEntry {
@@ -71,6 +182,8 @@ export function makeLootItem(tier: LootTier, rand: () => number): LootItem {
     // v178 «ТОПЛИВО»: канистра — 20 л бензина, одна за подбор
     case 'fuelcan': return { kind: 'fuelcan', id: 'fuelcan', amount: 20 }
     case 'attach': return { kind: 'attach', id: e.id!, amount: 0 }
+    // v230 «28 ПРЕДМЕТОВ»: один предмет за спавн (не стакается)
+    case 'prop': return { kind: 'prop', id: e.id!, amount: 1 }
   }
 }
 
@@ -90,7 +203,14 @@ export function lootLabel(item: LootItem): string {
     case 'drone': return 'Дрон-разведчик «ФИЛИН»' // v63 «ФИЛИН»
     case 'attach': return ATTACHMENTS[item.id as keyof typeof ATTACHMENTS]?.name ?? 'Модуль'
     case 'fuelcan': return 'Канистра бензина 20 л' // v178 «ТОПЛИВО»
+    // v230 «28 ПРЕДМЕТОВ»: выбраны из каталога v229 (оригинал GLB
+    // с HF-Objaverse либо точная процедурная копия)
+    case 'prop': return itemPropName(item.id)
   }
+}
+
+function itemPropName(id: string): string {
+  return (ITEMS3D as Record<string, { name: string }>)[id]?.name ?? id
 }
 
 // ------------------------------------------------------------
@@ -104,6 +224,15 @@ const lootRingGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.02, 14)
 export class LootManager {
   entities: LootEntity[] = []
   scene: THREE.Scene
+  // v256 «КОЛЬЦА В ОДИН ВЫЗОВ»: все кольца-подсветки редкости —
+  // ОДИН InstancedMesh (instanceColor = цвет tier). Больше не
+  // рисуем по мешу на предмет: аудит показал 400-600 вызовов/кадр
+  // только кольцами из 2624. Поле _ringIM ленивое (создаётся при
+  // первом спавне), счётчик растёт с запасом ×2 (кратен 512)
+  private ringIM: THREE.InstancedMesh | null = null
+  private ringN = 0
+  private _m4 = new THREE.Matrix4()
+  private _c3 = new THREE.Color()
   private rand: () => number
   private mats = new Map<number, THREE.MeshLambertMaterial>()
   private ringMats = new Map<string, THREE.MeshBasicMaterial>()
@@ -115,26 +244,65 @@ export class LootManager {
     // (процедурными моделями, если GLB ещё грузятся) — по готовности
     // настоящего арсенала лежащие на земле стволы пересобрать
     onRealGunsLoaded(() => this.refreshWeaponLoot())
+    // v231 «ИСХОДНОЕ КАЧЕСТВО»: то же для предметов — фолбэк-боксы
+    // в лежащем луте заменяются GLB-оригиналами (в v230 вызова НЕ
+    // БЫЛО — отсюда «пиксельные» предметы в мире)
+    onItemsLoaded(() => this.refreshPropLoot())
+    // v235 «МАССОВЫЙ ЛУТ В ИСХОДНОМ КАЧЕСТВЕ»: патроны/медицина/
+    // броня/гранаты — GLB как у машин и колеса обозрения; по
+    // готовности заменить процедурные v234 в лежащем луте
+    onLootGlbsLoaded(() => this.refreshMassLoot())
+    // прогрев: первые ключи грузим сразу (лут виден с 1-го кадра
+    // процедурным, GLB подменит его через секунды)
+    // v279: vest/helmet → поуровневые vest1-3/helm1-3 (equipment/)
+    for (const k of ['ammo_9mm', 'ammo_rifle', 'firstaid', 'firstaid_molle', 'vest1', 'vest2', 'vest3', 'helm1', 'helm2', 'helm3', 'milcrate', 'foodpack']) lootGlbModel(k)
+  }
+
+  /** v235.1: держатель массового лута — Group (в нём позиция предмета
+   *  и кольцо редкости) с моделью-ребёнком: GLB-клон lootglb_* либо
+   *  процедурный фолбэк lootfb. В v235 меш предмета был САМ GLB из
+   *  общего кэша — предметы одного вида делили один узел. */
+  private massModel(glb: THREE.Object3D | null, fallback: () => THREE.Object3D): THREE.Group {
+    const holder = new THREE.Group()
+    if (glb) {
+      holder.add(glb)
+    } else {
+      const fb = fallback()
+      fb.name = 'lootfb'
+      holder.add(fb)
+    }
+    holder.rotation.y = this.rand() * Math.PI * 2
+    return holder
+  }
+
+  /** v235: заменить процедурные модели массового лута GLB-оригиналами.
+   *  Вызывается после загрузки КАЖДОЙ модели (см. onLootGlbsLoaded) */
+  private refreshMassLoot() {
+    for (const e of this.entities) {
+      if (!e.alive) continue
+      const key = lootGlbKey(e.item.kind, e.item.id)
+      if (!key) continue
+      const nm = refreshLootGlb(key, e.mesh)
+      if (nm) e.mesh.add(nm)
+    }
+  }
+
+  /** v231: заменить фолбэки предметов на GLB-оригиналы в лежащем луте */
+  private refreshPropLoot() {
+    for (const e of this.entities) {
+      if (e.item.kind !== 'prop') continue
+      const nm = refreshItemLoot(e)
+      if (nm) e.mesh.add(nm)
+    }
   }
 
   /** v80: заменить модели оружия в лежащем луте настоящими
-   *  (позиции/кольца/повороты точек остаются как были) */
+   *  (позиции/кольца/повороты точек остаются как были).
+   *  v236: заодно подвешивается текстурный комплект (buildGroundGun) */
   private refreshWeaponLoot() {
     for (const e of this.entities) {
       if (e.item.kind !== 'weapon') continue
-      const old = e.mesh.children.find(
-        c => (c.name || '').startsWith('weapon_'),
-      ) as THREE.Group | undefined
-      if (!old) continue
-      e.mesh.remove(old)
-      const wm = buildWeaponModel(e.item.id)
-      wm.rotation.z = Math.PI / 2
-      wm.position.y = 0.14
-      const fl = wm.getObjectByName('flash') as THREE.Mesh | null
-      if (fl) fl.visible = false
-      const scale = ['p92', 'uzi', 'mk23'].includes(e.item.id) ? 1.15 : 1.0
-      wm.scale.setScalar(scale)
-      e.mesh.add(wm)
+      refreshWeaponLootHolder(e.mesh, e.item.id)
     }
   }
 
@@ -172,6 +340,11 @@ export class LootManager {
       case 'drone': return 0x2a3a4a // v63 «ФИЛИН»: тёмный авиационный пластик
       case 'attach': return 0x3a6a8a
       case 'fuelcan': return 0xb03020 // v178 «ТОПЛИВО»: красная армейская канистра
+      // v230 «28 ПРЕДМЕТОВ»: цвет кольца редкости у новых предметов
+      // (фолбэк-бокс не используется — у prop всегда своя модель,
+      // но цвет нужен для HUD/минимап-подсветки)
+      case 'prop': return 0x9aa88a
+      default: return 0x777777
     }
   }
 
@@ -218,6 +391,18 @@ export class LootManager {
       // не каждый спот используется (кроме гарантированных — v24:
       // фирменные точки локаций, например баржа-земснаряд в карьере)
       if (!s.guaranteed && this.rand() < 0.22) continue
+      // v248 «ЛУТ ПОЛЬЗОВАТЕЛЯ»: военные споты в 1 случае из 3 —
+      // декоративный ящик-припас PH (61.3) + рядом «долгие припасы»
+      // (66.3) — не вместо лута, а декорацией военных точек
+      if (s.tier === 'military' && this.rand() < 0.33) {
+        this.spawn({ kind: 'prop', id: 'milcrate', amount: 1 } as LootItem, s.x, s.y, s.z, s.tier)
+        if (this.rand() < 0.6) {
+          const fa = this.rand() * Math.PI * 2
+          this.spawn({ kind: 'prop', id: 'foodpack', amount: 1 } as LootItem,
+            s.x + Math.cos(fa) * 0.8, s.y, s.z + Math.sin(fa) * 0.8, s.tier)
+        }
+        continue
+      }
       const item = makeLootItem(s.tier, this.rand)
       this.spawn(item, s.x, s.y, s.z, s.tier)
     }
@@ -226,19 +411,9 @@ export class LootManager {
   spawn(item: LootItem, x: number, y: number, z: number, tier: LootTier = 'common'): LootEntity {
     let mesh: THREE.Object3D
     if (item.kind === 'weapon') {
-      // детализированная модель оружия (уже склеена в 1 меш), лежит на боку
-      const g = new THREE.Group()
-      const wm = buildWeaponModel(item.id)
-      wm.rotation.z = Math.PI / 2
-      wm.position.y = 0.14
-      // вспышка луту не нужна — прячем (минус draw call с каждого)
-      const fl = wm.getObjectByName('flash') as THREE.Mesh | null
-      if (fl) fl.visible = false
-      g.add(wm)
-      const scale = ['p92', 'uzi', 'mk23'].includes(item.id) ? 1.15 : 1.0
-      wm.scale.setScalar(scale)
-      mesh = g
-      g.rotation.y = this.rand() * Math.PI * 2
+      // v236: слитый меш (вдали) + текстурный комплект (вблизи) —
+      // см. buildWeaponLootHolder; поворот держателя случайный, как раньше
+      mesh = buildWeaponLootHolder(item.id, this.rand() * Math.PI * 2)
     } else if (item.kind === 'attach') {
       // модули — узнаваемые мелкие формы
       mesh = this.buildAttachMesh(item.id)
@@ -247,6 +422,8 @@ export class LootManager {
       // v37 «ЗАПАДНЯ»: диск-мина с усиками-датчиками (лежащий
       // в луте вариант: заметен, но без LED — LED только у
       // поставленной в мире мины)
+      // v249.3: GLB-мина (landmine, SF); фолбэк — диск v37
+      mesh = this.massModel(lootGlbModel('mine'), () => {
       const g = new THREE.Group()
       const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.07, 10), this.mat(0x4a5a3a))
       disc.position.y = 0.045
@@ -258,8 +435,8 @@ export class LootManager {
         whisker.rotation.set(Math.sin(ang) * 0.5, 0, Math.cos(ang) * 0.5)
         g.add(whisker)
       }
-      mesh = g
-      mesh.rotation.y = this.rand() * Math.PI * 2
+      return g
+      })
     } else if (item.kind === 'heal' && item.id === 'mushroom') {
       // v50 «ГРИБ»: семейка трёх грибов (белый/подберёзовик/лисичка)
       // растёт ИЗ ЗЕМЛИ (не бокс на 0.18 м): кольцо — у самой земли
@@ -286,6 +463,8 @@ export class LootManager {
     } else if (item.kind === 'drone') {
       // v63 «ФИЛИН»: компактный квадрокоптер в луте — корпус,
       // 4 руки с дисками-винтами, объектив, LED
+      // v249.3: GLB-дрон (drone, SF); фолбэк — квадрокоптер v63
+      mesh = this.massModel(lootGlbModel('drone'), () => {
       const g = new THREE.Group()
       const dark = this.mat(0x23282e)
       const grey = this.mat(0x3a4048)
@@ -310,8 +489,8 @@ export class LootManager {
       const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), this.mat(0x30ff60))
       led.position.set(0, 0.06, 0.17)
       g.add(led)
-      mesh = g
-      mesh.rotation.y = this.rand() * Math.PI * 2
+      return g
+      })
     } else if (item.kind === 'pnv') {
       // v38 «СОВА»: очки-прибор — два тубуса с объективами
       // и мостиком (лежит, как бинокль — сосед по оптике)
@@ -390,19 +569,75 @@ export class LootManager {
       rag.position.y = 0.26
       g.add(bottle, rag)
       mesh = g
+    } else if (item.kind === 'ammo') {
+      // v235 «ИСХОДНОЕ КАЧЕСТВО»: пачка патронов — GLB-оригинал
+      // (SF); пока грузится — процедурная v234 с цветовой меткой
+      const gkey = lootGlbKey('ammo', item.id)
+      mesh = this.massModel(gkey ? lootGlbModel(gkey) : null,
+        () => buildAmmoPack(item.id as AmmoType))
+    } else if (item.kind === 'heal') {
+      // v235: аптечка/медпакет/таблетки/энергетик — GLB (SF);
+      // бинт и прочее — процедурные v234 (рулон с крестом)
+      const gkey = lootGlbKey('heal', item.id)
+      mesh = this.massModel(gkey ? lootGlbModel(gkey) : null, () => {
+        switch (item.id) {
+          case 'bandage': return buildBandage()
+          case 'firstaid': return buildFirstaid()
+          case 'firstaid_molle': return buildFirstaid(0x5a6b4a)   // v249.2 (65.1) армейская
+          case 'medkit': return buildMedkit()
+          case 'energy': return buildEnergy()
+          case 'painkiller': return buildPainkiller()
+          default: return buildBandage()
+        }
+      })
+    } else if (item.kind === 'vest') {
+      // v279: жилет — GLB по уровню (equipment/ v274: ур.1 армейский,
+      // ур.2 6Б5, ур.3 Combat, те же файлы что на персонаже);
+      // фолбэк — процедурная разгрузка v234
+      mesh = this.massModel(lootGlbModel(lootGlbKey('vest', item.id) ?? 'vest1'), () => {
+        const v = VESTS.find(a => a.id === item.id)
+        return buildVest((v?.tier as 'common' | 'mid' | 'military') ?? 'mid')
+      })
+    } else if (item.kind === 'helmet') {
+      // v279: шлем — GLB по уровню (equipment/ v274: MICH-2001 /
+      // К6-3 / CVC); фолбэк — процедурная каска v234
+      mesh = this.massModel(lootGlbModel(lootGlbKey('helmet', item.id) ?? 'helm1'), () => {
+        const h = HELMETS.find(a => a.id === item.id)
+        return buildHelmet((h?.tier as 'common' | 'mid' | 'military') ?? 'mid')
+      })
+    } else if (item.kind === 'grenade') {
+      // v235: граната — GLB РГД-5 (SF); фолбэк — «лимон» v234
+      mesh = this.massModel(lootGlbModel('grenade'), () => buildGrenadeLoot())
+    } else if (item.kind === 'smoke') {
+      // v234: дымовой цилиндр с зелёной полосой состава
+      // (GLB-дыма в источниках нет — узнаваемость подтверждена VLM)
+      mesh = buildSmokeLoot()
+      mesh.rotation.y = this.rand() * Math.PI * 2
+    } else if (item.kind === 'prop') {
+      // v230 «28 ПРЕДМЕТОВ»: предмет из каталога v229 — узнаваемая
+      // 3D-модель (GLB-оригинал или процедурная копия), лежит как
+      // вещь, а не анонимный бокс
+      const g = new THREE.Group()
+      const im = buildItem3d(item.id)
+      if (im) {
+        im.name = `item3d_${item.id}`
+        g.add(im)
+      }
+      mesh = g
+      mesh.rotation.y = this.rand() * Math.PI * 2
     } else {
       const color = this.colorOf(item)
       const box = new THREE.Mesh(lootGeo, this.mat(color))
       box.rotation.y = this.rand() * Math.PI * 2
       mesh = box
     }
-    // кольцо-подсветка редкости (общая геометрия)
-    const ring = new THREE.Mesh(lootRingGeo, this.ringMat(tier))
-    // v50 «ГРИБ»: гриб «растёт из земли» — кольцо у самой земли,
-    // без подъёма 0.18 м (ящик/бутылка — как раньше)
+    // v256: кольцо-подсветка редкости — СЛОТ в общем InstancedMesh
+    // (см. updateRingPool): рисуется всеми сущностями одним вызовом.
+    // v50 «ГРИБ»: гриб «растёт из земли» — кольцо у самой земли
     const isShroom = item.kind === 'heal' && item.id === 'mushroom'
-    ring.position.y = isShroom ? 0.02 : 0.03
-    mesh.add(ring)
+    ;(mesh.userData as { ringY?: number; ringTier?: LootTier }).ringY = isShroom ? 0.02 : 0.03
+    ;(mesh.userData as { ringTier?: LootTier }).ringTier = tier
+    this.ringN++
     // v48 БАГФИКС «ЛУТ В СТЕНЕ»: точка спавна не проверялась против
     // коллайдеров — ящик смерти у стены/в углу раскладывал предметы
     // ВНУТРЬ геометрии, выброс оружия у стены — в стену. Выталкиваем
@@ -474,12 +709,69 @@ export class LootManager {
   // неразличим, а каждый предмет = draw calls (модель + кольцо)
   update(playerPos: THREE.Vector3) {
     const maxD2 = 270 * 270
+    // v256 «КОЛЬЦА В ОДИН ВЫЗОВ»: счётчик живых видимых колец —
+    // потом count= у InstancedMesh (лишние слоты прячем scale 0)
+    let rc = 0
     for (const e of this.entities) {
       if (!e.alive) continue
       const dx = e.pos.x - playerPos.x
       const dz = e.pos.z - playerPos.z
-      e.mesh.visible = dx * dx + dz * dz < maxD2
+      const d2 = dx * dx + dz * dz
+      e.mesh.visible = d2 < maxD2
+      // v236: ближнее оружие — текстурный комплект, дальнее — слитый меш
+      updateGunLod(e.mesh, d2)
+      // v256 «ТЕНИ ДАЛЬНЕГО ЛУТА»: ближе 60 м — тень честная (заметна
+      // на грунте), дальше — off: каждый castShadow ×2 вызова при
+      // 60fps, а тень ящика 30 см с 60 м неразличима (аудит v256:
+      // 3634 castShadow на 12479 мешей)
+      // v272 БАГФИКС (аудит «ПРОКАЧАЙ ИГРУ»): e.mesh — Group-держатель,
+      // castShadow на Group НЕ распространяется на детей-мешей —
+      // «тени лута» были no-op и в близи, и в дали (ни один предмет
+      // вообще не отбрасывал тень). Ставим флаг на КАЖДОГО ребёнка
+      // (обход линеен по дереву и дешевле одного лишнего draw call).
+      const near = d2 < 3600
+      e.mesh.traverse((o: THREE.Object3D) => {
+        const m = o as THREE.Mesh
+        if (m.isMesh && m.castShadow !== near) m.castShadow = near
+      })
+      // кольцо: слот в пуле
+      const ud = e.mesh.userData as { ringY?: number; ringTier?: LootTier }
+      if (ud.ringTier !== undefined && e.mesh.visible) {
+        if (!this.ringIM) this.mkRingPool()
+        // v257 БАГФИКС «КОЛЬЦА ПРОПАЛИ»: guard был «rc < this.ringIM.count»,
+        // а пул создаётся с count=0 → ни одно кольцо не записывалось НИКОГДА
+        // (v256-регресс: подсветка редкости исчезла). Теперь ёмкость —
+        // instanceMatrix.count (конструкторная capacity), а не текущий count
+        if (this.ringIM && rc < this.ringIM.instanceMatrix.count) {
+          const yaw = e.mesh.rotation.y
+          this._m4.makeRotationY(yaw)
+          this._m4.setPosition(e.pos.x, e.pos.y + (ud.ringY ?? 0.03), e.pos.z)
+          this.ringIM.setMatrixAt(rc, this._m4)
+          this._c3.set(RARITY_COLORS[ud.ringTier])
+          this.ringIM.setColorAt(rc, this._c3)
+          rc++
+        }
+      }
     }
+    if (this.ringIM) {
+      this.ringIM.count = rc
+      this.ringIM.instanceMatrix.needsUpdate = true
+      if (this.ringIM.instanceColor) this.ringIM.instanceColor.needsUpdate = true
+    }
+  }
+
+  /** v256: создать/пересоздать пул колец (ёмкость ≥ ringN×2) */
+  private mkRingPool() {
+    if (this.ringIM) this.scene.remove(this.ringIM)
+    const cap = Math.max(256, Math.ceil(this.ringN * 2 / 256) * 256)
+    const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.30, depthWrite: false })
+    const im = new THREE.InstancedMesh(lootRingGeo, mat, cap)
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    im.count = 0
+    im.frustumCulled = false
+    im.renderOrder = 2
+    this.scene.add(im)
+    this.ringIM = im
   }
 
   // Содержимое ящика смерти
@@ -511,7 +803,7 @@ export class LootManager {
   spawnDeathCrate(x: number, y: number, z: number, contents: LootItem[]) {
     // коричневый ящик + предметы рядом
     const crateGeo = new THREE.BoxGeometry(1.1, 0.8, 0.7)
-    const crateMat = this.mat(0x7a5c38)
+    const crateMat = crateWoodMat() // v193: фото-дерево вместо плоского цвета
     const crate = new THREE.Mesh(crateGeo, crateMat)
     crate.position.set(x, y + 0.4, z)
     crate.rotation.y = this.rand() * Math.PI
@@ -543,6 +835,8 @@ export class LootManager {
   remove(e: LootEntity) {
     e.alive = false
     this.scene.remove(e.mesh)
+    // v256: кольцо слота умирает вместе с сущностью — pool.count
+    // пересчитается в update() (ringN не уменьшаем: ёмкость с запасом)
   }
 
   // Ближайший лут к точке
@@ -597,7 +891,7 @@ export class Airdrop {
     // v18 «БАРРАЖ»: ящик стартует с высоты пролёта транспортника (240 м)
     this.pos = new THREE.Vector3(x, startY, z)
     const crateGeo = new THREE.BoxGeometry(1.6, 1.3, 1.6)
-    const crateMat = new THREE.MeshLambertMaterial({ color: 0xb03a2e })
+    const crateMat = crateDropMat() // v193: рифлёный металл (фото) вместо плоского красного
     this.crate = new THREE.Mesh(crateGeo, crateMat)
     this.crate.position.copy(this.pos)
     scene.add(this.crate)

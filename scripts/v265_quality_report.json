@@ -1,0 +1,1721 @@
+[
+ {
+  "file": "wrecks/wreck_sedan_crushed.glb",
+  "title": "Destroyed Car 06 (Raw Scan)",
+  "orig_tris": 2500000,
+  "our_tris": 39963,
+  "keep_pct": 2,
+  "orig_tex": 1,
+  "mb": 0.4
+ },
+ {
+  "file": "wrecks/wreck_sedan_burnt.glb",
+  "title": "Destroyed Car 07 (Raw Scan)",
+  "orig_tris": 2500000,
+  "our_tris": 39973,
+  "keep_pct": 2,
+  "orig_tex": 1,
+  "mb": 0.4
+ },
+ {
+  "file": "wrecks/wreck_sedan_flat.glb",
+  "title": "Destroyed Car 1 (Raw Scan)",
+  "orig_tris": 2499999,
+  "our_tris": 39957,
+  "keep_pct": 2,
+  "orig_tex": 1,
+  "mb": 0.4
+ },
+ {
+  "file": "wrecks/wreck_hatch_rusted.glb",
+  "title": "Destroyed Car 03 (Raw Scan)",
+  "orig_tris": 2499999,
+  "our_tris": 39932,
+  "keep_pct": 2,
+  "orig_tex": 1,
+  "mb": 0.4
+ },
+ {
+  "file": "nature/snow_pile.glb",
+  "title": "Pile of snow",
+  "orig_tris": 1000116,
+  "our_tris": 20553,
+  "keep_pct": 2,
+  "orig_tex": 1,
+  "mb": 0.1
+ },
+ {
+  "file": "sky/moon.glb",
+  "title": "🌑 NASA CGI Moon Kit",
+  "orig_tris": 1032192,
+  "our_tris": 51566,
+  "keep_pct": 5,
+  "orig_tex": 2,
+  "mb": 1.1
+ },
+ {
+  "file": "fauna/seagull.glb",
+  "title": "seagull v1",
+  "orig_tris": 224344,
+  "our_tris": 24281,
+  "keep_pct": 11,
+  "orig_tex": 19,
+  "mb": 0.4
+ },
+ {
+  "file": "buildings/radio_telescope.glb",
+  "title": "MM wave Solar radio telescope",
+  "orig_tris": 1108872,
+  "our_tris": 126028,
+  "keep_pct": 11,
+  "orig_tex": 1,
+  "mb": 0.8
+ },
+ {
+  "file": "nature/snow_bush.glb",
+  "title": "Snow bush",
+  "orig_tris": 800633,
+  "our_tris": 118452,
+  "keep_pct": 15,
+  "orig_tex": 11,
+  "mb": 1.2
+ },
+ {
+  "file": "nature/rock_snow.glb",
+  "title": "Rock terrain with light snow",
+  "orig_tris": 777206,
+  "our_tris": 116547,
+  "keep_pct": 15,
+  "orig_tex": 3,
+  "mb": 1.0
+ },
+ {
+  "file": "buildings/log_cabin.glb",
+  "title": "Log Cabin (Free Download)",
+  "orig_tris": 585268,
+  "our_tris": 104342,
+  "keep_pct": 18,
+  "orig_tex": 34,
+  "mb": 2.0
+ },
+ {
+  "file": "fauna/crab.glb",
+  "title": "Blue crab",
+  "orig_tris": 421182,
+  "our_tris": 78828,
+  "keep_pct": 19,
+  "orig_tex": 0,
+  "mb": 0.4
+ },
+ {
+  "file": "fauna/fox_standing.glb",
+  "title": "Red Fox Standing Pose Realistic",
+  "orig_tris": 659928,
+  "our_tris": 125101,
+  "keep_pct": 19,
+  "orig_tex": 4,
+  "mb": 2.7
+ },
+ {
+  "file": "vehicles/handcar.glb",
+  "title": "HIGH Resiina - Handcar",
+  "orig_tris": 984978,
+  "our_tris": 184832,
+  "keep_pct": 19,
+  "orig_tex": 1,
+  "mb": 1.0
+ },
+ {
+  "file": "fauna/pike.glb",
+  "title": "Northern Pike (Esox lucius)",
+  "orig_tris": 128427,
+  "our_tris": 36304,
+  "keep_pct": 28,
+  "orig_tex": 4,
+  "mb": 1.1
+ },
+ {
+  "file": "vehicles/an2.glb",
+  "title": "Antonov An-2R",
+  "orig_tris": 170250,
+  "our_tris": 48371,
+  "keep_pct": 28,
+  "orig_tex": 12,
+  "mb": 0.7
+ },
+ {
+  "file": "items/knife_hunting.glb",
+  "title": "Schrade Uncle Henry LB7 Hunting Knife",
+  "orig_tris": 62044,
+  "our_tris": 17496,
+  "keep_pct": 28,
+  "orig_tex": 10,
+  "mb": 0.2
+ },
+ {
+  "file": "props/tent_military.glb",
+  "title": "Tent_Military",
+  "orig_tris": 38544,
+  "our_tris": 11446,
+  "keep_pct": 30,
+  "orig_tex": 4,
+  "mb": 1.2
+ },
+ {
+  "file": "props/buoy.glb",
+  "title": "Buoy",
+  "orig_tris": 247474,
+  "our_tris": 75486,
+  "keep_pct": 31,
+  "orig_tex": 4,
+  "mb": 0.9
+ },
+ {
+  "file": "nature/fir_pack.glb",
+  "title": "Realistic fir trees pack (LODS, gameready)",
+  "orig_tris": 110986,
+  "our_tris": 35013,
+  "keep_pct": 32,
+  "orig_tex": 37,
+  "mb": 3.2
+ },
+ {
+  "file": "props/beach_kit.glb",
+  "title": "Beach kit",
+  "orig_tris": 49340,
+  "our_tris": 16858,
+  "keep_pct": 34,
+  "orig_tex": 16,
+  "mb": 0.7
+ },
+ {
+  "file": "buildings/radio_tower.glb",
+  "title": "Repeater Radio Tower (updated)",
+  "orig_tris": 180284,
+  "our_tris": 66982,
+  "keep_pct": 37,
+  "orig_tex": 28,
+  "mb": 2.5
+ },
+ {
+  "file": "buildings/fire_lookout.glb",
+  "title": "Missoula Montana Fire Lookout Tower",
+  "orig_tris": 1000034,
+  "our_tris": 383257,
+  "keep_pct": 38,
+  "orig_tex": 2,
+  "mb": 2.0
+ },
+ {
+  "file": "buildings/substation_soviet.glb",
+  "title": "Soviet Electrical Substation Old",
+  "orig_tris": 184630,
+  "our_tris": 70443,
+  "keep_pct": 38,
+  "orig_tex": 2,
+  "mb": 0.8
+ },
+ {
+  "file": "nature/moss_stone.glb",
+  "title": "Stone Oxy Moss Water 01",
+  "orig_tris": 239200,
+  "our_tris": 97922,
+  "keep_pct": 41,
+  "orig_tex": 5,
+  "mb": 3.6
+ },
+ {
+  "file": "vehicles/hm_airplane.glb",
+  "title": "HM Airplane",
+  "orig_tris": 113862,
+  "our_tris": 50365,
+  "keep_pct": 44,
+  "orig_tex": 33,
+  "mb": 6.6
+ },
+ {
+  "file": "buildings/lighthouse.glb",
+  "title": "Lighthouse",
+  "orig_tris": 251950,
+  "our_tris": 114856,
+  "keep_pct": 46,
+  "orig_tex": 59,
+  "mb": 4.2
+ },
+ {
+  "file": "fauna/drone.glb",
+  "title": "Quadcopter drone",
+  "orig_tris": 65712,
+  "our_tris": 31681,
+  "keep_pct": 48,
+  "orig_tex": 7,
+  "mb": 0.2
+ },
+ {
+  "file": "props/traffic_cones.glb",
+  "title": "Traffic Cones",
+  "orig_tris": 18966,
+  "our_tris": 9248,
+  "keep_pct": 49,
+  "orig_tex": 8,
+  "mb": 0.2
+ },
+ {
+  "file": "buildings/meteo_station.glb",
+  "title": "Meteorological research station (blocking)",
+  "orig_tris": 98527,
+  "our_tris": 48800,
+  "keep_pct": 50,
+  "orig_tex": 0,
+  "mb": 0.2
+ },
+ {
+  "file": "vehicles/c17.glb",
+  "title": "c17 Globemaster with animation",
+  "orig_tris": 259320,
+  "our_tris": 136315,
+  "keep_pct": 53,
+  "orig_tex": 64,
+  "mb": 4.3
+ },
+ {
+  "file": "items/firstaid_molle.glb",
+  "title": "First Aid Kit Molle Pouch",
+  "orig_tris": 93924,
+  "our_tris": 49988,
+  "keep_pct": 53,
+  "orig_tex": 9,
+  "mb": 2.5
+ },
+ {
+  "file": "buildings/residential_old.glb",
+  "title": "Old Residential Building [4k]",
+  "orig_tris": 276689,
+  "our_tris": 160027,
+  "keep_pct": 58,
+  "orig_tex": 26,
+  "mb": 2.5
+ },
+ {
+  "file": "props/oil_barrel.glb",
+  "title": "Dirty oil barrel - 5MB",
+  "orig_tris": 11400,
+  "our_tris": 7368,
+  "keep_pct": 65,
+  "orig_tex": 4,
+  "mb": 0.2
+ },
+ {
+  "file": "fauna/boar_anim.glb",
+  "title": "Wild Boar - Male",
+  "orig_tris": 22875,
+  "our_tris": 14864,
+  "keep_pct": 65,
+  "orig_tex": 0,
+  "mb": 2.7
+ },
+ {
+  "file": "buildings/pumpjack.glb",
+  "title": "Oil Pumpjack - Animated",
+  "orig_tris": 26956,
+  "our_tris": 17595,
+  "keep_pct": 65,
+  "orig_tex": 4,
+  "mb": 6.0
+ },
+ {
+  "file": "buildings/shop_soviet.glb",
+  "title": "Post-Soviet Shop Asset Pack",
+  "orig_tris": 17122,
+  "our_tris": 11334,
+  "keep_pct": 66,
+  "orig_tex": 17,
+  "mb": 1.8
+ },
+ {
+  "file": "vehicles/pickup.glb",
+  "title": "Chevy Silverado 1500",
+  "orig_tris": 268774,
+  "our_tris": 178245,
+  "keep_pct": 66,
+  "orig_tex": 4,
+  "mb": 0.5
+ },
+ {
+  "file": "props/park_bench.glb",
+  "title": "Classic Park Bench (Low Poly)",
+  "orig_tris": 4796,
+  "our_tris": 3290,
+  "keep_pct": 69,
+  "orig_tex": 15,
+  "mb": 0.1
+ },
+ {
+  "file": "props/guardrail.glb",
+  "title": "GuardRail and Terminal",
+  "orig_tris": 2936,
+  "our_tris": 2039,
+  "keep_pct": 69,
+  "orig_tex": 5,
+  "mb": 0.8
+ },
+ {
+  "file": "props/swing_set.glb",
+  "title": "Swing Set",
+  "orig_tris": 75948,
+  "our_tris": 53943,
+  "keep_pct": 71,
+  "orig_tex": 5,
+  "mb": 0.9
+ },
+ {
+  "file": "items/fishing_rod.glb",
+  "title": "Fishing Rod, Rigged and Animated",
+  "orig_tris": 23316,
+  "our_tris": 16718,
+  "keep_pct": 72,
+  "orig_tex": 4,
+  "mb": 0.3
+ },
+ {
+  "file": "buildings/hangar.glb",
+  "title": "Aircraft Hangar",
+  "orig_tris": 120828,
+  "our_tris": 88330,
+  "keep_pct": 73,
+  "orig_tex": 16,
+  "mb": 2.3
+ },
+ {
+  "file": "vehicles/bike.glb",
+  "title": "Bike Ardis Verona 28\"",
+  "orig_tris": 91509,
+  "our_tris": 66658,
+  "keep_pct": 73,
+  "orig_tex": 9,
+  "mb": 0.9
+ },
+ {
+  "file": "nature/fallen_trunk.glb",
+  "title": "Pine Tree Fallen Trunk Scan 02",
+  "orig_tris": 49070,
+  "our_tris": 35837,
+  "keep_pct": 73,
+  "orig_tex": 3,
+  "mb": 1.1
+ },
+ {
+  "file": "props/container.glb",
+  "title": "Classic Shipping Container (Free/Gameready)",
+  "orig_tris": 17110,
+  "our_tris": 12823,
+  "keep_pct": 75,
+  "orig_tex": 5,
+  "mb": 0.4
+ },
+ {
+  "file": "fauna/butterfly.glb",
+  "title": "Animated Flying Fluttering Butterfly Loop",
+  "orig_tris": 9356,
+  "our_tris": 7031,
+  "keep_pct": 75,
+  "orig_tex": 5,
+  "mb": 0.7
+ },
+ {
+  "file": "vehicles/paramotor.glb",
+  "title": "Paramotor",
+  "orig_tris": 3512,
+  "our_tris": 2617,
+  "keep_pct": 75,
+  "orig_tex": 0,
+  "mb": 0.0
+ },
+ {
+  "file": "vehicles/dnepr_sidecar.glb",
+  "title": "Sidecar_motorcycle_Dnepr",
+  "orig_tris": 52131,
+  "our_tris": 38849,
+  "keep_pct": 75,
+  "orig_tex": 7,
+  "mb": 0.8
+ },
+ {
+  "file": "buildings/harbor_crane.glb",
+  "title": "Harbor crane",
+  "orig_tris": 255374,
+  "our_tris": 193095,
+  "keep_pct": 76,
+  "orig_tex": 32,
+  "mb": 3.5
+ },
+ {
+  "file": "buildings/grain_elevator.glb",
+  "title": "Concrete Grain Elevators",
+  "orig_tris": 469323,
+  "our_tris": 373075,
+  "keep_pct": 79,
+  "orig_tex": 2,
+  "mb": 1.1
+ },
+ {
+  "file": "buildings/garages_soviet.glb",
+  "title": "Abandoned Soviet Garages Pack Game-Ready",
+  "orig_tris": 9780,
+  "our_tris": 7827,
+  "keep_pct": 80,
+  "orig_tex": 15,
+  "mb": 0.9
+ },
+ {
+  "file": "vehicles/polaris_850.glb",
+  "title": "2019 Polaris 850 RUSH PRO-S",
+  "orig_tris": 113554,
+  "our_tris": 92180,
+  "keep_pct": 81,
+  "orig_tex": 87,
+  "mb": 5.9
+ },
+ {
+  "file": "items/flashlight_soviet.glb",
+  "title": "Vintage Soviet Militaty Flashlight",
+  "orig_tris": 17062,
+  "our_tris": 14035,
+  "keep_pct": 82,
+  "orig_tex": 5,
+  "mb": 0.2
+ },
+ {
+  "file": "nature/xmas_tree_decorated.glb",
+  "title": "Christmas Tree Decorated",
+  "orig_tris": 176226,
+  "our_tris": 144305,
+  "keep_pct": 82,
+  "orig_tex": 6,
+  "mb": 1.1
+ },
+ {
+  "file": "buildings/ski_gondola_station.glb",
+  "title": "Ski gongola and lift station detailed drafts",
+  "orig_tris": 36557,
+  "our_tris": 30502,
+  "keep_pct": 83,
+  "orig_tex": 0,
+  "mb": 0.1
+ },
+ {
+  "file": "buildings/gas_station_soviet.glb",
+  "title": "Abandoned Soviet gas station",
+  "orig_tris": 12851,
+  "our_tris": 10746,
+  "keep_pct": 84,
+  "orig_tex": 23,
+  "mb": 1.7
+ },
+ {
+  "file": "vehicles/excavator.glb",
+  "title": "Excavator (CAT)",
+  "orig_tris": 181644,
+  "our_tris": 156300,
+  "keep_pct": 86,
+  "orig_tex": 35,
+  "mb": 3.3
+ },
+ {
+  "file": "vehicles/btr80.glb",
+  "title": "Abandoned Soviet BTR - 80",
+  "orig_tris": 107731,
+  "our_tris": 95541,
+  "keep_pct": 89,
+  "orig_tex": 16,
+  "mb": 4.8
+ },
+ {
+  "file": "props/tank_trap.glb",
+  "title": "Tank Trap",
+  "orig_tris": 7948,
+  "our_tris": 7115,
+  "keep_pct": 90,
+  "orig_tex": 3,
+  "mb": 0.2
+ },
+ {
+  "file": "props/furniture_soviet.glb",
+  "title": "Soviet Furniture Pack (LowPoly)",
+  "orig_tris": 6625,
+  "our_tris": 6030,
+  "keep_pct": 91,
+  "orig_tex": 11,
+  "mb": 0.7
+ },
+ {
+  "file": "props/beach_umbrella.glb",
+  "title": "Beach Umbrella",
+  "orig_tris": 3832,
+  "our_tris": 3477,
+  "keep_pct": 91,
+  "orig_tex": 0,
+  "mb": 0.0
+ },
+ {
+  "file": "items/backpack_soviet.glb",
+  "title": "Old Soviet Backpack",
+  "orig_tris": 15938,
+  "our_tris": 14458,
+  "keep_pct": 91,
+  "orig_tex": 5,
+  "mb": 0.2
+ },
+ {
+  "file": "fauna/hare_hq.glb",
+  "title": "Animated Holland Lop | Blockbench",
+  "orig_tris": 812,
+  "our_tris": 744,
+  "keep_pct": 92,
+  "orig_tex": 2,
+  "mb": 0.1
+ },
+ {
+  "file": "vehicles/snowmobile.glb",
+  "title": "Ski Patrol Snowmobile MEDPOLY",
+  "orig_tris": 33788,
+  "our_tris": 31008,
+  "keep_pct": 92,
+  "orig_tex": 4,
+  "mb": 1.0
+ },
+ {
+  "file": "buildings/tuas_lighthouse.glb",
+  "title": "Tuas Lighthouse",
+  "orig_tris": 12202,
+  "our_tris": 11347,
+  "keep_pct": 93,
+  "orig_tex": 4,
+  "mb": 0.2
+ },
+ {
+  "file": "buildings/vault_door.glb",
+  "title": "Vault Door",
+  "orig_tris": 14556,
+  "our_tris": 13550,
+  "keep_pct": 93,
+  "orig_tex": 24,
+  "mb": 0.5
+ },
+ {
+  "file": "items/landmine.glb",
+  "title": "Soviet AT Land Mine",
+  "orig_tris": 6260,
+  "our_tris": 5817,
+  "keep_pct": 93,
+  "orig_tex": 13,
+  "mb": 0.1
+ },
+ {
+  "file": "props/fairy_lights.glb",
+  "title": "Fairy Lights",
+  "orig_tris": 7980,
+  "our_tris": 7481,
+  "keep_pct": 94,
+  "orig_tex": 0,
+  "mb": 0.0
+ },
+ {
+  "file": "props/snowman.glb",
+  "title": "Snowman",
+  "orig_tris": 8892,
+  "our_tris": 8371,
+  "keep_pct": 94,
+  "orig_tex": 4,
+  "mb": 0.1
+ },
+ {
+  "file": "buildings/rural_house.glb",
+  "title": "Rural Brick House with Barn and Chicken Coop",
+  "orig_tris": 4318,
+  "our_tris": 4056,
+  "keep_pct": 94,
+  "orig_tex": 12,
+  "mb": 1.1
+ },
+ {
+  "file": "buildings/old_pier.glb",
+  "title": "Old pier (Game ready)",
+  "orig_tris": 9084,
+  "our_tris": 8503,
+  "keep_pct": 94,
+  "orig_tex": 5,
+  "mb": 0.2
+ },
+ {
+  "file": "vehicles/fisher_boat.glb",
+  "title": "Fisher boat",
+  "orig_tris": 9138,
+  "our_tris": 8568,
+  "keep_pct": 94,
+  "orig_tex": 17,
+  "mb": 0.3
+ },
+ {
+  "file": "props/hay_bale_a_sf.glb",
+  "title": "Hay Bales",
+  "orig_tris": 3272,
+  "our_tris": 3121,
+  "keep_pct": 95,
+  "orig_tex": 3,
+  "mb": 2.6
+ },
+ {
+  "file": "props/windturbine_hq.glb",
+  "title": "Animated Wind Turbine",
+  "orig_tris": 3272,
+  "our_tris": 3102,
+  "keep_pct": 95,
+  "orig_tex": 4,
+  "mb": 0.9
+ },
+ {
+  "file": "props/lighthouse_kit_sf.glb",
+  "title": "FREE Old Style Lighthouse Assets (fixed)",
+  "orig_tris": 20024,
+  "our_tris": 19069,
+  "keep_pct": 95,
+  "orig_tex": 5,
+  "mb": 1.7
+ },
+ {
+  "file": "props/hay_bale_b_sf.glb",
+  "title": "Hay bales",
+  "orig_tris": 3060,
+  "our_tris": 2929,
+  "keep_pct": 96,
+  "orig_tex": 3,
+  "mb": 2.3
+ },
+ {
+  "file": "props/industrial_set.glb",
+  "title": "Industrial Buildings Set - Low poly models",
+  "orig_tris": 30627,
+  "our_tris": 29413,
+  "keep_pct": 96,
+  "orig_tex": 37,
+  "mb": 1.1
+ },
+ {
+  "file": "buildings/carousel_xmas.glb",
+  "title": "Christmas Carousel",
+  "orig_tris": 81883,
+  "our_tris": 78928,
+  "keep_pct": 96,
+  "orig_tex": 21,
+  "mb": 1.8
+ },
+ {
+  "file": "buildings/water_tower.glb",
+  "title": "Water Tower Water Tanker_14_MB",
+  "orig_tris": 12482,
+  "our_tris": 12023,
+  "keep_pct": 96,
+  "orig_tex": 8,
+  "mb": 0.7
+ },
+ {
+  "file": "vehicles/mi8_heli.glb",
+  "title": "helicopter mi-8",
+  "orig_tris": 8478,
+  "our_tris": 8133,
+  "keep_pct": 96,
+  "orig_tex": 1,
+  "mb": 0.1
+ },
+ {
+  "file": "props/storage_tanks_sf.glb",
+  "title": "Large Industrial Storage Tanks",
+  "orig_tris": 9811,
+  "our_tris": 9480,
+  "keep_pct": 97,
+  "orig_tex": 8,
+  "mb": 1.2
+ },
+ {
+  "file": "fauna/hare_anim.glb",
+  "title": "Hare (animated)",
+  "orig_tris": 7136,
+  "our_tris": 6938,
+  "keep_pct": 97,
+  "orig_tex": 2,
+  "mb": 0.2
+ },
+ {
+  "file": "buildings/watch_tower.glb",
+  "title": "Watch tower",
+  "orig_tris": 6122,
+  "our_tris": 5921,
+  "keep_pct": 97,
+  "orig_tex": 5,
+  "mb": 0.5
+ },
+ {
+  "file": "buildings/tower_crane.glb",
+  "title": "Tower Crane",
+  "orig_tris": 32308,
+  "our_tris": 31398,
+  "keep_pct": 97,
+  "orig_tex": 28,
+  "mb": 1.9
+ },
+ {
+  "file": "buildings/soviet_dacha.glb",
+  "title": "Soviet summer cottage (Dacha)",
+  "orig_tris": 40114,
+  "our_tris": 38729,
+  "keep_pct": 97,
+  "orig_tex": 17,
+  "mb": 1.0
+ },
+ {
+  "file": "nature/icicles.glb",
+  "title": "Ice Cluster 3 (free)",
+  "orig_tris": 50398,
+  "our_tris": 48995,
+  "keep_pct": 97,
+  "orig_tex": 2,
+  "mb": 0.3
+ },
+ {
+  "file": "props/pylon_sf.glb",
+  "title": "Pylon",
+  "orig_tris": 5806,
+  "our_tris": 5662,
+  "keep_pct": 98,
+  "orig_tex": 6,
+  "mb": 0.2
+ },
+ {
+  "file": "props/bus_stop_soviet.glb",
+  "title": "Old Soviet Bus Stop",
+  "orig_tris": 4364,
+  "our_tris": 4283,
+  "keep_pct": 98,
+  "orig_tex": 20,
+  "mb": 0.2
+ },
+ {
+  "file": "items/zippo1.glb",
+  "title": "Zippo lighter",
+  "orig_tris": 15595,
+  "our_tris": 15358,
+  "keep_pct": 98,
+  "orig_tex": 6,
+  "mb": 1.8
+ },
+ {
+  "file": "items/soda_cans.glb",
+  "title": "Soda Cans",
+  "orig_tris": 14048,
+  "our_tris": 13784,
+  "keep_pct": 98,
+  "orig_tex": 8,
+  "mb": 0.6
+ },
+ {
+  "file": "nature/xmas_tree.glb",
+  "title": "XMas Tree",
+  "orig_tris": 481510,
+  "our_tris": 473198,
+  "keep_pct": 98,
+  "orig_tex": 1,
+  "mb": 1.9
+ },
+ {
+  "file": "nature/stump_winter.glb",
+  "title": "Stump in winter 01",
+  "orig_tris": 56777,
+  "our_tris": 55724,
+  "keep_pct": 98,
+  "orig_tex": 3,
+  "mb": 1.4
+ },
+ {
+  "file": "nature/oak_wind.glb",
+  "title": "Tree an Wind with Animation",
+  "orig_tris": 45252,
+  "our_tris": 44548,
+  "keep_pct": 98,
+  "orig_tex": 2,
+  "mb": 1.8
+ },
+ {
+  "file": "props/mailbox_ru.glb",
+  "title": "Mailbox_Russian_post",
+  "orig_tris": 861,
+  "our_tris": 853,
+  "keep_pct": 99,
+  "orig_tex": 5,
+  "mb": 1.5
+ },
+ {
+  "file": "props/window_wood.glb",
+  "title": "OLD PAINTED WOODEN WINDOWS",
+  "orig_tris": 738,
+  "our_tris": 733,
+  "keep_pct": 99,
+  "orig_tex": 3,
+  "mb": 0.2
+ },
+ {
+  "file": "props/street_lamp_sf.glb",
+  "title": "Street Lamp",
+  "orig_tris": 800,
+  "our_tris": 793,
+  "keep_pct": 99,
+  "orig_tex": 13,
+  "mb": 0.4
+ },
+ {
+  "file": "props/life_preserver.glb",
+  "title": "Life Preserver",
+  "orig_tris": 1188,
+  "our_tris": 1181,
+  "keep_pct": 99,
+  "orig_tex": 3,
+  "mb": 0.2
+ },
+ {
+  "file": "props/farm_set.glb",
+  "title": "Low Poly Farm V2",
+  "orig_tris": 48822,
+  "our_tris": 48284,
+  "keep_pct": 99,
+  "orig_tex": 2,
+  "mb": 0.3
+ },
+ {
+  "file": "props/barbed_spool.glb",
+  "title": "Barbed Wire Spool",
+  "orig_tris": 9716,
+  "our_tris": 9626,
+  "keep_pct": 99,
+  "orig_tex": 0,
+  "mb": 0.0
+ },
+ {
+  "file": "vehicles/buggy.glb",
+  "title": "BMW M3 Need for speed Most Wanted",
+  "orig_tris": 80757,
+  "our_tris": 80211,
+  "keep_pct": 99,
+  "orig_tex": 12,
+  "mb": 1.3
+ },
+ {
+  "file": "items/cartridges.glb",
+  "title": "Assorted cartridges",
+  "orig_tris": 6240,
+  "our_tris": 6203,
+  "keep_pct": 99,
+  "orig_tex": 55,
+  "mb": 0.4
+ },
+ {
+  "file": "items/ammo_box.glb",
+  "title": "AMMO BOX",
+  "orig_tris": 14672,
+  "our_tris": 14590,
+  "keep_pct": 99,
+  "orig_tex": 70,
+  "mb": 4.0
+ },
+ {
+  "file": "fresh/n178_oak-trees.glb",
+  "title": "oak trees",
+  "orig_tris": 14475,
+  "our_tris": 14277,
+  "keep_pct": 99,
+  "orig_tex": 8,
+  "mb": 2.2
+ },
+ {
+  "file": "props/cablecar_hq.glb",
+  "title": "Cable Car",
+  "orig_tris": 33528,
+  "our_tris": 33489,
+  "keep_pct": 100,
+  "orig_tex": 0,
+  "mb": 2.4
+ },
+ {
+  "file": "props/cablecar_poppy.glb",
+  "title": "Poppy Playtime: Chapter 3 - Cable Car",
+  "orig_tris": 25084,
+  "our_tris": 25064,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 0.9
+ },
+ {
+  "file": "props/cattail.glb",
+  "title": "Cattail Plant",
+  "orig_tris": 1314,
+  "our_tris": 1312,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 0.2
+ },
+ {
+  "file": "props/ferris_wheel.glb",
+  "title": "Pripyat ferris wheel",
+  "orig_tris": 180974,
+  "our_tris": 180758,
+  "keep_pct": 100,
+  "orig_tex": 20,
+  "mb": 3.0
+ },
+ {
+  "file": "props/cablewagon_hq.glb",
+  "title": "Rusty Cableway wagon Low Poly Game Ready",
+  "orig_tris": 24434,
+  "our_tris": 24419,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 0.9
+ },
+ {
+  "file": "props/fence_po2.glb",
+  "title": "PO-2 concrete fence wall.",
+  "orig_tris": 5648,
+  "our_tris": 5629,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 0.3
+ },
+ {
+  "file": "fauna/fox_hq.glb",
+  "title": "Fox-rigged",
+  "orig_tris": 6342,
+  "our_tris": 6341,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 4.2
+ },
+ {
+  "file": "fauna/boar_hq.glb",
+  "title": "Low Poly Wild Boar",
+  "orig_tris": 2308,
+  "our_tris": 2303,
+  "keep_pct": 100,
+  "orig_tex": 0,
+  "mb": 0.0
+ },
+ {
+  "file": "fauna/raven.glb",
+  "title": "Common raven",
+  "orig_tris": 384290,
+  "our_tris": 384163,
+  "keep_pct": 100,
+  "orig_tex": 5,
+  "mb": 4.1
+ },
+ {
+  "file": "fauna/elk_hq.glb",
+  "title": "Realistic Animated Elk 3D Model",
+  "orig_tris": 7886,
+  "our_tris": 7882,
+  "keep_pct": 100,
+  "orig_tex": 7,
+  "mb": 4.7
+ },
+ {
+  "file": "buildings/rbm_radio.glb",
+  "title": "RBM. Radio station (USSR)",
+  "orig_tris": 6189,
+  "our_tris": 6186,
+  "keep_pct": 100,
+  "orig_tex": 10,
+  "mb": 1.7
+ },
+ {
+  "file": "weapons/anim/remington.glb",
+  "title": "Remington 870 Shotgun - Animated",
+  "orig_tris": 20254,
+  "our_tris": 20248,
+  "keep_pct": 100,
+  "orig_tex": 15,
+  "mb": 1.1
+ },
+ {
+  "file": "weapons/anim/romero.glb",
+  "title": "Romero Shotgun",
+  "orig_tris": 14141,
+  "our_tris": 14132,
+  "keep_pct": 100,
+  "orig_tex": 11,
+  "mb": 1.3
+ },
+ {
+  "file": "weapons/anim/m16a2.glb",
+  "title": "M16 A2 Assault Rifle - Animated",
+  "orig_tris": 44521,
+  "our_tris": 44511,
+  "keep_pct": 100,
+  "orig_tex": 10,
+  "mb": 1.9
+ },
+ {
+  "file": "weapons/anim/scarh.glb",
+  "title": "Scar-H First-Person (FPS) Animated",
+  "orig_tris": 31307,
+  "our_tris": 31288,
+  "keep_pct": 100,
+  "orig_tex": 11,
+  "mb": 0.9
+ },
+ {
+  "file": "weapons/anim/mark23.glb",
+  "title": "Mark 23  Animated (Free)",
+  "orig_tris": 7762,
+  "our_tris": 7756,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 0.6
+ },
+ {
+  "file": "weapons/anim/hk416fps.glb",
+  "title": "HK 416 A7 FPS ANIMATION",
+  "orig_tris": 36220,
+  "our_tris": 36216,
+  "keep_pct": 100,
+  "orig_tex": 10,
+  "mb": 0.7
+ },
+ {
+  "file": "weapons/anim/p250.glb",
+  "title": "Sig Sauer P250 (Anim)",
+  "orig_tris": 6959,
+  "our_tris": 6958,
+  "keep_pct": 100,
+  "orig_tex": 5,
+  "mb": 0.8
+ },
+ {
+  "file": "weapons/anim/uzi_fps.glb",
+  "title": "UZI | First Person Animations (2026 Remake)",
+  "orig_tris": 42752,
+  "our_tris": 42742,
+  "keep_pct": 100,
+  "orig_tex": 26,
+  "mb": 5.2
+ },
+ {
+  "file": "weapons/anim/aug.glb",
+  "title": "Steyr Aug A1 Assault Rifle - Animated",
+  "orig_tris": 686763,
+  "our_tris": 686739,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 2.9
+ },
+ {
+  "file": "weapons/anim/awp_cs2.glb",
+  "title": "RIFLE | AWP Weapon Model (CS2)",
+  "orig_tris": 39769,
+  "our_tris": 39768,
+  "keep_pct": 100,
+  "orig_tex": 5,
+  "mb": 2.3
+ },
+ {
+  "file": "weapons/anim/pistol_blend.glb",
+  "title": "Pistol Animations (BLENDER)",
+  "orig_tris": 14333,
+  "our_tris": 14323,
+  "keep_pct": 100,
+  "orig_tex": 21,
+  "mb": 1.0
+ },
+ {
+  "file": "weapons/anim/colt.glb",
+  "title": "019_ Weapons_ Colt 1873 Revolver_ Animated",
+  "orig_tris": 13942,
+  "our_tris": 13941,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 1.2
+ },
+ {
+  "file": "weapons/anim/akm_fps.glb",
+  "title": "AKM FPS ANIMATION",
+  "orig_tris": 75848,
+  "our_tris": 75834,
+  "keep_pct": 100,
+  "orig_tex": 43,
+  "mb": 1.6
+ },
+ {
+  "file": "weapons/anim/l1a1.glb",
+  "title": "L1A1 SLR - Animated",
+  "orig_tris": 44379,
+  "our_tris": 44370,
+  "keep_pct": 100,
+  "orig_tex": 20,
+  "mb": 1.4
+ },
+ {
+  "file": "weapons/anim/g17.glb",
+  "title": "G17 Pistol - Animated",
+  "orig_tris": 60167,
+  "our_tris": 60153,
+  "keep_pct": 100,
+  "orig_tex": 45,
+  "mb": 1.8
+ },
+ {
+  "file": "sky/milkyway.glb",
+  "title": "Milky Way Skybox HDRI panorama",
+  "orig_tris": 960,
+  "our_tris": 959,
+  "keep_pct": 100,
+  "orig_tex": 1,
+  "mb": 0.2
+ },
+ {
+  "file": "fresh/n178_my-speed-boat.glb",
+  "title": "My Speed Boat...",
+  "orig_tris": 64218,
+  "our_tris": 64120,
+  "keep_pct": 100,
+  "orig_tex": 7,
+  "mb": 3.4
+ },
+ {
+  "file": "vehicles/rowboat.glb",
+  "title": "Meixizhen 3",
+  "orig_tris": 21650,
+  "our_tris": 21644,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 0.3
+ },
+ {
+  "file": "vehicles/truck.glb",
+  "title": "Kenworth T800 Military-Construction",
+  "orig_tris": 24935,
+  "our_tris": 24930,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 0.3
+ },
+ {
+  "file": "vehicles/jeep.glb",
+  "title": "HUMMER H2",
+  "orig_tris": 66885,
+  "our_tris": 66869,
+  "keep_pct": 100,
+  "orig_tex": 24,
+  "mb": 2.1
+ },
+ {
+  "file": "items/antique_military_compass.glb",
+  "title": "Antique Military Compass (USAF WW2 Era)",
+  "orig_tris": 11616,
+  "our_tris": 11565,
+  "keep_pct": 100,
+  "orig_tex": 10,
+  "mb": 1.0
+ },
+ {
+  "file": "items/ammo_stack.glb",
+  "title": "Stacked Vintage Military Ammunition Crates",
+  "orig_tris": 16377,
+  "our_tris": 16376,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 0.6
+ },
+ {
+  "file": "items/walkie_talkie_baofeng.glb",
+  "title": "Walkie-Talkie Baofeng MAXRadio",
+  "orig_tris": 13125,
+  "our_tris": 13118,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 0.6
+ },
+ {
+  "file": "items/ammo9.glb",
+  "title": "Ammo Box 9MM",
+  "orig_tris": 17688,
+  "our_tris": 17645,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 0.5
+ },
+ {
+  "file": "items/handheld_portable_radio.glb",
+  "title": "Handheld Portable Radio – Walkie Talkie",
+  "orig_tris": 16762,
+  "our_tris": 16711,
+  "keep_pct": 100,
+  "orig_tex": 5,
+  "mb": 3.2
+ },
+ {
+  "file": "items/first_aid_box.glb",
+  "title": "First Aid Kit Box first aid",
+  "orig_tris": 7328,
+  "our_tris": 7325,
+  "keep_pct": 100,
+  "orig_tex": 12,
+  "mb": 1.5
+ },
+ {
+  "file": "items/pacans.glb",
+  "title": "Post- Apocalyptic Canned Foods",
+  "orig_tris": 16340,
+  "our_tris": 16324,
+  "keep_pct": 100,
+  "orig_tex": 8,
+  "mb": 0.7
+ },
+ {
+  "file": "items/knife2.glb",
+  "title": "Hunting Knife",
+  "orig_tris": 17422,
+  "our_tris": 17412,
+  "keep_pct": 100,
+  "orig_tex": 14,
+  "mb": 1.1
+ },
+ {
+  "file": "items/zippo_vietnam.glb",
+  "title": "Zippo | Vietnam",
+  "orig_tris": 15445,
+  "our_tris": 15427,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 0.4
+ },
+ {
+  "file": "items/compass.glb",
+  "title": "Compass",
+  "orig_tris": 11210,
+  "our_tris": 11192,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 1.0
+ },
+ {
+  "file": "items/jerry_can.glb",
+  "title": "Jerry Can",
+  "orig_tris": 20276,
+  "our_tris": 20275,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 1.3
+ },
+ {
+  "file": "items/binoculars_b8.glb",
+  "title": "Binoculars \"Б-8\"  USSR 1935г",
+  "orig_tris": 1936,
+  "our_tris": 1927,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 1.6
+ },
+ {
+  "file": "items/ammo40.glb",
+  "title": "Ammo box .40",
+  "orig_tris": 15674,
+  "our_tris": 15634,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 1.1
+ },
+ {
+  "file": "items/pill_bottle.glb",
+  "title": "Pill Bottle",
+  "orig_tris": 14328,
+  "our_tris": 14325,
+  "keep_pct": 100,
+  "orig_tex": 0,
+  "mb": 0.0
+ },
+ {
+  "file": "items/hexaberry_soda.glb",
+  "title": "HexaBerry Soda Cans",
+  "orig_tris": 14470,
+  "our_tris": 14460,
+  "keep_pct": 100,
+  "orig_tex": 7,
+  "mb": 0.4
+ },
+ {
+  "file": "items/backpack.glb",
+  "title": "Backpack",
+  "orig_tris": 15144,
+  "our_tris": 15140,
+  "keep_pct": 100,
+  "orig_tex": 16,
+  "mb": 0.5
+ },
+ {
+  "file": "items/canned_food.glb",
+  "title": "Canned+Food",
+  "orig_tris": 10218,
+  "our_tris": 10214,
+  "keep_pct": 100,
+  "orig_tex": 1,
+  "mb": 0.3
+ },
+ {
+  "file": "items/med_bottle.glb",
+  "title": "Medicine bottle",
+  "orig_tris": 10318,
+  "our_tris": 10312,
+  "keep_pct": 100,
+  "orig_tex": 0,
+  "mb": 0.0
+ },
+ {
+  "file": "items/aid_kit_ai.glb",
+  "title": "Russian first aid kit v3",
+  "orig_tris": 6096,
+  "our_tris": 6095,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 1.3
+ },
+ {
+  "file": "items/flashlight.glb",
+  "title": "Flashlight",
+  "orig_tris": 16786,
+  "our_tris": 16779,
+  "keep_pct": 100,
+  "orig_tex": 7,
+  "mb": 0.3
+ },
+ {
+  "file": "items/ammo_old.glb",
+  "title": "Old Military Crate",
+  "orig_tris": 10476,
+  "our_tris": 10471,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 1.4
+ },
+ {
+  "file": "items/morphine.glb",
+  "title": "Pill Bottle_Morphine medicine bottle_3_MB",
+  "orig_tris": 7817,
+  "our_tris": 7814,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 0.3
+ },
+ {
+  "file": "items/knife1.glb",
+  "title": "Hunting Knife",
+  "orig_tris": 15662,
+  "our_tris": 15646,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 0.8
+ },
+ {
+  "file": "items/f1.glb",
+  "title": "Russian F1 grenade (GAME READY)",
+  "orig_tris": 13440,
+  "our_tris": 13435,
+  "keep_pct": 100,
+  "orig_tex": 8,
+  "mb": 3.4
+ },
+ {
+  "file": "items/stun.glb",
+  "title": "Stun Grenade",
+  "orig_tris": 12558,
+  "our_tris": 12549,
+  "keep_pct": 100,
+  "orig_tex": 5,
+  "mb": 1.4
+ },
+ {
+  "file": "items/grenade_rgd_5.glb",
+  "title": "Grenade RGD-5",
+  "orig_tris": 15225,
+  "our_tris": 15220,
+  "keep_pct": 100,
+  "orig_tex": 25,
+  "mb": 2.7
+ },
+ {
+  "file": "nature/birch_scan.glb",
+  "title": "Birch trees",
+  "orig_tris": 13374,
+  "our_tris": 13366,
+  "keep_pct": 100,
+  "orig_tex": 5,
+  "mb": 0.4
+ },
+ {
+  "file": "nature/fern_polypody.glb",
+  "title": "Realistic HD Common polypody fern (43/55)",
+  "orig_tris": 1248,
+  "our_tris": 1245,
+  "keep_pct": 100,
+  "orig_tex": 7,
+  "mb": 0.3
+ },
+ {
+  "file": "nature/draco_backup_v189/bush_scan.glb",
+  "title": "Photorealistic Bush",
+  "orig_tris": 135433,
+  "our_tris": 135426,
+  "keep_pct": 100,
+  "orig_tex": 11,
+  "mb": 3.3
+ },
+ {
+  "file": "nature/birch_twist.glb",
+  "title": "Twisted birch",
+  "orig_tris": 104693,
+  "our_tris": 104691,
+  "keep_pct": 100,
+  "orig_tex": 1,
+  "mb": 1.3
+ },
+ {
+  "file": "nature/blossom_wind.glb",
+  "title": "laying under a Tree with Pink Leaves and Wind",
+  "orig_tris": 43522,
+  "our_tris": 43520,
+  "keep_pct": 100,
+  "orig_tex": 5,
+  "mb": 2.0
+ },
+ {
+  "file": "nature/mushroom.glb",
+  "title": "Mushroom (Game Ready / 2K PBR)",
+  "orig_tris": 672,
+  "our_tris": 671,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 0.4
+ },
+ {
+  "file": "nature/tree_scan.glb",
+  "title": "Tree Scan Free",
+  "orig_tris": 369566,
+  "our_tris": 369560,
+  "keep_pct": 100,
+  "orig_tex": 2,
+  "mb": 16.3
+ },
+ {
+  "file": "nature/rock_park.glb",
+  "title": "Mossy rock in the park  video timelapse tutorial",
+  "orig_tris": 67337,
+  "our_tris": 67322,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 1.3
+ },
+ {
+  "file": "nature/draco_backup_v189/pine_scan.glb",
+  "title": "Realistic Pine",
+  "orig_tris": 477312,
+  "our_tris": 477277,
+  "keep_pct": 100,
+  "orig_tex": 5,
+  "mb": 6.4
+ },
+ {
+  "file": "nature/fern_grass.glb",
+  "title": "fern grass 02",
+  "orig_tris": 2128,
+  "our_tris": 2127,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 0.1
+ },
+ {
+  "file": "nature/draco_backup_v189/oak_scan.glb",
+  "title": "Oak Tree - Savernake forest",
+  "orig_tris": 792835,
+  "our_tris": 792822,
+  "keep_pct": 100,
+  "orig_tex": 8,
+  "mb": 5.4
+ },
+ {
+  "file": "nature/grass_yard.glb",
+  "title": "Yard Grass",
+  "orig_tris": 5173,
+  "our_tris": 5172,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 2.9
+ },
+ {
+  "file": "nature/crow.glb",
+  "title": "Low Poly Crow",
+  "orig_tris": 6272,
+  "our_tris": 6271,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 0.4
+ },
+ {
+  "file": "nature/rock_mossy.glb",
+  "title": "Mossy wet stone 1",
+  "orig_tris": 56356,
+  "our_tris": 56327,
+  "keep_pct": 100,
+  "orig_tex": 3,
+  "mb": 1.2
+ },
+ {
+  "file": "nature/oak_sf.glb",
+  "title": "Oak Tree | Game Ready",
+  "orig_tris": 12676,
+  "our_tris": 12674,
+  "keep_pct": 100,
+  "orig_tex": 7,
+  "mb": 0.9
+ },
+ {
+  "file": "nature/birch_sf.glb",
+  "title": "Birch Tree - Proto Series - Free",
+  "orig_tris": 1752,
+  "our_tris": 1751,
+  "keep_pct": 100,
+  "orig_tex": 0,
+  "mb": 0.0
+ },
+ {
+  "file": "nature/node_oak_wind.glb",
+  "title": "Tree Animate",
+  "orig_tris": 18671,
+  "our_tris": 18668,
+  "keep_pct": 100,
+  "orig_tex": 11,
+  "mb": 2.2
+ },
+ {
+  "file": "nature/grass_anim.glb",
+  "title": "Animated Grass - Vegetation",
+  "orig_tris": 3138,
+  "our_tris": 3137,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 4.5
+ },
+ {
+  "file": "nature/rock_forest.glb",
+  "title": "Forest Rock Scan",
+  "orig_tris": 55371,
+  "our_tris": 55366,
+  "keep_pct": 100,
+  "orig_tex": 2,
+  "mb": 1.2
+ },
+ {
+  "file": "nature/node_tree_wind.glb",
+  "title": "Tree wind system",
+  "orig_tris": 41019,
+  "our_tris": 41014,
+  "keep_pct": 100,
+  "orig_tex": 15,
+  "mb": 2.6
+ },
+ {
+  "file": "fresh/b224_ajapnyak_tuff_towers_yer.glb",
+  "title": "Ajapnyak tuff towers, Yerevan — Tiny Yerevan",
+  "orig_tris": 79022,
+  "our_tris": 78917,
+  "keep_pct": 100,
+  "orig_tex": 0,
+  "mb": 4.8
+ },
+ {
+  "file": "fresh/n178_grass.glb",
+  "title": "Grass",
+  "orig_tris": 265875,
+  "our_tris": 265853,
+  "keep_pct": 100,
+  "orig_tex": 6,
+  "mb": 43.4
+ },
+ {
+  "file": "fresh/b224_circular_building_design.glb",
+  "title": "Circular Building Design",
+  "orig_tris": 26004,
+  "our_tris": 25991,
+  "keep_pct": 100,
+  "orig_tex": 1,
+  "mb": 1.5
+ },
+ {
+  "file": "fresh/b224_avet_avetisyan_74_80_tow.glb",
+  "title": "Avet Avetisyan 74-80 Towers — Tiny Yerevan",
+  "orig_tris": 23682,
+  "our_tris": 23645,
+  "keep_pct": 100,
+  "orig_tex": 0,
+  "mb": 1.4
+ },
+ {
+  "file": "fresh/b224_mamikonyants_47_1_towers.glb",
+  "title": "Mamikonyants 47/1 Towers — Tiny Yerevan",
+  "orig_tris": 35936,
+  "our_tris": 35901,
+  "keep_pct": 100,
+  "orig_tex": 0,
+  "mb": 2.2
+ },
+ {
+  "file": "fresh/b224_brutalist_fortress_tower.glb",
+  "title": "Brutalist Fortress Tower",
+  "orig_tris": 1403818,
+  "our_tris": 1403805,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 76.8
+ },
+ {
+  "file": "fresh/b224_apartment_building_moder.glb",
+  "title": "Apartment Building - Modern Brick Architecture",
+  "orig_tris": 120000,
+  "our_tris": 119997,
+  "keep_pct": 100,
+  "orig_tex": 4,
+  "mb": 6.9
+ },
+ {
+  "file": "nature/amanita.glb",
+  "title": "Musmirė  - Amanita muscaria",
+  "orig_tris": 6230,
+  "our_tris": 11405,
+  "keep_pct": 183,
+  "orig_tex": 1,
+  "mb": 0.1
+ },
+ {
+  "file": "vehicles/moto.glb",
+  "title": "Harley Davidson Breakout",
+  "orig_tris": 41313,
+  "our_tris": 79326,
+  "keep_pct": 192,
+  "orig_tex": 8,
+  "mb": 1.0
+ },
+ {
+  "file": "nature/fern_beech.glb",
+  "title": "Realistic Beech Fern Plant | Games | Film",
+  "orig_tris": 718,
+  "our_tris": 4012,
+  "keep_pct": 559,
+  "orig_tex": 6,
+  "mb": 1.1
+ }
+]

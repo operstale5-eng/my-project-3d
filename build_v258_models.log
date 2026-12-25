@@ -1,0 +1,295 @@
+== tanktrap → props/tank_trap.glb
+info: scene.gltf (2.01 MB) → v258_tanktrap.glb (1.96 MB)
+npm notice
+npm notice New major version of npm available! 11.21.3 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+❯ dedup
+✔ dedup                8ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              1ms
+❯ flatten
+✔ flatten              7ms
+❯ join
+✔ join                 58ms
+❯ weld
+✔ weld                 17ms
+❯ simplify
+✔ simplify             20ms
+❯ resample
+✔ resample             0ms
+❯ prune
+✔ prune                61ms
+❯ sparse
+✔ sparse               5ms
+❯ textureCompress
+✔ textureCompress      137ms
+❯ draco
+✔ draco                14ms
+
+info: v258_tanktrap.glb (1.96 MB) → v258_tanktrap.glb.drc.glb (214.07 KB)
+  готов: 209 КБ (исходник 1984 КБ)
+== cattail → props/cattail.glb
+info: scene.gltf (1.64 MB) → v258_cattail.glb (1.64 MB)
+❯ dedup
+✔ dedup                3ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              1ms
+❯ flatten
+✔ flatten              1ms
+❯ join
+✔ join                 3ms
+❯ weld
+✔ weld                 10ms
+❯ simplify
+✔ simplify             4ms
+❯ resample
+✔ resample             0ms
+❯ prune
+✔ prune                22ms
+❯ sparse
+✔ sparse               19ms
+❯ textureCompress
+✔ textureCompress      74ms
+❯ draco
+✔ draco                4ms
+
+info: v258_cattail.glb (1.64 MB) → v258_cattail.glb.drc.glb (209.85 KB)
+  готов: 204 КБ (исходник 1620 КБ)
+== barbed → props/barbed_spool.glb
+info: scene.gltf (503.87 KB) → v258_barbed.glb (500.8 KB)
+❯ dedup
+✔ dedup                4ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              1ms
+❯ flatten
+✔ flatten              1ms
+❯ join
+✔ join                 20ms
+❯ weld
+✔ weld                 23ms
+❯ simplify
+✔ simplify             20ms
+❯ resample
+✔ resample             0ms
+❯ prune
+✔ prune                1ms
+❯ sparse
+✔ sparse               13ms
+❯ textureCompress
+✔ textureCompress      0ms
+❯ draco
+✔ draco                14ms
+
+info: v258_barbed.glb (500.8 KB) → v258_barbed.glb.drc.glb (36.82 KB)
+  готов: 35 КБ (исходник 504 КБ)
+== mailbox → props/mailbox_ru.glb
+info: scene.gltf (54.12 MB) → v258_mailbox.glb (54.12 MB)
+❯ dedup
+✔ dedup                3ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              0ms
+❯ flatten
+✔ flatten              2ms
+❯ join
+✔ join                 3ms
+❯ weld
+✔ weld                 3ms
+❯ simplify
+✔ simplify             3ms
+❯ resample
+✔ resample             0ms
+❯ prune
+✔ prune                606ms
+❯ sparse
+✔ sparse               3ms
+❯ textureCompress
+✔ textureCompress      1,409ms
+❯ draco
+✔ draco                3ms
+
+info: v258_mailbox.glb (54.12 MB) → v258_mailbox.glb.drc.glb (1.55 MB)
+  готов: 1511 КБ (исходник 52872 КБ)
+== towercrane → buildings/tower_crane.glb
+info: scene.gltf (15.5 MB) → v258_towercrane.glb (15.35 MB)
+❯ dedup
+✔ dedup                24ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              1ms
+❯ flatten
+✔ flatten              11ms
+❯ join
+✔ join                 74ms
+❯ weld
+✔ weld                 64ms
+❯ simplify
+✔ simplify             41ms
+❯ resample
+✔ resample             1ms
+❯ prune
+✔ prune                943ms
+❯ sparse
+✔ sparse               27ms
+❯ textureCompress
+✔ textureCompress      3,327ms
+❯ draco
+✔ draco                58ms
+
+info: v258_towercrane.glb (15.35 MB) → v258_towercrane.glb.drc.glb (1.9 MB)
+  готов: 1853 КБ (исходник 15200 КБ)
+== lifepre → props/life_preserver.glb
+info: scene.gltf (1.15 MB) → v258_lifepre.glb (1.15 MB)
+❯ dedup
+✔ dedup                2ms
+❯ instance
+✔ instance             0ms
+❯ palette
+✔ palette              0ms
+❯ flatten
+✔ flatten              1ms
+❯ join
+✔ join                 3ms
+❯ weld
+✔ weld                 4ms
+❯ simplify
+✔ simplify             3ms
+❯ resample
+✔ resample             3ms
+❯ prune
+✔ prune                57ms
+❯ sparse
+✔ sparse               2ms
+❯ textureCompress
+✔ textureCompress      204ms
+❯ draco
+✔ draco                3ms
+
+info: v258_lifepre.glb (1.15 MB) → v258_lifepre.glb.drc.glb (215.19 KB)
+  готов: 210 КБ (исходник 1156 КБ)
+== guardrail → props/guardrail.glb
+info: scene.gltf (14.71 MB) → v258_guardrail.glb (14.7 MB)
+❯ dedup
+✔ dedup                4ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              0ms
+❯ flatten
+✔ flatten              2ms
+❯ join
+✔ join                 17ms
+❯ weld
+✔ weld                 10ms
+❯ simplify
+✔ simplify             17ms
+❯ resample
+✔ resample             0ms
+❯ prune
+✔ prune                172ms
+❯ sparse
+✔ sparse               13ms
+❯ textureCompress
+✔ textureCompress      886ms
+❯ draco
+✔ draco                11ms
+
+info: v258_guardrail.glb (14.7 MB) → v258_guardrail.glb.drc.glb (844.54 KB)
+  готов: 824 КБ (исходник 14388 КБ)
+== buoy → props/buoy.glb
+info: scene.gltf (19.97 MB) → v258_buoy.glb (19.97 MB)
+❯ dedup
+✔ dedup                6ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              0ms
+❯ flatten
+✔ flatten              2ms
+❯ join
+✔ join                 135ms
+❯ weld
+✔ weld                 110ms
+❯ simplify
+✔ simplify             453ms
+❯ resample
+✔ resample             0ms
+❯ prune
+✔ prune                198ms
+❯ sparse
+✔ sparse               39ms
+❯ textureCompress
+✔ textureCompress      651ms
+❯ draco
+✔ draco                36ms
+
+info: v258_buoy.glb (19.97 MB) → v258_buoy.glb.drc.glb (890.58 KB)
+  готов: 869 КБ (исходник 19528 КБ)
+== radiostation → buildings/rbm_radio.glb
+info: scene.gltf (14.78 MB) → v258_radiostation.glb (14.78 MB)
+❯ dedup
+✔ dedup                3ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              1ms
+❯ flatten
+✔ flatten              2ms
+❯ join
+✔ join                 12ms
+❯ weld
+✔ weld                 25ms
+❯ simplify
+✔ simplify             31ms
+❯ resample
+✔ resample             0ms
+❯ prune
+✔ prune                298ms
+❯ sparse
+✔ sparse               9ms
+❯ textureCompress
+✔ textureCompress      1,594ms
+❯ draco
+✔ draco                19ms
+
+info: v258_radiostation.glb (14.78 MB) → v258_radiostation.glb.drc.glb (1.7 MB)
+  готов: 1657 КБ (исходник 14464 КБ)
+== swing → props/swing_set.glb
+info: scene.gltf (12.29 MB) → v258_swing.glb (12.28 MB)
+❯ dedup
+✔ dedup                5ms
+❯ instance
+✔ instance             1ms
+❯ palette
+✔ palette              0ms
+❯ flatten
+✔ flatten              1ms
+❯ join
+✔ join                 30ms
+❯ weld
+✔ weld                 73ms
+❯ simplify
+✔ simplify             135ms
+❯ resample
+✔ resample             0ms
+❯ prune
+✔ prune                129ms
+❯ sparse
+✔ sparse               16ms
+❯ textureCompress
+✔ textureCompress      736ms
+❯ draco
+✔ draco                32ms
+
+info: v258_swing.glb (12.28 MB) → v258_swing.glb.drc.glb (856.52 KB)
+  готов: 836 КБ (исходник 12024 КБ)

@@ -1,0 +1,28 @@
+=== [1/3] бандл web (esbuild + tailwind-node) ===
+[css] компиляция tailwind v4 через @tailwindcss/node...
+[css] скан: 8360 классов
+[css] компиляция: 177 КБ
+[js] esbuild бандл...
+[js] готово за 0.4 с
+[assets] копирование моделей...
+[css] app.css: 179 КБ
+
+=== desktop-web готов: 457M	/home/z/my-project/desktop-web, файлов: 489 ===
+app.js: 2.2 МБ
+icon.png 128x128 создан
+=== [2/3] подготовка desktop-app/ ===
+[cfg] neutralino.config.json записан (modes.window + cli)
+=== [3/3] Neutralino runtime v6.11.0 (кэш в cache/) ===
+total 5276
+drwxr-xr-x 3 z z    4096 Dec 17 19:44 .
+drwxr-xr-x 1 z z    4096 Dec 17 19:44 ..
+-rwxr-xr-x 1 z z 2455040 Dec 17 19:44 StalnoyRevers-win_x64.exe
+-rwxr-xr-x 1 z z 2905904 Dec 17 19:44 neutralino-linux_x64-test
+-rw-r--r-- 1 z z     890 Dec 17 19:44 neutralino.config.json
+-rw-r--r-- 1 z z   17712 Dec 17 19:44 neutralino.js
+drwxr-xr-x 6 z z    4096 Dec 17 19:44 resources
+=== ГОТОВО: desktop-app/ подготовлен ===
+457M	desktop-app/resources
+exe: 2455040 байт
+490
+нет neu CLI — запусти scripts/v235_tools.sh

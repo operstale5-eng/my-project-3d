@@ -1,0 +1,33 @@
+{
+  "_comment": "v250 манифест ориентации трёх моделей юзера (выбор по контакт-листам + VLM)",
+  "c17": {
+    "file": "/models/vehicles/c17.glb",
+    "source": "https://sketchfab.com/3d-models/c17-globemaster-with-animation-809e3e068f324db6b9cfe57611a69726",
+    "author": "runzew68", "license": "CC Attribution",
+    "rot": [0, 0, 0],
+    "nose": "-X (как АН-2, поворот борта уже в Plane.update)",
+    "scale": "bbox X → 53 м (реальная длина C-17)",
+    "animated": true,
+    "animNote": "клип «Animation» (122 канала: backdoor/airbreak/wingedge) — не играем, дверь-корма используется как рампа",
+    "proof": "VLM: rot 0,0,0 — шасси на земле, фюзеляж горизонтален, крылья сверху, нос влево(side-камера +X ⇒ нос -X)"
+  },
+  "hm_airplane": {
+    "file": "/models/vehicles/hm_airplane.glb",
+    "source": "https://sketchfab.com/3d-models/hm-airplane-c0b62bee838c439db48bf4b4d4884ef1",
+    "author": "Gajk.Mv", "license": "CC Attribution",
+    "rot": [0, -90, 0],
+    "rotReason": "нос -X → повернуть на -90° вокруг Y ⇒ нос +Z (требование TrikeSystem)",
+    "targetL": 8,
+    "proof": "VLM: 0,0,0 — на колёсах горизонтально, нос влево (side-камера +X ⇒ -X)"
+  },
+  "polaris_850": {
+    "file": "/models/vehicles/polaris_850.glb",
+    "source": "https://sketchfab.com/3d-models/2019-polaris-850-rush-pro-s-0fc091f4aad24f35936b8a07c461e00a",
+    "author": "geyges", "license": "Free Standard (Sketchfab)",
+    "rot": [0, 180, 0],
+    "rotReason": "нос -Z (VLM top-вид: лыжи/фара внизу кадра) → 180° вокруг Y ⇒ нос +Z (VehicleKind требует +Z)",
+    "targetL": 3.0,
+    "wheels": "лыжи спереди + гусеница сзади — колёс НЕТ (wheelR=0, лыжный ход)",
+    "proof": "мировой bbox с матрицами 2×2×4 (длина Z), VLM top: перед в нижне-левом (=−Z)"
+  }
+}

@@ -7,14 +7,31 @@
 // ============================================================
 
 import * as THREE from 'three'
-import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS, waterSurfaceAt, ROWBOAT_SPOT, BUMP_SPOTS } from './world'
+import { terrainHeight, groundHeight, resolveCollisions, dynamicColliders, collidersNear, raycastColliders, TOWNS_LAYOUT, ROAD_LINKS, BOAT_SPOTS, waterSurfaceAt, ROWBOAT_SPOT, BUMP_SPOTS, iceTopAt, SLED_SPOTS } from './world'
+// v239 «ЗИМА»: зимний режим — лёд/снег под колёсами
+import { isWinter } from './winter'
 import type { Collider, Town } from './world'
 import type { PlayerController } from './player'
 import type { Bot } from './bots'
 import type { GameAudio } from './audio'
 import { buildVehicleModel, vehicleWheelR, onVehiclesLoaded, upgradeVehiclesToGLB } from './vehicles3d'
 
-export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck' | 'pickup' | 'rowboat' | 'bike'
+export type VehicleKind = 'jeep' | 'buggy' | 'boat' | 'moto' | 'truck' | 'pickup' | 'rowboat' | 'bike' | 'sled' | 'snowmobile' | 'apc'
+
+/** v242 «ПРИВОД»: схема привода по виду — как у РЕАЛЬНЫХ прототипов
+ *  наших GLB-моделей: HUMMER H2 (джип «ТАЙГА») и армейский Chevy
+ *  Silverado (пикап «БАРС» 4×4) — ПОЛНЫЙ привод; BMW M3 (багги
+ *  «ШИЛО»), Kenworth T800 6×4 (самосвал «БЕГЕМОТ»), Harley Breakout
+ *  (мото «ВЕПРЬ») и велосипед (цепь на заднее колесо) — ЗАДНИЙ.
+ *  Переднеприводных в парке нет: все прототипы задне-/полно-
+ *  приводные, выдумывать FWD не стали — «как в реале».
+ *  v250: снегоход Polaris 850 Rush Pro-S — гусеница ведёт (задний) */
+export type DriveKind = 'awd' | 'rwd' | 'none'
+export function vehicleDrive(kind: VehicleKind): DriveKind {
+  if (kind === 'jeep' || kind === 'pickup') return 'awd'
+  if (kind === 'buggy' || kind === 'truck' || kind === 'moto' || kind === 'bike' || kind === 'snowmobile' || kind === 'apc') return 'rwd'
+  return 'none'   // катер/вёсельная/санки — колёс нет
+}
 
 /** v56 «КЛЁВ»: плавсредство (катер «СТРИЖ» или вёсельная лодка) —
  *  общая ветка физики воды (updateBoat, выход пловцом и т.д.) */
@@ -50,6 +67,9 @@ export interface Vehicle {
   // v35 «ИСКАТЕЛЬ»: головка фары-искателя на крыше кабины (жирная
   // точка для SpotLight прожектора, работающего ночью)
   spotMesh?: THREE.Object3D
+  // v268 «ЖИВЫЕ ВЁСЛА»: ссылки на вёсла rowboat (oarL/oarR) —
+  // анимация гребли в update; не задано = не rowboat
+  oars?: { L: THREE.Object3D; R: THREE.Object3D; phase: number }
   // v19 «ПЕРЕКАТ»: бот-водитель (ИИ-руление к botTarget)
   botDriver: Bot | null
   botTarget: THREE.Vector3
@@ -68,6 +88,14 @@ export interface Vehicle {
    *  хранится ЗДЕСЬ, чтобы пережить GLB-апгрейд (материалы тогда
    *  пересоздаются — тинт пере aplicar в game.ts по гистерезису) */
   dirtK?: number
+  // v239 «ЗИМА»: slideYaw — СНОС (рад): вектор движения отстаёт от
+  //  носа на льду/снегу; prevYaw — курс в прошлом кадре; rutAcc —
+  //  путь с последней печати колеи; snowT — таймер снега из-под колёс
+  slideYaw?: number
+  prevYaw?: number
+  rutAcc?: number
+  snowT?: number
+  // v258: поля фар/авариеk/дрифта v256 сняты (репорт юзера)
   // v178 «ТОПЛИВО»: бак конечен — расход по газу/скорости, заправка
   // канистрой (поиск в луте) или на колонке АЗС «Галоген» (GAS_STATION).
   // Вёсельная лодка/велосипед — без топлива (мускульная сила)
@@ -79,6 +107,15 @@ export interface Vehicle {
    *  тяги в момент переключения и «мычанием» на несвоевременном газе) */
   gear: number         // 0 N, 1..5 вперёд, -1 R
   gearT: number        // сек до конца переключения (>0 — сцепление выжато)
+  // v242 «ПРИВОД»: сцепление опоры (1 сухо / 0.6 снег / 0.2 лёд) и
+  // скорость поворота (рад/с, сглаженная) — для честного вращения
+  // колёс: дифференциал в повороте + пробуксовка ведущих.
+  // v243: throttleK — газ ЕСТЬ (1) или нет (0): пустой бак глушит
+  // газ (двигатель заглох — пробуксовки нет), стоящая машина с
+  // водителем без газа не крутит колёса
+  gripK?: number
+  yawRateS?: number
+  throttleK?: number
 }
 
 export interface VehicleHooks {
@@ -100,6 +137,9 @@ export interface VehicleHooks {
    *  передаём курс/тип — game.ts делает честный OBB-тест */
   onFaunaHit?: (x: number, z: number, y: number, speed: number, fwdX: number, fwdZ: number, byPlayer: boolean, yaw: number, kind: VehicleKind) => void
   onPlayerCrash: (dmg: number) => void
+  /** v239 «ЗИМА»: колея на снегу/льду — печать под колёсами машины;
+   *  k — глубина отпечатка (снег 0.8, лёд 0.93 — едва заметный след) */
+  onSnowTrack?: (v: Vehicle, k: number) => void
 }
 
 const PAINTS = [0x5c6b4a, 0x8a7a56, 0x565a5e, 0x7a5a46, 0x4a5a62]
@@ -493,10 +533,12 @@ function buildRowboat(hi: boolean): { group: THREE.Group; wheels: THREE.Object3D
   box(1.0, 0.07, 3.0, woodDark, 0, 0.36, 0.0)
   box(1.05, 0.08, 0.34, wood, 0, 0.62, -0.75)
   box(1.05, 0.08, 0.34, wood, 0, 0.62, 0.45)
-  // вёсла у бортов (лёжа, лопасти к корме)
+  // вёсла: v268 «ЖИВЫЕ ВЁСЛА» — при гребле поднимаются из «лёжа
+  // у борта» в уключины и гребут (анимация в update, см. Vehicle.oars)
   for (const s of [-1, 1]) {
     const oar = box(0.06, 0.06, 2.5, wood, s * 0.75, 0.66, -0.2)
     oar.rotation.y = s * 0.12
+    oar.name = s < 0 ? 'oarL' : 'oarR'
     box(0.14, 0.04, 0.42, woodDark, s * 0.82, 0.66, -1.35)
   }
   // черпак + канистра на корме (быт)
@@ -774,6 +816,67 @@ function buildBicycle(paint: number, hi: boolean): { group: THREE.Group; wheels:
   kick.rotation.z = 0.5
   g.add(kick)
   return { group: g, wheels, frontSteer }
+}
+
+// ------------------------------------------------------------
+// v242 «САНКИ»: детские санки «ЛД-1» — простые деревянные санки
+// с металлическими полозьями (процедурные; когда найдём модель —
+// заменим, контракт билдера тот же). Полозья НЕ крутятся (skids),
+// поэтому wheels/frontSteer пусты — скольжение физикой updateSled
+// ------------------------------------------------------------
+
+function buildSled(hi: boolean): { group: THREE.Group; wheels: THREE.Object3D[]; frontSteer: THREE.Group[] } {
+  const g = new THREE.Group()
+  const woodMat = new THREE.MeshLambertMaterial({ color: 0x9c6b3f })
+  const woodDark = new THREE.MeshLambertMaterial({ color: new THREE.Color(0x9c6b3f).multiplyScalar(0.72) })
+  const steelMat = new THREE.MeshLambertMaterial({ color: 0xb8bcc2 })
+  const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat)
+    m.position.set(x, y, z)
+    m.castShadow = hi
+    g.add(m)
+    return m
+  }
+  // сиденье-настил из 5 реек
+  for (let i = 0; i < 5; i++) box(0.5, 0.025, 0.11, i % 2 ? woodDark : woodMat, 0, 0.26, -0.34 + i * 0.17)
+  // каркас: продольные брусья + поперечины
+  box(0.05, 0.05, 1.1, woodDark, -0.22, 0.24, 0)
+  box(0.05, 0.05, 1.1, woodDark, 0.22, 0.24, 0)
+  box(0.5, 0.05, 0.05, woodDark, 0, 0.2, -0.42)
+  box(0.5, 0.05, 0.05, woodDark, 0, 0.2, 0.42)
+  // спинка (лёгкий наклон назад)
+  const back = box(0.5, 0.3, 0.03, woodMat, 0, 0.42, -0.44)
+  back.rotation.x = -0.16
+  // ПОЛОНЬЯ: два стальных runners с загнутыми носками
+  const runner = (x: number): void => {
+    const path = new THREE.CurvePath<THREE.Vector3>()
+    // нос: от (0.14) плавный завиток вверх-назад к началу полоза
+    path.add(new THREE.LineCurve3(new THREE.Vector3(0, 0.14, 0.62), new THREE.Vector3(0, 0.24, 0.72)))
+    path.add(new THREE.LineCurve3(new THREE.Vector3(0, 0.24, 0.72), new THREE.Vector3(0, 0.3, 0.78)))
+    path.add(new THREE.LineCurve3(new THREE.Vector3(0, 0.3, 0.78), new THREE.Vector3(0, 0.3, 0.68)))
+    // прямой участок полоза
+    path.add(new THREE.LineCurve3(new THREE.Vector3(0, 0.3, 0.68), new THREE.Vector3(0, 0.14, -0.58)))
+    path.add(new THREE.LineCurve3(new THREE.Vector3(0, 0.14, -0.58), new THREE.Vector3(0, 0.14, -0.62)))
+    const geo = new THREE.TubeGeometry(path, 24, 0.018, 6, false)
+    const m = new THREE.Mesh(geo, steelMat)
+    m.position.x = x
+    m.castShadow = hi
+    g.add(m)
+    // стойки полоза к настилу (2 пары)
+    for (const z of [-0.4, 0.34]) {
+      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, Math.abs(0.26 - 0.14) + 0.12, 6), steelMat)
+      st.position.set(x, 0.2, z)
+      g.add(st)
+    }
+  }
+  runner(-0.24)
+  runner(0.24)
+  // передняя перекладина-руль (держится руками, слегка поворачивается)
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.56, 8), steelMat)
+  bar.rotation.z = Math.PI / 2
+  bar.position.set(0, 0.36, 0.62)
+  g.add(bar)
+  return { group: g, wheels: [], frontSteer: [] }
 }
 
 // ------------------------------------------------------------
@@ -1115,8 +1218,12 @@ export function vehHalfExtents(kind: string): { hx: number; hz: number } {
   // v59: велосипед — узкий габарит (0.45 × 1.0): пролезает в ворота/
   // между столбов, где джип не пройдёт
   if (kind === 'bike') return { hx: 0.45, hz: 1.0 }
-  const hx = kind === 'jeep' ? 1.0 : kind === 'moto' ? 0.45 : kind === 'pickup' ? 1.1 : kind === 'truck' ? 1.3 : kind === 'rowboat' ? 0.75 : kind === 'boat' ? 1.05 : 0.88
-  const hz = kind === 'jeep' ? 2.25 : kind === 'moto' ? 1.15 : kind === 'pickup' ? 2.6 : kind === 'truck' ? 3.15 : kind === 'rowboat' ? 1.75 : kind === 'boat' ? 2.45 : 1.7
+  // v272 БАГФИКС (аудит «ПРОКАЧАЙ ИГРУ»): sled/snowmobile/apc получали
+  // дефолт «багги» (0.88 × 1.7) — пули шли навылет сквозь 2/3 БТР,
+  // сани били фантомным размахом втрое шире полозьев. Значения —
+  // точно из спавн-коллайдера (единственный источник истины).
+  const hx = kind === 'jeep' ? 1.0 : kind === 'moto' ? 0.45 : kind === 'pickup' ? 1.1 : kind === 'truck' ? 1.3 : kind === 'rowboat' ? 0.75 : kind === 'boat' ? 1.05 : kind === 'sled' ? 0.3 : kind === 'snowmobile' ? 0.6 : kind === 'apc' ? 1.55 : 0.88
+  const hz = kind === 'jeep' ? 2.25 : kind === 'moto' ? 1.15 : kind === 'pickup' ? 2.6 : kind === 'truck' ? 3.15 : kind === 'rowboat' ? 1.75 : kind === 'boat' ? 2.45 : kind === 'sled' ? 0.75 : kind === 'snowmobile' ? 1.55 : kind === 'apc' ? 3.9 : 1.7
   return { hx, hz }
 }
 
@@ -1130,7 +1237,7 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   // сквозь кабину и борт; лодка была выше своего коллайдера. Теперь
   // каждый класс — по своим размерам (центр/полувысота согласованы
   // с коллайдером спавна)
-  const cy = v.kind === 'moto' ? 0.7 : isWatercraft(v.kind) ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : v.kind === 'bike' ? 0.62 : 0.95
+  const cy = v.kind === 'moto' ? 0.7 : isWatercraft(v.kind) ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : v.kind === 'bike' ? 0.62 : v.kind === 'apc' ? 1.9 : 0.95
   const ox = origin.x - v.pos.x
   const oy = origin.y - (v.pos.y + cy)
   const oz = origin.z - v.pos.z
@@ -1141,7 +1248,7 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
   const dz = dir.x * sinY + dir.z * cosY
   const dy = dir.y
   const { hx, hz } = vehHalfExtents(v.kind)
-  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : isWatercraft(v.kind) ? 0.55 : v.kind === 'bike' ? 0.6 : 0.85
+  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : isWatercraft(v.kind) ? 0.55 : v.kind === 'bike' ? 0.6 : v.kind === 'apc' ? 1.75 : 0.85
   let tmin = 0, tmax = Infinity
   const axes: [number, number, number][] = [[lx, dx, hx], [ly, dy, hy], [lz, dz, hz]]
   for (const [o, d, h] of axes) {
@@ -1163,9 +1270,9 @@ export function raycastVehicle(v: Vehicle, origin: THREE.Vector3, dir: THREE.Vec
  *  но НЕ должна «слепить» цель-водителя внутри себя (иначе боты
  *  перестали бы замечать едущего игрока и не стреляли по машине) */
 export function pointInVehicle(v: Vehicle, p: THREE.Vector3): boolean {
-  const cy = v.kind === 'moto' ? 0.7 : isWatercraft(v.kind) ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : v.kind === 'bike' ? 0.62 : 0.95
+  const cy = v.kind === 'moto' ? 0.7 : isWatercraft(v.kind) ? 0.55 : v.kind === 'truck' ? 1.35 : v.kind === 'pickup' ? 1.05 : v.kind === 'bike' ? 0.62 : v.kind === 'apc' ? 1.9 : 0.95
   const { hx, hz } = vehHalfExtents(v.kind)
-  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : isWatercraft(v.kind) ? 0.55 : v.kind === 'bike' ? 0.6 : 0.85
+  const hy = v.kind === 'moto' ? 0.65 : v.kind === 'truck' ? 1.3 : v.kind === 'pickup' ? 1.0 : isWatercraft(v.kind) ? 0.55 : v.kind === 'bike' ? 0.6 : v.kind === 'apc' ? 1.75 : 0.85
   const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
   const ox = p.x - v.pos.x
   const oy = p.y - (v.pos.y + cy)
@@ -1214,6 +1321,10 @@ export class VehicleManager {
   /** v166: глубина лужи в точке (мокрость 0..1); game.ts подключает
    *  из weather.puddleDepthAt — аквапланирование на лужах */
   puddleDepth: (x: number, z: number) => number = () => 0
+  /** v243 «СУГРОБЫ»: сопротивление сугроба в точке 0..0.85 (game.ts
+   *  подключает из drifts.resistanceAt) — машина вязнет и
+   *  пробивается с замедлением */
+  driftDepth: (x: number, z: number) => number = () => 0
   /** v168 «ГРЯЗЕВЫЕ БРЫЗГИ»: мокрость мира 0..1 (инерция луж) —
    *  на грунтовках грязь летит из-под колёс, пока земля мокрая,
    *  и держится ещё ~3 мин после дождя (wetness сохнет медленно) */
@@ -1288,6 +1399,26 @@ export class VehicleManager {
     // пирса ГЭС (под килём ~2.3 м; плавучесть — от waterSurfaceAt,
     // так что лодка ходит по ОЗЕРУ: пирс → остров «КАРАСЬ» → берега)
     this.spawn('rowboat', new THREE.Vector3(ROWBOAT_SPOT.x, (waterSurfaceAt(ROWBOAT_SPOT.x, ROWBOAT_SPOT.z) ?? 0) + 0.16, ROWBOAT_SPOT.z), rand, ROWBOAT_SPOT.yaw)
+    // v242 «САНКИ»: зимой — санки «ЛД-1» на вершинах холмов (метео-
+    // станция, обсерватория, элеватор, дамба ГЭС): катание с горы
+    // к замёрзшему морю/долине. Летом санок нет (снега нет)
+    if (isWinter()) {
+      for (const ss of SLED_SPOTS) {
+        this.spawnAt('sled', ss.x, ss.z, ss.yaw, rand)
+      }
+      // v250 «СНЕГОХОД»: Polaris 850 у канатки (санаторий/обсерватория),
+      // метеостанции и в Луговом — по паре с малого старта
+      this.spawnAt('snowmobile', 105 + 12, 245 + 6, 0.4, rand)
+      this.spawnAt('snowmobile', 105 + 18, 245 - 4, 0.9, rand)
+      this.spawnAt('snowmobile', -105 - 10, -385 + 8, -1.8, rand)
+      this.spawnAt('snowmobile', -272 + 6, -288 + 10, 2.4, rand)
+      this.spawnAt('snowmobile', -40, 60, 0.2, rand)
+    }
+    // v252 «БТР-80» (выбор юзера, GameDev Nick CC-BY): заброшенный
+    // у ворот БАЗЫ «ЩИТ» (в 20 м от площадки Ми-8); БЕЗ зимнего гейта
+    // — военная техника стоит круглый год. Броня 400 HP, 80 км/ч,
+    // бак 300 л дизеля (старт полупустой — заправка = геймплей)
+    this.spawnAt('apc', -243 - 16, 130 + 12, 1.9, rand)
   }
 
   /** v24 «ГЛУБИНА»: точечный спавн техники (сценарные машины).
@@ -1309,23 +1440,96 @@ export class VehicleManager {
       : kind === 'jeep' ? buildJeep(paint, this.hi)
         : kind === 'buggy' ? buildBuggy(paint, this.hi)
           : kind === 'moto' ? buildMoto(paint, this.hi)
-            : kind === 'truck' ? buildTruck(paint, this.hi)
+            : kind === 'truck' || kind === 'apc' ? buildTruck(paint, this.hi)
               : kind === 'rowboat' ? buildRowboat(this.hi)
                 : kind === 'bike' ? buildBicycle(paint, this.hi)
-                  : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi))
+                  : kind === 'sled' ? buildSled(this.hi)
+                    : kind === 'snowmobile' ? buildSled(this.hi)
+                    : buildBoat(kind === 'boat' ? 0x9fb6c2 : paint, this.hi))
     const yaw = yawOverride ?? rand() * Math.PI * 2
     built.group.position.copy(pos)
     built.group.rotation.y = yaw
+    // v258: чехлы фар/поворотников СНЯТЫ по репорту юзера
+    // v268 «ЖИВЫЕ ВЁСЛА»: выцепить мешы вёсел (rowboat) для анимации.
+    // ГЛБ-лодка вёсел НЕ содержит (сеть/удочка автора — без вёсел):
+    // добавляем ДВА процедурных вёсла по бортам. v269 БАГФИКС двух
+    // ошибок v268: (1) вёсла ставились по МИРОВОМУ bbox группы уже
+    // с поворотом yaw → при развёрнутой лодке уезжали в сторону от
+    // борта; теперь габариты считаются по ЛОКАЛЬНЫМ boundingBox
+    // геометрий тела (до world-матрицы). (2) древко было повёрнуто
+    // вдоль X (поперёк лодки): вёсла торчали вбок; теперь вдоль Z
+    // (нос — +Z), лопасть к корме, как у процедурного фолбэка
+    let oars: Vehicle['oars']
+    if (kind === 'rowboat') {
+      const L = built.group.getObjectByName('oarL') ?? null
+      const R = built.group.getObjectByName('oarR') ?? null
+      if (!L || !R) {
+        // v270 БАГФИКС «ВЁСЛА УЛЕТЕЛИ»: v269 вращал МИРОВОЙ bbox
+        // группы вокруг МИРОВОГО НУЛЯ (makeRotationY(-yaw)) — при
+        // лодке вдалеке от (0,0) (спавн у пирса, pos ~500,-230)
+        // обратный поворот отбрасывал габариты в произвольную
+        // сторону, вёсла ложились непонятно где. Правильно: временно
+        // поставить группу в тождество (0,0,0, без поворота),
+        // снять ЛОКАЛЬНЫЕ габариты мешей, вернуть трансформ. Синхронно
+        // — между кадрами рендера никто не видит подмены
+        const gp = built.group.position.clone()
+        const gr = built.group.rotation.y
+        built.group.position.set(0, 0, 0)
+        built.group.rotation.y = 0
+        built.group.updateMatrixWorld(true)
+        const bbL = new THREE.Box3()
+        built.group.traverse(o => {
+          const m = o as THREE.Mesh
+          if (!m.isMesh) return
+          m.geometry.computeBoundingBox()
+          bbL.union(m.geometry.boundingBox!.clone().applyMatrix4(m.matrixWorld))
+        })
+        built.group.position.copy(gp)
+        built.group.rotation.y = gr
+        built.group.updateMatrixWorld(true)
+        const mkOar = (sgn: number): THREE.Object3D => {
+          const shaft = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.028, 0.034, 2.3, 8),
+            new THREE.MeshLambertMaterial({ color: 0x8a6a44 }),
+          )
+          // v269: древко ВДОЛЬ Z — поворот из оси Y цилиндра кормой
+          shaft.rotation.x = Math.PI / 2
+          const blade = new THREE.Mesh(
+            new THREE.BoxGeometry(0.16, 0.05, 0.4),
+            new THREE.MeshLambertMaterial({ color: 0x74542f }),
+          )
+          blade.position.z = -1.1
+          const holder = new THREE.Group()
+          holder.name = sgn < 0 ? 'oarL' : 'oarR'
+          holder.add(shaft, blade)
+          built.group.add(holder)
+          return holder
+        }
+        const L2 = mkOar(-1), R2 = mkOar(1)
+        for (const [o, sgn] of [[L2, -1], [R2, 1]] as const) {
+          // «лёжа у борта»: чуть выше планширя, лопасти к корме
+          o.position.set(sgn * (bbL.max.x * 0.72), bbL.max.y * 0.35, -0.2)
+          o.rotation.y = sgn * 0.12
+        }
+        oars = { L: L2, R: R2, phase: 0 }
+      } else {
+        oars = { L, R, phase: 0 }
+      }
+    }
+
     this.scene.add(built.group)
     const isBoat = kind === 'boat'
     const isRow = kind === 'rowboat'
     const isMoto = kind === 'moto'
     const isTruck = kind === 'truck'
     const isBike = kind === 'bike'
+    const isSled = kind === 'sled'
+    const isSnm = kind === 'snowmobile'
+    const isApc = kind === 'apc'
     const collider: Collider = {
       kind: 'box', cx: pos.x, cz: pos.z,
-      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isRow ? 0.95 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : isBike ? 1.15 : 1.9),
-      hx: isBoat ? 1.05 : isRow ? 0.75 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : isBike ? 0.42 : 1.0, hz: isBoat ? 2.45 : isRow ? 1.75 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : isBike ? 1.05 : 2.2,
+      y0: pos.y, y1: pos.y + (isBoat ? 1.15 : isRow ? 0.95 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : isBike ? 1.15 : isSled ? 0.55 : isSnm ? 1.35 : isApc ? 2.9 : 1.9),
+      hx: isBoat ? 1.05 : isRow ? 0.75 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : isBike ? 0.42 : isSled ? 0.3 : isSnm ? 0.6 : isApc ? 1.55 : 1.0, hz: isBoat ? 2.45 : isRow ? 1.75 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : isBike ? 1.05 : isSled ? 0.75 : isSnm ? 1.55 : isApc ? 3.9 : 2.2,
       vehicle: true,
     }
     dynamicColliders.push(collider)
@@ -1345,27 +1549,34 @@ export class VehicleManager {
       // v59 «СТРЕЛА-2»: велосипед — 40 HP (аломиниевые спицы/рама),
       // 12.5 м/с (45 км/ч — спринт на передачах), разгон 3 м/с²
       // (человек-мотор), руль острый (2.4 рад/с)
-      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isRow ? 50 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : isBike ? 40 : 75,
-      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isRow ? 50 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : isBike ? 40 : 75,
+      // v250 «СНЕГОХОД»: Polaris 850 — 85 HP (пластик+алюминий),
+      hp: kind === 'jeep' ? 110 : isBoat ? 70 : isRow ? 50 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : isBike ? 40 : isSled ? 25 : isSnm ? 85 : isApc ? 400 : 75,
+      maxHp: kind === 'jeep' ? 110 : isBoat ? 70 : isRow ? 50 : isMoto ? 60 : isTruck ? 200 : isPickup ? 160 : isBike ? 40 : isSled ? 25 : isSnm ? 85 : isApc ? 400 : 75,
       destroyed: false,
       occupied: false,
       hitByPlayer: false,
       wheels: built.wheels,
       frontSteer: built.frontSteer,
       spotMesh: isPickup ? (built as unknown as { spotMesh: THREE.Object3D }).spotMesh : undefined,
+      oars,
       collider,
-      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isRow ? 4.2 : isMoto ? 33 : isTruck ? 16.5 : isPickup ? 25 : isBike ? 12.5 : 29,
-      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isRow ? 1.7 : isMoto ? 10.5 : isTruck ? 4.6 : isPickup ? 6.0 : isBike ? 3.0 : 8.6,
-      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isRow ? 1.1 : isMoto ? 2.5 : isTruck ? 1.4 : isPickup ? 1.9 : isBike ? 2.4 : 2.15,
+      // v242 «САНКИ»: 9 м/с с горы (вес разгоняет), разгон руками
+      // только 1.2 м/с² и ТОЛЬКО по снегу/льду (летом санки не едут),
+      // руль — лёгкий наклон корпуса (1.6 рад/с)
+      // v250: снегоход 31 м/с (~112 км/ч — честный Polaris 850),
+      // разгон злой 9.5 (двухтактный 850-й), руль острый 2.6
+      maxSpeed: kind === 'jeep' ? 23 : isBoat ? 13.5 : isRow ? 4.2 : isMoto ? 33 : isTruck ? 16.5 : isPickup ? 25 : isBike ? 12.5 : isSled ? 9 : isSnm ? 31 : isApc ? 21 : 29,
+      accel: kind === 'jeep' ? 6.8 : isBoat ? 3.4 : isRow ? 1.7 : isMoto ? 10.5 : isTruck ? 4.6 : isPickup ? 6.0 : isBike ? 3.0 : isSled ? 1.2 : isSnm ? 9.5 : isApc ? 5.2 : 8.6,
+      steerRate: kind === 'jeep' ? 1.8 : isBoat ? 0.85 : isRow ? 1.1 : isMoto ? 2.5 : isTruck ? 1.4 : isPickup ? 1.9 : isBike ? 2.4 : isSled ? 1.6 : isSnm ? 2.6 : isApc ? 1.2 : 2.15,
       rpm: 900,
       // v178 «ТОПЛИВО»: баки по виду — у самосвала 120 л (жрёт как
       // положено), у мото 14 л, катер 60 л. Старт с ПОЛУПУСТЫМ баком
       // (55-75%) — на острове машины стоят давно, finding fuel =
       // часть геймплея. Вёсельная лодка/велик — топливо не нужно
       // (fuelRate 0, fuelMax 0 — HUD не показывает)
-      fuelMax: isRow || isBike ? 0 : isTruck ? 120 : isMoto ? 14 : isBoat ? 60 : isPickup ? 80 : kind === 'jeep' ? 75 : 55,
+      fuelMax: isRow || isBike || isSled ? 0 : isSnm ? 30 : isTruck ? 120 : isMoto ? 14 : isBoat ? 60 : isPickup ? 80 : kind === 'jeep' ? 75 : isApc ? 300 : 55,
       fuel: 0,   // заполняется ниже (полупустой старт)
-      fuelRate: isRow || isBike ? 0 : isTruck ? 0.32 : isMoto ? 0.05 : isBoat ? 0.24 : isPickup ? 0.16 : kind === 'jeep' ? 0.14 : 0.12,
+      fuelRate: isRow || isBike || isSled ? 0 : isSnm ? 0.10 : isTruck ? 0.32 : isMoto ? 0.05 : isBoat ? 0.24 : isPickup ? 0.16 : kind === 'jeep' ? 0.14 : isApc ? 0.45 : 0.12,
       // v178 «КПП»: старт на нейтрали, движок молотит холостые
       gear: 0,
       gearT: 0,
@@ -1482,7 +1693,7 @@ export class VehicleManager {
     v.runHitCd = 1.2
     const side = new THREE.Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw))
     bot.pos.set(v.pos.x + side.x * 2.2, v.pos.y, v.pos.z + side.z * 2.2)
-    resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
+    resolveCollisions(bot.pos, 0.33, 1.8, bot.pos.y)
     bot.drivingVehicle = null
   }
 
@@ -1497,7 +1708,8 @@ export class VehicleManager {
     // v56: вёсельная лодка — без мотора (тихий ход), катерам
     // движок слышен как раньше; v59: и велосипед — человек-мотор
     // ТИХИЙ (стелс-транспорт: подъезжай без звука, как на лодке)
-    if (v.kind !== 'rowboat' && v.kind !== 'bike') this.audio.engineStart()
+    // v242: санки — тоже тихие (полозья по снегу)
+    if (v.kind !== 'rowboat' && v.kind !== 'bike' && v.kind !== 'sled') this.audio.engineStart()
     return true
   }
 
@@ -1518,12 +1730,12 @@ export class VehicleManager {
     for (const [cx2, cz2] of cands) {
       const probe = new THREE.Vector3(cx2, groundHeight(cx2, cz2, v.pos.y + 1) + 0.05, cz2)
       const before = probe.clone()
-      const res = resolveCollisions(probe, 0.4, 1.8, probe.y)
+      const res = resolveCollisions(probe, 0.33, 1.8, probe.y)
       // точка пригодна, если вытолкнуло не сильно (в стене не оказались)
       if (probe.distanceTo(before) < 1.2) { ex = cx2; ez = cz2; ok = true; break }
     }
     if (!ok) { ex = cands[0][0]; ez = cands[0][1] }
-    if (isWatercraft(v.kind)) {
+    if (isWatercraft(v.kind) && waterSurfaceAt(ex, ez) !== null) {
       // из лодки выпрыгиваем в воду — пловцом у ПОВЕРХНОСТИ
       // (v56 БАГФИКС «выход на дно «ТИХОГО»»: уровень моря был
       // захардкожен — в озере игрока выбрасывало на ложе 2.5,
@@ -1533,6 +1745,8 @@ export class VehicleManager {
     } else {
       // v10: выход и на палубе моста (groundHeight), и на рельефе;
       // v12 — с учётом высоты машины: под путепроводом не выбросит наверх
+      // v242: из вмёрзшей лодки выходим на ЛЁД (groundHeight уже
+      // знает про лёд — iceTopAt внутри bridges.groundHeight)
       player.pos.set(ex, groundHeight(ex, ez, v.pos.y + 1) + 0.05, ez)
     }
     this.audio.engineStop()
@@ -1567,8 +1781,8 @@ export class VehicleManager {
     // v164: у GLB-катера нос до +3.75, корма −1.15 — старое lz=−1.25
     // клало глаза игрока ВНУТРИ кормовой надстройки (клип камеры);
     // сдвигаем в кабину (z≈0..1 у GLB)
-    const lz = v.kind === 'jeep' ? 0.2 : isWatercraft(v.kind) ? (v.kind === 'boat' ? 0.2 : -0.6) : v.kind === 'moto' ? -0.3 : v.kind === 'truck' ? 2.05 : v.kind === 'bike' ? -0.18 : 0.15
-    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'rowboat' ? 0.75 : v.kind === 'moto' ? 1.06 : v.kind === 'truck' ? 2.05 : v.kind === 'bike' ? 1.02 : 0.88
+    const lz = v.kind === 'jeep' ? 0.2 : isWatercraft(v.kind) ? (v.kind === 'boat' ? 0.2 : -0.6) : v.kind === 'moto' ? -0.3 : v.kind === 'truck' ? 2.05 : v.kind === 'bike' ? -0.18 : v.kind === 'sled' ? -0.1 : 0.15
+    const ly = v.kind === 'jeep' ? 1.0 : v.kind === 'boat' ? 1.05 : v.kind === 'rowboat' ? 0.75 : v.kind === 'moto' ? 1.06 : v.kind === 'truck' ? 2.05 : v.kind === 'bike' ? 1.02 : v.kind === 'sled' ? 0.62 : 0.88
     const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
     return new THREE.Vector3(
       v.pos.x + lx * cosY + lz * sinY,
@@ -1607,13 +1821,28 @@ export class VehicleManager {
         // v10: катер — своя физика (вода, мель, кильватер);
         // v56 «КЛЁВ»: и вёсельная лодка — тем же путём (вода любого
         // уровня: море 0 / «ТИХОЕ» 6.5 — из waterSurfaceAt)
+        // v242 «ЗИМА»: лодки ВМЁРЗЛИ — если под корпусом лёд, вода
+        // не работает: корпус стоит на льду как санки (без качки),
+        // руление дублируется веткой санок ниже
         this.updateBoat(v, dt, throttle, steerIn, braking)
+      } else if (!v.destroyed && v.kind === 'sled') {
+        this.updateSled(v, dt, throttle, steerIn, braking)
       } else if (!v.destroyed) {
         // ---- продольная динамика ----
         // v162 «ПОГОДА-ФИЗИКА»: мокрый асфальт — слабее тормоз
         // (grip 0.62 в ливень: тормозной путь ×1.6) и медленнее
         // разгон (колёса буксуют)
-        const grip = this.roadGrip
+        // v239 «ЗИМА»: сцепление по ОПОРЕ. Лёд (море, «ТИХОЕ», канал
+        // ГЭС): руль почти не слушается, тормозной путь ×5, разгон
+        // внатяг; рыхлый снег — заметно скользит. Летом и на палубе
+        // моста (корпус выше льда) — как было.
+        // v244 «ЕЩЁ СКОЛЬЗИТ» (репорт: «транспорт ещё немного скользил,
+        // а то не очень реалистично»): лёд 0.2→0.17, снег 0.6→0.52 —
+        // тормозной путь на снегу ×1.9 (было ×1.67), руль «плывёт»
+        const vIceTop = isWinter() ? iceTopAt(v.pos.x, v.pos.z) : null
+        const onIce = vIceTop !== null && v.pos.y <= vIceTop + 0.5
+        const inSnow = isWinter() && !onIce
+        const grip = this.roadGrip * (onIce ? 0.17 : inSnow ? 0.52 : 1)
         // v166 «АКВАПЛАНИРОВАНИЕ»: лужа под центром машины на
         // скорости — вода клинится под колёса: руль и тормоз
         // проседают, корму тянет вбок (лёгкий рандом — как в жизни)
@@ -1630,6 +1859,9 @@ export class VehicleManager {
         // газ игнорируется, машина только катится по инерции.
         // Боты-водители честно останавливаются (их throttle=0 ниже)
         const outOfFuel = v.fuelMax > 0 && v.fuel <= 0
+        // v243 «ПРИВОД»: запоминаем газ для вращения колёс (пустой
+        // бак = двигатель заглох — газ игнорируется, пробуксовки нет)
+        v.throttleK = !outOfFuel && throttle > 0 ? 1 : 0
         // v178 «КПП»: диапазоны передач — доля от maxSpeed. На своей
         // передаче тяга ПОЛНАЯ, на высшей на малой скорости — «мычит»
         // и не тянет (честная механика без выжима сцепления игроком:
@@ -1666,7 +1898,7 @@ export class VehicleManager {
           // расход: газ на месте — холостой, в движении — по газу+скорости
           if (v.fuelMax > 0) v.fuel = Math.max(0, v.fuel - v.fuelRate * dt * (0.3 + 0.7 * Math.min(1, Math.abs(v.speed) / v.maxSpeed)))
         } else if (throttle < 0) {
-          if (v.speed > 0.4) v.speed -= 18 * dt
+          if (v.speed > 0.4) v.speed -= (onIce ? 7 : 18) * dt
           else if (!outOfFuel) v.speed -= v.accel * 0.5 * aquaK * gearPull * dt
         } else {
           v.speed *= Math.exp(-0.55 * dt)
@@ -1675,6 +1907,7 @@ export class VehicleManager {
           if (v.fuelMax > 0 && v.occupied) v.fuel = Math.max(0, v.fuel - v.fuelRate * 0.06 * dt)
         }
         v.speed = Math.max(v.kind === 'bike' ? -3.2 : -9, Math.min(v.maxSpeed, v.speed))
+        if (inSnow) v.speed *= Math.exp(-0.10 * dt)   // v239: рыхлый снег вязнет
 
         // вода сильно мешает ехать (v10: на палубе моста — сухо!;
         // v12 — с учётом высоты: под путепроводом в воде — всё же вода)
@@ -1713,8 +1946,15 @@ export class VehicleManager {
         v.steerReal = (v.steerReal ?? 0) + (steerTarget - (v.steerReal ?? 0)) * Math.min(1, dt * 9)
         // v166: на луже руль проседает (аквапланирование) — при
         // глубине >0.4 курс почти не слушается до 12 м/с
-        v.yaw += v.steerReal * v.steerRate * sf * aquaK * dt
-        const yawRateNow = v.steerReal * v.steerRate * sf
+        // v239 «ЗИМА»: на льду руль слабее (колёса скользят боком),
+        // при торможении на льду — почти не рулит (колёса блокированы)
+        const iceSteer = onIce ? (braking ? 0.3 : 0.72) : 1
+        v.yaw += v.steerReal * v.steerRate * sf * aquaK * iceSteer * dt
+        // v242 «ПРИВОД»: запоминаем сцепление и скорость поворота —
+        // по ним крутятся колёса (дифференциал + пробуксовка ниже)
+        v.gripK = grip
+        v.yawRateS = v.steerReal * v.steerRate * sf * iceSteer
+        const yawRateNow = v.steerReal * v.steerRate * sf * iceSteer
         // v166 БАГФИКС «РУЛЬ В РЕВЕРСЕ»: при заднем ходе колёса
         // рисовались ПЕРЕВЁРНУТО (yawRate при v<0 меняет знак, а
         // знаменатель был беззнаковым — колёса «смотрели» от руля).
@@ -1730,15 +1970,46 @@ export class VehicleManager {
         // (roadGrip<1: срыв в скольжение заметно легче); резкая смена
         // курса на 8+ м/с срывает корму в скольжение
         const latGrip = (0.9 - Math.min(0.45, Math.abs(v.speed) / 30)) * grip
-        const yawRate = v.steerReal * v.steerRate * sf
-        if (Math.abs(yawRate) > 0.35 && Math.abs(v.speed) > 8) {
+        const yawRate = v.steerReal * v.steerRate * sf * iceSteer
+        // v244: зимой корму срывает раньше (с 6,5 м/с и меньшего угла) —
+        // занос виден на городских скоростях, а не только на трассе
+        const driftV = isWinter() ? 6.5 : 8
+        const driftW = isWinter() ? 0.28 : 0.35
+        if (Math.abs(yawRate) > driftW && Math.abs(v.speed) > driftV) {
           v.driftYaw = (v.driftYaw ?? 0) + yawRate * dt * (1 - latGrip) * 2.2
           v.driftYaw *= Math.exp(-2.6 * dt)
         } else {
           v.driftYaw = (v.driftYaw ?? 0) * Math.exp(-4 * dt)
         }
+        // v256 «ДРИФТ ПРИ ГАЗЕ» (репорт юзера: «при нажатии на газ при
+        // поворотах немного буксовал и немного дрифтовал, чтобы не
+        // было много»): газ на руле ≥6 м/с — ведущие срывает ЛЕГКО:
+        // корма доворачивается НАРУЖУ (знак против yawRate), до ~6°;
+        // отпустил газ/выпрямил руль — гаснет за полсекунды. На льду
+        // уже есть slideYaw, усиливаем чуть-чуть (×0.5)
+        // v258: лёгкий дрифт при газе СНЯТ (репорт юзера: «не хотел»);
+        // остаточное затухание driftYaw оставлено, чтобы корму не
+        // таскало у машин, обновившихся на ходу
+        v.driftYaw = (v.driftYaw ?? 0) * Math.exp(-dt * 4)
         v.speed *= Math.exp(-Math.abs(v.driftYaw ?? 0) * 0.5 * dt)
-        fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+        // v239 «ЗИМА»: СНОС — машина едет не туда, куда смотрит нос.
+        // Поворот носа не сразу доворачивает вектор скорости: тот
+        // «догоняет» нос с запаздыванием (лёд — 1.2 1/с, снег — 2.7;
+        // v244: было 1.5/4 — машина «прилипала» к курсу, юзер: «не
+        // очень реалистично»), боковое скольжение трёт скорость
+        // (снег 1.05 вместо 1.4 — скользит дальше). Дальше fwd —
+        // ВЕКТОР ДВИЖЕНИЯ (позиция, коллизии, уклон); нос — v.yaw
+        if (isWinter()) {
+          const dy = v.yaw - (v.prevYaw ?? v.yaw)
+          v.slideYaw = (v.slideYaw ?? 0) - dy
+          v.slideYaw *= Math.exp(-(onIce ? 1.2 : 2.7) * dt)
+          if (Math.abs(v.slideYaw) < 0.002) v.slideYaw = 0
+          v.speed *= Math.exp(-Math.abs(v.slideYaw) * (onIce ? 0.28 : 1.05) * dt)
+          fwd.set(Math.sin(v.yaw + v.slideYaw), 0, Math.cos(v.yaw + v.slideYaw))
+        } else {
+          fwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+        }
+        v.prevYaw = v.yaw
 
         // ---- движение подтактами + столкновения ----
         const dist = v.speed * dt
@@ -1810,11 +2081,49 @@ export class VehicleManager {
           }
         }
 
+        // v239 «ЗИМА»: КОЛЕЯ — печать под колёсами каждые 0.8 м пути
+        // (на снегу глубокая, на льду едва заметная); на скорости
+        // из-под задних колёс летит снег
+        if (isWinter() && Math.abs(v.speed) > 0.6) {
+          v.rutAcc = (v.rutAcc ?? 0) + Math.abs(dist)
+          if (v.rutAcc >= 0.8) {
+            v.rutAcc = 0
+            this.hooks?.onSnowTrack?.(v, onIce ? 0.93 : 0.8)
+          }
+          v.snowT = (v.snowT ?? 0) - dt
+          if (v.snowT <= 0 && inSnow && Math.abs(v.speed) > 5) {
+            v.snowT = 0.06
+            const ex = vehHalfExtents(v.kind)
+            const bx = v.pos.x - fwd.x * ex.hz * 0.62
+            const bz = v.pos.z - fwd.z * ex.hz * 0.62
+            const px = Math.cos(v.yaw), pz = -Math.sin(v.yaw)
+            for (const sx of [-1, 1]) {
+              this.hooks?.onParticles(new THREE.Vector3(bx + px * sx * ex.hx * 0.8, v.pos.y + 0.3, bz + pz * sx * ex.hx * 0.8), 0xf4f8ff, 2, Math.min(6, Math.abs(v.speed) * 0.3))
+            }
+          }
+        }
+
         // ---- уклон: в гору медленнее, под гору быстрее (мосты учтены; v12 — с высотой) ----
+        // v272 БАГФИКС (аудит): th замерялся ДО подтактов движения,
+        // а ahead — ПОСЛЕ: позиция за это время могла откатиться при
+        // ударе о стену/воду, и стоящая у склона машина получала
+        // фантомный уклон (непрерывно теряла/набирала скорость).
+        // Перемеряем опорную высоту в момент расчёта.
+        const thNow = groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6)
         const ahead = groundHeight(v.pos.x + fwd.x * 2.2, v.pos.z + fwd.z * 2.2, v.pos.y + 1.2)
-        const slope = ahead - th
+        const slope = ahead - thNow
         if (slope > 0.3 && v.speed > 0) v.speed = Math.max(0, v.speed - slope * 7 * dt)
         else if (slope < -0.3 && v.speed > 0) v.speed = Math.min(v.maxSpeed, v.speed - slope * 3 * dt)
+
+        // v243 «СУГРОБЫ»: машина продирается сквозь сугроб — вязнет
+        // (до −3.5 м/с² в центре глубокого; санки скользят ПОВЕРХ —
+        // полозья не тонут) и выбивает фонтан снега (визуал в game.ts)
+        if (v.kind !== 'sled' && isWinter() && Math.abs(v.speed) > 0.5) {
+          const driftK = this.driftDepth(v.pos.x, v.pos.z)
+          if (driftK > 0.04) {
+            v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), driftK * 3.5 * dt)
+          }
+        }
 
         // ---- вертикаль (пандусы мостов — плавные ступени палубы) ----
         v.pos.y += (th - v.pos.y) * Math.min(1, dt * 9)
@@ -1862,7 +2171,11 @@ export class VehicleManager {
             }
             // сжатие пружины: ЗЕМЛЯ выше «оси минус радиус» → колесо
             // вверх (+), ниже → колесо вниз (−); клампим ходом ±0.14
-            const want = Math.max(-0.14, Math.min(0.14, ground - (wy - v.wheelR)))
+            // v254: радиус СВОЙ у каждого колеса (userData.wheelR от
+            // vehicles3d — двойные скаты самосвала и шины разного размера);
+            // медианный v.wheelR — запасной
+            const wr = (wm.userData as { wheelR?: number }).wheelR ?? v.wheelR
+            const want = Math.max(-0.14, Math.min(0.14, ground - (wy - wr)))
             // пружина-демпфер: k=34, c=7 (критическое ~15 — чуть
             // недодемпфировано, машина «дышит» после кочки)
             const k = 34, c = 7
@@ -1919,7 +2232,7 @@ export class VehicleManager {
             b.pos.x += fwd.x * 1.5
             b.pos.z += fwd.z * 1.5
             // v49: после толчка — из стен (см. шапку блока)
-            resolveCollisions(b.pos, 0.4, 1.8, b.pos.y)
+            resolveCollisions(b.pos, 0.33, 1.8, b.pos.y)
             v.speed *= 0.82
             this.audio.crash(Math.abs(v.speed))
           }
@@ -1976,7 +2289,16 @@ export class VehicleManager {
       const vehVis = v.occupied || pvx * pvx + pvz * pvz < this.cullDistSq
       v.mesh.visible = vehVis
       const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
-      if (isWatercraft(v.kind)) {
+      if (isWatercraft(v.kind) && isWinter() && iceTopAt(v.pos.x, v.pos.z) !== null) {
+        // v242 «ЗИМА»: лодка ВМЁРЗЛА В ЛЁД — никакого покачивания:
+        // корпус стоит строго горизонтально на льду (без «то вверх,
+        // то вниз» на месте — репорт юзера). Снеговая шапка сверху
+        // не рисуем — у воды лодки и так стоят у пирса/дока
+        v.mesh.position.copy(v.pos)
+        v.mesh.rotation.x += (0 - v.mesh.rotation.x) * Math.min(1, dt * 4)
+        v.mesh.rotation.z += (0 - v.mesh.rotation.z) * Math.min(1, dt * 4)
+        v.mesh.rotation.y = v.yaw
+      } else if (isWatercraft(v.kind)) {
         // лёгкая качка + дифферент на разгон + крен в повороте
         const t = this.time + v.id * 2.13
         const trim = -Math.min(1, Math.abs(v.speed) / v.maxSpeed) * 0.075
@@ -1999,6 +2321,36 @@ export class VehicleManager {
           + Math.sin((v.pos.x + v.pos.z) * 0.05 + t * 0.6) * 0.3) * lakeK
         v.mesh.position.set(v.pos.x, v.pos.y + wave * 0.75, v.pos.z)
         v.mesh.rotation.y = v.yaw
+        // v268 «ЖИВЫЕ ВЁСЛА»: гребля — вёсла из «лёжа у борта»
+        // поднимаются к уключинам (+0.32 м от базы) и гребут: фаза =
+        // темп от скорости (полный гребок ~1.6 с на 4.2 м/с), ЛП в
+        // противофазе (как у настоящего гребца), лопасть зачерпывает
+        // наклоном к борту. На стоянке — плавно ЛОЖАТСЯ обратно.
+        // База y/z вёсла хранится в userData (ГЛБ и процедурный
+        // фолбэк имеют разные высоты борта). Разрушенная — не гребёт
+        if (v.oars && !v.destroyed) {
+          const rowing = Math.abs(v.speed) > 0.15 && v.occupied
+          const yK = Math.min(1, dt * (rowing ? 3.5 : 2.0))
+          const oarRotBase = 0.12
+          for (const [nm, sgn] of [['L', -1], ['R', 1]] as const) {
+            const oar = nm === 'L' ? v.oars.L : v.oars.R
+            const ud = oar.userData as { baseY?: number; baseZ?: number }
+            if (ud.baseY === undefined) { ud.baseY = oar.position.y; ud.baseZ = oar.position.z }
+            const targetY = rowing ? ud.baseY + 0.32 : ud.baseY
+            oar.position.y += (targetY - oar.position.y) * yK
+            if (rowing) {
+              v.oars.phase += dt * (2.2 + Math.abs(v.speed) * 0.9)
+              const swing = Math.sin(v.oars.phase + (sgn < 0 ? Math.PI : 0))
+              // взмах: замах к носу, проводка к корме (вдоль оси Z)
+              oar.position.z = (ud.baseZ ?? -0.2) + swing * 0.55
+              // лопасть в воду в проводке: наклон к борту (z-rot)
+              oar.rotation.z = sgn * (0.28 + 0.22 * swing)
+            } else {
+              oar.position.z += ((ud.baseZ ?? -0.2) - oar.position.z) * yK
+              oar.rotation.z += (sgn * oarRotBase - oar.rotation.z) * yK
+            }
+          }
+        }
       } else if (v.kind === 'moto' || v.kind === 'bike') {
         // v16: мотоцикл — ПОКАЧИВАНИЕ В ПОВОРОТАХ (крен корпуса до ~28°)
         // + лёгкий дифферент при разгоне/торможении. По рельефу не
@@ -2043,9 +2395,54 @@ export class VehicleManager {
       }
 
       // колёса крутятся + передние поворачиваются (у катера их нет)
-      const roll = v.speed * dt / (v.wheelR || 0.46)
-      for (const w of v.wheels) w.rotation.x += roll
-      for (const sg of v.frontSteer) sg.rotation.y = v.steerVis
+      // v242 «ПРИВОД»: каждый вид — своя схема, как у реальных
+      // прототипов. БОЛЬШЕ НЕ «все четыре синхронно»:
+      //  • ДИФФЕРЕНЦИАЛ (честная кинематика): скорость точки колеса
+      //    = v − ω·lx (ω — скорость поворота, lx — боковое смещение):
+      //    в повороте внешнее колесо идёт по большей дуге — крутится
+      //    быстрее внутреннего; на прямой (ω=0) все одинаково
+      //  • ПРОБУКСОВКА: ведущие колёса крутятся быстрее корпуса,
+      //    когда газ есть, а сцепление плохое (лёд/снег); сильнее
+      //    всего с места (на малой скорости); при торможении на льду —
+      //    БЛОКИРОВКА (колёса стоят, машина скользит)
+      //  • ПОЛНЫЙ (джип «ТАЙГА»/пикап «БАРС»): ведущие все 4, тяга
+      //    распределена — пробуксовка слабее; ЗАДНИЙ (багги «ШИЛО»/
+      //    самосвал «БЕГЕМОТ»/мото «ВЕПРЬ»/велосипед — цепь на заднее):
+      //    газуют только задние, передние катятся свободно
+      if (v.wheels.length) {
+        const drive = vehicleDrive(v.kind)
+        const yawR = v.yawRateS ?? 0
+        const grip = v.gripK ?? 1
+        // v243 БАГФИКС «колёса крутятся на месте»: пробуксовка — только
+        // при РЕАЛЬНОМ газе (throttle > 0), а не «кто-то сидит в машине».
+        // Хранится в throttleK из ветки динамики выше (1 газ / 0 нет)
+        const gasOn = (v.throttleK ?? 0) > 0.5 && (v.occupied || v.botDriver)
+        for (let wi = 0; wi < v.wheels.length; wi++) {
+          const w = v.wheels[wi]
+          // локальная позиция колеса: у передних контейнер — steer-
+          // группа (колесо внутри в 0), у задних — само колесо
+          const ud = w.userData as { lpos?: THREE.Vector3 }
+          if (!ud.lpos) {
+            ud.lpos = (w.parent && w.parent !== v.mesh ? w.parent.position : w.position).clone()
+          }
+          const isFrontWheel = ud.lpos.z > 0
+          // дифференциал: внешняя сторона поворота крутится быстрее
+          let wheelSpd = v.speed - yawR * ud.lpos.x
+          // пробуксовка ведущих колёс на плохом сцеплении
+          const isDriven = drive === 'awd' || (drive === 'rwd' && !isFrontWheel)
+          if (isDriven && gasOn && v.speed >= -0.2) {
+            const slip = (1 - grip) * (drive === 'awd' ? 0.6 : 1)
+            // с места — пробуксовка сильнее, на скорости тает
+            const gasK = v.gearT > 0 ? 0.15 : Math.max(0, 1 - Math.abs(v.speed) / Math.max(1, v.maxSpeed * 0.5))
+            wheelSpd += slip * gasK * (v.maxSpeed * 0.6)
+          }
+          // торможение на льду/снегу — колёса заблокированы
+          if (isDriven && braking && grip < 0.5 && Math.abs(v.speed) > 2) wheelSpd = 0
+          // v254: обороты по радиусу ЭТОГО колеса (was: v.wheelR || 0.46)
+          w.rotation.x += wheelSpd * dt / ((w.userData as { wheelR?: number }).wheelR || v.wheelR || 0.46)
+        }
+        for (const sg of v.frontSteer) sg.rotation.y = v.steerVis
+      }
 
       // ---- пыль из-под колёс (у лодок — след в updateBoat) ----
       // v60: пыль/дым дальней техники не спавним — мёртвые спрайты
@@ -2080,7 +2477,7 @@ export class VehicleManager {
             } else {
               this.hooks?.onParticles(
                 new THREE.Vector3(wx, v.pos.y + 0.25, wz),
-                wet ? 0xcfdbe2 : 0x9a8a70, 2, wet ? 2.1 : 1.4)
+                isWinter() ? 0xf4f8ff : wet ? 0xcfdbe2 : 0x9a8a70, 2, isWinter() ? 2.0 : wet ? 2.1 : 1.4)
             }
           }
         }
@@ -2147,10 +2544,11 @@ export class VehicleManager {
       const isTruck = v.kind === 'truck'
       const isPickup = v.kind === 'pickup'
       const isBike = v.kind === 'bike'
-      c.y1 = v.pos.y + (isBoat ? 1.15 : isRow ? 0.95 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : isBike ? 1.15 : 1.9)
+      const isSled = v.kind === 'sled'
+      c.y1 = v.pos.y + (isBoat ? 1.15 : isRow ? 0.95 : isMoto ? 1.3 : isTruck ? 2.75 : isPickup ? 2.45 : isBike ? 1.15 : isSled ? 0.55 : 1.9)
       const ac = Math.abs(cosY), as = Math.abs(sinY)
-      const bx = isBoat ? 1.05 : isRow ? 0.75 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : isBike ? 0.42 : 1.0
-      const bz = isBoat ? 2.45 : isRow ? 1.75 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : isBike ? 1.05 : 2.2
+      const bx = isBoat ? 1.05 : isRow ? 0.75 : isMoto ? 0.55 : isTruck ? 1.3 : isPickup ? 1.1 : isBike ? 0.42 : isSled ? 0.3 : 1.0
+      const bz = isBoat ? 2.45 : isRow ? 1.75 : isMoto ? 1.25 : isTruck ? 3.15 : isPickup ? 2.6 : isBike ? 1.05 : isSled ? 0.75 : 2.2
       c.hx = bx * ac + bz * as
       c.hz = bz * ac + bx * as
 
@@ -2182,7 +2580,8 @@ export class VehicleManager {
         v.rpm += (rpmTarget - v.rpm) * Math.min(1, dt * (v.gearT > 0 ? 8 : 3))
         // v56: вёсельная лодка — без мотора (гребём тихо);
         // v59: велосипед — тоже (шины шуршат, не гудят)
-        if (v.kind !== 'rowboat' && v.kind !== 'bike') this.audio.engineUpdate(v.speed, outOfFuel ? 0 : Math.abs(throttle), v.rpm)
+        // v242: санки — тоже тихие (полозья скользят по снегу)
+        if (v.kind !== 'rowboat' && v.kind !== 'bike' && v.kind !== 'sled') this.audio.engineUpdate(v.speed, outOfFuel ? 0 : Math.abs(throttle), v.rpm)
       }
       // v19 «ПЕРЕКАТ»: бот-водитель — позиция за рулём (в его update
       // бот сам решает, когда выйти; здесь только синхронизация)
@@ -2331,7 +2730,126 @@ export class VehicleManager {
   // АКТУАЛЬНОГО зеркала waterSurfaceAt (море 0 / «ТИХОЕ» 6.5),
   // так что сюда же встаёт и вёсельная лодка на озере
   // ------------------------------------------------------------
+  // ------------------------------------------------------------
+  // v242 «САНКИ»: физика санок «ЛД-1». Полозья скользят по СНЕГУ
+  // и ЛЬДУ; по асфальту/траве (лето) — не едут (трение ×8). С горки
+  // разгоняет гравитация (уклон − slopeK), тормоз — пятки/верёвка
+  // (пробуксовки нет — полозья не крутятся). Руль — наклон корпуса:
+  // на скорости санки рулят хуже (инерция), на льду сносит (slideYaw,
+  // как у машин v239). Разгон руками только по снегу и медленный.
+  // ВЕС: когда санки пустые — их можно катить/тащить за верёвку
+  // (это просто коллайдер; скольжение включается при посадке).
+  // ------------------------------------------------------------
+  private updateSled(v: Vehicle, dt: number, throttle: number, steerIn: number, braking: boolean) {
+    // опора под полозьями: снег/лёд — скользим, асфальт — стоим
+    const iceTop = iceTopAt(v.pos.x, v.pos.z)
+    const onIce = iceTop !== null
+    const inSnow = !onIce && isWinter()
+    const slide = onIce || inSnow
+    const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+    const th = groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6)
+    // уклон ВПЕРЁД по курсу (для разгона с горки)
+    const ahead = groundHeight(v.pos.x + fwd.x * 1.0, v.pos.z + fwd.z * 1.0, v.pos.y + 0.6)
+    const slope = ahead - th
+    // ---- продольная динамика ----
+    if (braking) {
+      v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), (onIce ? 3.5 : 6) * dt)
+    } else if (throttle > 0 && slide) {
+      // разгон руками — только с малой скорости (оттолкнуться)
+      if (v.speed < 3) v.speed += v.accel * dt * Math.max(0.25, 1 - v.speed / 3)
+    } else if (throttle < 0) {
+      // назад санки не едут — только тормоз пятками
+      v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), 5 * dt)
+    } else {
+      // свободный выбег: трение полозьев по снегу/льду/траве
+      const fr = onIce ? 0.10 : inSnow ? 0.28 : 1.6
+      v.speed *= Math.exp(-fr * dt)
+      if (Math.abs(v.speed) < 0.12) v.speed = 0
+    }
+    // уклон: с горки разгоняет (до честных 9 м/с), в горку — тормозит
+    if (slope < -0.06 && v.speed > -0.5) {
+      v.speed = Math.min(v.maxSpeed, v.speed - slope * (onIce ? 9 : 6) * dt)
+    } else if (slope > 0.06 && v.speed > 0) {
+      v.speed = Math.max(0, v.speed - slope * (onIce ? 2.2 : 5) * dt)
+    }
+    // руление: наклон корпуса; на скорости/льду — хуже (инерция/снос)
+    const sf = Math.max(-0.55, Math.min(1, v.speed / 5))
+    const iceSteer = onIce ? 0.62 : 1
+    v.yaw += steerIn * v.steerRate * sf * iceSteer * dt
+    v.steerVis += (steerIn * 0.42 - v.steerVis) * Math.min(1, dt * 8)
+    // снос на льду (как у машин): поворот носа не сразу поворачивает
+    // вектор движения
+    const dy = v.yaw - (v.prevYaw ?? v.yaw)
+    v.slideYaw = (v.slideYaw ?? 0) - dy
+    v.slideYaw *= Math.exp(-(onIce ? 1.2 : 5) * dt)
+    if (Math.abs(v.slideYaw) < 0.002) v.slideYaw = 0
+    v.speed *= Math.exp(-Math.abs(v.slideYaw) * (onIce ? 0.25 : 1.2) * dt)
+    const moveDir = v.yaw + (v.slideYaw ?? 0)
+    fwd.set(Math.sin(moveDir), 0, Math.cos(moveDir))
+    v.prevYaw = v.yaw
+    v.gripK = onIce ? 0.25 : inSnow ? 0.6 : 1
+    v.yawRateS = steerIn * v.steerRate * sf * iceSteer
+    // ---- движение подтактами + столкновения ----
+    const dist = v.speed * dt
+    const steps = Math.max(1, Math.min(6, Math.ceil(Math.abs(dist) / 0.5)))
+    for (let s = 0; s < steps; s++) {
+      v.pos.x += fwd.x * dist / steps
+      v.pos.z += fwd.z * dist / steps
+      const preX = v.pos.x, preZ = v.pos.z
+      const res = resolveCollisions(v.pos, 0.5, 0.6, v.pos.y, v.collider)
+      if (res.hit) {
+        const pushX = v.pos.x - preX, pushZ = v.pos.z - preZ
+        const along = Math.abs(pushX * fwd.x + pushZ * fwd.z)
+        const lateral = Math.abs(pushX * -fwd.z + pushZ * fwd.x)
+        if (lateral > along * 1.6 && Math.abs(v.speed) < 4) {
+          v.speed *= 0.85   // чиркнули куст — скользим дальше
+        } else {
+          if (Math.abs(v.speed) > 5) {
+            v.hp -= Math.abs(v.speed) * 1.2
+            this.audio.crash(Math.abs(v.speed) * 0.6)
+            if (v.occupied) this.hooks?.onPlayerCrash((Math.abs(v.speed) - 4) * 0.6)
+          }
+          v.speed = Math.min(0.4, v.speed * 0.2)   // врезались — почти встали
+          break
+        }
+      }
+    }
+    // вертикаль: санки прижаты к склону
+    v.pos.y += (th - v.pos.y) * Math.min(1, dt * 10)
+    // колея от санок — пара борозд полозьев (рисуем через хук колеи)
+    if (isWinter() && Math.abs(v.speed) > 0.5) {
+      v.rutAcc = (v.rutAcc ?? 0) + Math.abs(dist)
+      if (v.rutAcc >= 0.8) {
+        v.rutAcc = 0
+        this.hooks?.onSnowTrack?.(v, onIce ? 0.9 : 0.75)
+      }
+    }
+  }
+
   private updateBoat(v: Vehicle, dt: number, throttle: number, steerIn: number, braking: boolean) {
+    // v242 «ЗИМА»: лодка ВМЁРЗЛА — под корпусом лёд (море/«ТИХОЕ»/
+    // канал ГЭС замёрзли, iceTopAt ≠ null). Реалистично: катер
+    // стоит на льду как вкопанный — НЕ качается, НЕ плавает, въехать
+    // нельзя. Сесть можно (посидеть/полюбоваться), но не поехать —
+    // газ только «урчит» мотором (rpm), скорость не растёт
+    const iceUnder = iceTopAt(v.pos.x, v.pos.z)
+    if (iceUnder !== null) {
+      // корпус прижат ко льду (лёд выше летнего зеркала на ICE_T)
+      v.pos.y += (iceUnder + 0.08 - v.pos.y) * Math.min(1, dt * 6)
+      v.speed = 0
+      v.steerVis += (steerIn * 0.2 - v.steerVis) * Math.min(1, dt * 6)
+      v.yawRateS = 0
+      v.gripK = 1
+      // мотор «урчит» на газу, но винт во льду — едем только мысленно
+      const outOfFuelIce = v.fuelMax > 0 && v.fuel <= 0
+      let rpmT = 900
+      if (!outOfFuelIce && throttle !== 0) rpmT = throttle > 0 ? 1400 + Math.abs(throttle) * 800 : 1100
+      v.rpm += (rpmT - v.rpm) * Math.min(1, dt * 3)
+      if (v.fuelMax > 0 && !outOfFuelIce && throttle !== 0) {
+        v.fuel = Math.max(0, v.fuel - v.fuelRate * dt * 0.25)
+      }
+      return
+    }
     const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
     // v178 «ТОПЛИВО»: моторный катер без бензина — глиссер не глиссирует:
     // газ игнорируется, катер только дрейфует по инерции. Вёсельная

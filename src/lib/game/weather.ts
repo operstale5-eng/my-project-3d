@@ -18,6 +18,7 @@
 
 import * as THREE from 'three'
 import { terrainHeight, waterSurfaceAt } from './world'
+import { isWinter } from './winter'
 
 /** состояние погоды в каналах 0..1 */
 export interface WVec {
@@ -46,6 +47,9 @@ export class WeatherSystem {
   rainK = 0
   stormK = 0
   fogK = 0
+  /** v239 «ЗИМА»: интенсивность снегопада 0..1 — влага дождевых
+   *  фронтов зимой выпадает снегом (game.ts → Snowfall) */
+  snowK = 0
 
   /** совместимость v74: «идёт дождь» (HUD/звук/гейты) */
   get active(): boolean { return this.rainK > 0.12 }
@@ -62,12 +66,25 @@ export class WeatherSystem {
   private mode: 'br' | 'free'
   private period: number      // длина одного фронта, с
   private seed: number
+  /** v272: кэш фронтов погоды (см. target) — детерминированные
+   *  значения по индексу, чистится в dispose */
+  private _targetCache = new Map<number, WVec>()
   private mesh: THREE.LineSegments | null = null
   private geo: THREE.BufferGeometry | null = null
   private positions: Float32Array | null = null
   private count = 0
   private vel = 26        // скорость падения, м/с
   private wind = 5        // снос по ветру, м/с (живой — с порывами)
+  // v260 «БАЛЛИСТИКА»: направление ветра в горизонте (единичный
+  // вектор XZ) — снос пуль дрейфует по фронту; порывы плавно
+  // поворачивают его (медленная синусоида — ветер не «телепорти-
+  // руется», а меняет курс как настоящий)
+  private windDirX = 0.8
+  private windDirZ = 0.6
+  /** v260: ветер для баллистики — скорость, м/с */
+  get windMs(): number { return this.wind }
+  /** v260: направление ветра в горизонте, единичный вектор [x, z] */
+  get windDir(): [number, number] { return [this.windDirX, this.windDirZ] }
   private boltT = 0       // таймер до следующей молнии
   private flashT = 0      // сколько ещё держится вспышка
   // v14 «ГРОЗА»: видимый болт — ЛЕНТА-канал (к ядру и свечению)
@@ -413,22 +430,50 @@ export class WeatherSystem {
    * Коррелировано по-настоящему: гроза без ливня не бывает,
    * туман — под низкая облачность без дождя, как на острове */
   private target(i: number): WVec {
+    // v272 ПЕРФ (аудит «ПРОКАЧАЙ ИГРУ»): stateAt зовёт target ДВАЖДЫ
+    // каждый кадр, каждый вызов создавал mulberry32-замыкание и
+    // перегенерировал все r()-роллы — чистое GC-давление. Значения
+    // фронта детерминированы (seed + номер фронта), фронт живёт
+    // период/1.6 = 200+ с — кэшируем по индексу (Map чистится в
+    // dispose). Отрицательные (стартовое состояние) — как было.
+    if (i >= 0) {
+      const hit = this._targetCache.get(i)
+      if (hit) return hit
+    }
     const r = mulberry32((this.seed + Math.max(0, i + 1) * 7919) | 0)
     const roll = r()
-    if (roll < 0.40) {          // ясный фронт
-      return { cloud: 0.08 + r() * 0.22, rain: 0, storm: 0, fog: 0 }
+    // v239 «ЗИМА»: стартовое состояние — снегопад (игрок попадает на
+    // остров в падающий снег, а не в «ясно»)
+    // v247: первая НОЧЬ — ясная (репорт: «где луна и млечный путь я так и
+    // не увидел»: стартовый фронт облачности 0.74 гасил и луну, и купол
+    // галактики). Снег на старте идёт ~2,5 мин daylight (блок 0 → фронт 0
+    // = ясно к t≈150 с), фронты 0 и 1 ясные → вся первая ночь (t 230–480 с)
+    // чистая; снегопады возвращаются со второго дня (фронты 2+)
+    let out: WVec
+    if (isWinter() && i < 0) out = { cloud: 0.74, rain: 0.5, storm: 0, fog: 0.02 }
+    else if (isWinter() && i <= 1) out = { cloud: 0.05, rain: 0, storm: 0, fog: 0 }
+    // v262 «БУРЯ» (репорт: «нужна буря очень очень сильная в снежном
+    // режиме»): отдельный зимний фронт ~18% — снега максимум (0.95..1),
+    // густая мгла (fog 0.5..0.75): whiteout сжимает видимость до ~35%,
+    // Snowfall летит по ветру баллистики с порывами, позёмка сплошная.
+    // Летом тот же roll остаётся грозой (буря — зимняя стихия)
+    else if (isWinter() && roll < 0.18) {
+      out = { cloud: 0.96 + r() * 0.04, rain: 0.95 + r() * 0.05, storm: 0, fog: 0.5 + r() * 0.25 }
+    } else if (roll < 0.40) {          // ясный фронт
+      out = { cloud: 0.08 + r() * 0.22, rain: 0, storm: 0, fog: 0 }
+    } else if (roll < 0.58) {          // пасмурный фронт
+      out = { cloud: 0.55 + r() * 0.3, rain: 0, storm: 0, fog: 0.04 * r() }
+    } else if (roll < 0.80) {          // дождливый фронт
+      out = { cloud: 0.7 + r() * 0.25, rain: 0.35 + r() * 0.5, storm: 0, fog: 0.05 * r() }
+    } else if (roll < 0.88) {          // ГРОЗА
+      out = { cloud: 0.95 + r() * 0.05, rain: 0.8 + r() * 0.2, storm: 0.7 + r() * 0.3, fog: 0.1 * r() }
+    } else {                           // туманный фронт (утренняя дымка с моря)
+      out = { cloud: 0.15 + r() * 0.2, rain: 0, storm: 0, fog: 0.75 + r() * 0.25 }
     }
-    if (roll < 0.58) {          // пасмурный фронт
-      return { cloud: 0.55 + r() * 0.3, rain: 0, storm: 0, fog: 0.04 * r() }
-    }
-    if (roll < 0.80) {          // дождливый фронт
-      return { cloud: 0.7 + r() * 0.25, rain: 0.35 + r() * 0.5, storm: 0, fog: 0.05 * r() }
-    }
-    if (roll < 0.88) {          // ГРОЗА
-      return { cloud: 0.95 + r() * 0.05, rain: 0.8 + r() * 0.2, storm: 0.7 + r() * 0.3, fog: 0.1 * r() }
-    }
-    // туманный фронт (утренняя дымка с моря)
-    return { cloud: 0.15 + r() * 0.2, rain: 0, storm: 0, fog: 0.75 + r() * 0.25 }
+    // v272: сохранить в кэш (см. голову target) — WVec иммутабелен у
+    // всех потребителей (stateAt читает поля, никто не мутирует)
+    if (i >= 0) this._targetCache.set(i, out)
+    return out
   }
 
   /** v76: состояние погоды в момент t (сек матча). Блок i —
@@ -452,6 +497,17 @@ export class WeatherSystem {
 
   /** v76: погода словами — для HUD */
   label(): string {
+    if (isWinter()) {
+      // v262 «БУРЯ»: самый сильный снежный фронт + густая мгла —
+      // отдельная метка (это не «просто метель»)
+      if (this.snowK > 0.9 && this.fogK > 0.4) return 'БУРЯ'
+      if (this.fogK > 0.6) return 'МОРОЗНЫЙ ТУМАН'
+      if (this.snowK > 0.62) return 'МЕТЕЛЬ'
+      if (this.snowK > 0.12) return 'СНЕГОПАД'
+      if (this.cloudK > 0.62) return 'ПАСМУРНО'
+      if (this.cloudK > 0.32) return 'ОБЛАЧНО'
+      return 'ЯСНО · МОРОЗ'
+    }
     if (this.fogK > 0.6) return 'ТУМАН'
     if (this.stormK > 0.55) return 'ГРОЗА'
     if (this.rainK > 0.65) return 'ЛИВЕНЬ'
@@ -489,9 +545,19 @@ export class WeatherSystem {
   } {
     const s = this.stateAt(t)
     this.cloudK = s.cloud
-    this.rainK = s.rain
-    this.stormK = s.storm
     this.fogK = s.fog
+    // v239 «ЗИМА»: дождевых фронтов нет — их влага идёт в СНЕГ;
+    // дождевая сетка, брызги, потёки, лужи и гроза зимой спят
+    // (rainK/stormK = 0), мир сухой и морозный
+    if (isWinter()) {
+      this.snowK = s.rain
+      this.rainK = 0
+      this.stormK = 0
+    } else {
+      this.snowK = 0
+      this.rainK = s.rain
+      this.stormK = s.storm
+    }
 
     // v166 «МОКРОСТЬ»: интегратор воды на мире — лужи/машина/
     // потёки/сцепление следуют за ним с ИНЕРЦИЕЙ: дождь наполняет
@@ -601,12 +667,35 @@ export class WeatherSystem {
     }
 
     const raining = this.rainK > 0.02
+    // v262 «БУРЯ»: ветер ЗИМОЙ — от силы снега (баллистика v260 и
+    // наклон дыма/позёмки честные и в метель): метель 4-8 м/с,
+    // БУРЯ до ~18 м/с с порывами — как настоящий буран.
+    // v272 БАГФИКС (аудит): раньше летний ветер считался ТОЛЬКО в
+    // ветке if(raining) ниже — после ухода ливня windMs навсегда
+    // застывал на последнем штормовом значении (до 12 м/с): пули
+    // сносило на 3-4 м в ясную погоду. Теперь летом ветер живёт
+    // ВСЕГДА (в дождь сильнее, в ясь — бриз), а winter-ветка
+    // по-прежнему выше.
+    if (isWinter()) {
+      this.wind = (1.5 + 16 * this.snowK * this.snowK)
+        * (0.85 + 0.25 * Math.sin(t * 0.31) + 0.12 * Math.sin(t * 1.7))
+      // курс ветра медленно гуляет (как v260 в дождь)
+      const wobble = 0.5 * Math.sin(t * 0.05 + this.seed)
+      const cxw = Math.cos(wobble), czw = Math.sin(wobble)
+      const nx = this.windDirX * cxw - this.windDirZ * czw
+      const nz = this.windDirX * czw + this.windDirZ * cxw
+      const L = Math.hypot(nx, nz) || 1
+      this.windDirX = nx / L
+      this.windDirZ = nz / L
+    } else if (this.mesh && this.geo && this.positions) {
+      // ЛЕТО: бриз в ясную погоду, усиливается с дождём/грозой —
+      // считается КАЖДЫЙ кадр независимо от флагов видимости меша
+      this.wind = (2.5 + 6.5 * this.rainK + 3 * this.stormK)
+        * (0.8 + 0.25 * Math.sin(t * 0.31) + 0.12 * Math.sin(t * 1.7))
+    }
     if (this.mesh && this.geo && this.positions) {
       this.mesh.visible = raining
       if (raining) {
-        // ветер живёт: бриз + порывы, сильнее в дождь/грозу
-        this.wind = (2.5 + 6.5 * this.rainK + 3 * this.stormK)
-          * (0.8 + 0.25 * Math.sin(t * 0.31) + 0.12 * Math.sin(t * 1.7))
         const fall = this.vel * (0.85 + 0.3 * this.rainK) * dt
         const drift = this.wind * dt
         // все капли падают всегда (чтобы усиление дождя не
@@ -747,6 +836,8 @@ export class WeatherSystem {
   }
 
   dispose(scene: THREE.Scene) {
+    // v272: кэш фронтов (см. target) — не тащить в следующий матч
+    this._targetCache.clear()
     if (this.mesh) {
       scene.remove(this.mesh)
       this.geo?.dispose()
@@ -769,5 +860,39 @@ export class WeatherSystem {
       ;(this.boltBranch.material as THREE.Material).dispose()
       this.boltBranch = null
     }
+    // v272 БАГФИКС УТЕЧЕК (аудит «ПРОКАЧАЙ ИГРУ»): dispose чистил
+    // только дождь и болты — ЛУЖИ (geometry + материал с
+    // onBeforeCompile), ПОТЁКИ (geometry + PointsMaterial), ПЛЁНКИ
+    // ДОЖДЯ НА СТЁКЛАХ (geometry + материал + CanvasTexture) и
+    // ~36 splash-мешей с индивидуальными материалами оставались
+    // в GPU на каждый матч. game.ts:9716 traverse-ит только
+    // геометрию — материалы/текстуры не освобождались никем.
+    if (this.puddles) {
+      scene.remove(this.puddles)
+      this.puddles.geometry.dispose()
+      ;(this.puddles.material as THREE.Material).dispose()
+      this.puddles = null
+    }
+    if (this.dripSys) {
+      scene.remove(this.dripSys.mesh)
+      this.dripSys.geo.dispose()
+      ;(this.dripSys.mesh.material as THREE.Material).dispose()
+      this.dripSys = null
+    }
+    if (this.films) {
+      scene.remove(this.films)
+      this.films.geometry.dispose()
+      this.filmMat?.dispose()
+      this.filmTex?.dispose()
+      this.films = null
+      this.filmMat = null
+      this.filmTex = null
+    }
+    for (const sp of this.splash) {
+      scene.remove(sp.mesh)
+      sp.mesh.geometry.dispose()
+      sp.mat.dispose()
+    }
+    this.splash.length = 0
   }
 }

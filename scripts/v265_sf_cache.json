@@ -1,0 +1,1339 @@
+{
+ "0046f6ba03fa4920ae0111a653455913": {
+  "name": "Paramotor",
+  "faceCount": 3512,
+  "vertexCount": 1839,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "01a5b64427984632bb44242da3813bb1": {
+  "name": "Classic Park Bench (Low Poly)",
+  "faceCount": 4796,
+  "vertexCount": 2680,
+  "textureCount": 15,
+  "archives": {}
+ },
+ "0364f9ddc0834ddaa95e0ad9e0b25899": {
+  "name": "Mushroom (Game Ready / 2K PBR)",
+  "faceCount": 672,
+  "vertexCount": 338,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "042f327a0f4c4fc9bf458903666bb257": {
+  "name": "Watch tower",
+  "faceCount": 6122,
+  "vertexCount": 4178,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "049983441f5f439d8a190e2f4ff501f4": {
+  "name": "Tuas Lighthouse",
+  "faceCount": 12202,
+  "vertexCount": 7203,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "0563fd3f162a437b8a5bf72986ca35cd": {
+  "name": "Stump in winter 01",
+  "faceCount": 56777,
+  "vertexCount": 29037,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "063c8a88876040959c7d99bdf1ece98d": {
+  "name": "Binoculars \"Б-8\"  USSR 1935г",
+  "faceCount": 1936,
+  "vertexCount": 1020,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "06ede3edda8a43e4a4df5b4a46542b69": {
+  "name": "Zippo | Vietnam",
+  "faceCount": 15445,
+  "vertexCount": 8399,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "0d7999325e6d4007b17e6c57e9464bdb": {
+  "name": "Ammo Box 9MM",
+  "faceCount": 17688,
+  "vertexCount": 8930,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "0e91a96ca6ee44569cf94972e30b5be4": {
+  "name": "Low Poly Farm V2",
+  "faceCount": 48822,
+  "vertexCount": 28963,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "0fc091f4aad24f35936b8a07c461e00a": {
+  "name": "2019 Polaris 850 RUSH PRO-S",
+  "faceCount": 113554,
+  "vertexCount": 62749,
+  "textureCount": 87,
+  "archives": {}
+ },
+ "1014ad7c8a4c4aa8ba5e88fc6151aa4f": {
+  "name": "Beach Umbrella",
+  "faceCount": 3832,
+  "vertexCount": 2146,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "10321bc65499492091b1df4e6b5737a4": {
+  "name": "Missoula Montana Fire Lookout Tower",
+  "faceCount": 1000034,
+  "vertexCount": 503449,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "12f708036ee4452b96c0352acb1c6fbf": {
+  "name": "Wild Boar - Male",
+  "faceCount": 22875,
+  "vertexCount": 7909,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "152055979ddd48669529f5d4f5f3543c": {
+  "name": "Street Lamp",
+  "faceCount": 800,
+  "vertexCount": 406,
+  "textureCount": 13,
+  "archives": {}
+ },
+ "1621ec805f3b460faf50cd61f7bcb98f": {
+  "name": "Cable Car",
+  "faceCount": 33528,
+  "vertexCount": 18493,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "1b6c11ef58904fab992c6cdffaada309": {
+  "name": "Remington 870 Shotgun - Animated",
+  "faceCount": 20254,
+  "vertexCount": 10310,
+  "textureCount": 15,
+  "archives": {}
+ },
+ "1c496b3b57304526b5b9d1cf9c1087fc": {
+  "name": "🌑 NASA CGI Moon Kit",
+  "faceCount": 1032192,
+  "vertexCount": 516098,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "1e89839f5a3a4299a776a8a4cd4a15f9": {
+  "name": "Antonov An-2R",
+  "faceCount": 170250,
+  "vertexCount": 91195,
+  "textureCount": 12,
+  "archives": {}
+ },
+ "1fe58051b9a24d18881623c60876e550": {
+  "name": "Steyr Aug A1 Assault Rifle - Animated",
+  "faceCount": 686763,
+  "vertexCount": 347081,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "2033f98265fb45f3a50e99b8d73cbbf4": {
+  "name": "Ammo box .40",
+  "faceCount": 15674,
+  "vertexCount": 7917,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "20d25f3bae24417a9b6cc5ba690c62f5": {
+  "name": "Vault Door",
+  "faceCount": 14556,
+  "vertexCount": 8470,
+  "textureCount": 24,
+  "archives": {}
+ },
+ "21c710f0406a4b109fd0c64bcf6abe1f": {
+  "name": "Concrete Grain Elevators",
+  "faceCount": 469323,
+  "vertexCount": 243461,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "222688561ba74a638c51a8af36ad0255": {
+  "name": "Destroyed Car 06 (Raw Scan)",
+  "faceCount": 2500000,
+  "vertexCount": 1250854,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "23ad3d7fb46b40e59cab7937654e2691": {
+  "name": "RIFLE | AWP Weapon Model (CS2)",
+  "faceCount": 39769,
+  "vertexCount": 22089,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "240fc9abbcf64f44b2c1b540707b7d18": {
+  "name": "Forest Rock Scan",
+  "faceCount": 55371,
+  "vertexCount": 27802,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "24cd15da71ca4cdcb18956c2682bda34": {
+  "name": "Snow bush",
+  "faceCount": 800633,
+  "vertexCount": 519989,
+  "textureCount": 11,
+  "archives": {}
+ },
+ "2657189dbdff49fdb20ba33d6ebd5c52": {
+  "name": "Log Cabin (Free Download)",
+  "faceCount": 585268,
+  "vertexCount": 317678,
+  "textureCount": 34,
+  "archives": {}
+ },
+ "2696dcbc6b3c40a680f13b681f7ea64c": {
+  "name": "Animated Grass - Vegetation",
+  "faceCount": 3138,
+  "vertexCount": 3538,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "27dd88a2468c457cbd37af241e816aba": {
+  "name": "019_ Weapons_ Colt 1873 Revolver_ Animated",
+  "faceCount": 13942,
+  "vertexCount": 7033,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "282d16b8d5a84343953eb6d8d135722a": {
+  "name": "Handheld Portable Radio – Walkie Talkie",
+  "faceCount": 16762,
+  "vertexCount": 9143,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "29237f5f4c104f96a94b7cc82e367a5e": {
+  "name": "Mamikonyants 47/1 Towers — Tiny Yerevan",
+  "faceCount": 35936,
+  "vertexCount": 56787,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "2a8274b2560c4c679891ff6db496877e": {
+  "name": "Mossy wet stone 1",
+  "faceCount": 56356,
+  "vertexCount": 28876,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "2e24c954890d4616adc990ba2fdf6c62": {
+  "name": "Low Poly Crow",
+  "faceCount": 6272,
+  "vertexCount": 3138,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "2f4ae6b907fd4741abda5d1b71c83b10": {
+  "name": "Oak Tree | Game Ready",
+  "faceCount": 12676,
+  "vertexCount": 12579,
+  "textureCount": 7,
+  "archives": {}
+ },
+ "31b37f29fa824bff9f49a8691b962042": {
+  "name": "Destroyed Car 1 (Raw Scan)",
+  "faceCount": 2499999,
+  "vertexCount": 1251381,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "32145d6303e5487e9d92097b9845ef02": {
+  "name": "Abandoned Soviet BTR - 80",
+  "faceCount": 107731,
+  "vertexCount": 58795,
+  "textureCount": 16,
+  "archives": {}
+ },
+ "3278bddb17024f3287aa374cc1e9f6f6": {
+  "name": "Red Fox Standing Pose Realistic",
+  "faceCount": 659928,
+  "vertexCount": 329966,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "336801cf51f74a16aa0b0b39d4bae69b": {
+  "name": "Hunting Knife",
+  "faceCount": 15662,
+  "vertexCount": 8159,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "336e74f39d304d748bc4cafe4670c090": {
+  "name": "Flashlight",
+  "faceCount": 16786,
+  "vertexCount": 8397,
+  "textureCount": 7,
+  "archives": {}
+ },
+ "38115022beba42b7a1113d5c28746121": {
+  "name": "Canned+Food",
+  "faceCount": 10218,
+  "vertexCount": 5520,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "385b039e95754dca8d8c045ed0c515cf": {
+  "name": "Fisher boat",
+  "faceCount": 9138,
+  "vertexCount": 5260,
+  "textureCount": 17,
+  "archives": {}
+ },
+ "3a479e4262384bbb95ff4058565fa6ea": {
+  "name": "Lighthouse",
+  "faceCount": 251950,
+  "vertexCount": 192380,
+  "textureCount": 59,
+  "archives": {}
+ },
+ "3a67e76decc849c694c228eb590a9902": {
+  "name": "Yard Grass",
+  "faceCount": 5173,
+  "vertexCount": 5987,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "3c21842960a74452a13609a584f38762": {
+  "name": "Old pier (Game ready)",
+  "faceCount": 9084,
+  "vertexCount": 4628,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "404b16a45a224163850df34a20391739": {
+  "name": "Scar-H First-Person (FPS) Animated",
+  "faceCount": 31307,
+  "vertexCount": 16382,
+  "textureCount": 11,
+  "archives": {}
+ },
+ "42afc71afb2943078c61b183898eca9d": {
+  "name": "First Aid Kit Molle Pouch",
+  "faceCount": 93924,
+  "vertexCount": 48382,
+  "textureCount": 9,
+  "archives": {}
+ },
+ "4394971b50ec4a789695b46125ea38ed": {
+  "name": "Zippo lighter",
+  "faceCount": 15595,
+  "vertexCount": 7910,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "44701958387b4a9f8ec76d125473c567": {
+  "name": "Medicine bottle",
+  "faceCount": 10318,
+  "vertexCount": 5196,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "44a71074b609419685d29f7c19100fee": {
+  "name": "PO-2 concrete fence wall.",
+  "faceCount": 5648,
+  "vertexCount": 2826,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "4708a315b2ff42d08c55c6f5d5ca7c21": {
+  "name": "Rural Brick House with Barn and Chicken Coop",
+  "faceCount": 4318,
+  "vertexCount": 2899,
+  "textureCount": 12,
+  "archives": {}
+ },
+ "483a5b9634b541c18180936ef434a522": {
+  "name": "Tank Trap",
+  "faceCount": 7948,
+  "vertexCount": 4072,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "483fe7f26336463fba66638ca4200c5a": {
+  "name": "Destroyed Car 03 (Raw Scan)",
+  "faceCount": 2499999,
+  "vertexCount": 1250473,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "49851dc7a51b43bda6aea06856c26a85": {
+  "name": "Tower Crane",
+  "faceCount": 32308,
+  "vertexCount": 15385,
+  "textureCount": 28,
+  "archives": {}
+ },
+ "4b470d0ca2de4cb1b03d741111c89ab3": {
+  "name": "Pill Bottle",
+  "faceCount": 14328,
+  "vertexCount": 7198,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "4c1f569a73de4207a29157afcefb61d6": {
+  "name": "Grenade RGD-5",
+  "faceCount": 15225,
+  "vertexCount": 7647,
+  "textureCount": 25,
+  "archives": {}
+ },
+ "4e0be610db9646929d8be84491f1a72f": {
+  "name": "Soda Cans",
+  "faceCount": 14048,
+  "vertexCount": 7384,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "50cef26436b949198ab80e0664de15d4": {
+  "name": "Christmas Tree Decorated",
+  "faceCount": 176226,
+  "vertexCount": 146000,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "549e5784e67f42e79024f9ecc8a421f4": {
+  "name": "Mailbox_Russian_post",
+  "faceCount": 861,
+  "vertexCount": 475,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "563631fb7223460cabdb97bc788739a5": {
+  "name": "Old Military Crate",
+  "faceCount": 10476,
+  "vertexCount": 5543,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "5655596f9efe47deb09df57a79b44e04": {
+  "name": "Backpack",
+  "faceCount": 15144,
+  "vertexCount": 7941,
+  "textureCount": 16,
+  "archives": {}
+ },
+ "5733b03879dc4b1986b14206dd32f515": {
+  "name": "Ajapnyak tuff towers, Yerevan — Tiny Yerevan",
+  "faceCount": 79022,
+  "vertexCount": 129858,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "59cc9460a24a459eac7057443e6a4e72": {
+  "name": "Barbed Wire Spool",
+  "faceCount": 9716,
+  "vertexCount": 6680,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "5bbe41ff8c7942899a24a6c8b33590ba": {
+  "name": "Assorted cartridges",
+  "faceCount": 6240,
+  "vertexCount": 3142,
+  "textureCount": 55,
+  "archives": {}
+ },
+ "5bc9e49be13b4803aed3c25e87bb4486": {
+  "name": "Pylon",
+  "faceCount": 5806,
+  "vertexCount": 3524,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "5cd3ea8eb94c4f5597cc086b2df40e58": {
+  "name": "HUMMER H2",
+  "faceCount": 66885,
+  "vertexCount": 38513,
+  "textureCount": 24,
+  "archives": {}
+ },
+ "5f195244108c46e495a1e78040f02f7e": {
+  "name": "Excavator (CAT)",
+  "faceCount": 181644,
+  "vertexCount": 47628,
+  "textureCount": 35,
+  "archives": {}
+ },
+ "5f669cbd4a624c648e1bbc1598086a60": {
+  "name": "Tree Scan Free",
+  "faceCount": 369566,
+  "vertexCount": 184943,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "673b12ee248d4ff5a919f1678517d8be": {
+  "name": "Meixizhen 3",
+  "faceCount": 21650,
+  "vertexCount": 5874,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "687f2d25e1e24d1386b4cbd3f7986eb6": {
+  "name": "Soviet Electrical Substation Old",
+  "faceCount": 184630,
+  "vertexCount": 92769,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "6888ffe47ea4447ebffc6745a2a8296f": {
+  "name": "Soviet Furniture Pack (LowPoly)",
+  "faceCount": 6625,
+  "vertexCount": 3479,
+  "textureCount": 11,
+  "archives": {}
+ },
+ "6911c8e2419242f69574bbc748a73793": {
+  "name": "Walkie-Talkie Baofeng MAXRadio",
+  "faceCount": 13125,
+  "vertexCount": 7243,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "693dee3dc6a1495f90ab0ba1f8237cb4": {
+  "name": "GuardRail and Terminal",
+  "faceCount": 2936,
+  "vertexCount": 1540,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "69811beb5b2d4c31901b3c99e1fcf219": {
+  "name": "Water Tower Water Tanker_14_MB",
+  "faceCount": 12482,
+  "vertexCount": 8358,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "69e948afac224745a943db329407d746": {
+  "name": "AMMO BOX",
+  "faceCount": 14672,
+  "vertexCount": 7500,
+  "textureCount": 70,
+  "archives": {}
+ },
+ "6b775049e57e4d9da87977905493ebfb": {
+  "name": "Hay Bales",
+  "faceCount": 3272,
+  "vertexCount": 1640,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "6cf206cdd27c4b42a0fc439ffb2e7505": {
+  "name": "Blue crab",
+  "faceCount": 421182,
+  "vertexCount": 211533,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "6e0e5cc33a1542679f8383e9e260eb90": {
+  "name": "Beach kit",
+  "faceCount": 49340,
+  "vertexCount": 24639,
+  "textureCount": 16,
+  "archives": {}
+ },
+ "6e91c7000a8840e692ea3572aa612999": {
+  "name": "Vintage Soviet Militaty Flashlight",
+  "faceCount": 17062,
+  "vertexCount": 8682,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "6fdbf160d2ee4e058da7b16d4443f33c": {
+  "name": "Twisted birch",
+  "faceCount": 104693,
+  "vertexCount": 53506,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "73266e9f1eb949b69a3ab11d8f636048": {
+  "name": "UZI | First Person Animations (2026 Remake)",
+  "faceCount": 42752,
+  "vertexCount": 22414,
+  "textureCount": 26,
+  "archives": {}
+ },
+ "75f910f1346247179627c2ae54aa9978": {
+  "name": "Sig Sauer P250 (Anim)",
+  "faceCount": 6959,
+  "vertexCount": 3732,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "76f8b45993f14303a5071e456b668290": {
+  "name": "Abandoned Soviet gas station",
+  "faceCount": 12851,
+  "vertexCount": 7073,
+  "textureCount": 23,
+  "archives": {}
+ },
+ "7723ab14e70446ef8e06a134984f287f": {
+  "name": "G17 Pistol - Animated",
+  "faceCount": 60167,
+  "vertexCount": 30140,
+  "textureCount": 45,
+  "archives": {}
+ },
+ "772f4be391a245f699c54e6cf157c58d": {
+  "name": "Classic Shipping Container (Free/Gameready)",
+  "faceCount": 17110,
+  "vertexCount": 9075,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "7875a1ee978d4ad0bcf3b263147d7b24": {
+  "name": "Stun Grenade",
+  "faceCount": 12558,
+  "vertexCount": 6388,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "787834f9caa2474d9f1814b807c072d7": {
+  "name": "Realistic Animated Elk 3D Model",
+  "faceCount": 7886,
+  "vertexCount": 4003,
+  "textureCount": 7,
+  "archives": {}
+ },
+ "78991bf44cf54acb8660bef317d72c7a": {
+  "name": "Fishing Rod, Rigged and Animated",
+  "faceCount": 23316,
+  "vertexCount": 12029,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "78cd0ddf66654467b4aef48e0634f1b5": {
+  "name": "Pill Bottle_Morphine medicine bottle_3_MB",
+  "faceCount": 7817,
+  "vertexCount": 3962,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "79897b4d55654eac8347913f0bacfb73": {
+  "name": "Ice Cluster 3 (free)",
+  "faceCount": 50398,
+  "vertexCount": 24891,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "7abebe340aca4f46b36368417b3ca920": {
+  "name": "Mark 23  Animated (Free)",
+  "faceCount": 7762,
+  "vertexCount": 4131,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "7c256555f2b04315bd301fd42b19be50": {
+  "name": "laying under a Tree with Pink Leaves and Wind",
+  "faceCount": 43522,
+  "vertexCount": 41830,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "7c5fdd845bf54d3e80d954bd4b08c5b5": {
+  "name": "Oil Pumpjack - Animated",
+  "faceCount": 26956,
+  "vertexCount": 13817,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "7d446ec9135c4e35892714d117b37268": {
+  "name": "Harley Davidson Breakout",
+  "faceCount": 41313,
+  "vertexCount": 42280,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "7d683ce4a9c54f158cc73d65a16a9a29": {
+  "name": "Snowman",
+  "faceCount": 8892,
+  "vertexCount": 4566,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "7ee252b816f54bd1bfd0ab11f5ab60c0": {
+  "name": "Animated Holland Lop | Blockbench",
+  "faceCount": 812,
+  "vertexCount": 544,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "7f43e31f5f764738b79c5e8757ef153e": {
+  "name": "Russian F1 grenade (GAME READY)",
+  "faceCount": 13440,
+  "vertexCount": 6771,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "809e3e068f324db6b9cfe57611a69726": {
+  "name": "c17 Globemaster with animation",
+  "faceCount": 259320,
+  "vertexCount": 144492,
+  "textureCount": 64,
+  "archives": {}
+ },
+ "80f8d9a6dadc411e89ca366cb0cfb0d9": {
+  "name": "Animated Flying Fluttering Butterfly Loop",
+  "faceCount": 9356,
+  "vertexCount": 4774,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "8198fa4850f4432ab43e9fa4e42710cb": {
+  "name": "Hunting Knife",
+  "faceCount": 17422,
+  "vertexCount": 9288,
+  "textureCount": 14,
+  "archives": {}
+ },
+ "82a67d28bc554f29b70c3300dc06bc3d": {
+  "name": "Fairy Lights",
+  "faceCount": 7980,
+  "vertexCount": 4519,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "8712f53da0e04736802f1bc84ca7df97": {
+  "name": "Swing Set",
+  "faceCount": 75948,
+  "vertexCount": 38192,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "87a2022bd8ad4c85b4d11825143e4e77": {
+  "name": "Tree wind system",
+  "faceCount": 41019,
+  "vertexCount": 58493,
+  "textureCount": 15,
+  "archives": {}
+ },
+ "891b474098c54e8db9d5fb07b372e2c9": {
+  "name": "Realistic HD Common polypody fern (43/55)",
+  "faceCount": 1248,
+  "vertexCount": 1014,
+  "textureCount": 7,
+  "archives": {}
+ },
+ "8a7a854f35f74cf6aae9000d3a9c6ea4": {
+  "name": "Post-Soviet Shop Asset Pack",
+  "faceCount": 17122,
+  "vertexCount": 8785,
+  "textureCount": 17,
+  "archives": {}
+ },
+ "8b804eac1165473fbf80a57caf82b8cb": {
+  "name": "Musmirė  - Amanita muscaria",
+  "faceCount": 6230,
+  "vertexCount": 5874,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "8db54bf299954daa9ee29b233e923672": {
+  "name": "Photorealistic Bush",
+  "faceCount": 135433,
+  "vertexCount": 174849,
+  "textureCount": 11,
+  "archives": {}
+ },
+ "8e2be4f8958246aea77c868b42bdde6b": {
+  "name": "Pripyat ferris wheel",
+  "faceCount": 180974,
+  "vertexCount": 103850,
+  "textureCount": 20,
+  "archives": {}
+ },
+ "8f36fed0a3a34fae96a3de4385fe682f": {
+  "name": "Antique Military Compass (USAF WW2 Era)",
+  "faceCount": 11616,
+  "vertexCount": 5841,
+  "textureCount": 10,
+  "archives": {}
+ },
+ "916b51c7e5644eb2a6c9b3797ebb08cf": {
+  "name": "Destroyed Car 07 (Raw Scan)",
+  "faceCount": 2500000,
+  "vertexCount": 1250849,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "925bde79283242cf98b93d281259aa20": {
+  "name": "Northern Pike (Esox lucius)",
+  "faceCount": 128427,
+  "vertexCount": 64214,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "93d1f6a261e24b8394d0ea41cf985ef9": {
+  "name": "fern grass 02",
+  "faceCount": 2128,
+  "vertexCount": 1824,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "93e5143258aa48b4a20c836177969f34": {
+  "name": "Pistol Animations (BLENDER)",
+  "faceCount": 14333,
+  "vertexCount": 7578,
+  "textureCount": 21,
+  "archives": {}
+ },
+ "948938cd237d49a9868662213fa05543": {
+  "name": "Hare (animated)",
+  "faceCount": 7136,
+  "vertexCount": 3590,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "96aa6a20264848ab9c5be2478594ec44": {
+  "name": "HexaBerry Soda Cans",
+  "faceCount": 14470,
+  "vertexCount": 8250,
+  "textureCount": 7,
+  "archives": {}
+ },
+ "96eca5d1835441f39eae83cb67f80529": {
+  "name": "Ski Patrol Snowmobile MEDPOLY",
+  "faceCount": 33788,
+  "vertexCount": 17237,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "97a40736d2e149e5b0af1e856abb00d3": {
+  "name": "XMas Tree",
+  "faceCount": 481510,
+  "vertexCount": 416191,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "98e4e35e21444a32a3e63008cc975ac7": {
+  "name": "HIGH Resiina - Handcar",
+  "faceCount": 984978,
+  "vertexCount": 492256,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "994fb5dd43dd47a0972abcd4e0270a29": {
+  "name": "Jerry Can",
+  "faceCount": 20276,
+  "vertexCount": 10180,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "99d6dce2e49e4ba185ac108ab044524d": {
+  "name": "Bike Ardis Verona 28\"",
+  "faceCount": 91509,
+  "vertexCount": 47090,
+  "textureCount": 9,
+  "archives": {}
+ },
+ "9be7228c7dfa4ec08e8dbfea5cbd5b39": {
+  "name": "First Aid Kit Box first aid",
+  "faceCount": 7328,
+  "vertexCount": 3671,
+  "textureCount": 12,
+  "archives": {}
+ },
+ "9c05037d7d114ff28a82d8a83003b2bd": {
+  "name": "HK 416 A7 FPS ANIMATION",
+  "faceCount": 36220,
+  "vertexCount": 18636,
+  "textureCount": 10,
+  "archives": {}
+ },
+ "9ea4800e3e3d4d869d5685fb2aea0815": {
+  "name": "Schrade Uncle Henry LB7 Hunting Knife",
+  "faceCount": 62044,
+  "vertexCount": 31538,
+  "textureCount": 10,
+  "archives": {}
+ },
+ "a0e1e52051294bebb8a716df9e69434d": {
+  "name": "AKM FPS ANIMATION",
+  "faceCount": 75848,
+  "vertexCount": 38373,
+  "textureCount": 43,
+  "archives": {}
+ },
+ "a5b17ba2e3494873abd313f720097614": {
+  "name": "Aircraft Hangar",
+  "faceCount": 120828,
+  "vertexCount": 38503,
+  "textureCount": 16,
+  "archives": {}
+ },
+ "a7bf6558c54443e7ab9a75e07eb0a1cd": {
+  "name": "L1A1 SLR - Animated",
+  "faceCount": 44379,
+  "vertexCount": 22883,
+  "textureCount": 20,
+  "archives": {}
+ },
+ "a8c806b7016a417081a4a71f16f1bedb": {
+  "name": "Life Preserver",
+  "faceCount": 1188,
+  "vertexCount": 636,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "a8fabd3e955643a2a9e9f09bd46635db": {
+  "name": "Ski gongola and lift station detailed drafts",
+  "faceCount": 36557,
+  "vertexCount": 35410,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "aaa58674609e40feafe816909de65ff9": {
+  "name": "helicopter mi-8",
+  "faceCount": 8478,
+  "vertexCount": 4915,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "ab93ce83584645ea8850269e4ce1bbc8": {
+  "name": "Rusty Cableway wagon Low Poly Game Ready",
+  "faceCount": 24434,
+  "vertexCount": 12233,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "ac67f5b003e143d5adb6ae11e9e35def": {
+  "name": "Poppy Playtime: Chapter 3 - Cable Car",
+  "faceCount": 25084,
+  "vertexCount": 13549,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "ad450ca49c0c4ef3831059039191509a": {
+  "name": "FREE Old Style Lighthouse Assets (fixed)",
+  "faceCount": 20024,
+  "vertexCount": 11016,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "ad8573d0135f4966951eac528f4c4d65": {
+  "name": "Meteorological research station (blocking)",
+  "faceCount": 98527,
+  "vertexCount": 51432,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "adf1e8832cf74a8a94c98792fa1d9088": {
+  "name": "Realistic Beech Fern Plant | Games | Film",
+  "faceCount": 718,
+  "vertexCount": 845,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "b087652da1b6446c856494df7804503c": {
+  "name": "Soviet AT Land Mine",
+  "faceCount": 6260,
+  "vertexCount": 3140,
+  "textureCount": 13,
+  "archives": {}
+ },
+ "b0ee60fde6f3436fba47108ebeb95515": {
+  "name": "Romero Shotgun",
+  "faceCount": 14141,
+  "vertexCount": 7275,
+  "textureCount": 11,
+  "archives": {}
+ },
+ "b4c755eab3d54436b7ec8f9d2fa772dc": {
+  "name": "Kenworth T800 Military-Construction",
+  "faceCount": 24935,
+  "vertexCount": 13599,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "b57711d6a450410ca612c4a36f08ce21": {
+  "name": "Milky Way Skybox HDRI panorama",
+  "faceCount": 960,
+  "vertexCount": 482,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "b6a04764e3ea42cc9021327fdccd45ab": {
+  "name": "BMW M3 Need for speed Most Wanted",
+  "faceCount": 80757,
+  "vertexCount": 53430,
+  "textureCount": 12,
+  "archives": {}
+ },
+ "b8a7c0e7778741568dd3d4ad80a01249": {
+  "name": "Fox-rigged",
+  "faceCount": 6342,
+  "vertexCount": 3707,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "b8d2194e53ea400493d3d91eaaa156de": {
+  "name": "Soviet summer cottage (Dacha)",
+  "faceCount": 40114,
+  "vertexCount": 20861,
+  "textureCount": 17,
+  "archives": {}
+ },
+ "b973a95ff3bb478a941ccb06a70b14bb": {
+  "name": "Dirty oil barrel - 5MB",
+  "faceCount": 11400,
+  "vertexCount": 5808,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "bb89dfa7ec13478e85645497dfeafdcd": {
+  "name": "Old Soviet Backpack",
+  "faceCount": 15938,
+  "vertexCount": 8343,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "bd3ac97071104b64bc388a155b64f79e": {
+  "name": "Large Industrial Storage Tanks",
+  "faceCount": 9811,
+  "vertexCount": 6444,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "bd4ff595b593447f9a7f1d95f501fb6c": {
+  "name": "M16 A2 Assault Rifle - Animated",
+  "faceCount": 44521,
+  "vertexCount": 23110,
+  "textureCount": 10,
+  "archives": {}
+ },
+ "c02b8f1350a14ed696449a5ced3c0c23": {
+  "name": "Avet Avetisyan 74-80 Towers — Tiny Yerevan",
+  "faceCount": 23682,
+  "vertexCount": 37402,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "c0b62bee838c439db48bf4b4d4884ef1": {
+  "name": "HM Airplane",
+  "faceCount": 113862,
+  "vertexCount": 60288,
+  "textureCount": 33,
+  "archives": {}
+ },
+ "c26c5d32954a4908a71ff04c1be88bd4": {
+  "name": "MM wave Solar radio telescope",
+  "faceCount": 1108872,
+  "vertexCount": 556749,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "c321711a643744e0a5ccd57f25c22de5": {
+  "name": "Pile of snow",
+  "faceCount": 1000116,
+  "vertexCount": 500312,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "c50630051edd4a7daa9708f6b31c021f": {
+  "name": "Cattail Plant",
+  "faceCount": 1314,
+  "vertexCount": 727,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "c60a6fe181e1482d96f9412a20c4a390": {
+  "name": "OLD PAINTED WOODEN WINDOWS",
+  "faceCount": 738,
+  "vertexCount": 418,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "c629c82f34754fd09230b2c9563296ac": {
+  "name": "Low Poly Wild Boar",
+  "faceCount": 2308,
+  "vertexCount": 1287,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "c7448070b8c544608976f47b43a063ec": {
+  "name": "Compass",
+  "faceCount": 11210,
+  "vertexCount": 5647,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "c932a023509848a0ad284abdc2b1e047": {
+  "name": "RBM. Radio station (USSR)",
+  "faceCount": 6189,
+  "vertexCount": 3638,
+  "textureCount": 10,
+  "archives": {}
+ },
+ "ca8f0f70a1014e77a6777dc248e9bf5a": {
+  "name": "Quadcopter drone",
+  "faceCount": 65712,
+  "vertexCount": 33594,
+  "textureCount": 7,
+  "archives": {}
+ },
+ "cdd198814e874379b6cd2c0cc06bc22d": {
+  "name": "Buoy",
+  "faceCount": 247474,
+  "vertexCount": 128750,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "d0937b7682e74e359a7b00dbc73d03b7": {
+  "name": "Realistic Pine",
+  "faceCount": 477312,
+  "vertexCount": 539431,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "d10195be58b74ba98a047a97c31c446e": {
+  "name": "My Speed Boat...",
+  "faceCount": 64218,
+  "vertexCount": 30362,
+  "textureCount": 7,
+  "archives": {}
+ },
+ "d1fff02abaac4e68bd8b800cbf0a2c96": {
+  "name": "Post- Apocalyptic Canned Foods",
+  "faceCount": 16340,
+  "vertexCount": 8745,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "d4d582ebd707426f93f1f5a9cdd0ce03": {
+  "name": "Harbor crane",
+  "faceCount": 255374,
+  "vertexCount": 132316,
+  "textureCount": 32,
+  "archives": {}
+ },
+ "d6e087f9a2a9416c94918f0503943c17": {
+  "name": "Hay bales",
+  "faceCount": 3060,
+  "vertexCount": 4144,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "d841c3bcc5324daebee50f45619e05fc": {
+  "name": "oak trees",
+  "faceCount": 14475,
+  "vertexCount": 8899,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "d94fd04477a24410bf4d1b10fdc87393": {
+  "name": "Stone Oxy Moss Water 01",
+  "faceCount": 239200,
+  "vertexCount": 120003,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "d96cc41d54124d28aa78b559e7c26882": {
+  "name": "Tree an Wind with Animation",
+  "faceCount": 45252,
+  "vertexCount": 24041,
+  "textureCount": 2,
+  "archives": {}
+ },
+ "dd400ed693cf416e940c5b8e3107205e": {
+  "name": "Old Residential Building [4k]",
+  "faceCount": 276689,
+  "vertexCount": 153773,
+  "textureCount": 26,
+  "archives": {}
+ },
+ "de6263e5400b4a52a795decf84f06575": {
+  "name": "Birch trees",
+  "faceCount": 13374,
+  "vertexCount": 14494,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "e03b1d2dfdc0416bb8324d15573ea60c": {
+  "name": "Traffic Cones",
+  "faceCount": 18966,
+  "vertexCount": 10115,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "e0678e6615a74ed29c1376a591262159": {
+  "name": "Animated Wind Turbine",
+  "faceCount": 3272,
+  "vertexCount": 1573,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "e06d68ead08a4c44bfd5f826ecca4987": {
+  "name": "Tent_Military",
+  "faceCount": 38544,
+  "vertexCount": 19436,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "e0b0d0342be24e6c923319991a2a4d3d": {
+  "name": "Industrial Buildings Set - Low poly models",
+  "faceCount": 30627,
+  "vertexCount": 22173,
+  "textureCount": 37,
+  "archives": {}
+ },
+ "e1ed07c08d2044ecb841d938c275a799": {
+  "name": "Russian first aid kit v3",
+  "faceCount": 6096,
+  "vertexCount": 3058,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "e37252871af442e2aeb3571d1d11e65a": {
+  "name": "Rock terrain with light snow",
+  "faceCount": 777206,
+  "vertexCount": 394803,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "e432ce10cdc948bc9398cc40e0bd3880": {
+  "name": "Sidecar_motorcycle_Dnepr",
+  "faceCount": 52131,
+  "vertexCount": 26675,
+  "textureCount": 7,
+  "archives": {}
+ },
+ "e55c3adad31749fa8c78496048f7f191": {
+  "name": "Chevy Silverado 1500",
+  "faceCount": 268774,
+  "vertexCount": 134259,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "e58b89ba5b5047338210dbcf730f7b05": {
+  "name": "Grass",
+  "faceCount": 265875,
+  "vertexCount": 179691,
+  "textureCount": 6,
+  "archives": {}
+ },
+ "e6a035d1f6d844dfbeab4f0ea76a1eed": {
+  "name": "Apartment Building - Modern Brick Architecture",
+  "faceCount": 120000,
+  "vertexCount": 68032,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "e97c98ab3ed0466f8ea08e479472e948": {
+  "name": "Oak Tree - Savernake forest",
+  "faceCount": 792835,
+  "vertexCount": 418838,
+  "textureCount": 8,
+  "archives": {}
+ },
+ "ec9c0ac738fd4495af334ea2092e8d89": {
+  "name": "Common raven",
+  "faceCount": 384290,
+  "vertexCount": 192123,
+  "textureCount": 5,
+  "archives": {}
+ },
+ "ee3973e08bb54f35832261480fc4489d": {
+  "name": "Stacked Vintage Military Ammunition Crates",
+  "faceCount": 16377,
+  "vertexCount": 8231,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "f00ccb3f8a7e43b49a4f7aa825378f3a": {
+  "name": "Circular Building Design",
+  "faceCount": 26004,
+  "vertexCount": 13315,
+  "textureCount": 1,
+  "archives": {}
+ },
+ "f0203eb84beb4d638d148e2116f5dbf7": {
+  "name": "Birch Tree - Proto Series - Free",
+  "faceCount": 1752,
+  "vertexCount": 896,
+  "textureCount": 0,
+  "archives": {}
+ },
+ "f03856b8243a442d9193598121918883": {
+  "name": "Mossy rock in the park  video timelapse tutorial",
+  "faceCount": 67337,
+  "vertexCount": 34346,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "f0f9eb5e6c104bbb8e1f41c97019e6f2": {
+  "name": "Tree Animate",
+  "faceCount": 18671,
+  "vertexCount": 25400,
+  "textureCount": 11,
+  "archives": {}
+ },
+ "f17b20e7e13546efac44aff1f097ef25": {
+  "name": "Repeater Radio Tower (updated)",
+  "faceCount": 180284,
+  "vertexCount": 117284,
+  "textureCount": 28,
+  "archives": {}
+ },
+ "f1bd6bc098d6472e8351f8a7cbd7243a": {
+  "name": "Brutalist Fortress Tower",
+  "faceCount": 1403818,
+  "vertexCount": 701907,
+  "textureCount": 4,
+  "archives": {}
+ },
+ "f3fa166ff6bd4ffe8133f6f6eed74d64": {
+  "name": "seagull v1",
+  "faceCount": 224344,
+  "vertexCount": 116295,
+  "textureCount": 19,
+  "archives": {}
+ },
+ "f58e8b6d733e4b0586e5b7db847b89e7": {
+  "name": "Realistic fir trees pack (LODS, gameready)",
+  "faceCount": 110986,
+  "vertexCount": 90600,
+  "textureCount": 37,
+  "archives": {}
+ },
+ "f5ad948275cd4d13ba3ce2040b72ed47": {
+  "name": "Pine Tree Fallen Trunk Scan 02",
+  "faceCount": 49070,
+  "vertexCount": 24539,
+  "textureCount": 3,
+  "archives": {}
+ },
+ "fa6e353954f8424f9f466571d8ae949e": {
+  "name": "Christmas Carousel",
+  "faceCount": 81883,
+  "vertexCount": 42623,
+  "textureCount": 21,
+  "archives": {}
+ },
+ "fcf453872c2d4cfbad12197d072fbfc4": {
+  "name": "Abandoned Soviet Garages Pack Game-Ready",
+  "faceCount": 9780,
+  "vertexCount": 5457,
+  "textureCount": 15,
+  "archives": {}
+ },
+ "fe4d132434c24e1c8447a6d1190e8c6d": {
+  "name": "Old Soviet Bus Stop",
+  "faceCount": 4364,
+  "vertexCount": 2354,
+  "textureCount": 20,
+  "archives": {}
+ }
+}

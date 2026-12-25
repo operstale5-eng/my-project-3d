@@ -1,0 +1,87 @@
+== 1/5 инструментарий
+neu CLI:   _   _            _             _ _             _
+neutralino.js: 17712 байт
+== 2/5 web
+[css] компиляция tailwind v4 через @tailwindcss/node...
+[css] скан: 8605 классов
+[css] компиляция: 179 КБ
+[js] esbuild бандл...
+[js] готово за 0.4 с
+[assets] копирование моделей...
+[css] app.css: 180 КБ
+
+=== desktop-web готов: 458M	/home/z/my-project/desktop-web, файлов: 609 ===
+app.js: 2.4 МБ
+== 3/5 desktop
+=== [1/3] бандл web (esbuild + tailwind-node) ===
+[css] компиляция tailwind v4 через @tailwindcss/node...
+[css] скан: 8605 классов
+[css] компиляция: 179 КБ
+[js] esbuild бандл...
+[js] готово за 0.4 с
+[assets] копирование моделей...
+[css] app.css: 180 КБ
+
+=== desktop-web готов: 458M	/home/z/my-project/desktop-web, файлов: 609 ===
+app.js: 2.4 МБ
+icon.png 128x128 создан
+=== [2/3] подготовка desktop-app/ ===
+[cfg] neutralino.config.json записан (modes.window + cli)
+=== [3/3] Neutralino runtime v6.11.0 (кэш в cache/) ===
+total 5276
+drwxr-xr-x 3 z z    4096 Dec 19 22:57 .
+drwxr-xr-x 1 z z    4096 Dec 19 22:57 ..
+-rwxr-xr-x 1 z z 2455040 Dec 19 22:57 StalnoyRevers-win_x64.exe
+-rwxr-xr-x 1 z z 2905904 Dec 19 22:57 neutralino-linux_x64-test
+-rw-r--r-- 1 z z     890 Dec 19 22:57 neutralino.config.json
+-rw-r--r-- 1 z z   17712 Dec 19 22:57 neutralino.js
+drwxr-xr-x 6 z z    4096 Dec 19 22:57 resources
+=== ГОТОВО: desktop-app/ подготовлен ===
+458M	desktop-app/resources
+exe: 2455040 байт
+610
+== 4/5 pack
+[cfg] cli-секция добавлена
+=== neu build (упаковка resources.neu) ===
+neu: INFO Generating resources.neu...
+neu: INFO Copying binaries...
+neu: INFO Patching windows executables...
+neu: INFO Making app bundle ZIP file...
+  _   _            _             _ _             _
+ | \ | | ___ _   _| |_ _ __ __ _| (_)_ __   ___ (_)___
+ |  \| |/ _ \ | | | __| '__/ _' | | | '_ \ / _ \| / __|
+ | |\  |  __/ |_| | |_| | | (_| | | | | | | (_) | \__ \
+ |_| \_|\___|\__,_|\__|_|  \__,_|_|_|_| |_|\___// |___/
+                                               |__/
+neu: INFO Application package was generated at the dist directory!
+neu: INFO To create an installer, install the Neutralinojs Builder plugin:
+neu: INFO neu plugins --add @neutralinojs-contrib/builder
+
+neu: INFO Distribution guide: https://neutralino.js.org/docs/distribution/overview
+=== результат ===
+total 467740
+drwxr-xr-x 2 z z      4096 Dec 19 22:57 .
+drwxr-xr-x 3 z z      4096 Dec 19 22:57 ..
+-rw-r--r-- 1 z z 478951213 Dec 19 22:57 resources.neu
+457M	dist/StalnoyRevers/resources.neu
+dist/StalnoyRevers/resources.neu
+== 5/5 dist
+=== dist-final ===
+total 470188
+drwxr-xr-x 2 z z      4096 Dec 19 22:57 .
+drwxr-xr-x 5 z z      4096 Dec 19 22:57 ..
+-rw-r--r-- 1 z z     34365 Dec 19 22:57 README-запуск.txt
+-rw-r--r-- 1 z z   2455040 Dec 19 22:57 StalnoyRevers-win_x64.exe
+-rw-r--r-- 1 z z 478951213 Dec 19 22:57 resources.neu
+-rw-r--r-- 1 z z      9678 Dec 19 22:57 ЛИЦЕНЗИИ-модели.txt
+460M	dist-final
+[zip] ../StalnoyRevers-win_x64_v256.zip 414018058 байт; файлов: 4
+=== архив ===
+-rw-r--r-- 1 z z 414018058 Dec 19 22:57 ../StalnoyRevers-win_x64_v256.zip
+скопировано в download/StalnoyRevers-win_x64_v256.zip
+== выгрузка
+релиз создан id=489523448
+[up] zip 414 МБ
+[up] отчёт
+ГОТОВО: https://github.com/operstale5-eng/my-project-3d/releases/download/v256/StalnoyRevers-win_x64_v256.zip
+ALL-OK

@@ -1026,6 +1026,93 @@ function buildFlare(): THREE.Group {
 }
 
 // ------------------------------------------------------------
+// v234 «СЕРЫЕ БЛОКИ В РУКЕ»: у стволов v93 «АРСЕНАЛ 15» НЕ БЫЛО
+// процедурных билдеров — если FPS-кит ещё не догрузился (или
+// играется без сети), вьюмодель падала в buildM416(): пистолет
+// П-250 выглядел ВИНТОВКОЙ из серых блоков. Здесь — честные
+// силуэты нужного класса (пистолет/винтовка/помпа), чтобы
+// фолбэк читался как правильное оружие, пока не придёт кит.
+// ------------------------------------------------------------
+
+/** компактный пистолет (П-250/G17/МК-23 — общий силуэт, разный размер) */
+function buildPistolCompact(len = 0.33, steelC = 0x43464a): THREE.Group {
+  const g = new THREE.Group()
+  const steel = M(steelC, 0.6, 0.38)
+  // затвор
+  box(g, steel, 0.036, 0.04, len * 0.62, 0, 0.03, -0.035)
+  // насечки затвора сзади
+  for (let i = 0; i < 4; i++) box(g, MAT.gunmetal, 0.038, 0.008, 0.008, 0, 0.028 + i * 0.009, 0.075)
+  // окно выброса
+  box(g, MAT.gunmetal, 0.038, 0.018, 0.04, 0.019, 0.033, -0.02)
+  // рамка
+  box(g, MAT.polymer, 0.033, 0.032, len * 0.45, 0, 0.0, -0.01)
+  // стволик/дуло
+  cyl(g, MAT.gunmetal, 0.008, 0.018, 0, 0.033, -len / 2 + 0.02)
+  // рукоять с насечкой
+  box(g, MAT.polymer, 0.032, 0.095, 0.048, 0, -0.058, 0.055, [0.2, 0, 0])
+  for (let i = 0; i < 3; i++) box(g, MAT.rubber, 0.034, 0.006, 0.05, 0, -0.03 - i * 0.014, 0.052 + i * 0.006)
+  // спусковая скоба + крючок
+  box(g, MAT.polymer, 0.024, 0.005, 0.04, 0, -0.026, 0.005)
+  box(g, MAT.polymer, 0.005, 0.026, 0.005, 0, -0.014, 0.025)
+  box(g, MAT.steel, 0.007, 0.018, 0.007, 0, -0.022, 0.012)
+  // прицелы
+  box(g, MAT.steel, 0.007, 0.011, 0.007, 0, 0.056, -len / 2 + 0.06)
+  box(g, MAT.steel, 0.018, 0.009, 0.007, 0, 0.054, 0.052)
+  addFlash(g, -len / 2)
+  return g
+}
+
+/** винтовка-автомат (L1A1/SCAR-H — общий силуэт) */
+function buildBattleRifle(tan = false): THREE.Group {
+  const g = new THREE.Group()
+  const bodyM = tan ? MAT.polymerTan : MAT.polymer
+  // ствольная коробка
+  box(g, MAT.gunmetal, 0.055, 0.06, 0.26, 0, 0.02, 0.02)
+  // планка пикатини
+  for (let i = 0; i < 6; i++) box(g, MAT.steel, 0.028, 0.01, 0.018, 0, 0.056, -0.09 + i * 0.04)
+  // цевьё
+  box(g, bodyM, 0.05, 0.052, 0.26, 0, 0.018, -0.24)
+  // ствол + пламегаситель
+  cyl(g, MAT.steel, 0.01, 0.24, 0, 0.02, -0.48)
+  cyl(g, MAT.gunmetal, 0.015, 0.06, 0, 0.02, -0.6)
+  // мушка
+  box(g, MAT.gunmetal, 0.011, 0.04, 0.011, 0, 0.05, -0.56)
+  // рукоять, магазин, скоба
+  box(g, bodyM, 0.04, 0.1, 0.05, 0, -0.08, 0.1, [0.25, 0, 0])
+  box(g, MAT.polymer, 0.036, 0.12, 0.06, 0, -0.1, -0.03, [0.1, 0, 0])
+  box(g, bodyM, 0.028, 0.007, 0.06, 0, -0.05, 0.03)
+  // приклад с трубой
+  cyl(g, bodyM, 0.02, 0.14, 0, 0.005, 0.2, 'z')
+  box(g, bodyM, 0.048, 0.085, 0.06, 0, -0.008, 0.29)
+  box(g, MAT.rubber, 0.05, 0.09, 0.014, 0, -0.008, 0.325)
+  addFlash(g, -0.64)
+  return g
+}
+
+/** помповое ружьё с деревом (Ромео/Кольт-1873 — общий силуэт) */
+function buildWoodShotgun(): THREE.Group {
+  const g = new THREE.Group()
+  // ствол + труба магазина
+  cyl(g, MAT.gunmetal, 0.014, 0.5, 0, 0.035, -0.2)
+  cyl(g, MAT.gunmetal, 0.011, 0.4, 0, 0.005, -0.17)
+  // цевьё деревянное (помпа)
+  box(g, MAT.wood, 0.05, 0.05, 0.16, 0, 0.005, -0.15)
+  for (let i = 0; i < 5; i++) box(g, MAT.woodDark, 0.052, 0.008, 0.012, 0, 0.005, -0.21 + i * 0.03)
+  // коробка
+  box(g, MAT.gunmetal, 0.045, 0.06, 0.16, 0, 0.02, 0.08)
+  // приклад
+  box(g, MAT.wood, 0.042, 0.075, 0.2, 0, 0.0, 0.26, [0.12, 0, 0])
+  box(g, MAT.rubber, 0.046, 0.09, 0.014, 0, -0.005, 0.365)
+  // рукоять-шейка
+  box(g, MAT.wood, 0.038, 0.05, 0.07, 0, -0.04, 0.16, [0.3, 0, 0])
+  // спусковая скоба
+  box(g, MAT.steel, 0.024, 0.005, 0.05, 0, -0.045, 0.06)
+  box(g, MAT.steel, 0.005, 0.03, 0.005, 0, -0.032, 0.08)
+  addFlash(g, -0.46)
+  return g
+}
+
+// ------------------------------------------------------------
 // Реестр моделей (материалы кэшируются, геометрии создаются
 // заново — безопасно при dispose между матчами)
 // ------------------------------------------------------------
@@ -1043,6 +1130,14 @@ const BUILDERS: Record<string, () => THREE.Group> = {
   saiga12: buildSaiga12, // v30 «ВЕТЕР»
   crossbow: buildCrossbow, // v31 «ЗАСОВ»
   flare: buildFlare, // v61 «ЗАРНИЦА»
+  // v234 «СЕРЫЕ БЛОКИ В РУКЕ»: стволы v93/v85 без билдера падали
+  // в buildM416() — пистолет выглядел винтовкой из серых блоков
+  g17: () => buildPistolCompact(0.31, 0x39404a),      // Г-17
+  p250: () => buildPistolCompact(0.33, 0x2e2e30),     // П-250 «КОМПАКТ»
+  colt: buildWoodShotgun,                              // «КОЛЬТ» 1873 (ружьё-рукоять)
+  l1a1: () => buildBattleRifle(false),                 // L1A1 СЛР
+  scarh: () => buildBattleRifle(true),                 // SCAR-H (тан)
+  romero: buildWoodShotgun,                            // «РОМЕО» помпа
 }
 
 // ------------------------------------------------------------
@@ -1074,13 +1169,42 @@ function mergeWeaponMeshes(g: THREE.Group) {
   const mats: THREE.Material[] = []
   const geos: THREE.BufferGeometry[] = []
   for (const [mat, list] of byMat) {
-    geos.push(list.length === 1 ? list[0] : mergeGeometries(list, false)!)
+    // v198 БАГФИКС «движок не создался»: у аним-оружия часть мешей
+    // несёт skin/morph-атрибуты, часть нет — mergeGeometries(list)
+    // возвращал null, внешний merge падал «morphAttributes of
+    // null» и УБИВАЛ конструктор Game. Нормализуем набор атрибутов:
+    // у статичного прототипа нужны только position/normal/uv.
+    const norm = list.map(g => {
+      const c = g.clone()
+      for (const key of Object.keys(c.attributes)) {
+        if (key !== 'position' && key !== 'normal' && key !== 'uv') c.deleteAttribute(key)
+      }
+      return c
+    })
+    const m2 = list.length === 1 ? norm[0] : mergeGeometries(norm, false)
+    if (!m2) continue // несовместимые — пропускаем (не роняем движок)
+    geos.push(m2)
     mats.push(mat)
   }
-  const mergedGeo = mergeGeometries(geos, true)!
-  const mesh = new THREE.Mesh(mergedGeo, mats)
-  mesh.name = 'merged'
-  g.add(mesh)
+  if (geos.length === 1) {
+    const mesh = new THREE.Mesh(geos[0], mats[0])
+    mesh.name = 'merged'
+    g.add(mesh)
+  } else if (geos.length > 1) {
+    const mergedGeo = mergeGeometries(geos, true)
+    if (mergedGeo) {
+      const mesh = new THREE.Mesh(mergedGeo, mats)
+      mesh.name = 'merged'
+      g.add(mesh)
+    } else {
+      // крайний случай: не склеилось — по отдельности (не роняем игру)
+      for (let i = 0; i < geos.length; i++) {
+        const mesh = new THREE.Mesh(geos[i], mats[i])
+        mesh.name = 'merged'
+        g.add(mesh)
+      }
+    }
+  }
   for (const m of parts) {
     m.parent?.remove(m)
     m.geometry.dispose()
@@ -1088,6 +1212,35 @@ function mergeWeaponMeshes(g: THREE.Group) {
 }
 
 const weaponProtoCache = new Map<string, THREE.Group>()
+
+/** v237 «ОРУЖИЕ В ИСХОДНОМ КАЧЕСТВЕ У ВСЕХ СТРЕЛКОВ»: модель ствола
+ *  для рук солдата (игрок от 3-го лица, боты, сторожа подземки).
+ *  ДО: buildWeaponModel — СЛИТЫЙ меш с плоскими цветами (рядом с
+ *  текстурным лутом v236 читался «пластиковым»). ТЕПЕРЬ: если у id
+ *  есть FPS-комплект — клон его текстурных мешей (fpsInner: те же
+ *  карты, что в руках у игрока; руки китом уже выброшены) в системе
+ *  держателя: «дуло −L/2, центр 0, длина weaponLength(id)» — так что
+ *  хват/упор приклада (updateGunInHands) не меняются. Меши кита НЕ
+ *  скиннутые → Object3D.clone() корректен (кости не делятся), а
+ *  «flash» каждый владелец получает СВОЙ материал (opacity — у
+ *  каждого своя). Нет комплекта (арсенал ещё грузится / id из
+ *  REAL_GUN_FILES без кита: rpk, vss, kar98…) — прежний слитый меш */
+export function buildShooterGun(id: string): THREE.Group {
+  const inner = fpsGunProto(id)?.getObjectByName('fpsInner')
+  if (!inner) return buildWeaponModel(id)
+  const g = new THREE.Group()
+  g.name = `weapon_${id}`
+  for (const o of inner.children) {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) continue
+    const c = new THREE.Mesh(m.geometry, m.material)
+    c.name = m.name
+    // вспышка — свой материал: opacity анимирует каждый стрелок
+    if (m.name === 'flash') c.material = (m.material as THREE.Material).clone()
+    g.add(c)
+  }
+  return g
+}
 
 /** Построить модель оружия (новый экземпляр). Дуло в -Z. */
 export function buildWeaponModel(id: string): THREE.Group {
@@ -1145,6 +1298,12 @@ export function weaponLength(id: string): number {
     case 'saiga12': return 1.02 // v30 «ВЕТЕР» (чок до -0.58, приклад +0.43)
     case 'crossbow': return 0.99 // v31 «ЗАСОВ» (стремя до -0.67, затыльник +0.33)
     case 'g17': return 0.31   // v93 «АРСЕНАЛ 15»
+    // v283 «НОВЫЙ АРСЕНАЛ»
+    case 'aks74': return 0.94  // АКС-74 (сталкер-кит, сложенный приклад)
+    case 'ak74m': return 0.94  // АК-74М
+    case 'saiga12': return 1.05  // v283: живой кит
+    case 'sv99': return 1.25   // СВ-99 снайперская
+    case 'tt43': return 0.40   // ТТ-тактикал
     case 'p250': return 0.33  // v93
     case 'colt': return 0.42  // v93 (ружьё-рукоять 1873)
     case 'l1a1': return 1.12  // v93 (СЛР)
@@ -1358,7 +1517,7 @@ const ANIM_GUN_FILES: Record<string, string> = {
 // akm_fps/hk416fps/mark23/uzi_fps/awp_cs2/colt1873/pistol_blend/
 // fps_pistol → АК-М/М-416/МК-23/УЗИ/АВМ/«КОЛЬТ»/П-92/«ТАКТ-43»
 // ------------------------------------------------------------
-const FPS_GUN_FILES: Record<string, string> = {
+export const FPS_GUN_FILES: Record<string, string> = {
   akm: 'anim/akm_fps.glb',
   m416: 'anim/hk416fps.glb',
   m16a2: 'anim/m16a2.glb',
@@ -1375,6 +1534,14 @@ const FPS_GUN_FILES: Record<string, string> = {
   l1a1: 'anim/l1a1.glb',
   scarh: 'anim/scarh.glb',
   romero: 'anim/romero.glb',
+  // v283 «НОВЫЙ АРСЕНАЛ» (6 китов от юзера, upload/): живой путь
+  // v282 (скины+клипы, руки скрыты v283)
+  aks74: 'anim/aks74_stalker.glb',
+  ak74m: 'anim/ak74m.glb',
+  saiga12: 'anim/saiga.glb',   // v283: живой кит вместо процедурного «ВИХРЯ»
+  sv99: 'anim/sniper_fps.glb',
+  tt43: 'anim/tt_tactical.glb',
+  crossbow: 'anim/crossbow.glb', // v283: живой кит «ЕГЕРЯ»
 }
 
 /** клипы анимированного ствола (по id) */
@@ -1388,6 +1555,141 @@ const fpsProtoCache = new Map<string, THREE.Group>()
 /** v88: FPS-комплект (вьюмодель игрока) для id — если загружен */
 export function fpsGunProto(id: string): THREE.Group | null {
   return fpsProtoCache.get(id) ?? null
+}
+
+/** v236 «ОРУЖИЕ НА ЗЕМЛЕ В ИСХОДНОМ КАЧЕСТВЕ»: текстурный ствол для
+ *  лута — клоны мешей комплекта вьюмодели (fpsInner: карты при них,
+ *  геометрия и материалы общие с вьюмоделью — память не растёт), без
+ *  вспышки. Система та же, что у слитого меша (дуло −Z, длина
+ *  weaponLength, центр в 0) — держателю лута достаточно повесить его
+ *  на бок. null — комплекта нет: id без текстурного кита либо арсенал
+ *  ещё грузится (лут остаётся на слитом меше) */
+/** v236: главные оси комплекта — PCA по вершинам (ковариационная
+ *  матрица, вращения Якоби). Ось наибольшей дисперсии — длина ствола,
+ *  средней — высота (магазин/приклад), наименьшей — толщина. Осевой
+ *  габарит для этого не годится: в китах АКМ/UZI/G17 высота идёт по X,
+ *  у М416/UZI/SCAR-H ствол стоит по диагонали — фиксированный поворот
+ *  вокруг Z ставил их на магазин или вкапывал в землю */
+function gunPrincipalAxes(inner: THREE.Object3D): { len: THREE.Vector3; mid: THREE.Vector3; thin: THREE.Vector3 } | null {
+  inner.updateMatrixWorld(true)
+  const pts: number[] = []
+  inner.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || m.name === 'flash') return
+    const p = m.geometry.attributes.position
+    if (!p) return
+    const e = m.matrixWorld.elements
+    const stride = Math.max(1, Math.floor(p.count / 2500))
+    for (let i = 0; i < p.count; i += stride) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i)
+      pts.push(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14])
+    }
+  })
+  const n = pts.length / 3
+  if (n < 16) return null
+  const r = pca3(pts)
+  return r ? { len: r.axes[0], mid: r.axes[1], thin: r.axes[2] } : null
+}
+
+/** PCA облака точек (x,y,z подряд): оси по убыванию дисперсии
+ *  (дисперсии — vals, центроид — c). Ковариационная матрица
+ *  диагонализуется вращениями Якоби. Экспорт — для теста v236_jacobi_test */
+export function pca3(pts: ArrayLike<number>): { axes: THREE.Vector3[]; vals: number[]; c: number[] } | null {
+  const n = pts.length / 3
+  if (n < 4) return null
+  let cx = 0, cy = 0, cz = 0
+  for (let i = 0; i < n; i++) { cx += pts[i * 3]; cy += pts[i * 3 + 1]; cz += pts[i * 3 + 2] }
+  cx /= n; cy /= n; cz /= n
+  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+  for (let i = 0; i < n; i++) {
+    const dx = pts[i * 3] - cx, dy = pts[i * 3 + 1] - cy, dz = pts[i * 3 + 2] - cz
+    const d = [dx, dy, dz]
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a][b] += d[a] * d[b]
+  }
+  for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a][b] /= n
+  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  for (let it = 0; it < 32; it++) {
+    let p = 0, q = 1, mx = Math.abs(C[0][1])
+    if (Math.abs(C[0][2]) > mx) { p = 0; q = 2; mx = Math.abs(C[0][2]) }
+    if (Math.abs(C[1][2]) > mx) { p = 1; q = 2; mx = Math.abs(C[1][2]) }
+    if (mx < 1e-14) break
+    const theta = 0.5 * Math.atan2(2 * C[p][q], C[q][q] - C[p][p])
+    const c = Math.cos(theta), s = Math.sin(theta)
+    // A ← Jᵀ·A·J: сначала все столбцы, затем все строки
+    for (let k = 0; k < 3; k++) {
+      const kp = C[k][p], kq = C[k][q]
+      C[k][p] = c * kp - s * kq
+      C[k][q] = s * kp + c * kq
+    }
+    for (let k = 0; k < 3; k++) {
+      const pk = C[p][k], qk = C[q][k]
+      C[p][k] = c * pk - s * qk
+      C[q][k] = s * pk + c * qk
+      const vp = v[k][p], vq = v[k][q]
+      v[k][p] = c * vp - s * vq
+      v[k][q] = s * vp + c * vq
+    }
+  }
+  const order = [0, 1, 2].sort((a, b) => C[b][b] - C[a][a])
+  const axis = (j: number) => new THREE.Vector3(v[0][j], v[1][j], v[2][j]).normalize()
+  return { axes: [axis(order[0]), axis(order[1]), axis(order[2])], vals: order.map(j => C[j][j]), c: [cx, cy, cz] }
+}
+
+/** поза «плашмя на боку» по id: поворот + сдвиг к центру габарита
+ *  (система прототипа) — считается один раз по комплекту */
+const groundPoseCache = new Map<string, { q: THREE.Quaternion; c: THREE.Vector3 } | null>()
+
+function gunGroundPose(id: string, inner: THREE.Object3D): { q: THREE.Quaternion; c: THREE.Vector3 } | null {
+  if (groundPoseCache.has(id)) return groundPoseCache.get(id) ?? null
+  let pose: { q: THREE.Quaternion; c: THREE.Vector3 } | null = null
+  const ax = gunPrincipalAxes(inner)
+  if (ax) {
+    // длина → Z (дуло остаётся со стороны −Z, как у слитого меша),
+    // толщина → вертикаль, высота — вторая горизонталь. Знаки подобраны
+    // так, чтобы поворот был собственным (det = +1). Матрица из осей
+    // строится по столбцам, а поворот должен переводить ось в базисный
+    // вектор — поэтому транспонируем: без этого наклонные оси (М416,
+    // UZI, SCAR-H: ствол в файле под углом) ставили ствол вертикально
+    const det = ax.mid.dot(new THREE.Vector3().crossVectors(ax.thin, ax.len))
+    const sl = ax.len.z >= 0 ? 1 : -1
+    const st = 1
+    const sm = det * sl * st
+    const m = new THREE.Matrix4().makeBasis(ax.mid, ax.thin, ax.len).transpose()
+    const flip = new THREE.Matrix4().makeScale(sm, st, sl)
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().multiplyMatrices(flip, m))
+    const probe = new THREE.Group()
+    probe.quaternion.copy(q)
+    inner.traverse(o => {
+      const mesh = o as THREE.Mesh
+      if (mesh.isMesh && mesh.name !== 'flash') probe.add(mesh.clone())
+    })
+    probe.updateMatrixWorld(true)
+    const bb = new THREE.Box3().setFromObject(probe)
+    if (!bb.isEmpty()) pose = { q, c: bb.getCenter(new THREE.Vector3()).negate() }
+  }
+  groundPoseCache.set(id, pose)
+  return pose
+}
+
+export function buildGroundGun(id: string): THREE.Group | null {
+  const inner = fpsGunProto(id)?.getObjectByName('fpsInner')
+  if (!inner) return null
+  const pose = gunGroundPose(id, inner)
+  if (!pose) return null
+  const g = new THREE.Group()
+  g.name = `gunhq_${id}`
+  // поза «на боку, по центру» — в повороте/сдвиге группы, геометрия
+  // и материалы общие с вьюмоделью (память не растёт)
+  g.quaternion.copy(pose.q)
+  g.position.copy(pose.c)
+  let meshes = 0
+  inner.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || m.name === 'flash') return
+    g.add(m.clone())
+    meshes++
+  })
+  return meshes > 0 ? g : null
 }
 
 /** тест-хук: положить FPS-прототип в кэш вьюмодели (как
@@ -1406,21 +1708,57 @@ export interface AnimGunActions {
 export function animGunActions(id: string): AnimGunActions | null {
   const clips = animGunClips.get(id)
   if (!clips || clips.length === 0) return null
+  return pickGunActions(clips)
+}
+
+/** v284: выбор fire/reload из ПОДАННЫХ клипов (та же логика, что
+ *  animGunActions(id) — вынесена в отдельную функцию, чтобы
+ *  Node-скрипт scripts/v284_anim_check.mjs прогонял РОВНО
+ *  игровую логику выбора на реальных GLB) */
+export function pickGunActions(clips: THREE.AnimationClip[]): AnimGunActions | null {
+  if (!clips || clips.length === 0) return null
   // Fire: короткий «без пули» (у AKM их два: FireWOBullet 1.1 с —
   // чистый рывок затвора; FireWBullet 2 с — с улетающей пулей, он
   // тяжелеет вьюмодель — берём WOBullet где есть); клипы АРМАТУРЫ
   // предпочтительнее корневых (у P90 корневой «P90|Fire» дублирует
   // арматурный и может не привязаться к узлу)
+  // v284: матчер «|Shot» расширен до (^|)Shot|Fire (ak74m 'Shot',
+  // aks74 'hud_skelet|Shot', uzi 'rig|Fire') + '_fire$' — это
+  // субклипы extractFireSubclip из мега-клипов Blender ('Scene_fire')
   let fire: THREE.AnimationClip | null =
     clips.find(c => c.name.includes('FireWOBullet'))
-      ?? clips.find(c => /Armature\|Fire$/.test(c.name))
-      ?? clips.find(c => /\|Fire$/.test(c.name))
+      ?? clips.find(c => /(^|\|)(shot|fire)$/i.test(c.name) || /_shot_|_fire$/i.test(c.name))
       ?? clips.find(c => c.name.includes('Fire'))
       ?? null
+  // v282 ЖИВЫЕ КИТЫ: mark23 'Shoot', awp 'firstperson_shoot1'
+  if (!fire) fire = clips.find(c => /shoot/i.test(c.name)) ?? null
+  // v284: romero 'ETJ-SingleShotgun/_1stperson/2hrAt' (Attack) —
+  // матчится ДО generic /shoot/: в имени ФАЙЛА 'SingleShotgun'
+  // слово 'shot' есть у ВСЕХ клипов romero, включая перезарядку
+  if (!fire) fire = clips.find(c => /attack/i.test(c.name) || /2hrat/i.test(c.name)) ?? null
   // Slide (пистолет П-92: 0.3 с ход затвора) — тоже годится как fire
   if (!fire) fire = clips.find(c => c.name.includes('Slide')) ?? null
-  const reload = clips.find(c => c.name.includes('Reload'))
+  // v283: «Repose» — статичная поза (ak74m), не выстрел
+  if (fire && /repose/i.test(fire.name)) fire = null
+  // v282-2: киты с ОДНИМ клипом после фильтра (мега-киты akm/aug/
+  // g17/... — остался только fire-субклип) — играем его
+  if (!fire && clips.length === 1) fire = clips[0]
+  // v282-2: draw/equip — не стрельба; если fire не найден, а клипов
+  // несколько — берём ПЕРВЫЙ не-draw (у китов Blender это idle-поза)
+  if (!fire) {
+    const nonDraw = clips.find(c => !/draw|equip|hide|reload|reloat|jump|walk|run|inspect|repose/i.test(c.name))
+    if (nonDraw) fire = nonDraw
+  }
+  // v283: ПОЛНАЯ перезарядка в приоритете (ak74m 'Reload_Complete',
+  // saiga 'Saiga_Reload_Full' — быстрые дёрганые укорочены)
+  // v284: + romero '2hrRe'/'2hrReloadJ' (аббревиатура автора)
+  let reload = clips.find(c => /Reload_(Complete|Full)/i.test(c.name))
+    ?? clips.find(c => /2hrre/i.test(c.name))
+    ?? clips.find(c => c.name.includes('Reload'))
+    ?? clips.find(c => c.name.includes('Reloat'))   // опечатка автора tt43
     ?? clips.find(c => c.name.includes('Unload')) ?? null
+  // v282: awp_cs2 'firstperson_reload'
+  if (!reload) reload = clips.find(c => /reload/i.test(c.name)) ?? null
   return { fire, reload }
 }
 
@@ -1888,10 +2226,365 @@ export async function buildRealGunFromData(id: string, buf: ArrayBuffer): Promis
 // ------------------------------------------------------------
 export async function buildFpsGunFromData(id: string, buf: ArrayBuffer): Promise<THREE.Group | null> {
   try {
-    const root = (await parseGLBData(buf)) as THREE.Group
-    return bakeFpsGun(id, root)
+    // v285: буфер — с JSON-хвостом Sketchfab (colt/g17/p250/romero/
+    // scarh): trimGlbJsonTail идемпотентен (чистый GLB вернётся как
+    // есть), без трима parse падает → у 5 китов не было бы прототипа
+    const root = (await parseGLBData(trimGlbJsonTail(buf))) as THREE.Group
+    const proto = bakeFpsGun(id, root)
+    // v285: anisotropy карт запечённого комплекта (лут на земле)
+    if (proto) applyGunTextureAnisotropy(proto)
+    return proto
   } catch {
     return null
+  }
+}
+
+// ------------------------------------------------------------
+// v282 «ЖИВЫЕ АНИМАЦИИ ОРУЖИЯ» (репорт: «анимации оружия прям
+// вообще не увидел + руки от исходных моделей»). Прошлый путь
+// v88 ЗАПЕКАЛ киты в статику (анимации/скины выбрасывались,
+// руки автора скрывались). Теперь кит остаётся ЖИВЫМ:
+//  • скиннинг работает (SkinnedMesh + кости на месте);
+//  • клипы Idle/Fire/Reload отдаются в animGunClips — их играет
+//    микшер вьюмодели (player.ts, тот же контракт, что у FBX);
+//  • РУКИ АВТОРА остаются в кадре (bind-поза у всех китов —
+//    это и есть «исходные руки с оружием»);
+//  • ориентация/масштаб НЕ трогаем: киты уже в FPS-позе автора
+//    (камера смотрит из головы модели) — правится только позиция
+//    узла в player.ts (установкой по bbox оружия, как v93/v96).
+// Запечённый путь (bakeFpsGun) остаётся ФОЛБЭКОМ на случай,
+// если живой кит не распарсился (битые JSON-хвосты чинит
+// ленивый парсер gltfLoaders).
+// ------------------------------------------------------------
+interface LiveFpsKit {
+  scene: THREE.Group
+  clips: THREE.AnimationClip[]
+}
+const liveFpsKits = new Map<string, LiveFpsKit>()
+
+/** v282: живой прототип FPS-кита — СКЕЛЕТНЫЙ клон (кости общие
+ *  с китом менять нельзя — клонируем SkeletonUtils). Клоны кэшируются
+ *  в player.ts (weaponModels) — здесь только сборка.
+ *  МАСШТАБ: киты в сантиметрах Sketchfab (mk23: 62 м «длины») —
+ *  клон сжимается до табличной длины оружия (weaponLength), поза
+ *  автора сохраняется (масштаб на корне клона, кости внутри) */
+export function liveFpsClone(id: string): THREE.Group | null {
+  const kit = liveFpsKits.get(id)
+  if (!kit) return null
+  const g = cloneSkinned(kit.scene) as THREE.Group
+  // нормировка: габарит клона → длина оружия (dupe-защита при
+  // повторном клонировании: масштаб уже применён к прототипу?)
+  const L = weaponLength(id)
+  g.updateMatrixWorld(true)
+  const bb = new THREE.Box3().setFromObject(g)
+  if (!bb.isEmpty()) {
+    const span = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z)
+    if (span > 0.01) {
+      const s = L / span
+      g.scale.setScalar(s)
+      // репивот: центр bbox на месте (низ чуть выше оси) — модель
+      // строилась вокруг нуля, после сжатия центр остаётся центром
+    }
+  }
+  g.userData.realGun = true
+  g.userData.animatedGun = true   // ← player.ts включает микшер
+  g.userData.fpsGun = true
+  g.userData.liveFps = true       // v282: позиционирование «как автор»
+  return g
+}
+
+/** v282: есть ли живой кит у ствола */
+export function hasLiveFpsKit(id: string): boolean {
+  return liveFpsKits.has(id)
+}
+
+/** v282: у 5 китов (colt/g17/p250/romero/scarh) JSON-чанк GLB несёт
+ *  хвост после корневой '}' («Extra data», конвертация Sketchfab) —
+ *  GLTFLoader.parse падает целиком. Чиним КАК fix_glb_v179.py: ищем
+ *  парную закрывающую скобку на верхнем уровне (учёт строк/эскейпов)
+ *  и пересобираем GLB с обрезанным JSON-чанком (BIN не трогаем). */
+export function trimGlbJsonTail(buf: ArrayBuffer): ArrayBuffer {
+  const dv = new DataView(buf)
+  if (buf.byteLength < 20 || dv.getUint32(0, true) !== 0x46546C67) return buf   // 'glTF'
+  const jsonLen = dv.getUint32(12, true)
+  const jsonStart = 20
+  const jsonEnd = jsonStart + jsonLen
+  if (jsonEnd > buf.byteLength) return buf
+  const bytes = new Uint8Array(buf, jsonStart, jsonLen)
+  // быстрый путь: валидный JSON без хвоста — не трогаем
+  let depth = 0, end = -1, inStr = false, esc = false
+  for (let i = 0; i < bytes.length; i++) {
+    const ch = bytes[i]
+    if (esc) { esc = false; continue }
+    if (ch === 0x5C) { esc = true; continue }        // '\\'
+    if (ch === 0x22) { inStr = !inStr; continue }     // '"'
+    if (inStr) continue
+    if (ch === 0x7B) depth++                          // '{'
+    else if (ch === 0x7D) {                           // '}'
+      depth--
+      if (depth === 0) { end = i; break }
+    }
+  }
+  if (end < 0) return buf                             // скобка не найдена
+  // v282-2: JSON-чанк ПАДДИНГУЕТСЯ пробелами до кратности 4 —
+  // mark23: '}' на 59578 + ' ' = 59580. Хвост есть ТОЛЬКО если после
+  // скобки идут НЕ-пробельные байты (реальный мусор Sketchfab)
+  let hasTail = false
+  for (let i = end + 1; i < bytes.length; i++) {
+    const b = bytes[i]
+    if (b !== 0x20 && b !== 0x0A && b !== 0x0D && b !== 0x09) { hasTail = true; break }
+  }
+  if (!hasTail) return buf                             // паддинг, не хвост
+  const cleanLen = end + 1
+  // пересборка: header(12) + JSON-чанк(8+cleanLen+pad) + остальное как было
+  const pad = (4 - (cleanLen % 4)) % 4
+  const total = 12 + 8 + cleanLen + pad + (buf.byteLength - jsonEnd)
+  const out = new Uint8Array(total)
+  const odv = new DataView(out.buffer)
+  odv.setUint32(0, 0x46546C67, true)
+  odv.setUint32(4, dv.getUint32(4, true), true)      // версия
+  odv.setUint32(8, total, true)
+  // v282-3: layout GLB = [12:16] ДЛИНА чанка, [16:20] ТИП 'JSON'
+  // (было переставлено — 'JSON content not found')
+  odv.setUint32(12, cleanLen + pad, true)            // длина
+  odv.setUint32(16, 0x4E4F534A, true)                // тип 'JSON'
+  out.set(bytes.subarray(0, cleanLen), 20)
+  for (let i = 0; i < pad; i++) out[20 + cleanLen + i] = 0x20  // пробелы
+  out.set(new Uint8Array(buf, jsonEnd, buf.byteLength - jsonEnd), 20 + cleanLen + pad)
+  return out.buffer
+}
+
+// ------------------------------------------------------------
+// v284 «ПРИ ВЫСТРЕЛЕ ВСЁ АНИМАЦИИ РАЗОМ» (жалоба игрока): у 10
+// китов Blender ОДИН мега-клип «Scene»/«Take 001»/«b_FrameAction»/
+// «ScarH_Rig» — весь таймлайн автора (достать+осмотр+выстрел+
+// спрятать, 5-10 с) в одном клипе. player.ts играл его при выстреле
+// с timeScale = duration/0.45 (у 8-секундного ×17.8) — игрок видел
+// мелькание ВСЕГО блока разом. Плюс фильтр isWanted пропускал
+// нежелательные клипы AWP (dropped/holstered/inventory_icon/
+// lookat*/crouch_deploy). Лечение: filterGunClips — полный конвейер
+// подготовки клипов кита (вынесен из buildLiveFpsKit, чтобы
+// Node-скрипт scripts/v284_anim_check.mjs гонял РОВНО игровую
+// логику на реальных GLB).
+// ------------------------------------------------------------
+
+/** v284: имя клипа — «нежелательное»? Юзер просил ТОЛЬКО стрельбу
+ *  и перезарядку: ходьба/бег/прыжок/осмотр/достать/спрятать и
+ *  служебные клипы AWP (dropped/holstered/inventory_icon/lookat/
+ *  crouch_deploy/firemode/unequip/aim_in/aim_out/idle_2/additive)
+ *  выбрасываются; + аббревиатуры romero: 2hrAi=Idle, 2hrEq=Equip,
+ *  2hrJa=Jump, 2hrUn=Unequip (остаются только 2hrAt и 2hrRe) */
+export function gunClipIsWanted(nm: string): boolean {
+  const l = nm.toLowerCase()
+  if (/walk|run|jog|jump|sprint|inspect|draw|equip|hide|idle|aim|not_|dropped|holstered|inventory|lookat|deploy|crouch|firemode|unequip|additive|2hr(ai|eq|ja|un)/.test(l)) {
+    return false
+  }
+  return true
+}
+
+/** v284: мега-клип автора Blender — «всё в одном» (достать+осмотр+
+ *  выстрел+спрятать одним таймлайном: 'Scene'/'Take 001'/
+ *  'b_FrameAction'/'ScarH_Rig', 5-10 с). Порог 1.0 с: всё, что
+ *  длиннее выстрела и не перезарядка, — кандидат на вырезание
+ *  fire-окна (перезарядку НЕ режем — её растягивает player.ts
+ *  на окно перезарядки, это уже работает) */
+export function isMegaGunClip(clip: THREE.AnimationClip): boolean {
+  if (clip.duration <= 1.0) return false
+  if (/reload|reloat|unload/i.test(clip.name)) return false
+  return true
+}
+
+/** v284: вырезать из мега-клипа окно ВЫСТРЕЛА (рывок затвора).
+ *  Алгоритм: таймлайн бьётся на окна по 0.1 с, в каждом окне
+ *  считается суммарная дельта движения по всем трекам позиций и
+ *  кватернионов (для кватернионов — угол между соседними ключами,
+ *  для позиций — метры), берётся окно с МАКСИМАЛЬНОЙ скоростью —
+ *  это и есть рывок затвора (выстрел). Вырезается окно
+ *  [peak−0.15, peak+0.35] (клампится в границы клипа) через
+ *  THREE.AnimationClip.subclip (fps=30, секунды → кадры).
+ *  Пустой/кривой субклип → null (fallback: оставить весь клип).
+ *  Треки scale/morph не участвуют: «дыхание» корня на окне 0.5 с
+ *  не влияет, а морфы авторы не анимируют. */
+export function extractFireSubclip(clip: THREE.AnimationClip): THREE.AnimationClip | null {
+  const WIN = 0.1
+  const nWin = Math.max(1, Math.floor(clip.duration / WIN))
+  const score = new Float64Array(nWin)
+  for (const tr of clip.tracks) {
+    const nm = tr.name.toLowerCase()
+    const isPos = nm.endsWith('.position')
+    const isQuat = nm.endsWith('.quaternion')
+    if (!isPos && !isQuat) continue
+    const t = tr.times, v = tr.values
+    for (let i = 0; i + 1 < t.length; i++) {
+      const w = Math.floor(t[i] / WIN)
+      if (w < 0 || w >= nWin) continue
+      if (isPos) {
+        const dx = v[(i + 1) * 3] - v[i * 3]
+        const dy = v[(i + 1) * 3 + 1] - v[i * 3 + 1]
+        const dz = v[(i + 1) * 3 + 2] - v[i * 3 + 2]
+        score[w] += Math.sqrt(dx * dx + dy * dy + dz * dz)
+      } else {
+        let dot = 0
+        for (let k = 0; k < 4; k++) dot += v[i * 4 + k] * v[(i + 1) * 4 + k]
+        score[w] += 2 * Math.acos(Math.min(1, Math.abs(dot)))   // рад
+      }
+    }
+  }
+  let peak = -1, best = -1
+  for (let w = 0; w < nWin; w++) if (score[w] > best) { best = score[w]; peak = w }
+  if (peak < 0 || best <= 1e-6) return null
+  const peakT = peak * WIN + WIN / 2
+  const t0 = Math.max(0, peakT - 0.15)
+  const t1 = Math.min(clip.duration, peakT + 0.35)
+  if (t1 - t0 < 0.2) return null
+  // r186: AnimationClip.subclip ЕСТЬ в three.core.js, но НЕ
+  // экспортируется из пакета 'three' (main/module не включают его) —
+  // режем клип сами: ключи в [t0, t1] + сдвиг на t0, duration = окно
+  const tracks: THREE.KeyframeTrack[] = []
+  for (const tr of clip.tracks) {
+    const vs = (tr as THREE.KeyframeTrack).getValueSize()
+    const times: number[] = []
+    const values: number[] = []
+    for (let j = 0; j < tr.times.length; j++) {
+      const tt = tr.times[j]
+      if (tt < t0 || tt > t1) continue
+      times.push(tt - t0)
+      for (let k = 0; k < vs; k++) values.push(tr.values[j * vs + k])
+    }
+    if (times.length === 0) continue
+    const nt = tr.clone()
+    nt.times = new Float32Array(times)
+    nt.values = new Float32Array(values)
+    tracks.push(nt)
+  }
+  if (tracks.length === 0) return null
+  const sub = new THREE.AnimationClip(clip.name + '_fire', t1 - t0, tracks)
+  if (!(sub.duration > 0.05)) return null
+  // «живость»: хотя бы у одного трека позиций/кватернионов ≥2 ключа
+  // внутри окна (иначе анимации в субклипе нет)
+  let alive = 0
+  for (const tr of sub.tracks) {
+    const nm = tr.name.toLowerCase()
+    if ((nm.endsWith('.position') || nm.endsWith('.quaternion')) && tr.times.length >= 2) alive++
+  }
+  return alive > 0 ? sub : null
+}
+
+/** v284: полный конвейер подготовки клипов live-кита:
+ *  1) isWanted-фильтр (gunClipIsWanted) — выбросить walk/run/
+ *     inspect/draw/dropped/holstered/... — остаётся только
+ *     стрельба/перезарядка;
+ *  2) нормализация: сдвиг таймлайна каждого клипа, чтобы первый
+ *     ключ был на t=0 (у китов Blender ключи начинаются с 3-4 с —
+ *     микшер до этого стоит в bind-позе; clone() — исходник не
+ *     трогаем);
+ *  3) мега-клипы (isMegaGunClip) заменить вырезанным fire-субклипом
+ *     (extractFireSubclip); ПОЛНЫЙ клип не оставляем — юзер просил
+ *     только стрельбу/перезарядку. Субклип пуст/крив → fallback:
+ *     весь клип (player.ts ужмёт его timeScale). */
+export function filterGunClips(animations: THREE.AnimationClip[]): THREE.AnimationClip[] {
+  const kept = animations.filter(c => gunClipIsWanted(c.name))
+  const src = kept.length > 0 ? kept : animations
+  const out: THREE.AnimationClip[] = []
+  for (const c of src) {
+    let clip = c
+    let minT = Infinity
+    for (const tr of clip.tracks) if (tr.times.length > 0) minT = Math.min(minT, tr.times[0])
+    if (isFinite(minT) && minT > 0.001) {
+      const shift = clip.clone()
+      for (const tr of shift.tracks) {
+        for (let i = 0; i < tr.times.length; i++) tr.times[i] -= minT
+        tr.validate()
+      }
+      clip = shift
+    }
+    if (isMegaGunClip(clip)) {
+      const sub = extractFireSubclip(clip)
+      if (sub) clip = sub
+    }
+    out.push(clip)
+  }
+  return out
+}
+
+/** v285 «МЫЛЬНЫЙ ЛУТ НА ЗЕМЛЕ»: anisotropy оружейных карт. Вьюмодель
+ *  стоит вплотную к камере — ей хватает дефолтного anisotropy=1, но лут
+ *  на земле виден под ОСТРЫМ углом: без анизотропной фильтрации mip-цепочка
+ *  размывает текстуру в кашу уже с нескольких метров (читается как
+ *  «пиксельный/мыльный/низкокачественный»). 8 — безопасный уровень для
+ *  массовых GPU (WebGLTextures сам клампит к maxAnisotropy рендерера).
+ *  Ставится на карты ЖИВОГО кита и запечённого прототипа после парса —
+ *  до первой загрузки текстуры в GPU. */
+const GUN_TEX_ANISOTROPY = 8
+function applyGunTextureAnisotropy(root: THREE.Object3D): void {
+  root.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) return
+    const mats = (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshPhongMaterial[]
+    for (const mat of mats) {
+      if (!mat) continue
+      for (const t of [mat.map, mat.emissiveMap, mat.normalMap]) {
+        if (t) t.anisotropy = GUN_TEX_ANISOTROPY
+      }
+    }
+  })
+}
+
+/** v282: собрать FPS-кит ЖИВЫМ (без запечки). Возвращает прототип
+ *  или null (тогда фолбэк — запечённый bakeFpsGun). */
+async function buildLiveFpsKit(id: string, buf: ArrayBuffer): Promise<boolean> {
+  try {
+    const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+      getGLTFLoader().parse(trimGlbJsonTail(buf), '', g => resolve(g), e => reject(e))
+    })
+    const scene = gltf.scene as THREE.Group
+    // v283 «БЕЗ РУК» (репорт: «сделай так чтобы я исходные руки оружия
+    // не видел»): руки-меши кита СКРЫВАЮТСЯ (visible=false — скелет и
+    // клипы не трогаем: анимация оружия остаётся живой, руки просто
+    // не рисуются). Матчер — тот же, что у запечённого пути v90
+    scene.traverse(o => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      const rawMats = (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]
+      if (FPS_HANDS_NODE.test(m.name) || fpsHandsMat(m.name) || rawMats.some(mat => fpsHandsMat(mat?.name ?? ''))) {
+        m.visible = false
+        m.userData.handsMesh = true
+      }
+      m.material = rawMats.map(std => {
+        const phong = new THREE.MeshPhongMaterial({
+          name: std?.name ?? '',   // v282-3: имя исходника (матчеры рук/ствола)
+          map: std?.map ?? null,
+          color: std?.color ? std.color.clone() : new THREE.Color(0xffffff),
+          emissive: std?.emissive ? std.emissive.clone() : new THREE.Color(0),
+          shininess: 18,
+          specular: new THREE.Color(0x1a1a1a),
+          transparent: !!std?.transparent,
+          opacity: std?.opacity ?? 1,
+          alphaTest: std?.alphaTest ?? 0,
+          side: THREE.FrontSide,
+        })
+        return phong
+      })
+      if (Array.isArray(m.material) && m.material.length === 1) m.material = m.material[0]
+      m.castShadow = false
+      m.receiveShadow = false
+      m.frustumCulled = false   // скиннинг: bbox bind-позы не всегда верен
+    })
+    // v285: карты живого кита — с anisotropy (лут на земле под углом)
+    applyGunTextureAnisotropy(scene)
+    // клипы — в общий пул animGunClips (контракт player.ts);
+    // v284 «ПРИ ВЫСТРЕЛЕ ВСЁ РАЗОМ» (жалоба игрока): полный конвейер
+    // подготовки вынесен в filterGunClips — isWanted-фильтр
+    // (walk/run/inspect/draw/dropped/holstered/... выбрасываются),
+    // мега-клипы Blender («Scene» 5-10 с — весь блок автора разом)
+    // заменяются fire-субклипом ~0.5 с, нормализация «первый ключ
+    // на t=0». Логика проверяется scripts/v284_anim_check.mjs.
+    const clips = filterGunClips(gltf.animations)
+    liveFpsKits.set(id, { scene, clips })
+    if (clips.length > 0) animGunClips.set(id, clips)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -1907,13 +2600,23 @@ function fpsHandsMat(nm: string): boolean {
   // v89-матчер ^material$ выкидывал ствол → в вьюмодели
   // оставались обломки Sights/Low, span дрейфовал до 6.9 м —
   // репорт «ствол вплотную к лицу»
-  return /(^|[^a-z])hand([^a-z]|$)|glove|cloths|watch|^arms$|sleeve|^background$|^organic$|^textura$|arm-diff|sleeve-diff|^body$/i.test(nm)
+  // v236: киты v234 снова пришли со скинами и руками: 'Hands_Mat'
+  // (SCAR-H) во множественном числе — «hand» отдельным словом его не
+  // ловил, растопыренные на 36 м руки задавали габарит и сжимали ствол
+  // в 36 раз; 'Combat_Online_2_arms' — руки «Ромео»
+  return /(^|[^a-z])hands?([^a-z]|$)|glove|cloths|watch|^arms?$|(^|[^a-z])arms([^a-z]|$)|sleeve|^background$|^organic$|^textura$|arm-diff|sleeve-diff|^body$|bf3_|_bf3|perchatka/i.test(nm)
+    // v285: +bf3_/perchatka — руки новых китов v283 (tt43: меши
+    // 'BF3_Tex_0011_1.dds_0' — руки BF3-стиля, материал без слов
+    // hand/arm; aks74: 'perchatka' = «перчатка» в транслите) без этих
+    // слов утекали бы в НАЗЕМНЫЙ ЛУТ (bake-путь v285)
 }
 /** v89/v90: узел рук FPS-комплекта (имя экспорта автора
  *  m16a2/aug/remington — 7436 вершин bind-позы рук) */
 const FPS_HANDS_NODE = /^Object_67$/
 
-/** v88: запечь скиннинг в вершины (bind-поза) — позиции деталей
+/** v88: запечь скиннинг в вершины (поза скелета из файла — ровно то, что
+ *  рисует рендер и что было в статических файлах до v234) — позиции
+ *  деталей
  *  (ствол/затвор/магазин) живут НА КОСТЯХ: локальная геометрия
  *  ~ноль (AWP: 0.01x0.03x0.00 по вершинам!). После печки вершины
  *  содержат СБОРКУ, mw узла становится identity для рендера —
@@ -1940,7 +2643,7 @@ function bakeSkinIntoVertices(mesh: THREE.SkinnedMesh) {
     const bz = bm[2] * vx + bm[6] * vy + bm[10] * vz + bm[14]
     let wx = 0, wy = 0, wz = 0, ws = 0
     for (let k = 0; k < 4; k++) {
-      const w = sw.array[i * 4 + k]
+      const w = k === 0 ? sw.getX(i) : k === 1 ? sw.getY(i) : k === 2 ? sw.getZ(i) : sw.getW(i)
       if (w <= 0) continue
       const bi = si.array[i * 4 + k]
       const b = bones[bi]
@@ -1964,18 +2667,129 @@ function bakeSkinIntoVertices(mesh: THREE.SkinnedMesh) {
   posA.needsUpdate = true
 }
 
+/** v236 «КВАНТОВАННЫЕ КИТЫ»: v234 пережал комплекты вьюмоделей с
+ *  KHR_mesh_quantization — у 9 из 15 (АКМ/М416/AUG/L1A1/SCAR-H/UZI/
+ *  Ромео/P92/G17) позиции лежат как Int16 normalized, настоящий
+ *  масштаб несёт узел. Запечка читала «сырые» целые (сэмплы
+ *  ориентации выходили в 32767 раз больше) и писала float обратно
+ *  в Int16-массив — тело схлопывалось в точку (габарит 0/0/0),
+ *  нормали тем же путём резались до −1/0/1. Позиции и нормали
+ *  переводятся в Float32 ДО всех запечек; uv не трогаем — их
+ *  шейдер денормализует сам */
+function dequantizeGeometry(mesh: THREE.Mesh) {
+  const g = mesh.geometry
+  for (const key of ['position', 'normal']) {
+    const a = g.attributes[key]
+    if (!a || (a.array instanceof Float32Array && !a.normalized)) continue
+    const f = new Float32Array(a.count * 3)
+    for (let i = 0; i < a.count; i++) {
+      f[i * 3] = a.getX(i)
+      f[i * 3 + 1] = a.getY(i)
+      f[i * 3 + 2] = a.getZ(i)
+    }
+    g.setAttribute(key, new THREE.BufferAttribute(f, 3))
+  }
+  g.boundingBox = null
+  g.boundingSphere = null
+}
+
+/** v238 «ПАТРОНЫ У ДУЛА» (UZI): у оригинального uzi_fps.glb перед
+ *  дулом висит гроздь из 13 летящих патронов (поза модели автора —
+ *  тянулась во вьюмодель, на землю v236 и в руки стрелков v237).
+ *  Меш «UZI_UZI Magazine and Bullet_0» содержит магазин (1668 верш.)
+ *  и патроны (285-1146 верш. каждый) как отдельные связные острова.
+ *  Патроны — ВСЕ мелкие острова ≤1200 вершин; магазин и крупные части
+ *  остаются. Работает и для неиндексированной геометрии (связность
+ *  через хэш позиций). Вызывается ДО замера ориентации — иначе
+ *  патроны растягивали span нормировки (0.55 м вместо оружия 0.33) */
+function stripUziBullets(g: THREE.BufferGeometry): void {
+  const pos = g.attributes.position as THREE.BufferAttribute
+  if (!pos || pos.count < 9) return
+  const n = pos.count
+  const parent = new Int32Array(n)
+  // карта «позиция → представитель»: вершины треугольников
+  // дублируются точно, округление до 1e-5 их склеивает
+  const keyOf = new Map<string, number>()
+  for (let i = 0; i < n; i++) {
+    const k = pos.getX(i).toFixed(5) + ',' + pos.getY(i).toFixed(5) + ',' + pos.getZ(i).toFixed(5)
+    const ex = keyOf.get(k)
+    if (ex === undefined) { keyOf.set(k, i); parent[i] = i }
+    else parent[i] = ex
+  }
+  const find = (x: number): number => {
+    while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] }
+    return x
+  }
+  const triCount = g.index ? g.index.count : n
+  const idxAt = (t: number): number => (g.index ? g.index.getX(t) : t)
+  for (let t = 0; t + 2 < triCount; t += 3) {
+    const a = find(idxAt(t)), b = find(idxAt(t + 1)), c = find(idxAt(t + 2))
+    if (a !== b) parent[a] = b
+    if (b !== c) parent[b] = c
+  }
+  // остров ≤1200 вершин — патрон (магазин 1668, корпус крупнее)
+  const drop = new Uint8Array(n)
+  const compCnt = new Map<number, number>()
+  for (let i = 0; i < n; i++) {
+    const r = find(i)
+    compCnt.set(r, (compCnt.get(r) ?? 0) + 1)
+  }
+  for (let i = 0; i < n; i++) if ((compCnt.get(find(i)) ?? 0) <= 1200) drop[i] = 1
+  // выбросить треугольники с помеченной вершиной, пересобрать атрибуты
+  const keep: number[] = []
+  if (g.index) {
+    const idx = g.index.array
+    for (let t = 0; t + 2 < idx.length; t += 3) {
+      if (drop[idx[t]] || drop[idx[t + 1]] || drop[idx[t + 2]]) continue
+      keep.push(idx[t], idx[t + 1], idx[t + 2])
+    }
+  } else {
+    for (let t = 0; t + 2 < n; t += 3) {
+      if (drop[t] || drop[t + 1] || drop[t + 2]) continue
+      keep.push(t, t + 1, t + 2)
+    }
+  }
+  if (keep.length === 0) {
+    // пустой меш: пометить как «руки» — шаг сборки его выкинет
+    g.setDrawRange(0, 0)
+    return
+  }
+  if (g.index) {
+    g.setIndex(keep)
+    return
+  }
+  // неиндексированная: сжать позицию/нормаль/uv по выжившим вершинам
+  const used = new Uint8Array(n)
+  for (const v of keep) used[v] = 1
+  for (const name of Object.keys(g.attributes)) {
+    const attr = g.attributes[name] as THREE.BufferAttribute
+    const itemSize = attr.itemSize
+    const arr = attr.array as ArrayLike<number>
+    const out = new Float32Array(keep.length * itemSize)
+    for (let k = 0; k < keep.length; k++) {
+      for (let c = 0; c < itemSize; c++) out[k * itemSize + c] = arr[keep[k] * itemSize + c]
+    }
+    g.setAttribute(name, new THREE.BufferAttribute(out, itemSize))
+  }
+}
+
 function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
   try {
     root.updateMatrixWorld(true)
-    // 0) запечь скиннинг в вершины (bind-поза): детали оружия
-    // сидят на костях (у AWP/colt локальные геометрии ~ноль);
-    // ДЛЯ РУК печём ту же bind-позу — у FPS-комплектов она и есть
-    // поза хвата оружия
+    // 0) v236: квантованные позиции и нормали → Float32
+    // (dequantizeGeometry), затем запечка скиннинга — киты v234 снова
+    // со скелетом (до v234 были статикой), собранная модель даёт только
+    // скиннинг по матрицам костей из файла. Веса u8 normalized читаются
+    // нормализованно. Без этого детали кита имеют разные масштабы
+    // (масштаб квантования спрятан в inverse-bind матрицах скелета)
     root.traverse(o => {
       const sm = o as THREE.SkinnedMesh
-      if (sm.isSkinnedMesh && sm.skeleton && sm.geometry.attributes.skinIndex) {
-        bakeSkinIntoVertices(sm)
-      }
+      if (sm.isMesh) dequantizeGeometry(sm)
+    })
+    root.updateMatrixWorld(true)
+    root.traverse(o => {
+      const sm = o as THREE.SkinnedMesh
+      if (sm.isSkinnedMesh && sm.skeleton && sm.geometry.attributes.skinIndex) bakeSkinIntoVertices(sm)
     })
     root.updateMatrixWorld(true)
 
@@ -2018,9 +2832,17 @@ function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
       m.material = conv.length === 1 ? conv[0] : conv
       m.castShadow = false
       m.receiveShadow = false
-      m.userData.wasHandMat = FPS_HANDS_NODE.test(m.name) || mats.some(mat => fpsHandsMat(mat?.name ?? ''))
+      // v238: имя исходного материала (после Phong-конверсии name теряется) —
+      // нужно для распознавания меша магазина uzi («…Magazine and Bullet»)
+      m.userData.srcMatNames = mats.map(mat => mat?.name ?? '').join('|')
+      m.userData.wasHandMat = FPS_HANDS_NODE.test(m.name) || fpsHandsMat(m.name) || mats.some(mat => fpsHandsMat(mat?.name ?? ''))
       // геометрия — НЕиндексированная для честного merge с группами
       if (m.geometry.index) m.geometry = m.geometry.toNonIndexed()
+      // v238 «ПАТРОНЫ У ДУЛА»: гроздь патронов uzi выкинуть ДО замера
+      // ориентации — иначе она растягивала span нормировки (патроны
+      // дошли ровно до −L/2, а само оружие занимало 0.32 из 0.55 м).
+      // Замер и запечка — по чистому оружию
+      if (id === 'uzi') stripUziBullets(m.geometry as THREE.BufferGeometry)
     })
     if (allMeshes.length === 0) return null
 
@@ -2102,14 +2924,38 @@ function bakeFpsGun(id: string, root: THREE.Group): THREE.Group | null {
         const n = g.attributes.position.count
         g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2))
       }
+      // v238 «ПАТРОНЫ У ДУЛА»: фильтр уже отработал на шаге 1 (до замера
+      // ориентации — см. блок над allMeshes); здесь геометрия чистая
+      if (g.attributes.position.count === 0) continue
       const mats = Array.isArray(m.material) ? m.material : [m.material]
       const mm2 = new THREE.Mesh(g, mats.length === 1 ? mats[0] : mats)
       mm2.name = m.name || 'fpsMesh'
+      // v238: маркер исходного материала (нужен пост-обработке uzi-магазина)
+      mm2.userData.srcMatNames = m.userData.srcMatNames ?? ''
       inner.add(mm2)
     }
     // v90: нормализация ЗАПЕЧЕНА в вершинах (центр cW уже вычтен
     // матрицей M) — прототип в системе «дуло −L/2, приклад +L/2»
     proto.add(inner)
+    // v238-2 «МАГАЗИН В РУКОЯТЬ»: в bind-позе исходника узел магазина
+    // («UZI Mag_0713») повёрнут — после запечки магазин торчит ВВЕРХ
+    // над ресивером (верх y +0.124), а у UZI он вставлен в рукоять
+    // и смотрит ВНИЗ. Чинится ПОСЛЕ запечки, в метрической системе
+    // оружия: меш магазина (материал «…Magazine…») поворачивается на
+    // 180° вокруг продольной оси Z и опускается верхним срезом на
+    // низ ресивера (y −0.06) — как вставленный в рукоять магазин
+    if (id === 'uzi') {
+      for (const m of inner.children) {
+        const mm = m as THREE.Mesh
+        if (!mm.isMesh) continue
+        if (!/Magazine/i.test(String(mm.userData.srcMatNames ?? ''))) continue
+        mm.geometry.applyMatrix4(new THREE.Matrix4().makeRotationZ(Math.PI))
+        mm.geometry.computeBoundingBox()
+        const bb2 = mm.geometry.boundingBox!
+        const dy = -0.06 - bb2.max.y
+        mm.geometry.translate(0, dy, 0)
+      }
+    }
     proto.updateMatrixWorld(true)
     // v96 «ФЛЕШ НЕ НА ДУЛЕ» (арбитраж VLM по «Ромео»: кружок flash
     // сидел на теле, ствол продолжался дальше): геометрия китов
@@ -2176,7 +3022,26 @@ export function loadRealGuns(): Promise<boolean> {
       try {
         const r = await fetch(`/models/weapons/${FPS_GUN_FILES[id]}`)
         if (!r.ok) return
-        const proto = await buildFpsGunFromData(id, await r.arrayBuffer())
+        const buf = await r.arrayBuffer()
+        // v282 «ЖИВЫЕ АНИМАЦИИ»: сначала живой кит (скины+клипы+руки
+        // автора); не распарсился — запечённый статический фолбэк v88
+        if (await buildLiveFpsKit(id, buf)) {
+          // v285 «ПИКСЕЛЬНЫЙ ЛУТ» (главная причина жалобы): живой кит
+          // с v282 НЕ заполнял fpsProtoCache — а текстурный лут
+          // (buildGroundGun → fpsGunProto) и стволы ботов/солдат
+          // (buildShooterGun, v237) читают ИМЕННО этот кэш. В итоге на
+          // земле навсегда оставался слитый VC-меш («пиксельный»),
+          // хотя вьюмодель была живая и текстурная. Запечённый прототип
+          // строится из того же буфера (второй парс): fpsInner с картами
+          // в системе «дуло −L/2, центр 0» — лут и стрелки снова
+          // текстурные. Цена: копия карт кита в VRAM и лишний парс
+          // на старте (параллельно, ~секунды).
+          const baked = await buildFpsGunFromData(id, buf)
+          if (baked) fpsProtoCache.set(id, baked)
+          ok++
+          return
+        }
+        const proto = await buildFpsGunFromData(id, buf)
         if (!proto) return
         fpsProtoCache.set(id, proto)
         ok++

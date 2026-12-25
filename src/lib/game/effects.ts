@@ -141,11 +141,14 @@ export class EffectsSystem {
   // ------------------------------------------------------------
   // Трассер: быстрый светящийся «штрих», летящий от дула к цели
   // ------------------------------------------------------------
-  spawnTracer(from: THREE.Vector3, to: THREE.Vector3) {
+  spawnTracer(from: THREE.Vector3, to: THREE.Vector3, speed = 400) {
     if (this.bullets.length >= MAX_BULLETS) return
     const dir = to.clone().sub(from)
     const dist = dir.length()
     if (dist < 1) return
+    // v260 «БАЛЛИСТИКА»: скорость трассера = bulletSpeed оружия
+    // (АКМ 700 м/с, М16 900, дробовик 320) — раньше всегда 400:
+    // винтовочные пули летели «лениво» наравне с пистолетными
     dir.divideScalar(dist)
     const streak = Math.min(10, dist * 0.5)
     const mesh = new THREE.Mesh(this.bulletGeo, this.bulletMat)
@@ -155,7 +158,7 @@ export class EffectsSystem {
     this.scene.add(mesh)
     this.bullets.push({
       mesh, dir,
-      speed: 400,
+      speed: Math.max(60, speed),
       remain: dist - streak / 2,
     })
   }

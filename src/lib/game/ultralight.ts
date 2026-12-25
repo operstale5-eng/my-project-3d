@@ -27,6 +27,10 @@ import { dynamicColliders, resolveCollisions, type Collider } from './physics'
 import type { PlayerController } from './player'
 import { GameAudio } from './audio'
 
+// v252: переиспользуемые объекты для вращения модельного винта
+const _qSpin = new THREE.Quaternion()
+const _axisY = new THREE.Vector3(0, 1, 0)
+
 export const TRIKE = {
   /** стоянка: юг ВПП «БЕРЁЗА», СЕВЕРНЕЕ разбитого Ан-2 (тот — на
    * оси полосы в z −40..−4): разбег на север к торцу «36», 117 м
@@ -54,8 +58,17 @@ export const TRIKE = {
   crashDmg: 85,         // пилоту при катастрофе (плюс взрыв вокруг)
   hardDmgK: 4.5,        // жёсткая посадка: |vy|·K (без взрыва)
   exitSide: 2.0,        // шаг вбок при высадке
-  seatH: 0.58,          // сиденье над декой тележки
-  eyeH: 1.15,           // глаз пилота над декой (низкая посадка)
+  seatZ: 1.085,         // v267: ЦЕНТР сиденья HM Airplane (пруф
+                        // v267_ikar_seat.js: SidSpine_Seat_0 центр
+                        // z=1.085 м) — раньше 0.55: пилот висел на
+                        // 0.5 м ПОЗАДИ сиденья за спинкой (репорт
+                        // «меня чуть вперёд, а то я всё ещё за
+                        // сиденьем»); 0.55 было от СТАРОЙ тележки
+  seatH: 0.78,          // v268 УТОЧНЕНИЕ по дампу GLB: SidSpine
+                        // bbox y=[0.31..1.49] — сидушку несёт нижняя
+                        // половина меша, таз пилота на ~0.78; при 0.9
+                        // (v267) пилот нависал над сиденьем на 15 см
+  eyeH: 1.75,           // v267: глаз над декой (сиденье ~0.8 + торс)
 }
 
 export interface TrikeHooks {
@@ -79,6 +92,58 @@ function buildTrike(hi: boolean): { group: THREE.Group; prop: THREE.Group; wing:
   const rubber = new THREE.MeshLambertMaterial({ color: 0x1d1f22 })
   const cloth = new THREE.MeshLambertMaterial({ color: 0xd8641e, side: THREE.DoubleSide })  // оранжевое полотно
   const cloth2 = new THREE.MeshLambertMaterial({ color: 0xe8e2d4, side: THREE.DoubleSide }) // светлые вставки
+  // v195 «HQ ИКАР»: фото-текстура паруса — как у парашютного купола
+  // v58: ткань в ячейках, швы-полосы, лого «ИКАР» у носа. Дешёвая
+  // (один canvas 512), но читается вблизи как настоящая дакроновая
+  // ткань, а не однотонный пластик.
+  const sailCanvas = document.createElement('canvas')
+  sailCanvas.width = sailCanvas.height = 512
+  {
+    const sc = sailCanvas.getContext('2d')!
+    // база: оранжевый дакрон с лёгкой зернистостью ткани
+    const grad = sc.createLinearGradient(0, 0, 512, 512)
+    grad.addColorStop(0, '#e06a1e'); grad.addColorStop(0.5, '#d8641e'); grad.addColorStop(1, '#c95a17')
+    sc.fillStyle = grad; sc.fillRect(0, 0, 512, 512)
+    // зерно ткани (диагональный плетёный паттерн)
+    sc.globalAlpha = 0.07
+    for (let i = -512; i < 512; i += 3) {
+      sc.strokeStyle = i % 6 === 0 ? '#ffffff' : '#000000'
+      sc.beginPath(); sc.moveTo(i, 0); sc.lineTo(i + 512, 512); sc.stroke()
+    }
+    sc.globalAlpha = 1
+    // швы-полосы (панели сшитого паруса) поперёк потока
+    for (let y = 42; y < 512; y += 84) {
+      sc.fillStyle = 'rgba(120,50,10,0.45)'; sc.fillRect(0, y - 2, 512, 4)
+      sc.fillStyle = 'rgba(255,220,180,0.25)'; sc.fillRect(0, y + 2, 512, 2)
+    }
+    // светлые вставки-полосы вдоль размаха (стиль спорт-дельт)
+    sc.fillStyle = 'rgba(238,232,216,0.85)'
+    sc.fillRect(0, 0, 512, 26)
+    sc.fillRect(0, 252, 512, 20)
+    // лого «ИКАР» у носа (читается с земли)
+    sc.save()
+    sc.translate(256, 140); sc.rotate(-0.04)
+    sc.font = '900 54px system-ui, sans-serif'
+    sc.textAlign = 'center'
+    sc.fillStyle = 'rgba(255,255,255,0.92)'
+    sc.fillText('ИКАР', 0, 0)
+    sc.fillStyle = 'rgba(60,20,0,0.35)'
+    sc.fillText('ИКАР', 2, 2)
+    sc.restore()
+    // потёртости по кромке
+    sc.globalAlpha = 0.12
+    for (let i = 0; i < 40; i++) {
+      sc.fillStyle = '#803c0c'
+      sc.beginPath()
+      sc.arc(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 6, 0, Math.PI * 2)
+      sc.fill()
+    }
+    sc.globalAlpha = 1
+  }
+  const sailTex = new THREE.CanvasTexture(sailCanvas)
+  sailTex.colorSpace = THREE.SRGBColorSpace
+  sailTex.anisotropy = 4
+  const clothHQ = new THREE.MeshLambertMaterial({ map: sailTex, side: THREE.DoubleSide })
   const box = new THREE.BoxGeometry(1, 1, 1)
 
   // ---- киль-рама: центральная балка тележки (нос +Z) ----
@@ -199,7 +264,20 @@ function buildTrike(hi: boolean): { group: THREE.Group; prop: THREE.Group; wing:
       halfSail.lineTo(0, -2.35)           // килевой хвост
       halfSail.closePath()
       const hg = new THREE.ExtrudeGeometry(halfSail, { depth: 0.13, bevelEnabled: false })
-      const hm = new THREE.Mesh(hg, cloth)
+      // v195 HQ: UV по плану XY (0..1) — текстура ткани ляжет вдоль
+      // размаха, швы поперёк потока (ExtrudeGeometry даёт UV в
+      // координатах шейпа — нормируем в 0..1 по bbox)
+      const pos = hg.getAttribute('position')
+      const huv = hg.getAttribute('uv')
+      let mnx = 9, mxx = -9, mny = 9, mxy = -9
+      for (let i = 0; i < pos.count; i++) {
+        mnx = Math.min(mnx, pos.getX(i)); mxx = Math.max(mxx, pos.getX(i))
+        mny = Math.min(mny, pos.getY(i)); mxy = Math.max(mxy, pos.getY(i))
+      }
+      for (let i = 0; i < huv.count; i++) {
+        huv.setXY(i, (pos.getX(i) - mnx) / (mxx - mnx), (pos.getY(i) - mny) / (mxy - mny))
+      }
+      const hm = new THREE.Mesh(hg, clothHQ)
       hm.rotation.x = Math.PI / 2         // план XY → горизонт (нос +Z)
       hm.position.set(s * 0.06, 0.07, 0)
       hm.castShadow = hi
@@ -247,6 +325,9 @@ function buildTrike(hi: boolean): { group: THREE.Group; prop: THREE.Group; wing:
 export class TrikeSystem {
   private group: THREE.Group
   private prop: THREE.Group
+  /** v252: модельный винт HM (нода внутри иерархии GLB) + её базовый кватернион */
+  private modelProp: THREE.Object3D | null = null
+  private modelPropBaseQ: THREE.Quaternion | null = null
   private wing: THREE.Group
   private halo: THREE.Mesh
   private collider: Collider
@@ -280,6 +361,76 @@ export class TrikeSystem {
     this.collider = { kind: 'box', cx: 0, cz: 0, y0: 0, y1: 0, hx: 1.0, hz: 1.6 }
     dynamicColliders.push(this.collider)
     this.place()
+    // v250 «HM AIRPLANE» (выбор юзера, Gajk.Mv CC-BY): модель
+    // ЗАМЕНЯЕТ процедурную тележку+крыло «ИКАРА».
+    // v252 ФИКС «ЛЕТИТ/ЕДЕТ БОКОМ» (репорт юзера): контакт-лист
+    // показал — модель носом В +Z (кабина и переднее колесо у
+    // стрелки +Z, пропеллер сзади). v250 крутила holder на −90° по
+    // «нос −X» из старого пруфа — нос уходил в −Z, аппарат летел
+    // боком. Поворот снят. Модельным винтом (нода Vertuj) крутим
+    // вместо процедурного: он снят вместе с тележкой.
+    // Крен крыла: wing.rotation.z применяется к обёртке модели.
+    void (async () => {
+      try {
+        const { getGLTFLoader } = await import('./gltfLoaders')
+        // v253: до подмены СТАРАЯ тележка скрыта (ни кадра процедурного
+        // дельталёта); в колбэке — модель уже загружена, конструктор
+        // гарантированно отработал.
+        getGLTFLoader().load('/models/vehicles/hm_airplane.glb', g => {
+          if (this.destroyed) return
+          this.group.visible = false
+          const bb = new THREE.Box3().setFromObject(g.scene)
+          const sz = bb.getSize(new THREE.Vector3())
+          const s = 8 / sz.x   // длина 8 м (дельталёт с размахом)
+          const root = new THREE.Group()
+          root.add(g.scene)
+          root.scale.setScalar(s)
+          const bb2 = new THREE.Box3().setFromObject(root)
+          const c = bb2.getCenter(new THREE.Vector3())
+          root.position.set(-c.x, -bb2.min.y, -c.z)
+          const holder = new THREE.Group()
+          holder.add(root)   // v252: без поворота — нос модели уже +Z
+          holder.traverse(o => {
+            const m = o as THREE.Mesh
+            if (!m.isMesh) return
+            m.castShadow = hi
+            // v253 ФИКС «ТУСКЛО-СЕРЫЙ МЕТАЛЛ»: у труб/каркаса в GLB
+            // metallicFactor=1 БЕЗ roughness — при зимнем свете они
+            // выглядят грязно-серыми. Штатная сталь: чуть меньше
+            // металла, заметная шероховатость.
+            const mat = m.material as THREE.MeshStandardMaterial
+            if (mat && mat.isMeshStandardMaterial && mat.metalness >= 0.85 && (mat.roughness ?? 1) < 0.35) {
+              mat.metalness = 0.55
+              mat.roughness = 0.45
+            }
+          })
+          // v252: модельный винт (нода Vertuj*) — нода живёт ВНУТРИ
+          // иерархии модели (её трансформ −90°X от конвертации Z-up);
+          // вынимать нельзя (сломает масштаб/позицию). Крутим ПРАВЫМ
+          // домножением кватерниона вокруг ЛОКАЛЬНОЙ Y (в исходной
+          // системе автора это ось вала винта): q = base · rotY(spin)
+          const propNodes: THREE.Object3D[] = []
+          holder.traverse(o => { if (/vertuj|prop/i.test(o.name)) propNodes.push(o) })
+          const mp = propNodes[0] ?? null
+          this.modelProp = mp
+          this.modelPropBaseQ = mp ? (mp.quaternion.clone()) : null
+          // снять ВСЮ процедурную тележку ВМЕСТЕ со старым винтом:
+          // лопасти тележки торчали сквозь модель HM
+          for (const ch of [...this.group.children]) this.group.remove(ch)
+          const wingWrap = new THREE.Group()
+          wingWrap.add(holder)
+          this.group.add(wingWrap)
+          this.wing = wingWrap
+          this.group.visible = true   // v253: HM-модель на месте — показываем
+          console.log('[ikar] v252 HM Airplane: 8 м, нос +Z (боковой полёт исправлен), винт модели =', mp?.name ?? 'не найден (пруф по нодам)')
+        }, undefined, e => {
+          this.group.visible = true   // v253: фолбэк — процедурная тележка
+          console.warn('[ikar] HM GLB не встал (остался процедурный):', (e as Error).message?.slice(0, 80))
+        })
+      } catch (e) {
+        console.warn('[ikar] HM import fail:', (e as Error).message?.slice(0, 80))
+      }
+    })()
   }
 
   get pos(): THREE.Vector3 { return this.group.position }
@@ -290,7 +441,14 @@ export class TrikeSystem {
 
   /** позиция сиденья (посадка/синхронизация игрока) */
   seatPos(out: THREE.Vector3): THREE.Vector3 {
-    return out.set(this.group.position.x, this.group.position.y + TRIKE.seatH, this.group.position.z)
+    // v261: сиденье — не над центром, а СПЕРЕДИ тележки (TRIKE.seatZ),
+    // повёрнуто на курс: пилот сидит НА сидушке, а не в воздухе за ней
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw)
+    return out.set(
+      this.group.position.x + s * TRIKE.seatZ,
+      this.group.position.y + TRIKE.seatH,
+      this.group.position.z + c * TRIKE.seatZ,
+    )
   }
 
   private place() {
@@ -560,7 +718,14 @@ export class TrikeSystem {
     if (this.airborne) this.group.position.y += this.vy * dt
     // винт: обороты по газу (+ ореол-диск на полных)
     this.propT += dt * (8 + this.throttle * 65)
-    this.prop.rotation.z = this.propT
+    if (this.modelProp && this.modelPropBaseQ) {
+      // v252: винт модели — вращение вокруг ЛОКАЛЬНОЙ Y ноды (ось
+      // вала автора модели); кватернион = база · rotY(угол)
+      this.modelProp.quaternion.copy(this.modelPropBaseQ)
+        .multiply(_qSpin.setFromAxisAngle(_axisY, this.propT))
+    } else {
+      this.prop.rotation.z = this.propT
+    }
     if (this.halo) {
       const hm = this.halo.material as THREE.MeshBasicMaterial
       hm.opacity = this.throttle > 0.55 ? (this.throttle - 0.55) * 0.55 : 0
@@ -652,7 +817,9 @@ export class TrikeSystem {
   }
 
   private syncPlayer(player: PlayerController) {
-    player.pos.set(this.group.position.x, this.group.position.y + TRIKE.seatH, this.group.position.z)
+    // v261: игрок — НА СИДЕНЬЕ (seatPos со смещением вперёд по курсу),
+    // не в центре тележки позади спинки
+    this.seatPos(player.pos)
   }
 
   dispose() {
