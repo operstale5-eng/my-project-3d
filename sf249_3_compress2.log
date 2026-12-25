@@ -1,0 +1,16 @@
+[ok] fire_lookout              66.2 →   2.27 МБ tris 1000К tex≤8192 buildings/  resize simplify 0.1
+[ok] rock_snow                 60.4 →   2.11 МБ tris 777К tex≤8192 nature/  resize simplify 0.15
+[ok] snow_bush                 58.9 →   3.15 МБ tris 800К tex≤4096 nature/  resize simplify 0.15
+[ok] snow_pile                 65.6 →   1.94 МБ tris 1000К tex≤8192 nature/  resize simplify 0.12
+[ok] amanita                    6.7 →   0.32 МБ tris 11К tex≤4096 nature/  resize
+[ok] raven                    168.8 →   6.36 МБ tris 384К tex≤8192 fauna/  resize
+[ok] seagull                   83.0 →   3.53 МБ tris 224К tex≤4096 fauna/  resize
+[ok] fox_standing              41.9 →   1.72 МБ tris 659К tex≤2048 fauna/  simplify 0.15
+[ok-anim] boar_anim                 14.9 →   2.57 МБ tris 15К tex≤1 fauna/  
+[ok] drone                      7.2 →   0.41 МБ tris 65К tex≤2048 fauna/  
+[ok] snowman                    2.3 →   0.19 МБ tris 8К tex≤1024 props/  
+[ok] traffic_cones             49.0 →   1.27 МБ tris 18К tex≤4096 props/  resize
+[ok] flashlight_soviet         38.7 →   1.10 МБ tris 17К tex≤4096 items/  resize
+[ok] knife_hunting             18.3 →   1.12 МБ tris 62К tex≤2048 items/  
+[ok] landmine                   6.5 →   0.90 МБ tris 6К tex≤2048 items/  
+=== 70 с ===

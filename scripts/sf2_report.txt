@@ -1,0 +1,339 @@
+
+### A. СУЩЕСТВА
+
+1. Чайка:
+  - sketchfab.com/3d-models/seagull-v1-f3fa166ff6bd4ffe8133f6f6eed74d64 | seagull v1 | лайков 442 | вершин 116295 | ~83.0 МБ | CC-BY — лучший HQ-скан
+  - sketchfab.com/3d-models/seagulls-animated-73aed843190a4dfda55f2b65cc0f8d63 | Seagulls animated | лайков 381 | вершин 424 | ~0.4 МБ | CC-BY; анимаций 1 — анимированная стая, low-poly (вершин < 3К — как replacement только для дальних стай)
+  - sketchfab.com/3d-models/seagull-dd79fddb754f47caa3145e7d184e3e58 | Seagull | лайков 144 | вершин 5644 | ~8.2 МБ | CC-BY — средний вариант
+  - sketchfab.com/3d-models/herring-gull-cb1b6006dbb64f5ba321abf27e0f97f9 | Herring Gull | лайков 27 | вершин 24507 | ~2.6 МБ | CC-BY — фотограмметрия Herring Gull
+
+2. Ворона (HQ вместо low-poly GLB):
+  - sketchfab.com/3d-models/common-raven-ec9c0ac738fd4495af334ea2092e8d89 | Common raven | лайков 806 | вершин 192123 | ~168.8 МБ | CC0 — CC0! фотограмметрия ворона
+  - sketchfab.com/3d-models/corvus-corax-common-raven-kruk-zwyczajny-cb4ecf7a184d4ece916314516a6ec77f | Corvus corax (Common Raven) (Kruk zwyczajny) | лайков 25 | вершин 100192 | ~31.7 МБ | CC-BY — скан Corvus corax
+  - sketchfab.com/3d-models/crow-d5a9b0df4da3493688b63ce42c8a83e2 | Crow | лайков 1484 | вершин 1216 | ~10.9 МБ | CC-BY; анимаций 1 — анимированная, low-poly 1.2К вершин
+
+3. Бабочка:
+  - sketchfab.com/3d-models/animated-flying-fluttering-butterfly-loop-80f8d9a6dadc411e89ca366cb0cfb0d9 | Animated Flying Fluttering Butterfly Loop | лайков 993 | вершин 4774 | ~7.8 МБ | CC-BY; анимаций 1 — анимация полёта loop
+  - sketchfab.com/3d-models/ulysses-butterfly-1155effb97564974aa0553db3d5eed57 | Ulysses Butterfly | лайков 579 | вершин 5692 | ~4.5 МБ | CC-BY-SA; анимаций 1 — реалистичная, CC-BY-SA
+  - sketchfab.com/3d-models/psylocke-breezy-butterfly-8cbb353a590a469fa679107539496b9c | Psylocke Breezy Butterfly | лайков 381 | вершин 57783 | ~18.2 МБ | CC-BY — HQ вариант
+
+4. Олень (лучше elk_hq 4.7М):
+  - sketchfab.com/3d-models/realistic-animated-elk-3d-model-787834f9caa2474d9f1814b807c072d7 | Realistic Animated Elk 3D Model | лайков 476 | вершин 4003 | ~8.4 МБ | CC-BY; анимаций 53 — реалистичный, 53 анимации, всего 4К вершин
+  - sketchfab.com/3d-models/elk-animated-stylized-26e54fa5c1d74edba61f5c5a97c95798 | Elk Animated Stylized | лайков 162 | вершин 4003 | ~6.5 МБ | CC-BY; анимаций 53 — стилизованный, 53 анимации
+  - sketchfab.com/3d-models/day-235-massive-elk-antler-1scanaday-a224b24f8626408481c90e5fdce0f56f | Day 235: Massive elk antler - 1scanaday | лайков 164 | вершин 38429 | ~62.1 МБ | CC-BY — скан massive elk antler — рога лося
+
+5. Лиса:
+  - sketchfab.com/3d-models/stylized-fox-92c2a35e54664974b8564c674cc712da | Stylized Fox | лайков 778 | вершин 184117 | ~13.3 МБ | CC-BY
+  - sketchfab.com/3d-models/cute-fox-fad88d036f764cceb3938549ca446c89 | Cute Fox | лайков 639 | вершин 100677 | ~6.2 МБ | CC-BY
+  - sketchfab.com/3d-models/red-fox-standing-pose-realistic-3278bddb17024f3287aa374cc1e9f6f6 | Red Fox Standing Pose Realistic | лайков 64 | вершин 329966 | ~41.9 МБ | CC-BY — реалистичная стоячая поза
+
+6. Заяц:
+  - sketchfab.com/3d-models/hare-animated-948938cd237d49a9868662213fa05543 | Hare (animated) | лайков 129 | вершин 3590 | ~1.1 МБ | CC-BY; анимаций 3 — анимированный, 3 анимации
+  - sketchfab.com/3d-models/white-rabbit-c172b26caee64554b30a4da3ea734e80 | White Rabbit | лайков 101 | вершин 13116 | ~0.9 МБ | CC-BY
+  - sketchfab.com/3d-models/harkle-hare-68bd1f44762d4773a5e2e5a233380f03 | Harkle Hare | лайков 95 | вершин 30198 | ~54.0 МБ | CC-BY
+
+7. Рыба (щука):
+  - sketchfab.com/3d-models/northern-pike-esox-lucius-925bde79283242cf98b93d281259aa20 | Northern Pike (Esox lucius) | лайков 12 | вершин 64214 | ~14.6 МБ | CC-BY — Northern Pike — реалистичная щука
+  - sketchfab.com/3d-models/pike-perch-e6ff1587b7804b76b6c850e741b96907 | Pike perch | лайков 17 | вершин 72916 | ~8.9 МБ | CC-BY — судак
+  - sketchfab.com/3d-models/pike-208754914a844af0aa41df940fad709e | Pike | лайков 7 | вершин 223261 | ~34.0 МБ | CC-BY — щука, скан
+
+8. Краб:
+  - sketchfab.com/3d-models/blue-crab-6cf206cdd27c4b42a0fc439ffb2e7505 | Blue crab | лайков 430 | вершин 211533 | ~15.8 МБ | CC-BY — скан синего краба
+  - sketchfab.com/3d-models/king-crab-ba482cf822e84d11950924b79ea8ed5b | King Crab | лайков 322 | вершин 128582 | ~16.6 МБ | CC-BY
+  - sketchfab.com/3d-models/blue-crab-084c87634fab4f2bbc3a5866789014e3 | Blue crab | лайков 200 | вершин 396051 | ~50.7 МБ | CC-BY — HQ скан
+
+9. Дрон квадрокоптер:
+  - sketchfab.com/3d-models/buster-drone-294e79652f494130ad2ab00a13fdbafd | Buster Drone | лайков 2662 | вершин 16627 | ~74.0 МБ | CC-BY; анимаций 1
+  - sketchfab.com/3d-models/dji-fpv-by-sdc-high-performance-drone-d471ea8c6235457b8e131842e2cf3783 | Dji FPV by SDC -  High performance drone | лайков 1237 | вершин 242332 | ~16.1 МБ | CC-BY — DJI FPV
+  - sketchfab.com/3d-models/quadcopter-drone-ca8f0f70a1014e77a6777dc248e9bf5a | Quadcopter drone | лайков 47 | вершин 33594 | ~7.2 МБ | CC-BY — именно квадрокоптер
+
+10. Кабан/вепрь:
+  - sketchfab.com/3d-models/wild-boar-male-12f708036ee4452b96c0352acb1c6fbf | Wild Boar - Male | лайков 33 | вершин 7909 | ~14.9 МБ | CC-BY; анимаций 73 — 73 анимации
+  - sketchfab.com/3d-models/wild-boar-textured-80e5db899a484938b88b9e16251bb5a0 | Wild Boar (textured) | лайков 37 | вершин 464651 | ~55.8 МБ | CC-BY
+  - sketchfab.com/3d-models/sus-scrofa-wild-boar-dzik-euroazjatycki-bc940109e8f6436c8460ab44f1d7fd93 | Sus scrofa (Wild boar) (Dzik euroazjatycki) | лайков 46 | вершин 899308 | ~46.4 МБ | CC-BY — фотограмметрия
+
+### B. ГОРОДСКАЯ СРЕДА
+
+11. Пятиэтажка панельная:
+  - sketchfab.com/3d-models/old-residential-building-4k-dd400ed693cf416e940c5b8e3107205e | Old Residential Building [4k] | лайков 1513 | вершин 153773 | ~131.0 МБ | CC-BY — скан 4K, топ
+  - sketchfab.com/3d-models/low-poly-soviet-apartment-building-8k-05229ac1d1f94e6c8cacaad91110c602 | LOW POLY - SOVIET  APARTMENT BUILDING 8K | лайков 1128 | вершин 5278 | ~158.2 МБ | CC-BY — low-poly 8K-текстуры
+  - sketchfab.com/3d-models/soviet-panel-brutal-building-baked-deb2133873534b8ebec4c97e5c7f6c3b | Soviet Panel Brutal building (Baked) | лайков 187 | вершин 40166 | ~60.8 МБ | CC-BY — панелька с запечённым светом
+  - sketchfab.com/3d-models/brezhnev-house-brezhnevka-russian-panel-house-6449c71152c1451387094058571bc9f5 | Brezhnev House (Brezhnevka) Russian Panel House | лайков 277 | вершин 17784 | ~77.4 МБ | CC-BY — брежнёвка
+
+12. Девятиэтажка:
+  - sketchfab.com/3d-models/nine-story-building-of-the-post-soviet-33a2b2901adc4b38ab83021b0837cd10 | nine-story building of the post soviet | лайков 672 | вершин 115892 | ~129.5 МБ | CC-BY — девятиэтажка пост-совок, скан
+  - sketchfab.com/3d-models/fivestory-building-appartament-of-post-soviet-218130a3ab3c4c67baec224c214cda9c | Fivestory Building + Appartament Of Post-Soviet | лайков 384 | вершин 950070 | ~641.5 МБ | CC-BY — 5-этажка+интерьер, 950К вершин — тяжёлая
+  - sketchfab.com/3d-models/low-poly-soviet-apartment-building-8k-05229ac1d1f94e6c8cacaad91110c602 | LOW POLY - SOVIET  APARTMENT BUILDING 8K | лайков 1128 | вершин 5278 | ~158.2 МБ | CC-BY — low-poly (подходит и как 9эт с масштабом)
+
+13. Частный дом русский:
+  - sketchfab.com/3d-models/old-russian-house-857186ff54fd45ae85618c02ddd762c0 | Old russian house | лайков 433 | вершин 3474 | ~54.5 МБ | CC-BY
+  - sketchfab.com/3d-models/old-russian-house-5545835e67164fb49900a9aee589feee | Old Russian House | лайков 141 | вершин 7532 | ~82.9 МБ | CC-BY
+  - sketchfab.com/3d-models/soviet-summer-cottage-dacha-b8d2194e53ea400493d3d91eaaa156de | Soviet summer cottage (Dacha) | лайков 131 | вершин 20861 | ~40.1 МБ | CC-BY — дача
+  - sketchfab.com/3d-models/volgar-village-ea38b75764834b77b791d51d49677cf2 | Volgar Village | лайков 277 | вершин 16600 | ~9.7 МБ | CC-BY — деревня Волгар
+
+14. Деревенская изба:
+  - sketchfab.com/3d-models/traditional-russian-cabin-izba-63f35b42bf3f4b2cb8b15262d5d3b991 | Traditional Russian Cabin (Izba) | лайков 47 | вершин 2537 | ~10.4 МБ | CC-BY — традиционная изба
+  - sketchfab.com/3d-models/russian-izba-low-poly-3d-game-asset-b9b78aa1cf1c495b8f223feecebd661c | Russian Izba - Low-Poly 3D Game Asset | лайков 16 | вершин 4540 | ~4.4 МБ | CC-BY; анимаций 1 — low-poly game asset
+  - sketchfab.com/3d-models/wooden-house-with-platband-plaskinino-d2426d49006b42bd889cdbb14bc9d7d5 | Wooden house with platband Plaskinino | лайков 18 | вершин 32219 | ~23.3 МБ | CC-BY — дом с наличниками, скан
+  - sketchfab.com/3d-models/russian-stove-1132188d478c454ebd03d2001fbef089 | russian stove | лайков 99 | вершин 11526 | ~20.1 МБ | CC-BY — русская печь (интерьер избы)
+
+15. Магазин/киоск:
+  - sketchfab.com/3d-models/post-soviet-shop-asset-pack-8a7a854f35f74cf6aae9000d3a9c6ea4 | Post-Soviet Shop Asset Pack | лайков 57 | вершин 8785 | ~96.6 МБ | CC-BY — пост-советский магазин, ассет-пак
+  - sketchfab.com/3d-models/little-shop-3671181c6d744cf78e5d93725b828e82 | Little Shop | лайков 193 | вершин 16343 | ~114.6 МБ | CC-BY
+  - sketchfab.com/3d-models/kiosk-with-vegetables-957dda4e5bc940d59d58f70c72478011 | Kiosk with vegetables | лайков 12 | вершин 8195 | ~19.1 МБ | CC-BY — киоск с овощами
+  - sketchfab.com/3d-models/kiosk-43ed53eaf78c4e518b2f34010d4cd5b0 | Kiosk | лайков 85 | вершин 3081 | ~0.6 МБ | CC-BY
+
+16. Гаражи:
+  - sketchfab.com/3d-models/abandoned-soviet-garages-pack-game-ready-fcf453872c2d4cfbad12197d072fbfc4 | Abandoned Soviet Garages Pack Game-Ready | лайков 351 | вершин 5457 | ~146.3 МБ | CC-BY — советские гаражи, game-ready
+  - sketchfab.com/3d-models/abandoned-garage-block-rusty-ruined-game-ready-a1959927a98e4752bdb01b6e1f7f7d26 | Abandoned Garage Block Rusty Ruined Game-Ready | лайков 305 | вершин 4768 | ~275.5 МБ | CC-BY — ржавый гаражный блок
+
+17. Забор бетонный ПО-2:
+  - sketchfab.com/3d-models/po-2-concrete-fence-wall-triplet-4b386f118e3f4d91bb9f535c86113f63 | PO-2 concrete fence wall triplet | лайков 263 | вершин 36306 | ~250.4 МБ | CC-BY — именно ПО-2, скан
+  - sketchfab.com/3d-models/po-2-concrete-fence-wall-44a71074b609419685d29f7c19100fee | PO-2 concrete fence wall. | лайков 193 | вершин 2826 | ~38.9 МБ | CC-BY — ПО-2 секция
+  - sketchfab.com/3d-models/classic-reinforced-concrete-fence-ba665a1b019f411980f679448197fbd8 | Classic reinforced concrete fence | лайков 310 | вершин 11132 | ~56.7 МБ | CC-BY — классический ж/б забор
+  - sketchfab.com/3d-models/long-dirty-reinforced-concrete-fence-7353556221504d4fbee635f9e80c552b | Long dirty reinforced concrete fence | лайков 461 | вершин 11289 | ~111.3 МБ | CC-BY — длинный грязный ж/б забор
+
+18. Забор деревянный штакетник:
+  - sketchfab.com/3d-models/wooden-fence-free-689c4692efc347328ed0daaa07effe5e | Wooden Fence #free | лайков 459 | вершин 127861 | ~105.0 МБ | CC-BY — скан
+  - sketchfab.com/3d-models/wooden-fence-19mb-c59c953b026743e898c59e009c9811b4 | Wooden fence -19MB | лайков 265 | вершин 12824 | ~20.1 МБ | CC-BY
+  - sketchfab.com/3d-models/wooden-fence-game-ready-asset-1514b58714ba4532af673b69804a1755 | Wooden Fence (game ready asset) | лайков 281 | вершин 7300 | ~28.5 МБ | CC-BY — game ready
+
+19. ЛЭП опора:
+  - sketchfab.com/3d-models/power-line-pack-9dd9b47ae5d347cfbba1e36217cc3d07 | Power Line Pack | лайков 220 | вершин 24157 | ~46.1 МБ | CC-BY — пак опор ЛЭП
+  - sketchfab.com/3d-models/korean-power-tansmission-tower-765kv-d6d76f975e7944d48a41201adb24bb5b | Korean Power Tansmission Tower 765kV | лайков 201 | вершин 12542 | ~4.7 МБ | CC-BY — 765kV опора
+  - sketchfab.com/3d-models/power-transmission-tower-free-8170e38c60824862810c9c5a6160add6 | Power Transmission Tower (FREE) | лайков 109 | вершин 74096 | ~11.1 МБ | CC-BY
+  - sketchfab.com/3d-models/transmission-tower-72b2db5379654983a292a40a322240cd | Transmission Tower | лайков 149 | вершин 7072 | ~26.4 МБ | CC-BY
+
+20. Фонарь уличный:
+  - sketchfab.com/3d-models/street-light-lamp-spotlight-10mb-b3534b9033a24f0aad2e1f9527bd4ca8 | Street light Lamp spotlight - 10MB | лайков 579 | вершин 7300 | ~11.0 МБ | CC-BY
+  - sketchfab.com/3d-models/victorian-street-lamp-b7cebcfb4b1c4d4a97e22072800704ca | Victorian Street Lamp | лайков 1048 | вершин 84195 | ~24.3 МБ | CC-BY — викторианский, скан
+  - sketchfab.com/3d-models/street-lamp-6881aa1e84b047d79860fa9297e05e22 | Street Lamp | лайков 553 | вершин 3974 | ~5.4 МБ | CC-BY
+  - sketchfab.com/3d-models/street-lamp-winter-0436d29dd2c44b74a27d4aee5f031796 | Street Lamp Winter | лайков 60 | вершин 6802 | ~43.5 МБ | CC-BY — фонарь в снегу/льду — зимний вариант
+
+21. Остановка автобуса совковая:
+  - sketchfab.com/3d-models/old-soviet-bus-stop-fe4d132434c24e1c8447a6d1190e8c6d | Old Soviet Bus Stop | лайков 868 | вершин 2354 | ~7.9 МБ | CC-BY — Old Soviet Bus Stop — топ
+  - sketchfab.com/3d-models/bus-stop-ussr-e79f70d2e8494f55a1982bb75ab507e4 | Bus Stop USSR | лайков 489 | вершин 634 | ~72.0 МБ | CC-BY — Bus Stop USSR
+  - sketchfab.com/3d-models/soviet-bus-stop-argel-armenia-cc3125710c554ac793bf797a6039fec4 | Soviet Bus Stop - Argel, Armenia | лайков 308 | вершин 80113 | ~25.6 МБ | CC-BY — советская остановка, Армения (скан)
+  - sketchfab.com/3d-models/outdated-soviet-bus-stop-1cc322c7d98f4f7794a326fa65809fb8 | Outdated Soviet Bus Stop | лайков 125 | вершин 1900 | ~28.6 МБ | CC-BY — устаревшая советская остановка
+
+22. Радиатор/батарея:
+  - sketchfab.com/3d-models/oxford-cast-iron-radiator-smaller-version-470-cae9c196188245f0923aa298a9b1ab8c | OXFORD cast-iron radiator, smaller version (470) | лайков 123 | вершин 194876 | ~50.8 МБ | CC-BY — скан OXFORD
+  - sketchfab.com/3d-models/plain-3k-cast-iron-radiator-f100fab40964464a99103ffe53e6b8f5 | PLAIN 3K cast-iron radiator | лайков 49 | вершин 89955 | ~25.3 МБ | CC-BY — PLAIN 3K
+  - sketchfab.com/3d-models/plain-cast-iron-radiator-c797974d7e73445cb22698260e3c78ef | PLAIN cast-iron radiator | лайков 38 | вершин 132801 | ~27.2 МБ | CC-BY
+
+23. Мебель русская:
+  - sketchfab.com/3d-models/soviet-furniture-pack-lowpoly-6888ffe47ea4447ebffc6745a2a8296f | Soviet Furniture Pack (LowPoly) | лайков 289 | вершин 3479 | ~22.4 МБ | CC-BY — пак советской мебели low-poly
+  - sketchfab.com/3d-models/soviet-fridge-zil-moskva-ea1ea4d5847b4550bc58ef4107df6f94 | Soviet Fridge "ZIL Moskva" | лайков 371 | вершин 17678 | ~27.7 МБ | CC-BY — холодильник ЗИЛ
+  - sketchfab.com/3d-models/old-soviet-gas-stove-0958b0ab4e2344cc847e14355f196512 | Old Soviet Gas Stove | лайков 377 | вершин 3588 | ~53.4 МБ | CC-BY — газовая плита
+  - sketchfab.com/3d-models/post-soviet-retro-dining-asset-pack-acee1702ef954f0788943833fce961e4 | Post-Soviet Retro Dining Asset Pack | лайков 101 | вершин 12908 | ~2.7 МБ | CC-BY — пост-советский обеденный набор
+
+24. Хрущёвка интерьер/кухня:
+  - sketchfab.com/3d-models/old-soviet-fridge-minsk-12e-fa72a23139bd4f59a2cd1354e7fbf075 | Old Soviet Fridge "MINSK 12E" | лайков 86 | вершин 4294 | ~39.3 МБ | CC-BY; анимаций 1 — холодильник Минск-12Е
+  - sketchfab.com/3d-models/post-soviet-retro-dining-asset-pack-acee1702ef954f0788943833fce961e4 | Post-Soviet Retro Dining Asset Pack | лайков 101 | вершин 12908 | ~2.7 МБ | CC-BY
+  - sketchfab.com/3d-models/soviet-fridge-zil-moskva-ea1ea4d5847b4550bc58ef4107df6f94 | Soviet Fridge "ZIL Moskva" | лайков 371 | вершин 17678 | ~27.7 МБ | CC-BY
+  - sketchfab.com/3d-models/old-soviet-gas-stove-0958b0ab4e2344cc847e14355f196512 | Old Soviet Gas Stove | лайков 377 | вершин 3588 | ~53.4 МБ | CC-BY
+
+### C. ПРЕДМЕТЫ/ЛУТ
+
+25. Канистра:
+  - sketchfab.com/3d-models/old-ussr-soviet-fuel-canister-9738849ce0c54402beb1713841afb69f | Old USSR Soviet Fuel Canister | лайков 159 | вершин 25250 | ~16.6 МБ | CC-BY — советская канистра — идеально для сеттинга
+  - sketchfab.com/3d-models/rusty-petrol-can-675aa59ec1d945b784812ab6277d7903 | Rusty Petrol can | лайков 368 | вершин 79792 | ~73.2 МБ | CC-BY — ржавая канистра, скан
+  - sketchfab.com/3d-models/jerry-cans-model-free-7b79616bd4534970a4dd6b25e28c38eb | Jerry Cans Model Free | лайков 238 | вершин 5700 | ~11.8 МБ | CC-BY
+
+26. Бочка:
+  - sketchfab.com/3d-models/old-oil-tank-d8e9ced5cc11428280ffad57f96d8686 | Old oil tank | лайков 655 | вершин 9269 | ~2.5 МБ | CC-BY
+  - sketchfab.com/3d-models/dirty-oil-barrel-5mb-b973a95ff3bb478a941ccb06a70b14bb | Dirty oil barrel - 5MB | лайков 277 | вершин 5808 | ~7.2 МБ | CC-BY
+  - sketchfab.com/3d-models/oil-drums-f98003d19cd247f8aa4daad50c28512a | Oil Drums | лайков 267 | вершин 4046 | ~46.2 МБ | CC-BY
+  - sketchfab.com/3d-models/tank-drum-c23a50717e6e48a48a28fe571409c09c | Tank Drum | лайков 112 | вершин 76612 | ~50.7 МБ | CC-BY
+
+27. Ящик деревянный:
+  - sketchfab.com/3d-models/simple-wooden-crates-type-c-18c4b24cec7948a7930a3bc3ef1b0c33 | Simple Wooden Crates Type C | лайков 397 | вершин 17255 | ~60.6 МБ | CC-BY
+  - sketchfab.com/3d-models/simple-wooden-crates-type-a-86b334cc0ad64a68b9f9522947c2eb08 | Simple Wooden Crates Type A | лайков 307 | вершин 4760 | ~57.2 МБ | CC-BY
+  - sketchfab.com/3d-models/wooden-boxes-ddecbe4586594bddb4822a90c0cba222 | Wooden Boxes | лайков 714 | вершин 2055 | ~15.5 МБ | CC-BY — ящики low-poly (2К вершин)
+  - sketchfab.com/3d-models/simple-wooden-crates-type-b-85c2607c40b84ee19c21a1342a911cb5 | Simple Wooden Crates Type B | лайков 187 | вершин 3328 | ~186.4 МБ | CC-BY
+
+28. Конус дорожный:
+  - sketchfab.com/3d-models/traffic-cones-e03b1d2dfdc0416bb8324d15573ea60c | Traffic Cones | лайков 705 | вершин 10115 | ~49.0 МБ | CC-BY
+  - sketchfab.com/3d-models/barrier-traffic-cone-pack-23c4dfca76a24bf0b21894847867af2a | Barrier & Traffic Cone Pack | лайков 680 | вершин 5093 | ~79.9 МБ | CC-BY — конусы + барьеры
+  - sketchfab.com/3d-models/traffic-cones-822f8e30bad4469e808b8c32d9c8aa10 | Traffic Cones | лайков 83 | вершин 2132 | ~0.1 МБ | CC-BY — low-poly конусы
+
+29. Аптечка:
+  - sketchfab.com/3d-models/first-aid-kit-molle-pouch-42afc71afb2943078c61b183898eca9d | First Aid Kit Molle Pouch | лайков 401 | вершин 48382 | ~18.2 МБ | CC-BY
+  - sketchfab.com/3d-models/medical-first-aid-emergency-kit-d588fee3c3a94c0d82884c2fc1505e9c | Medical First Aid Emergency Kit | лайков 314 | вершин 26050 | ~33.5 МБ | CC-BY
+  - sketchfab.com/3d-models/first-aid-kit-first-aid-case-wooden-case-1cddab54c38b4513b4f64b86e0197197 | First aid kit, first-aid case, wooden case | лайков 142 | вершин 234490 | ~39.7 МБ | CC-BY — деревянный футляр, скан
+  - sketchfab.com/3d-models/first-aid-kit-box-first-aid-9be7228c7dfa4ec08e8dbfea5cbd5b39 | First Aid Kit Box first aid | лайков 83 | вершин 3671 | ~23.1 МБ | CC-BY
+
+30. Бинт/медикаменты:
+  - sketchfab.com/3d-models/bandage-sculpt-prop-4561e45110044d5f854f1301a8a1f0bf | Bandage Sculpt (prop) | лайков 25 | вершин 10368 | ~0.6 МБ | CC-BY — скульпт бинта
+  - sketchfab.com/3d-models/ammunition-and-first-aid-kit-pack-0a8390f8452646509cffddc304bc95db | Ammunition And First Aid Kit Pack | лайков 235 | вершин 6861 | ~42.9 МБ | CC-BY — аптечка+патроны пак
+
+31. Консервы/банка:
+  - sketchfab.com/3d-models/soviet-old-tin-cans-milk-meat-fish-70a8473dd5ef4431a9184b75d09f0747 | Soviet old tin cans milk, meat, fish | лайков 797 | вершин 11916 | ~31.2 МБ | CC-BY — советские жестянки молоко/мясо/рыба — топ для сеттинга
+  - sketchfab.com/3d-models/food-pack-made-in-ussr-05ba07794ad7405f89d36b9cd5856f28 | Food Pack made in USSR | лайков 370 | вершин 73418 | ~37.2 МБ | CC-BY — еда made in USSR
+  - sketchfab.com/3d-models/retro-oil-tin-engine-oil-can-oil-canister-e5ff8822349e4244a631b865a143447e | Retro Oil tin. Engine oil can. Oil canister. | лайков 242 | вершин 3720 | ~60.8 МБ | CC-BY — масло моторное, банка
+
+32. Граната Ф-1/РГД-5:
+  - sketchfab.com/3d-models/russian-f1-grenade-game-ready-7f43e31f5f764738b79c5e8757ef153e | Russian F1 grenade (GAME READY) | лайков 76 | вершин 6771 | ~79.6 МБ | CC-BY — Ф-1 game ready
+  - sketchfab.com/3d-models/grenade-rgd-5-5-f0fc11f5ca53489a92caaa875e572ad8 | Grenade RGD-5/РГД-5 | лайков 138 | вершин 3511 | ~8.3 МБ | CC-BY — РГД-5
+  - sketchfab.com/3d-models/grenade-rgd-5-886637c9482b4cc4960d0112684baac6 | Grenade RGD-5 | лайков 137 | вершин 4204 | ~13.5 МБ | CC-BY — РГД-5
+  - sketchfab.com/3d-models/soviet-hand-grenade-rgd-5-822accdc36c0440786500b014fe94571 | Soviet Hand Grenade RGD-5 | лайков 90 | вершин 3967 | ~22.5 МБ | CC-BY — РГД-5 советская
+
+33. Патроны/пачка:
+  - sketchfab.com/3d-models/assorted-cartridges-5bbe41ff8c7942899a24a6c8b33590ba | Assorted cartridges | лайков 325 | вершин 3142 | ~4.6 МБ | CC-BY — россыпь патронов
+  - sketchfab.com/3d-models/free-ammo-set-ver-2-ultra-7fae1b81aa1f4b438c9fa13456cdfad6 | Free Ammo Set Ver.2 ULTRA | лайков 305 | вершин 104725 | ~70.0 МБ | CC-BY — патронные боксы ULTRA
+  - sketchfab.com/3d-models/ammo-boxes-pack-low-poly-game-ready-bb1f5649dfa74315977e9706d5079a6f | Ammo Boxes Pack (low-poly, game-ready) | лайков 379 | вершин 5364 | ~6.7 МБ | CC-BY — аммо-боксы low-poly
+
+34. Рация Баофенг:
+  - sketchfab.com/3d-models/walkie-talkie-baofeng-maxradio-6911c8e2419242f69574bbc748a73793 | Walkie-Talkie Baofeng MAXRadio | лайков 73 | вершин 7243 | ~26.4 МБ | CC-BY — именно Baofeng
+  - sketchfab.com/3d-models/radio-yaesu-vx-8-aff7fc139e114b96ab81834c1ad04670 | Radio Yaesu VX-8 | лайков 441 | вершин 17106 | ~53.2 МБ | CC-BY — Yaesu VX-8
+  - sketchfab.com/3d-models/walkie-talkie-climbing-clips-e2af1db4c75d4bef9cd91a80aec16b86 | Walkie Talkie + Climbing Clips | лайков 84 | вершин 7892 | ~87.6 МБ | CC-BY
+
+35. Компас:
+  - sketchfab.com/3d-models/antique-brass-compass-telescope-657201873c364634833bdba71af3ecb3 | antique brass compass telescope | лайков 30 | вершин 9590 | ~32.2 МБ | CC-BY — латунный компас-телескоп
+  - sketchfab.com/3d-models/eth-surveying-compass-ca-1820-6df416a1aab14fe4a4b0f4f42108c56c | ETH: Surveying compass, ca. 1820 | лайков 31 | вершин 296475 | ~28.9 МБ | CC-BY; анимаций 2 — геодезический компас 1820, скан
+  - sketchfab.com/3d-models/19th-century-brass-compass-a27bfab2a85d48e69f95e906f384ee22 | 19th Century Brass Compass | лайков 4 | вершин 249992 | ~38.7 МБ | CC-BY — 19 век, латунь
+
+36. Бинокль:
+  - sketchfab.com/3d-models/binoculars-8-ussr-1935-063c8a88876040959c7d99bdf1ece98d | Binoculars "Б-8"  USSR 1935г | лайков 280 | вершин 1020 | ~11.9 МБ | CC-BY — Б-8 СССР 1935 — идеально для сеттинга (1К вершин)
+  - sketchfab.com/3d-models/used-binoculars-1b96c00ba9d0407b8b6ee819c66079ed | Used binoculars | лайков 306 | вершин 102645 | ~35.3 МБ | CC-BY — б/у бинокль, скан
+  - sketchfab.com/3d-models/binoculars-bin-edc832b6346c4f0e842c824ad8f7159b | Binoculars - Bin | лайков 81 | вершин 28661 | ~58.0 МБ | CC-BY
+
+37. Нож:
+  - sketchfab.com/3d-models/schrade-uncle-henry-lb7-hunting-knife-9ea4800e3e3d4d869d5685fb2aea0815 | Schrade Uncle Henry LB7 Hunting Knife | лайков 175 | вершин 31538 | ~18.3 МБ | CC-BY — Uncle Henry LB7
+  - sketchfab.com/3d-models/tactical-knife-4a92883371414d22b61c31e1bf311927 | Tactical Knife | лайков 181 | вершин 15915 | ~20.1 МБ | CC-BY
+  - sketchfab.com/3d-models/hunting-knife-4k-0bd89653af9a4e919e2930ea4c0e54ad | Hunting Knife [4K] | лайков 138 | вершин 16624 | ~29.7 МБ | CC-BY — 4K текстуры
+  - sketchfab.com/3d-models/magnum-survival-knife-4096px2-f088779fadce407483329b38685ea5d1 | Magnum Survival Knife - 4096px² | лайков 134 | вершин 23427 | ~18.3 МБ | CC-BY — Magnum survival
+
+38. Зажигалка:
+  - sketchfab.com/3d-models/zippo-lighter-4096px2-9a9cdaf66429455d8dd47e1d2919eb63 | Zippo Lighter - 4096px² | лайков 100 | вершин 10336 | ~10.9 МБ | CC-BY — Zippo 4096px
+  - sketchfab.com/3d-models/constantine-lighter-ead916b4e53642599b5a4b7ef27b5c4e | Constantine Lighter | лайков 266 | вершин 4382 | ~36.7 МБ | CC-BY
+  - sketchfab.com/3d-models/petrol-lighter-howling-wolf-971c1d001ce641d29330d263b9c7fd69 | Petrol Lighter Howling Wolf | лайков 33 | вершин 1599722 | ~177.0 МБ | CC-BY — бензиновая, 1.6М вершин
+  - sketchfab.com/3d-models/flashlight-chernovtci-ussr-fcef492f40cf4664bffdc81e1c31f003 | Flashlight "Chernovtci" USSR | лайков 32 | вершин 5908 | ~1.7 МБ | CC-BY — СССР «Черновцы»
+
+39. Фонарик:
+  - sketchfab.com/3d-models/vintage-soviet-militaty-flashlight-6e91c7000a8840e692ea3572aa612999 | Vintage Soviet Militaty Flashlight | лайков 89 | вершин 8682 | ~38.7 МБ | CC-BY — советский военный фонарь — идеально
+  - sketchfab.com/3d-models/maglite-exploded-view-d360e5c4e7f54b87b08f22e20d33d878 | MagLite - exploded view | лайков 47 | вершин 28800 | ~5.0 МБ | CC-BY — MagLite в разборе
+  - sketchfab.com/3d-models/tactical-flashlight-9bf81e46da2942eb956f9fed8b8bd46d | Tactical Flashlight | лайков 68 | вершин 7737 | ~24.4 МБ | CC-BY
+
+40. Рюкзак:
+  - sketchfab.com/3d-models/old-soviet-backpack-bb89dfa7ec13478e85645497dfeafdcd | Old Soviet Backpack | лайков 674 | вершин 8343 | ~40.1 МБ | CC-BY — советский рюкзак
+  - sketchfab.com/3d-models/yote-military-backpack-repro-f715167acdb24174a6258f31057e593b | YOTE military backpack (repro) | лайков 641 | вершин 261710 | ~127.0 МБ | CC-BY
+  - sketchfab.com/3d-models/military-backpack-italian-army-free-2b4e4303a4ec42f69c3c91c16ea72828 | military_backpack_-_italian_army__-_free | лайков 310 | вершин 18839 | ~24.6 МБ | CC-BY
+
+41. Каска/шлем:
+  - sketchfab.com/3d-models/combat-vehicle-crewman-cvc-helmet-vietnam-era-c1516dc3d0ea420b9246334a94e5681e | Combat Vehicle Crewman (CVC) Helmet, Vietnam Era | лайков 1547 | вершин 10027 | ~55.5 МБ | CC-BY — танковый шлем CVC
+  - sketchfab.com/3d-models/the-hornet-military-helmet-1ea96998b36b426b9ae3a3eb994c9e89 | The Hornet (Military Helmet) | лайков 980 | вершин 10250 | ~29.4 МБ | CC-BY
+  - sketchfab.com/3d-models/helmet-mask-shemagh-pack-1d1889514b5047189d64ea690777134a | Helmet Mask Shemagh Pack | лайков 563 | вершин 18076 | ~4.9 МБ | CC-BY — шлем+маска+шемаг пак
+
+42. Бронежилет:
+  - sketchfab.com/3d-models/modern-tactical-vest-plate-carrier-abe8e567ae72431384ee7535845b6f45 | Modern Tactical Vest / Plate Carrier | лайков 243 | вершин 15031 | ~5.5 МБ | CC-BY
+  - sketchfab.com/3d-models/vest-armor-holster-lowpoly-gameready-pack-7c41d35e505c4057abe60f89537408bd | Vest Armor Holster LowPoly GameReady Pack | лайков 307 | вершин 9326 | ~3.4 МБ | CC-BY — low-poly пак
+  - sketchfab.com/3d-models/body-armor-flak-jacket-remaster-7a0913ea879744bd939018dbc3e27b4b | body armor  flak jacket (remaster) | лайков 253 | вершин 42921 | ~68.4 МБ | CC-BY — flak jacket скан
+  - sketchfab.com/3d-models/ratni-bulletproof-vest-615868fa676a4c4fa64a0f76f97a220e | Ratni bulletproof vest | лайков 21 | вершин 156384 | ~45.7 МБ | CC-BY — жилет Ratni (сербский)
+
+43. Мина:
+  - sketchfab.com/3d-models/soviet-at-land-mine-b087652da1b6446c856494df7804503c | Soviet AT Land Mine | лайков 291 | вершин 3140 | ~6.5 МБ | CC-BY — советская противотанковая мина — топ
+  - sketchfab.com/3d-models/claymore-mine-0ab9698d824b4c56a2728e5edea90aa4 | Claymore Mine | лайков 120 | вершин 18776 | ~39.0 МБ | CC-BY — Claymore
+  - sketchfab.com/3d-models/claymore-mine-486238027ee340f68fb4c4c973734458 | Claymore Mine | лайков 86 | вершин 12217 | ~39.6 МБ | CC-BY — Claymore
+
+44. Дымовая шашка:
+  - sketchfab.com/3d-models/s13-smoke-grenade-a85caca62b274aaa8708ee593e9de43a | S13 Smoke Grenade | лайков 105 | вершин 3540 | ~10.4 МБ | CC-BY
+  - sketchfab.com/3d-models/m18-smoke-grenade-red-f4356d459a4a4ca6bcbdbba6ced8a774 | M18 smoke grenade red | лайков 79 | вершин 4573 | ~16.2 МБ | CC-BY
+  - sketchfab.com/3d-models/m18-smoke-grenade-m18-60b4c5871d7046a98d096431cfc350b7 | M18 Smoke Grenade/M18 Дымовая Граната | лайков 28 | вершин 14105 | ~21.8 МБ | CC-BY
+
+45. Удочка:
+  - sketchfab.com/3d-models/fishing-rod-rigged-and-animated-78991bf44cf54acb8660bef317d72c7a | Fishing Rod, Rigged and Animated | лайков 191 | вершин 12029 | ~23.5 МБ | CC-BY; анимаций 1 — риг + анимация
+  - sketchfab.com/3d-models/fishing-rod-86c77e3d23d341cd90245c21402f68b9 | Fishing Rod | лайков 151 | вершин 5650 | ~11.9 МБ | CC-BY
+  - sketchfab.com/3d-models/bamboo-fishing-rod-43d7c0540bb3468f837b23543882434e | Bamboo Fishing Rod | лайков 137 | вершин 3239 | ~2.2 МБ | CC-BY — бамбуковая
+
+46. Снеговик:
+  - sketchfab.com/3d-models/snowman-7d683ce4a9c54f158cc73d65a16a9a29 | Snowman | лайков 209 | вершин 4566 | ~2.3 МБ | CC-BY
+  - sketchfab.com/3d-models/snowman-40866883e11240cdada7bd1ee1528df7 | Snowman | лайков 208 | вершин 3919 | ~43.6 МБ | CC-BY
+  - sketchfab.com/3d-models/snowman-low-poly-1390c6cae6b34933a06a88502e284236 | Snowman - Low Poly | лайков 161 | вершин 4404 | ~0.6 МБ | CC-BY — low-poly
+  - sketchfab.com/3d-models/snowman-monster-e49e299a729e43928b5817b6c28158ad | Snowman Monster | лайков 288 | вершин 10839 | ~14.8 МБ | CC-BY; анимаций 3 — монстр-снеговик, 3 анимации
+
+47. Снежки/снежная крепость:
+  - sketchfab.com/3d-models/snow-fort-a32a50455fcd477da49df1b53891a8de | Snow Fort | лайков 14 | вершин 453771 | ~65.9 МБ | CC-BY
+  - sketchfab.com/3d-models/snow-day-two-snow-forts-d055f30b25bf4826aa44b73d6e868886 | Snow Day: Two Snow Forts | лайков 1 | вершин 169504 | ~29.0 МБ | CC-BY — две крепости
+  - sketchfab.com/3d-models/day-8-lulu-s-snow-fort-004bbebd31274da78ed93e8c1ec558d8 | Day 8 - Lulu's snow fort | лайков 9 | вершин 95723 | ~11.6 МБ | CC Attribution-NonCommercial-NoDerivs — некоммерческая лицензия — только с осторожностью
+
+48. Гирлянда/новогодняя:
+  - sketchfab.com/3d-models/fairy-lights-82a67d28bc554f29b70c3300dc06bc3d | Fairy Lights | лайков 270 | вершин 4519 | ~0.4 МБ | CC-BY
+  - sketchfab.com/3d-models/fairy-lights-6167832a8ea04d0bb637315b45fb2d72 | Fairy Lights | лайков 181 | вершин 1575 | ~0.2 МБ | CC-BY
+  - sketchfab.com/3d-models/simple-string-lights-1c0ba51226534223ae20a4f46bf4317b | Simple String Lights | лайков 112 | вершин 6412 | ~0.4 МБ | CC-BY
+  - sketchfab.com/3d-models/fairy-lights-737143fb8a71464a83615333bc0ed172 | Fairy Lights | лайков 170 | вершин 52508 | ~9.6 МБ | CC-BY
+
+49. Нарядная ёлка HQ (замена 128px):
+  - sketchfab.com/3d-models/xmas-tree-realistic-christmas-tree-realistic-0411ecc1b09c47e5b032e45dbbef14cb | Xmas Tree realistic - Christmas tree realistic | лайков 253 | вершин 1675367 | ~102.5 МБ | CC-BY — реалистичная, 1.7М вершин —_decimate
+  - sketchfab.com/3d-models/christmas-tree-decorated-50cef26436b949198ab80e0664de15d4 | Christmas Tree Decorated | лайков 91 | вершин 146000 | ~16.6 МБ | CC-BY
+  - sketchfab.com/3d-models/low-poly-decorated-christmas-tree-with-presents-89bab7f26bc7418d96beb3ac0059f607 | Low Poly Decorated Christmas Tree with Presents | лайков 69 | вершин 68555 | ~4.0 МБ | CC-BY — low-poly с подарками
+
+50. Пихта/ель HQ скан (замена fir_pack):
+  - sketchfab.com/3d-models/realistic-hd-black-spruce-10-38-32e73f7c100e44768370b12bff737d34 | Realistic HD Black spruce (10/38) | лайков 79 | вершин 150741 | ~65.2 МБ | CC-BY — Black spruce HD серия 10/38
+  - sketchfab.com/3d-models/realistic-hd-norway-spruce-23-43-facebfa5baf84c4aafc1141745570714 | Realistic HD Norway spruce (23/43) | лайков 68 | вершин 101325 | ~66.6 МБ | CC-BY — Norway spruce HD 23/43
+  - sketchfab.com/3d-models/conifer-tree-high-poly-1f013f11a5e6499f8285e770adf0e1c5 | Conifer Tree (high-Poly) | лайков 123 | вершин 26161 | ~16.3 МБ | CC-BY
+  - sketchfab.com/3d-models/pine-tree-fallen-trunk-scan-02-f5ad948275cd4d13ba3ce2040b72ed47 | Pine Tree Fallen Trunk Scan 02 | лайков 118 | вершин 24539 | ~15.7 МБ | CC-BY — валежник — сосновое бревно скан
+
+51. Сосульки:
+  - sketchfab.com/3d-models/ice-cluster-3-free-79897b4d55654eac8347913f0bacfb73 | Ice Cluster 3 (free) | лайков 141 | вершин 24891 | ~6.5 МБ | CC-BY
+  - sketchfab.com/3d-models/stylized-icicles-60dd039b51d1453cb60c46f5dbdad673 | .𖧻.Stylized-Icicles.]❄️[.✘.]❄️[.ᚨᚾ.#.いち.𖧻. | лайков 87 | вершин 13634 | ~2.3 МБ | CC-BY — стилизованные
+  - sketchfab.com/3d-models/ice-cluster-free-4d2271f8bf7f400e9a5c8f10812a32de | Ice Cluster (free) | лайков 205 | вершин 945 | ~0.4 МБ | CC-BY — low-poly (945 вершин)
+
+52. Снегопад/сугроб:
+  - sketchfab.com/3d-models/pile-of-snow-c321711a643744e0a5ccd57f25c22de5 | Pile of snow | лайков 69 | вершин 500312 | ~65.6 МБ | CC-BY — скан сугроба
+  - sketchfab.com/3d-models/pile-of-snow-440a504e5a7a4c108b66b9c864f822e5 | Pile of snow | лайков 30 | вершин 500092 | ~60.3 МБ | CC-BY
+  - sketchfab.com/3d-models/snow-pile-1-c2e6a4a17404428aa1a4817c5c84f5ea | snow pile "1" | лайков 25 | вершин 24883 | ~4.5 МБ | CC-BY — low-poly сугроб
+  - sketchfab.com/3d-models/rocky-snow-pile-ec1bd62ca9c64d65960e48d36bb91cfe | Rocky Snow Pile | лайков 20 | вершин 6365 | ~48.3 МБ | CC-BY — каменистый сугроб
+
+### D. ПРИРОДА (не-деревья)
+
+53. Камень скан:
+  - sketchfab.com/3d-models/gray-big-rock-70b586d54a1e46ab9398f25369a39df3 | Gray Big Rock | лайков 1299 | вершин 17805 | ~46.0 МБ | CC-BY
+  - sketchfab.com/3d-models/rock-terrain-with-light-snow-e37252871af442e2aeb3571d1d11e65a | Rock terrain with light snow | лайков 1174 | вершин 394803 | ~60.4 МБ | CC-BY — скала со снегом — идеально для зимы
+  - sketchfab.com/3d-models/cliff-rock-boulder-field-d1f2ce6f71aa4c19adbdc541cc888194 | Cliff Rock Boulder Field | лайков 663 | вершин 61763 | ~92.9 МБ | CC-BY
+  - sketchfab.com/3d-models/rock-17-free-rock-pack-vol-3-112533f65f3d4848ae14d18ed59f0db2 | Rock 17 (Free) Rock Pack Vol.3 | лайков 567 | вершин 62501 | ~35.8 МБ | CC-BY
+
+54. Пень:
+  - sketchfab.com/3d-models/boubin-stump-b968b5dc462148989cb87b072885da85 | Boubín Stump | лайков 708 | вершин 12143 | ~46.9 МБ | CC-BY
+  - sketchfab.com/3d-models/stump-in-the-meadow-3-e5317637f57d48b6ba0668cc7c074498 | Stump in the meadow 3 | лайков 473 | вершин 8967 | ~48.7 МБ | CC-BY
+  - sketchfab.com/3d-models/bigger-mossy-tree-stump-d2e2aa802ca24a21806a122fcbff43da | Bigger mossy tree stump | лайков 375 | вершин 207777 | ~49.4 МБ | CC-BY — мшистый пень
+  - sketchfab.com/3d-models/stump-in-winter-01-0563fd3f162a437b8a5bf72986ca35cd | Stump in winter 01 | лайков 228 | вершин 29037 | ~30.3 МБ | CC-BY — зимний пень
+
+55. Ветвистый валежник:
+  - sketchfab.com/3d-models/pine-tree-fallen-trunk-scan-02-f5ad948275cd4d13ba3ce2040b72ed47 | Pine Tree Fallen Trunk Scan 02 | лайков 118 | вершин 24539 | ~15.7 МБ | CC-BY — сосновый ствол скан
+  - sketchfab.com/3d-models/pine-tree-fallen-trunk-scan-01-eca72dd7e85941eb8ecb9907df8aa560 | Pine Tree Fallen Trunk Scan 01 | лайков 43 | вершин 24769 | ~21.8 МБ | CC-BY — сосновый ствол скан 01
+  - sketchfab.com/3d-models/cut-branches-grass-campfire-ee0fbd88730e40fa8ea1a2cbc314f50f | Cut branches grass campfire | лайков 181 | вершин 348602 | ~130.5 МБ | CC-BY — ветки+костёр
+  - sketchfab.com/3d-models/dead-tree-fb210972a50049c48229e67d04d66995 | Dead Tree | лайков 4 | вершин 4610 | ~0.4 МБ | CC-BY — сухое дерево low-poly
+
+56. Мох:
+  - sketchfab.com/3d-models/stone-oxy-moss-water-01-d94fd04477a24410bf4d1b10fdc87393 | Stone Oxy Moss Water 01 | лайков 826 | вершин 120003 | ~60.5 МБ | CC-BY — камень+мох+вода
+  - sketchfab.com/3d-models/rocky-ground-with-moss-2c0386dd36124ad78f37dbf6432eac21 | Rocky Ground with Moss | лайков 405 | вершин 109077 | ~26.2 МБ | CC-BY
+  - sketchfab.com/3d-models/ground-moss-forest-square-8k-73f130b555d64befb727a6a89047de4d | Ground moss forest square 8k | лайков 268 | вершин 42571 | ~123.3 МБ | CC-BY — мох 8K
+  - sketchfab.com/3d-models/ground-moss-fores-square-2k-8b5699d30035485c9564035bb4458a91 | Ground moss fores square 2k | лайков 171 | вершин 4994 | ~12.6 МБ | CC-BY — мох 2K — легче
+
+57. Гриб (мухомор):
+  - sketchfab.com/3d-models/musmire-amanita-muscaria-8b804eac1165473fbf80a57caf82b8cb | Musmirė  - Amanita muscaria | лайков 220 | вершин 5874 | ~6.7 МБ | CC-BY
+  - sketchfab.com/3d-models/amanita-muscaria-mushroom-e5964d20519f41afba07e01cf1aa96a4 | Amanita muscaria mushroom | лайков 190 | вершин 7424 | ~42.3 МБ | CC-BY
+  - sketchfab.com/3d-models/amanita-muscaria-mushroom-fc4ad155dc954025886425388f714135 | Amanita muscaria mushroom | лайков 172 | вершин 7350 | ~41.4 МБ | CC-BY
+
+58. Трава зимняя:
+  - sketchfab.com/3d-models/snow-bush-24cd15da71ca4cdcb18956c2682bda34 | Snow bush | лайков 223 | вершин 519989 | ~58.9 МБ | CC-BY — заснеженный куст
+  - sketchfab.com/3d-models/cut-branches-grass-campfire-ee0fbd88730e40fa8ea1a2cbc314f50f | Cut branches grass campfire | лайков 181 | вершин 348602 | ~130.5 МБ | CC-BY — сухие ветки/трава
+  - sketchfab.com/3d-models/low-poly-winter-tree-pack-824b124215fe4e459b895c9a5ff6f5a5 | Low Poly Winter Tree Pack | лайков 1156 | вершин 42084 | ~25.3 МБ | CC-BY — зимние деревья пак (доп.)
+
+### E. ЭФФЕКТЫ/ПРОЧЕЕ
+
+59. Облака объёмные (низкий приоритет):
+  - sketchfab.com/3d-models/cloud-3a76eb255e3c4c0199bbfedb2b54342f | Cloud | лайков 698 | вершин 68952 | ~4.9 МБ | CC-BY
+  - sketchfab.com/3d-models/cloud-ring-27897026b0a24dfe992ca761a4029d01 | Cloud Ring | лайков 654 | вершин 105570 | ~7.3 МБ | CC-BY; анимаций 1
+  - sketchfab.com/3d-models/fancy-clouds-d66393c994384070884313edb21548ea | Fancy clouds | лайков 46 | вершин 421493 | ~31.2 МБ | CC-BY
+
+60. Луна HQ:
+  - sketchfab.com/3d-models/downloadable-high-quality-moon-9cba77b1cfa1404aa39ac09aba6e68f1 | DOWNLOADABLE HIGH QUALITY MOON | лайков 39 | вершин 87300 | ~32.3 МБ | CC-BY — 87К вершин, 32МБ
+  - sketchfab.com/3d-models/moon-high-resolution-customizable-poly-e9b23b2b9f994874a0eac524e4e71894 | Moon - High resolution customizable poly | лайков 49 | вершин 7938 | ~20.2 МБ | CC-BY — настраиваемый поли-count
+
+61. Як/поезд пассажирский:
+  - sketchfab.com/3d-models/train-wagon-42875c098c33456b84bcfcdc4c7f1c58 | Train Wagon | лайков 971 | вершин 27372 | ~54.9 МБ | CC-BY
+  - sketchfab.com/3d-models/vr-train-wagon-2166fbecc064479fa5a3e07c36a36af1 | VR train wagon | лайков 581 | вершин 8888 | ~6.8 МБ | CC-BY
+  - sketchfab.com/3d-models/cistern-wagon-2536d4a9e65c4af3bc65d5feed9a2dbf | Cistern Wagon | лайков 235 | вершин 207049 | ~12.4 МБ | CC-BY — цистерна
+  - sketchfab.com/3d-models/soviet-armoured-train-wagon-with-gun-8684b9b136a5410ca802bb9700ecfb13 | Soviet armoured train wagon with gun | лайков 189 | вершин 275263 | ~33.6 МБ | CC-BY — советский бронепоезд

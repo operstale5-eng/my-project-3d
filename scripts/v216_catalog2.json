@@ -1,0 +1,429 @@
+[
+ {
+  "key": "pistol_shot",
+  "method": "gunshot(пистолеты g17/p250/mark23)",
+  "wm": "pistol shot sound",
+  "oga": "pistol",
+  "note": "выстрел пистолета"
+ },
+ {
+  "key": "pistol_shot",
+  "method": "gunshot(пистолеты g17/p250/mark23)",
+  "wm": "pistol shot sound",
+  "oga": "handgun",
+  "note": "выстрел пистолета"
+ },
+ {
+  "key": "pistol_shot",
+  "method": "gunshot(пистолеты g17/p250/mark23)",
+  "wm": "pistol shot sound",
+  "oga": "9mm",
+  "note": "выстрел пистолета"
+ },
+ {
+  "key": "suppressed",
+  "method": "gunshot(suppressed=true)",
+  "wm": "gun suppressed silencer",
+  "oga": "silencer",
+  "note": "с глушителем"
+ },
+ {
+  "key": "suppressed",
+  "method": "gunshot(suppressed=true)",
+  "wm": "gun suppressed silencer",
+  "oga": "suppressed pistol",
+  "note": "с глушителем"
+ },
+ {
+  "key": "suppressed",
+  "method": "gunshot(suppressed=true)",
+  "wm": "gun suppressed silencer",
+  "oga": "silenced gunshot",
+  "note": "с глушителем"
+ },
+ {
+  "key": "hitmarker",
+  "method": "hitmarker",
+  "wm": "ui click short",
+  "oga": "ui",
+  "note": "короткий клик хитмаркера"
+ },
+ {
+  "key": "hitmarker",
+  "method": "hitmarker",
+  "wm": "ui click short",
+  "oga": "interface",
+  "note": "короткий клик хитмаркера"
+ },
+ {
+  "key": "hitmarker",
+  "method": "hitmarker",
+  "wm": "ui click short",
+  "oga": "menu",
+  "note": "короткий клик хитмаркера"
+ },
+ {
+  "key": "click",
+  "method": "click",
+  "wm": "ui click",
+  "oga": "ui",
+  "note": "клик UI"
+ },
+ {
+  "key": "click",
+  "method": "click",
+  "wm": "ui click",
+  "oga": "interface",
+  "note": "клик UI"
+ },
+ {
+  "key": "click",
+  "method": "click",
+  "wm": "ui click",
+  "oga": "menu",
+  "note": "клик UI"
+ },
+ {
+  "key": "footstep_grass",
+  "method": "footstep",
+  "wm": "footsteps grass",
+  "oga": "footstep",
+  "note": "шаги по траве"
+ },
+ {
+  "key": "footstep_grass",
+  "method": "footstep",
+  "wm": "footsteps grass",
+  "oga": "walking",
+  "note": "шаги по траве"
+ },
+ {
+  "key": "footstep_grass",
+  "method": "footstep",
+  "wm": "footsteps grass",
+  "oga": "step",
+  "note": "шаги по траве"
+ },
+ {
+  "key": "footstep_gravel",
+  "method": "footstepFar",
+  "wm": "footsteps gravel",
+  "oga": "footstep",
+  "note": "шаги по гравию"
+ },
+ {
+  "key": "footstep_gravel",
+  "method": "footstepFar",
+  "wm": "footsteps gravel",
+  "oga": "walking",
+  "note": "шаги по гравию"
+ },
+ {
+  "key": "footstep_gravel",
+  "method": "footstepFar",
+  "wm": "footsteps gravel",
+  "oga": "step",
+  "note": "шаги по гравию"
+ },
+ {
+  "key": "hard_landing",
+  "method": "hardLanding",
+  "wm": "body thud ground",
+  "oga": "thud",
+  "note": "жёсткая посадка"
+ },
+ {
+  "key": "hard_landing",
+  "method": "hardLanding",
+  "wm": "body thud ground",
+  "oga": "fall",
+  "note": "жёсткая посадка"
+ },
+ {
+  "key": "hard_landing",
+  "method": "hardLanding",
+  "wm": "body thud ground",
+  "oga": "impact",
+  "note": "жёсткая посадка"
+ },
+ {
+  "key": "door",
+  "method": "door",
+  "wm": "wooden door creak",
+  "oga": "door",
+  "note": "дверь"
+ },
+ {
+  "key": "door",
+  "method": "door",
+  "wm": "wooden door creak",
+  "oga": "wooden",
+  "note": "дверь"
+ },
+ {
+  "key": "door",
+  "method": "door",
+  "wm": "wooden door creak",
+  "oga": "creak",
+  "note": "дверь"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "waterfall",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "river",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "stream",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "waterfall",
+  "method": "waterfallLevel",
+  "wm": "waterfall",
+  "oga": "water",
+  "note": "водопад (петля)"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "explosion",
+  "note": "авария"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "crash",
+  "note": "авария"
+ },
+ {
+  "key": "crash",
+  "method": "crash",
+  "wm": "car crash metal",
+  "oga": "destruction",
+  "note": "авария"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "metal",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "clang",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "metal_hit",
+  "method": "metalHit",
+  "wm": "metal hit clang",
+  "oga": "impact",
+  "note": "удар по металлу"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "explosion",
+  "note": "взрыв"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "bomb",
+  "note": "взрыв"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "blast",
+  "note": "взрыв"
+ },
+ {
+  "key": "explosion",
+  "method": "explosion",
+  "wm": "explosion blast",
+  "oga": "grenade",
+  "note": "взрыв"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "whistle",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "artillery",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "shell_whistle",
+  "method": "shellWhistle",
+  "wm": "artillery shell whistle",
+  "oga": "falling",
+  "note": "свист снаряда"
+ },
+ {
+  "key": "flashbang",
+  "method": "flashBang",
+  "wm": "flashbang",
+  "oga": "explosion",
+  "note": "светошумовая"
+ },
+ {
+  "key": "flashbang",
+  "method": "flashBang",
+  "wm": "flashbang",
+  "oga": "stun",
+  "note": "светошумовая"
+ },
+ {
+  "key": "flashbang",
+  "method": "flashBang",
+  "wm": "flashbang",
+  "oga": "grenade",
+  "note": "светошумовая"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "smoke",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "hiss",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "smoke_hiss",
+  "method": "smokeHiss",
+  "wm": "gas smoke hiss",
+  "oga": "steam",
+  "note": "шипение дыма"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "parachute",
+  "note": "парашют"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "fabric",
+  "note": "парашют"
+ },
+ {
+  "key": "parachute",
+  "method": "parachute",
+  "wm": "parachute opening",
+  "oga": "canopy",
+  "note": "парашют"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "ui",
+  "note": "подбор"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "interface",
+  "note": "подбор"
+ },
+ {
+  "key": "pickup",
+  "method": "pickup",
+  "wm": "item pickup",
+  "oga": "blip",
+  "note": "подбор"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "fanfare",
+  "note": "победа"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "victory",
+  "note": "победа"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "jingle",
+  "note": "победа"
+ },
+ {
+  "key": "win",
+  "method": "win",
+  "wm": "victory fanfare",
+  "oga": "win",
+  "note": "победа"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "lose",
+  "note": "смерть"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "defeat",
+  "note": "смерть"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "sad",
+  "note": "смерть"
+ },
+ {
+  "key": "death",
+  "method": "death",
+  "wm": "death low tone",
+  "oga": "game over",
+  "note": "смерть"
+ }
+]
