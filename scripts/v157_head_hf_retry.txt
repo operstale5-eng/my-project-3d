@@ -1,0 +1,8 @@
+jeep_hf|429|clen=3138|loc=none
+buggy_hf|429|clen=3138|loc=none
+moto_hf|429|clen=3138|loc=none
+pickup_hf|429|clen=3138|loc=none
+truck_hf|429|clen=3138|loc=none
+bike_hf|429|clen=3138|loc=none
+boat_hf|429|clen=3138|loc=none
+rowboat_hf|429|clen=3138|loc=none

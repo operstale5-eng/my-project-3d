@@ -1,0 +1,21 @@
+{
+  "probe": {
+    "camMode": "tp",
+    "veh": "bike",
+    "rpm": 900,
+    "vehPos": [
+      140,
+      9.2,
+      473
+    ],
+    "camPos": [
+      135.7,
+      14,
+      469.8
+    ],
+    "camBehindDot": -5.37,
+    "camHigher": 4.8,
+    "lookAheadDot": 0.96
+  },
+  "errs": []
+}

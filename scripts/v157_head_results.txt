@@ -1,0 +1,16 @@
+rowboat_sketchfab|200|94820|https://sketchfab.com/3d-models/meixizhen-3-673b12ee248d4ff5a919f1678517d8be
+jeep_hf|429|3138|https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-053/5cd3ea8eb94c4f5597cc086b2df40e58.glb
+moto_hf|429|3138|https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-150/7d446ec9135c4e35892714d117b37268.glb
+buggy_hf|429|3138|https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-015/b6a04764e3ea42cc9021327fdccd45ab.glb
+truck_sketchfab|200|99834|https://sketchfab.com/3d-models/kenworth-t800-military-construction-b4c755eab3d54436b7ec8f9d2fa772dc
+boat_sketchfab|200|99967|https://sketchfab.com/3d-models/sjark-i-vard-5179fae82dad4ef88fab9fd683bb23bf
+bike_hf|429|3138|https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-054/99d6dce2e49e4ba185ac108ab044524d.glb
+boat_hf|429|3138|https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-116/5179fae82dad4ef88fab9fd683bb23bf.glb
+rowboat_hf|429|3138|https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-057/673b12ee248d4ff5a919f1678517d8be.glb
+pickup_sketchfab|200|101978|https://sketchfab.com/3d-models/chevy-silverado-1500-e55c3adad31749fa8c78496048f7f191
+buggy_sketchfab|200|108069|https://sketchfab.com/3d-models/bmw-m3-need-for-speed-most-wanted-b6a04764e3ea42cc9021327fdccd45ab
+moto_sketchfab|200|100255|https://sketchfab.com/3d-models/harley-davidson-breakout-7d446ec9135c4e35892714d117b37268
+bike_sketchfab|200|103793|https://sketchfab.com/3d-models/bike-ardis-verona-28-99d6dce2e49e4ba185ac108ab044524d
+truck_hf|429|3138|https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-086/b4c755eab3d54436b7ec8f9d2fa772dc.glb
+pickup_hf|429|3138|https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-068/e55c3adad31749fa8c78496048f7f191.glb
+jeep_sketchfab|200|109809|https://sketchfab.com/3d-models/hummer-h2-5cd3ea8eb94c4f5597cc086b2df40e58
