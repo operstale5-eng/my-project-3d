@@ -1,0 +1,512 @@
+[
+  {
+    "label": "Jumping.fbx",
+    "md5": "194ef275c4",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 2.3,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.26,
+      "dy": 1.55,
+      "dz": 1.48
+    },
+    "fp": "7a501c343912",
+    "dup": null
+  },
+  {
+    "label": "Roll Left (1).fbx",
+    "md5": "fc8067ef4c",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 1.5,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 1.13,
+      "dy": 0.13,
+      "dz": 0.05
+    },
+    "fp": "c8fd22c24804",
+    "dup": null
+  },
+  {
+    "label": "Run And Throw Grenade.fbx",
+    "md5": "077b01a650",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 2.93,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.03,
+      "dy": 0.1,
+      "dz": 9.04
+    },
+    "fp": "92a73eeea5d4",
+    "dup": null
+  },
+  {
+    "label": "Prone Backwards Start.fbx",
+    "md5": "d3542f5da7",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.63,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.02,
+      "dy": 0.08,
+      "dz": 0.13
+    },
+    "fp": "f509dc1ef5e6",
+    "dup": null
+  },
+  {
+    "label": "Prone To Crouch Transition.fbx",
+    "md5": "e2524ffe21",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 1.8,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.05,
+      "dy": 0.46,
+      "dz": 0.13
+    },
+    "fp": "dd7e72ce7422",
+    "dup": null
+  },
+  {
+    "label": "Pistol Stand To Kneel.fbx",
+    "md5": "14b275510e",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 1,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.07,
+      "dy": 0.43,
+      "dz": 0.03
+    },
+    "fp": "85d5c46a79b6",
+    "dup": null
+  },
+  {
+    "label": "Prone Right Turn.fbx",
+    "md5": "d790428677",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 1.3,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.03,
+      "dy": 0.01,
+      "dz": 0.04
+    },
+    "fp": "da696cc927e3",
+    "dup": null
+  },
+  {
+    "label": "Crawl Forward.fbx",
+    "md5": "8e2b016029",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 2.6,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.38,
+      "dy": 0.05,
+      "dz": 0.76
+    },
+    "fp": "6b781b80aa9c",
+    "dup": null
+  },
+  {
+    "label": "Roll Left.fbx",
+    "md5": "b9db285411",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 1.5,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 1.13,
+      "dy": 0.13,
+      "dz": 0.05
+    },
+    "fp": "c8fd22c24804",
+    "dup": "Roll Left (1).fbx"
+  },
+  {
+    "label": "Swat.fbx",
+    "md5": "a2531235e4",
+    "stacks": 2,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.03,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0,
+      "dy": 0,
+      "dz": 0
+    },
+    "fp": "7d7c9d0f6812",
+    "dup": null
+  },
+  {
+    "label": "pistol idle.fbx",
+    "md5": "61f7ed6bf7",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 1.3,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0,
+      "dy": 0.01,
+      "dz": 0
+    },
+    "fp": "846764d7039b",
+    "dup": null
+  },
+  {
+    "label": "pistol jump (2).fbx",
+    "md5": "e6ed336e31",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.8,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.07,
+      "dy": 0.47,
+      "dz": 2.75
+    },
+    "fp": "8d8e1e51286a",
+    "dup": null
+  },
+  {
+    "label": "pistol jump.fbx",
+    "md5": "1e03a9bff4",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 2,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.16,
+      "dy": 0.82,
+      "dz": 0.09
+    },
+    "fp": "74865167581d",
+    "dup": null
+  },
+  {
+    "label": "pistol kneel to stand.fbx",
+    "md5": "c8cf4659bb",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 1.33,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.09,
+      "dy": 0.42,
+      "dz": 0.05
+    },
+    "fp": "67355002f11e",
+    "dup": null
+  },
+  {
+    "label": "pistol kneeling idle.fbx",
+    "md5": "12b5dc4b07",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 3.7,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.01,
+      "dy": 0,
+      "dz": 0
+    },
+    "fp": "6a0f470d3770",
+    "dup": null
+  },
+  {
+    "label": "pistol run arc (2).fbx",
+    "md5": "1b5f4550da",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.63,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.68,
+      "dy": 0.08,
+      "dz": 1.93
+    },
+    "fp": "d3da3e8758fc",
+    "dup": null
+  },
+  {
+    "label": "pistol run arc.fbx",
+    "md5": "f261a255c4",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.6,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.54,
+      "dy": 0.08,
+      "dz": 1.95
+    },
+    "fp": "09ad90f2c6c7",
+    "dup": null
+  },
+  {
+    "label": "pistol run backward arc (2).fbx",
+    "md5": "d128971d98",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.22,
+      "dy": 0.11,
+      "dz": 1.32
+    },
+    "fp": "ef1107ea4a9e",
+    "dup": null
+  },
+  {
+    "label": "pistol run backward arc.fbx",
+    "md5": "505794f216",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.12,
+      "dy": 0.12,
+      "dz": 1.24
+    },
+    "fp": "da4d89f52b42",
+    "dup": null
+  },
+  {
+    "label": "pistol run backward.fbx",
+    "md5": "1c016695c9",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.53,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.02,
+      "dy": 0.07,
+      "dz": 1.76
+    },
+    "fp": "25300655f434",
+    "dup": null
+  },
+  {
+    "label": "pistol run.fbx",
+    "md5": "31448f561d",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.04,
+      "dy": 0.05,
+      "dz": 2.37
+    },
+    "fp": "25b5c170d253",
+    "dup": null
+  },
+  {
+    "label": "pistol stand to kneel.fbx",
+    "md5": "88354783de",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.97,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.07,
+      "dy": 0.43,
+      "dz": 0.03
+    },
+    "fp": "04dcfedade1f",
+    "dup": null
+  },
+  {
+    "label": "pistol strafe (2).fbx",
+    "md5": "0364410948",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.6,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 1.45,
+      "dy": 0.1,
+      "dz": 0.03
+    },
+    "fp": "8ed75ffd825a",
+    "dup": null
+  },
+  {
+    "label": "pistol strafe.fbx",
+    "md5": "fa8384cf22",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.57,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 1.22,
+      "dy": 0.04,
+      "dz": 0.07
+    },
+    "fp": "828ef62f6afb",
+    "dup": null
+  },
+  {
+    "label": "pistol walk arc (2).fbx",
+    "md5": "ec26d383ba",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.77,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.46,
+      "dy": 0.06,
+      "dz": 1.89
+    },
+    "fp": "22fb6bd28890",
+    "dup": null
+  },
+  {
+    "label": "pistol walk arc.fbx",
+    "md5": "afd2ac598b",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.73,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.4,
+      "dy": 0.05,
+      "dz": 1.78
+    },
+    "fp": "61360d7183b1",
+    "dup": null
+  },
+  {
+    "label": "pistol walk backward arc (2).fbx",
+    "md5": "6270b27d95",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.6,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.41,
+      "dy": 0.13,
+      "dz": 0.96
+    },
+    "fp": "05f1d52928b3",
+    "dup": null
+  },
+  {
+    "label": "pistol walk backward arc.fbx",
+    "md5": "d9d37fdacf",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.6,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.06,
+      "dy": 0.12,
+      "dz": 1.05
+    },
+    "fp": "dda59c5019d6",
+    "dup": null
+  },
+  {
+    "label": "pistol walk backward.fbx",
+    "md5": "a0bc0a05d0",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 1.03,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.09,
+      "dy": 0.09,
+      "dz": 1.45
+    },
+    "fp": "cfc63d644cee",
+    "dup": null
+  },
+  {
+    "label": "pistol walk.fbx",
+    "md5": "2e51f28f41",
+    "stacks": 1,
+    "best": "mixamo.com",
+    "tracks": 54,
+    "dur": 0.8,
+    "bones": 53,
+    "rig": 100,
+    "hips": {
+      "dx": 0.04,
+      "dy": 0.08,
+      "dz": 2.04
+    },
+    "fp": "d496c2b91a05",
+    "dup": null
+  }
+]

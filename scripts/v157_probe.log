@@ -1,0 +1,21 @@
+[0с] загрузка http://localhost:3000 ...
+[2с] меню: true
+[2с] кнопки меню: ["▶ НАЧАТЬ МАТЧ","▲ СВОБОДНЫЙ МИР","НОВОБРАНЕЦ","СОЛДАТ","ВЕТЕРАН","БЫСТРАЯ","ВЫСОКАЯ","УЛЬТРА","УПРАВЛЕНИЕ","НАСТРОЙКИ"]
+[9с] фаза после НАЧАТЬ: plane
+[77с] посадка: {"phase":"playing","hp":74,"pos":[-668,-1,-1016],"probe155":true,"vehicles":31,"cones":24,"botsAlive":29,"renderOff":false}
+[77с] 1: слалом
+[90с]   {"track":{"x":406,"z":132,"dir":{"x":0.5571,"z":-0.8304},"len":132},"conesTotal":24,"slalomCones":12,"standing0":24,"counters0":{"spawned":24,"knocked":0,"byPlayer":0,"lying":0},"nearestCone":{"x":403.7,"z":123.8,"slalom":true},"kickableAfterStep":true,"interactMsg":"КОНУС СБИТ","counters1":{"spawne
+[94с] 2: подземка
+[96с]   {"entrances":3,"lifts":[{"x":-60,"z":100,"yBot":-9,"yTop":21.75},{"x":-36,"z":154.6,"yBot":-9,"yTop":21.001235262545386},{"x":-80,"z":40,"yBot":-9,"yTop":21.75}],"entrance0":{"x":-60,"z":100},"y":21.9}
+[103с] 3: остров страха
+[104с]   {"island":{"x":560,"z":620,"r":130},"y":-1.3,"hp":74}
+[108с] 4: радио (Numpad1)
+[119с]   {"hasHeader":true,"agentLine":["ГРОЗА","СТРИЖ","ГОЛОС СТАНЦИИ"],"numButtons":0}
+[120с] 5: парк машин, GLB, посадка
+[123с]   {"park":{"x":120,"z":490},"pos":[120,9,490],"vehiclesTotal":31,"nearKinds":["bike@26м","bike@29м","bike@186м","jeep@196м","pickup@210м","bike@288м"],"target":{"kind":"bike","pos":[140,9,473],"hp":40},"meshStats":{"childMeshes":213,"texturedMeshes":213,"texNames":["bodyTex"]},"isGLB":true,"enterMsg":"WASD — ГАЗ И ПОВОРОТЫ · SPACE — ТОРМОЗ","driving":true,"vehCurrent":"bike"}
+[128с] 6: X за рулём (главная проверка v149/v157)
+[131с]   {"entered":true,"afterX":{"camMode":"tp","driving":true,"veh":"bike","camPos":[143.8,14,476.8],"vehPos":[140,9.2,473],"camBehindDot":-5.36,"vehYaw":3.85,"camHigher":4.8,"secondToggleLabel":"ВИД ОТ ПЕРВОГО ЛИЦА","secondToggleChanged":true,"camModeAfterSecond":"fp","restoredTo":"tp","restoreLabel":"ВИД ОТ ТРЕТЬЕГО ЛИЦА · [X] — ВЕРНУТЬ"}}
+[136с] 7: общий вид с высоты
+[142с]   {"pos":[120,89,490],"towns":32}
+[147с] ГОТОВО за 2.5м; JS-ошибок: 0
+EXIT=0

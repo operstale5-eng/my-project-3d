@@ -1,0 +1,410 @@
+[
+  {
+    "file": "Rifle_Kneel_To_Prone.fbx",
+    "tracks": 54,
+    "dur": 1.97,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.12,
+      "dy": 0.34,
+      "dz": 0.18,
+      "keys": 60,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "Rifle_Prone_To_Kneel.fbx",
+    "tracks": 54,
+    "dur": 1.97,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.1,
+      "dy": 0.31,
+      "dz": 0.18,
+      "keys": 60,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "Rifle_Prone_Roll.fbx",
+    "tracks": 54,
+    "dur": 3.27,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 1.12,
+      "dy": 0.12,
+      "dz": 0.03,
+      "keys": 99,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "Swim_To_Edge.fbx",
+    "tracks": 54,
+    "dur": 5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.1,
+      "dy": 0.04,
+      "dz": 0.98,
+      "keys": 151,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "Rifle_Throw_Grenade.fbx",
+    "tracks": 54,
+    "dur": 3.5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.11,
+      "dy": 0.08,
+      "dz": 0.19,
+      "keys": 106,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "Pistol_Back_Walk.fbx",
+    "tracks": 54,
+    "dur": 1.03,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.09,
+      "dy": 0.09,
+      "dz": 1.45,
+      "keys": 32,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "Rifle_Idle.fbx",
+    "tracks": 54,
+    "dur": 8.57,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.07,
+      "dy": 0,
+      "dz": 0.04,
+      "keys": 258,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "Pistol_Idle_2.fbx",
+    "tracks": 54,
+    "dur": 1.33,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0,
+      "dy": 0.01,
+      "dz": 0,
+      "keys": 41,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "Firing_Rifle_Alt.fbx",
+    "tracks": 54,
+    "dur": 3.27,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.08,
+      "dy": 0.05,
+      "dz": 1.03,
+      "keys": 99,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/run_forward_left.fbx",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 1.63,
+      "dy": 0.09,
+      "dz": 1.63,
+      "keys": 15,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/run_forward_right.fbx",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 1.63,
+      "dy": 0.07,
+      "dz": 1.63,
+      "keys": 14,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/run_backward_left.fbx",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 1.63,
+      "dy": 0.06,
+      "dz": 1.63,
+      "keys": 15,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/run_backward_right.fbx",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 1.63,
+      "dy": 0.05,
+      "dz": 1.63,
+      "keys": 14,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/sprint_forward.fbx",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.08,
+      "dy": 0.05,
+      "dz": 3.46,
+      "keys": 15,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/sprint_forward_left.fbx",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 2.44,
+      "dy": 0.05,
+      "dz": 2.44,
+      "keys": 15,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/sprint_forward_right.fbx",
+    "tracks": 54,
+    "dur": 0.5,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 2.44,
+      "dy": 0.03,
+      "dz": 2.44,
+      "keys": 15,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/death_from_the_front.fbx",
+    "tracks": 54,
+    "dur": 3.43,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.45,
+      "dy": 0.8,
+      "dz": 1.07,
+      "keys": 70,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/death_from_the_back.fbx",
+    "tracks": 54,
+    "dur": 2.97,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.48,
+      "dy": 0.78,
+      "dz": 1.11,
+      "keys": 66,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/death_from_right.fbx",
+    "tracks": 54,
+    "dur": 3.3,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.88,
+      "dy": 0.8,
+      "dz": 0.14,
+      "keys": 64,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/jump_up.fbx",
+    "tracks": 54,
+    "dur": 0.53,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.05,
+      "dy": 0.24,
+      "dz": 0.04,
+      "keys": 15,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/jump_loop.fbx",
+    "tracks": 54,
+    "dur": 0.93,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0,
+      "dy": 0,
+      "dz": 0,
+      "keys": 12,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/jump_down.fbx",
+    "tracks": 54,
+    "dur": 0.67,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0.04,
+      "dy": 0.17,
+      "dz": 0.05,
+      "keys": 19,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/idle_aiming.fbx",
+    "tracks": 54,
+    "dur": 2.1,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0,
+      "dy": 0,
+      "dz": 0,
+      "keys": 26,
+      "tposeTail": false
+    }
+  },
+  {
+    "file": "prp/idle_crouching_aiming.fbx",
+    "tracks": 54,
+    "dur": 2,
+    "bones": 53,
+    "match": 100,
+    "Hips": true,
+    "Spine": true,
+    "Head": true,
+    "hips": {
+      "dx": 0,
+      "dy": 0,
+      "dz": 0,
+      "keys": 25,
+      "tposeTail": false
+    }
+  }
+]

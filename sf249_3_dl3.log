@@ -1,0 +1,8 @@
+[ERR] observatory: HTTPError HTTP Error 404: Not Found
+    {'key': 'observatory', 'uid': '054888d178794b49b4c97e2e2a13489b', 'status': 'error', 'err': 'HTTPError: HTTP Error 404: Not Found'}
+[ok] fisher_boat               24.1 МБ
+[ok] an2                        8.2 МБ
+[ok] paramotor                  0.3 МБ
+[ok] ski_gondola_station        3.1 МБ
+
+итог: 41/42 скачано, 1811 МБ, 34 с
