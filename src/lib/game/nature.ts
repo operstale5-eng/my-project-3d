@@ -101,8 +101,10 @@ const NATURE_FILES: { key: string; file: string; scene?: number; winter?: boolea
   // в чаще — вариация к v210 dry_branch_ph
   { key: 'fallen_sf', file: 'fallen_trunk.glb' },
   // v282: сосёнка-сеянец (pine_sapling_small, PolyHaven CC0 — репорт
-  // «эти я не видел»): подлесок хвойных — редкие герои у опушек
-  { key: 'sapling_sf', file: 'pine_sapling_s.glb' },
+  // «эти я не видел»): подлесок хвойных — редкие герои у опушек.
+  // v289: winter=true — летом деревьев на острове нет (v217), сосёнки
+  // вместе с ёлками только в зимнем режиме (репорт юзера)
+  { key: 'sapling_sf', file: 'pine_sapling_s.glb', winter: true },
   // мшистый камень у воды (Stone Oxy Moss Water, 239К→simplify 20%):
   // герой-валун у ручьёв/берегов
   { key: 'mossrock_sf', file: 'moss_stone.glb' },
@@ -194,7 +196,12 @@ type GLTFParsed = { scene: THREE.Group; scenes?: THREE.Group[]; animations: THRE
 const HD_KEYS = new Set(['bush_lod2', 'bush',
   'rock_moss', 'rock_moss2', 'stones',
   'rock_sf_mossy', 'rock_sf_park', 'mushroom',
-  'fir_large', 'fir_large2', 'fir_mid', 'fir_small'])
+  'fir_large', 'fir_large2', 'fir_mid', 'fir_small',
+  // v289: grass_ph — 3 текстуры 2048² (diffuse/normal/ORM): в
+  // атласе 2048 каждая съедала целую полку, 2-я и 3-я ужимались в
+  // огрызки → трава без нормалей «бумажная». В HD-лиге 4096 все
+  // три помещаются целиком
+  'grass_ph'])
 const p0Cbs: (() => void)[] = []
 let p0Fired = false
 export function onNatureP0(cb: () => void): void {

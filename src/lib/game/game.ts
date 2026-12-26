@@ -1535,9 +1535,12 @@ export class Game {
             if (placeNatureInstanced(this.scene, 'fallen_sf', sp.x, sp.z, y, 3.5 + rand() * 2.5, 0.04)) fallen++
           } else if (i % 211 === 5 && mossrocks < 10 && y < 3) {
             if (placeNatureInstanced(this.scene, 'mossrock_sf', sp.x, sp.z, y, 1.5 + rand() * 1.4, 0.4)) mossrocks++
-          } else if (i % 71 === 3 && saplings < 40) {
+          } else if (this.winterMode && i % 71 === 3 && saplings < 40) {
             // v282: сосёнки-сеянцы (pine_sapling_small PH CC0, репорт
-            // «эти я не видел») — молодая поросль у опушек масс-леса
+            // «эти я не видел») — молодая поросль у опушек масс-леса.
+            // v289: ТОЛЬКО ЗИМОЙ (репорт юзера «деревья надо было в
+            // зимний режим»): летом на острове деревьев нет (v217),
+            // хвойная молодь — зимний элемент вместе с ёлками
             if (placeNatureInstanced(this.scene, 'sapling_sf', sp.x, sp.z, y, 0.9 + rand() * 0.8, 0.02)) saplings++
           }
         }
@@ -1630,7 +1633,16 @@ export class Game {
         // Фильтры — как у tryPlace ниже: вода (isWater), города
         // (towns, радиус+12 м); дороги уже отфильтровала сетка
         // GRASS_SPOTS в world.ts (onAnyRoad pad 8.5).
-        let dryClusters = 0, greenClusters = 0
+        let dryClusters = 0, greenClusters = 0   // v289: + meadows/forestEdges
+        let meadows = 0, forestEdges = 0
+        // v289 «ЛУГА»: ближайшие лесные точки (NATURE_SPOTS) — для
+        // зон «опушка»: без сетки кубики дорого, берём грубую
+        // пространственную сетку 40 м (собираем ОДИН проход)
+        const forestGrid = new Map<string, number>()
+        for (const ns of NATURE_SPOTS) {
+          const k = Math.floor(ns.x / 40) + ':' + Math.floor(ns.z / 40)
+          forestGrid.set(k, (forestGrid.get(k) ?? 0) + 1)
+        }
         for (const sp of GRASS_SPOTS) {
           const y = meshY(sp.x, sp.z)
           if (!isFinite(y)) continue
@@ -1687,36 +1699,54 @@ export class Game {
             if (rand() < 0.2) return 0.58 + rand() * 0.14      // буйные 16%
             return 0.31 + rand() * 0.26                        // средние 64%
           }
-          // одиночный пучок — связность между кластерами
+          // v289 «ЛУГА, НЕ ОСТРОВКИ» (репорт юзера: «трава разбросана,
+          // сделай как в реале как луга — в каждом месте, зависимость
+          // от места»). Вместо «кластер у 45% точек + пусто между»:
+          // КАЖДЫЙ спот сетки 9 м получает пучки В ТОЧКЕ и вокруг
+          // (r ≤ 3.2 м) — сплошной луг; густота зависит от МЕСТА:
+          //   луг (низина 2.5-14 м, не у леса) — 3-4 пучка
+          //   опушка/лес (лесных точек рядом ≥3) — 2-3 пучка,
+          //     трава выше (конкуренция за свет — тянется вверх)
+          //   поле/сухой склон (>14 м) — 1-2 пучка, ниже
+          //   берег (2.5-4 м) — 2 пучка
+          const nearForest = (forestGrid.get(Math.floor(sp.x / 40) + ':' + Math.floor(sp.z / 40)) ?? 0) >= 3
+          const meadow = lush && !dry && !nearForest
+          const shore = y < 4
+          const baseH = meadow ? 0.34 : nearForest ? 0.42 : 0.3
+          const nTufts = dry ? 2 + Math.floor(rand() * 2)
+            : nearForest ? 3 + Math.floor(rand() * 3)
+            : meadow ? 6 + Math.floor(rand() * 2)
+            : shore ? 4 : lush ? 3 : 0
+          if (nTufts <= 0) continue
+          if (meadow) meadows++
+          else if (nearForest) forestEdges++
+          else if (dry) dryClusters++
+          else greenClusters++
+          const mix = GREEN_MIX
           let prevK = ''
-          // v288: baseKey — всегда детальная модель (grass_dry снят)
-          const baseKey = 'grass_lod'
-          if (placeNatureInstanced(this.scene, baseKey, sp.x, sp.z, y, pickH(), 0.02)) staticGrass++
-          // кластер: вокруг «хорошей» точки — ГУСТАЯ заросль
-          const pCluster = dry ? 0.3 : (lush ? 0.45 : 0)
-          if (lush && rand() < pCluster) {
-            if (dry) dryClusters++; else greenClusters++
-            const n = 10 + Math.floor(rand() * 13)          // 10-22 пучка
-            const cr = 2.2 + rand() * 2.3                    // радиус 2.2-4.5 м — плотнее
-            const mix = dry ? DRY_MIX : GREEN_MIX
-            for (let k = 0; k < n; k++) {
-              const a = rand() * Math.PI * 2
-              const rr = Math.sqrt(rand()) * cr               // равномерно по площади круга
-              const gx = sp.x + Math.cos(a) * rr, gz = sp.z + Math.sin(a) * rr
-              const gy = meshY(gx, gz)
-              if (!isFinite(gy)) continue
-              if (isWater(gx, gz)) continue                   // край кластера может зайти в воду
-              // v288: вид — из микса, сосед — ДРУГАЯ модель
-              const key = pickMix(mix, prevK)
-              prevK = key
-              // v288: джиттер посадки ±3 см — кромка не «по линейке»
-              const sink = 0.02 + rand() * 0.05
-              if (placeNatureInstanced(this.scene, key, gx, gz, gy, pickH(), sink)) staticGrass++
-            }
+          // первый пучок — точно в точке сетки (равномерность луга),
+          // размер — индивидуальный вокруг базового зоны
+          const sink0 = 0.02 + rand() * 0.05
+          const h0 = rand() < 0.16 ? baseH * 0.55 : rand() < 0.2 ? baseH * 1.5 : baseH * (0.85 + rand() * 0.35)
+          if (placeNatureInstanced(this.scene, pickMix(mix, prevK), sp.x, sp.z, y, h0, sink0)) staticGrass++
+          // остальные — вокруг, равномерно по кругу (НЕ шахматы)
+          for (let k = 1; k < nTufts; k++) {
+            const a = rand() * Math.PI * 2
+            const rr = Math.sqrt(rand()) * 4.2              // до 4.2 м — ковёр без дыр между спотами
+            const gx = sp.x + Math.cos(a) * rr, gz = sp.z + Math.sin(a) * rr
+            const gy = meshY(gx, gz)
+            if (!isFinite(gy)) continue
+            if (isWater(gx, gz)) continue                    // у кромки воды
+            // вид — из микса, сосед — ДРУГАЯ модель (анти-повтор)
+            const key = pickMix(mix, prevK)
+            prevK = key
+            const hh = rand() < 0.16 ? baseH * 0.55 : rand() < 0.2 ? baseH * 1.5 : baseH * (0.85 + rand() * 0.35)
+            const sink2 = 0.02 + rand() * 0.05
+            if (placeNatureInstanced(this.scene, key, gx, gz, gy, hh, sink2)) staticGrass++
           }
         }
         grass += staticGrass
-        console.log('[nature] v288 трава ГУСТО+ИНДИВИДУАЛЬНО:', staticGrass, 'пучков (заросли:', greenClusters, 'зел /', dryClusters, 'сухих; микс lod+ph+dry, H=0.22-0.72)')
+        console.log('[nature] v289 трава ЛУГА:', staticGrass, 'пучков (луга:', meadows, '/ опушки:', forestEdges, '/ поля:', greenClusters, '/ сухие:', dryClusters, '; сплошное покрытие сетки 9м, микс lod+ph)')
       }
       // ---- 5c. v217: шхера «Беляк» — сосны УДАЛЕНЫ (репорт
       // «удали все деревья буквально»): на шхере только камни
