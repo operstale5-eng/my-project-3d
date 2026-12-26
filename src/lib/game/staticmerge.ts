@@ -58,23 +58,45 @@ function canVertexColor(mat: THREE.Material): boolean {
 }
 
 /** склеить статичную группу: root → массив мешей (root опустошается).
- *  Вызывающий добавляет результат в scene. */
+ *  Вызывающий добавляет результат в scene.
+ *
+ *  v253 ФИКС «БЕЛЫЕ ОБЛОМКИ / ГИГАНТСКИЕ КОНУСЫ»: три пропса из каталога
+ *  (метеостанция 248 экз., зерновой элеватор 104, транспортные конусы 11)
+ *  несут EXT_mesh_gpu_instancing → GLTFLoader строит THREE.InstancedMesh,
+ *  у которого ГЕОМЕТРИЯ В САНТИМЕТРАХ, а пересчёт в метры (масштаб 0.01)
+ *  лежит В МАТРИЦЕ КАЖДОГО ЭКЗЕМПЛЯРА. Склейка v252 брала геометрию с
+ *  матрицей узла — экземпляры терялись, а единственная копия оставалась
+ *  в сантиметрах: у «ВЕЕРА» вырос серый клубок 780×119×475 м (белые
+ *  «обломки в небе» на всех скриншотах), в карьере — конусы 32 м.
+ *  Теперь каждый экземпляр запекается отдельно: world × instanceMatrix.
+ *  Репро: scripts/v253_merge_repro.mjs (three 0.186, без WebGL). */
+// v272: синглтоны VC-материалов (см. комментарий в mergeStaticGroup)
+const mergeStaticVC = {
+  lambert: new THREE.MeshLambertMaterial({ vertexColors: true }),
+  basic: new THREE.MeshBasicMaterial({ vertexColors: true }),
+}
+
 export function mergeStaticGroup(root: THREE.Object3D): THREE.Mesh[] {
   root.updateMatrixWorld(true)
   const buckets = new Map<string, Bucket>()
-  const vcLambert = new THREE.MeshLambertMaterial({ vertexColors: true })
-  const vcBasic = new THREE.MeshBasicMaterial({ vertexColors: true })
+  // v272 УТЕЧКА (аудит «ПРОКАЧАЙ ИГРУ»): vcLambert/vcBasic создавались
+  // в КАЖДОМ вызове mergeStaticGroup и никогда не диспозились — при
+  // повторных матчах материалы накапливались в GPU (геометрию снимает
+  // traverse в game.dispose, материалы — никто). Теперь — модульные
+  // синглтоны: один комплект на процесс, переиспользуется всеми
+  // матчами; dispose-цепочка game.ts трогает только геометрию, а
+  // синглтоны переживают матч намеренно (это КЭШ, не мусор).
+  const vcLambert = mergeStaticVC.lambert
+  const vcBasic = mergeStaticVC.basic
   const remove: THREE.Object3D[] = []
-  root.traverse(o => {
-    const m = o as THREE.Mesh
-    if (!(m as unknown as { isMesh?: boolean }).isMesh) return
-    if (!m.geometry?.attributes?.position) return
-    remove.push(m)
-    const geo = m.geometry.clone().applyMatrix4(m.matrixWorld)
+  const inst = new THREE.Matrix4()
+  const world = new THREE.Matrix4()
+  /** один меш (без экземпляров): геометрия в мировых координатах → бакет */
+  const add = (src: THREE.Mesh, geo: THREE.BufferGeometry) => {
     const n = geo.attributes.position.count
     if (!geo.index) geo.setIndex(Array.from({ length: n }, (_, i) => i))
     if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2))
-    const mat = m.material as THREE.Material
+    const mat = src.material as THREE.Material
     let key: string, bucketMat: THREE.Material
     if (canVertexColor(mat)) {
       if (!geo.attributes.normal) geo.computeVertexNormals()
@@ -83,16 +105,39 @@ export function mergeStaticGroup(root: THREE.Object3D): THREE.Mesh[] {
       for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b }
       geo.setAttribute('color', new THREE.BufferAttribute(arr, 3))
       const isLam = mat.type === 'MeshLambertMaterial'
-      key = `VC${isLam ? 'L' : 'B'}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${cellOf(m)}`
+      key = `VC${isLam ? 'L' : 'B'}|${src.castShadow ? 1 : 0}|${src.receiveShadow ? 1 : 0}|${cellOf(src)}`
       bucketMat = isLam ? vcLambert : vcBasic
     } else {
       const attrs = Object.keys(geo.attributes).sort().join('+')
-      key = `${matSignature(mat)}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${cellOf(m)}|${attrs}`
+      key = `${matSignature(mat)}|${src.castShadow ? 1 : 0}|${src.receiveShadow ? 1 : 0}|${cellOf(src)}|${attrs}`
       bucketMat = mat
     }
     let b = buckets.get(key)
-    if (!b) { b = { mat: bucketMat, cast: m.castShadow, recv: m.receiveShadow, geos: [] }; buckets.set(key, b) }
+    if (!b) { b = { mat: bucketMat, cast: src.castShadow, recv: src.receiveShadow, geos: [] }; buckets.set(key, b) }
     b.geos.push(geo)
+  }
+  root.traverse(o => {
+    const m = o as THREE.Mesh
+    if (!(m as unknown as { isMesh?: boolean }).isMesh) return
+    if (!m.geometry?.attributes?.position) return
+    // мульти-материал (несколько групп примитивов) — не клеим: меш остаётся
+    // на месте целиком, рисуется как раньше
+    if (Array.isArray(m.material)) return
+    remove.push(m)
+    const im = m as THREE.InstancedMesh
+    if (im.isInstancedMesh && im.instanceMatrix) {
+      // экземпляр с зеркальной матрицей (det < 0) вывернул бы грани —
+      // таким переворачиваем порядок индексов в каждом треугольнике
+      for (let i = 0; i < im.count; i++) {
+        im.getMatrixAt(i, inst)
+        world.multiplyMatrices(m.matrixWorld, inst)
+        const g = m.geometry.clone().applyMatrix4(world)
+        if (world.determinant() < 0 && g.index) flipWinding(g)
+        add(m, g)
+      }
+      return
+    }
+    add(m, m.geometry.clone().applyMatrix4(m.matrixWorld))
   })
   // снять обработанные меши из root (сам root остаётся пустым)
   for (const o of remove) o.parent?.remove(o)
@@ -121,4 +166,17 @@ export function mergeStaticGroup(root: THREE.Object3D): THREE.Mesh[] {
 function cellOf(m: THREE.Mesh): number {
   const e = m.matrixWorld.elements
   return (Math.floor(e[12] / CH) + 8) * 64 + (Math.floor(e[14] / CH) + 8)
+}
+
+/** перевернуть обход треугольников (зеркальная матрица экземпляра) */
+function flipWinding(g: THREE.BufferGeometry) {
+  const idx = g.index
+  if (!idx) return
+  const a = idx.array as unknown as number[]
+  for (let i = 0; i + 2 < a.length; i += 3) {
+    const t = a[i + 1]
+    a[i + 1] = a[i + 2]
+    a[i + 2] = t
+  }
+  idx.needsUpdate = true
 }

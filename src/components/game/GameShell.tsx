@@ -15,6 +15,7 @@ import RadioPanel from './RadioPanel'
 import InventoryUI from './InventoryUI'
 import EndScreen from './EndScreen'
 import MainMenu from './MainMenu'
+import LoadingScreen from './LoadingScreen'
 
 declare global {
   interface Window { __gameRef?: { current: Game | null } }
@@ -51,6 +52,11 @@ export default function GameShell() {
   const [mouseLocked, setMouseLocked] = useState(false)
   // v61 «ПУСК»: сбой создания движка (WebGL/GPU) — вместо белого экрана
   const [engineError, setEngineError] = useState<string | null>(null)
+  // v196 «ЭКРАН ЗАГРУЗКИ» (возвращён в v277 — выпадал из меню в v272-v276):
+  // кнопки меню сначала показывают экран загрузки (прогрев оружия/леса),
+  // матч стартует по «ИГРАТЬ СЕЙЧАС» или автоматически при готовности
+  const [loading, setLoading] = useState(false)
+  const pendingModeRef = useRef<'br' | 'free' | 'winter'>('br')
 
   useEffect(() => {
     window.__gameRef = gameRef
@@ -79,19 +85,13 @@ export default function GameShell() {
   // Запуск матча: игра создаётся в эффекте ниже после монтирования канваса
   // v75 «СВОБОДНЫЙ МИР»: тот же конвейер, но settings.mode='free'
   // ------------------------------------------------------------
-  const startMatch = useCallback((mode?: 'br' | 'free') => {
+  const startMatch = useCallback((mode?: 'br' | 'free' | 'winter') => {
     if (gameRef.current) {
       gameRef.current.dispose()
       gameRef.current = null
     }
-    // v75: режим пишем ДО смены экрана — эффект ниже читает настройки
-    // из стора при создании Game (v15-паттерн «настройки внутри эффекта»)
-    // v77 БАГФИКС «прилипший режим»: раньше mode писался в стор ТОЛЬКО при
-    // запуске «СВОБОДНЫЙ МИР» — после одного свободного матча 'free'
-    // ОСТАВАЛСЯ в сторе, и «НАЧАТЬ МАТЧ» тоже открывал остров без ботов и
-    // зоны: классический бой выглядел «заменённым». Теперь «НАЧАТЬ МАТЧ»
-    // всегда явно ставит 'br' — 30 бойцов, зона, самолёт; «СВОБОДНЫЙ МИР»
-    // остаётся ОТДЕЛЬНОЙ кнопкой (записывается при каждом входе).
+    // v277: экран загрузки — кнопки меню зовут beginLoading, сам старт
+    // происходит отсюда по «ИГРАТЬ СЕЙЧАС»/автовходу (как в v271)
     useGameStore.getState().setSettings({ mode: mode ?? 'br' })
     // v15 БАГФИКС «прошлый матч протекает в новый»: HP/патроны/килл-фид
     // и тосты прошлого матча оставались на экране первые секунды нового
@@ -104,6 +104,19 @@ export default function GameShell() {
     setGameKey(k => k + 1)
     setScreen('game')
   }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused, resetTransient])
+
+  // v196/v277: кнопка меню → показать экран загрузки (режим ждёт в ref),
+  // «ИГРАТЬ СЕЙЧАС»/автовход → начать матч с сохранённым режимом
+  const beginLoading = useCallback((mode?: 'br' | 'free' | 'winter') => {
+    pendingModeRef.current = mode ?? 'br'
+    setLoading(true)
+  }, [])
+  const enterFromLoading = useCallback(() => {
+    const mode = pendingModeRef.current
+    pendingModeRef.current = 'br'
+    setLoading(false)
+    startMatch(mode)
+  }, [startMatch])
 
   // ------------------------------------------------------------
   // v177 «МУЗЫКА МЕНЮ»: тёмный военный эмбиент (Arena Breakout-
@@ -354,10 +367,15 @@ export default function GameShell() {
         }
       }
       if (e.code === 'KeyZ') g.player.toggleProne()
+      // v286 «КОЛЕНО»: X — стойка на одном колене (ниже приседа,
+      // стабильнее стрельба); повторное X — встать
+      if (e.code === 'KeyX') g.player.toggleKneel()
       // v178 «ТОПЛИВО»: G — заправка машины канистрой из рюкзака
       // (+20 л мгновенно) или у колонки АЗС «Галоген» (повторные
       // нажатия/удержание — насос качает по 2 л)
       if (e.code === 'KeyG' && !e.repeat) {
+        // v272 «КОНТЕКСТНЫЙ [G]»: у машины/колонки — ТОЛЬКО заправка;
+        // вне контекста — [G] как граната (гейт ниже)
         const label = g.refuel()
         if (label) {
           setPickupToast(label)
@@ -390,7 +408,8 @@ export default function GameShell() {
       if (e.code === 'Digit2') g.player.switchSlot(1)
       if (e.code === 'Digit3') g.player.switchSlot(2)
       if (e.code === 'Digit4') g.player.switchSlot(3)
-      if (e.code === 'KeyG') g.throwGrenade()
+      // v272: [G] у машины/колонки занят заправкой — граната только вне контекста
+      if (e.code === 'KeyG' && !g.canRefuelHere()) g.throwGrenade()
       if (e.code === 'KeyH') g.throwSmoke()
       if (e.code === 'KeyJ') g.throwMolotov()
       // v13 «ЗАРЯ»: светошумовая граната
@@ -558,7 +577,8 @@ export default function GameShell() {
   // ------------------------------------------------------------
   return (
     <div className="fixed inset-0 bg-black">
-      {screen === 'menu' && <MainMenu onStart={startMatch} />}
+      {screen === 'menu' && <MainMenu onStart={beginLoading} />}
+      {loading && screen === 'menu' && <LoadingScreen onEnter={enterFromLoading} />}
 
       {screen === 'game' && (
         <>
@@ -656,6 +676,17 @@ export default function GameShell() {
                       setSettings({ volume: v })
                       audio.setVolume(v)
                     }}
+                    className="w-full mt-1 accent-yellow-500" />
+                </label>
+
+                {/* v250 «ПРЯМОЙ ЭФИР» (возвращён в v277 — выпадал из паузы
+                    в v272-v276): 0 выкл / 1 компакт / 2 полный с ИИ-диагностикой */}
+                <label className="block text-xs">
+                  <span className="text-white/60">
+                    ПРЯМОЙ ЭФИР (производительность): {(settings.perfOverlay ?? 0) === 0 ? 'ВЫКЛ' : (settings.perfOverlay ?? 0) === 1 ? 'КОМПАКТ' : 'ПОЛНЫЙ'}
+                  </span>
+                  <input type="range" min={0} max={2} step={1} value={settings.perfOverlay ?? 0}
+                    onChange={e => setSettings({ perfOverlay: parseInt(e.target.value) as 0 | 1 | 2 })}
                     className="w-full mt-1 accent-yellow-500" />
                 </label>
 

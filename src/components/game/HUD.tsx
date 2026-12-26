@@ -468,6 +468,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
   const mapOpen = useGameStore(s => s.mapOpen)
   const pickupToast = useGameStore(s => s.pickupToast)
   const eventToast = useGameStore(s => s.eventToast)
+  // v250 «ПРЯМОЙ ЭФИР» (возвращён в v277): 0 выкл / 1 компакт / 2 полный
+  const perfOverlay = useGameStore(s => s.settings.perfOverlay) ?? 0
 
   if (!hud) return null
 
@@ -486,7 +488,112 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         background: 'radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,0.26) 100%)',
       }} />
 
-      {/* ------- Счётчик ФПС + масштаб рендера + погода ------- */}
+      {/* ------- v250 «ПРЯМОЙ ЭФИР»: панель производительности (0 выкл / 1 компакт / 2 полный) -------
+           Восстановлена в v277 (выпадала из HUD в v272-v276): большая панель
+           слева с FPS/мс/вызовами, при уровне 2 — память, раскладка кадра,
+           вердикт железа и ИИ-диагностика узкого места каждый кадр */}
+      {perfOverlay > 0 && (() => {
+        const frameMs = hud.fps > 0 ? 1000 / hud.fps : 0
+        const gpuShare = frameMs > 0 ? Math.min(100, Math.round(hud.renderMs / frameMs * 100)) : 0
+        const cpuMs = hud.updateMs
+        const gpuMs = hud.renderMs
+        const parts: [string, number][] = [['Логика', cpuMs], ['Рендер', gpuMs]]
+        const partsTotal = parts.reduce((a, [, v]) => a + v, 0) || 1
+        const budget = 1000 / 60
+        // ИИ-диагностика: офлайн-анализ метрик кадра (как в v271)
+        const hints: { sev: 'ok' | 'warn' | 'bad'; head: string; body: string }[] = []
+        {
+          const dc = hud.drawCalls, trisM = hud.tris / 1e6, live = hud.liveMeshes ?? 0, heap = hud.heapMb
+          if (hud.fps >= 50) {
+            hints.push({ sev: 'ok', head: 'ИИ: всё в порядке', body: 'Кадр укладывается в бюджет 16.6 мс с запасом. Вмешательство не требуется.' })
+          } else if (hud.bottleneck === 'gpu' && gpuMs > budget * .5) {
+            hints.push({ sev: hud.fps < 30 ? 'bad' : 'warn', head: 'ИИ: тормозит ВИДЕОКАРТА', body: `Рендер ${gpuMs} мс против логики ${cpuMs} мс — GPU перегружен. ${dc > 2500 ? `Причина почти наверняка в ${dc} вызовах рисования — слишком много отдельных объектов. ` : ''}Что делать: [Настройки] → снизь «Качество» на ступень (это режет тени и дальность), проверь масштаб рендера 100%→80%. Остальное не поможет — дело не в процессоре.` })
+          } else if (hud.bottleneck === 'cpu' && cpuMs > budget * .5) {
+            hints.push({ sev: hud.fps < 30 ? 'bad' : 'warn', head: 'ИИ: тормозит ПРОЦЕССОР', body: `Логика ${cpuMs} мс против рендера ${gpuMs} мс. Это физика/боты/предметы, не картинка. Что делать: уменьши число ботов в [Настройках]; на слабых машинах помогает режим «Низкое» (меньше расчётов на кадр). Смена качества видео здесь не поможет.` })
+          } else if (hud.fps < 50) {
+            hints.push({ sev: 'warn', head: 'ИИ: кадр на грани', body: `Кадр ${frameMs.toFixed(0)} мс (бюджет 16.6). GPU ${gpuMs} мс + CPU ${cpuMs} мс. Начни со снижения качества на ступень — обычно этого достаточно.` })
+          }
+          if (dc > 2500) hints.push({ sev: dc > 4000 ? 'bad' : 'warn', head: `ИИ: ${dc} вызовов рисования`, body: 'Каждый вызов — отдельный объект для видеокарты; при >2500 это узкое место почти всегда. В игре уже есть склейка статики; если число держится высоким — сообщи разработчику место, где стоишь (скрин с этой панелью).' })
+          if (trisM > 1.5) hints.push({ sev: trisM > 2.5 ? 'bad' : 'warn', head: `ИИ: ${trisM.toFixed(1)} млн треугольников`, body: 'Для сравнения: весь мир в кадре — ~1 млн. Если стоишь рядом с крупной моделью (вертолёт/развалины) — это нормально; если на открытом месте — вероятно, рисуется лишняя даль (снизь масштаб рендера).' })
+          if (heap > 1400) hints.push({ sev: 'bad', head: `ИИ: память ${heap} МБ`, body: 'Куча JS близка к лимиту браузера (1.5–2 ГБ): возможны фризы сборщика мусора. Закрой другие вкладки/приложения; если повторяется в чистом браузере — сообщи разработчику (вероятна утечка).' })
+          if (hud.programs > 90) hints.push({ sev: 'warn', head: `ИИ: ${hud.programs} шейдер-программ`, body: 'Много уникальных материалов → долгие компиляции на старте и рост памяти. На FPS почти не влияет после загрузки; лечится только на стороне движка.' })
+          if (live > 1500) hints.push({ sev: 'warn', head: `ИИ: ${live} объектов пересчитывают матрицы`, body: 'Это работа процессора каждый кадр. В v264 статика «замораживается»; если число не падает после полной загрузки мира (1–2 мин) — пришли скрин разработчику.' })
+          if (hud.fps < 30 && hud.bottleneck === 'balanced') hints.push({ sev: 'bad', head: 'ИИ: тяжёлый кадр целиком', body: 'CPU и GPU нагружены одинаково — типично для слабых машин. Что делать: [Настройки] → «Низкое» качество + масштаб рендера 75% — это самый большой выигрыш на обоих фронтах сразу.' })
+          if (hints.length === 0) hints.push({ sev: 'ok', head: 'ИИ: замечаний нет', body: 'Метрики в норме.' })
+        }
+        return (
+          <div className="absolute top-3 left-3 z-10 w-[340px] bg-black/70 backdrop-blur-sm rounded-lg border border-white/20 p-3 text-[11px] leading-5">
+            <div className="flex items-end gap-2 mb-1.5">
+              <span className={`text-4xl font-black leading-none ${hud.fps >= 50 ? 'text-green-400' : hud.fps >= 30 ? 'text-yellow-300' : 'text-red-400'}`}>{hud.fps}</span>
+              <span className="text-white/55 text-xs pb-0.5">кадров в секунду</span>
+              {hud.renderPct < 100 && (
+                <span className="ml-auto text-amber-300 text-xs pb-0.5">рендер {hud.renderPct}%</span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 text-white/75">
+              <span>Кадр — {frameMs.toFixed(1)} мс</span>
+              <span>Видеокарта — {gpuMs} мс · {gpuShare}%</span>
+              <span>Процессор: {cpuMs} мс · {typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? `${navigator.hardwareConcurrency} ядер` : 'н/д'}</span>
+              <span>Рендер: {gpuMs} мс</span>
+              <span>Вызовы рисования — {hud.drawCalls.toLocaleString('ru-RU')}</span>
+              <span>Треугольники — {(hud.tris / 1e6).toFixed(1)} млн</span>
+            </div>
+            {perfOverlay >= 2 && (
+              <>
+                <div className="mt-1.5 pt-1.5 border-t border-white/10 grid grid-cols-2 gap-x-3 text-white/65">
+                  <span>Память — {hud.heapMb >= 0 ? `${hud.heapMb} МБ` : 'н/д'}</span>
+                  <span>Геометрия — {hud.memGeo} шт</span>
+                  <span>Текстуры — {hud.memTex} шт</span>
+                  <span>Программы — {hud.programs} шт</span>
+                </div>
+                <div className="mt-1.5 pt-1.5 border-t border-white/10 space-y-1">
+                  <div className="text-white/45 text-[10px] uppercase tracking-wide">Кадр по частям</div>
+                  {parts.map(([name, ms]) => (
+                    <div key={name} className="flex items-center gap-2">
+                      <span className="w-14 text-white/60">{name}</span>
+                      <div className="flex-1 h-2 bg-white/10 rounded overflow-hidden">
+                        <div className={`h-full rounded ${name === 'Рендер' ? 'bg-yellow-400/80' : 'bg-sky-400/80'}`} style={{ width: `${Math.min(100, ms / partsTotal * 100)}%` }} />
+                      </div>
+                      <span className="w-12 text-right text-white/65">{ms} мс</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {(hud.hwVerdict || hud.gpuInfo) && (
+              <div className="mt-1.5 pt-1.5 border-t border-white/10 text-[10px] leading-4">
+                <div className="text-white/45 uppercase tracking-wide mb-0.5">Железо</div>
+                <div className={hud.hwVerdict?.startsWith('ДА') ? 'text-green-400' : 'text-red-400'}>Видеокарта: {hud.hwVerdict || 'неизвестно'}</div>
+                <div className="text-white/55">
+                  Процессор: {hud.updateMs} мс · {typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? `${navigator.hardwareConcurrency} ядер` : 'н/д'}{hud.bottleneck === 'cpu' ? ' — узкое место: ЦП' : ''}
+                </div>
+                {hud.bottleneck === 'gpu' && (
+                  <div className="text-amber-300">Узкое место: ВИДЕОКАРТА ({hud.renderMs} мс) — снизь качество/тени</div>
+                )}
+                {hud.gpuInfo && (
+                  <div className="text-white/40 break-words mt-0.5">{hud.gpuInfo.replace(/ANGLE \((.+)\)/, '$1')}</div>
+                )}
+              </div>
+            )}
+            <div className="mt-1.5 pt-1.5 border-t border-white/10 space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] uppercase tracking-wide text-white/45">ИИ-диагностика</span>
+                <span className="text-[9px] text-white/30">живые метрики · офлайн-анализ каждый кадр</span>
+              </div>
+              {hints.map((h, i) => (
+                <div key={i} className={`rounded px-1.5 py-1 ${h.sev === 'ok' ? 'bg-green-500/10 border border-green-400/25' : h.sev === 'warn' ? 'bg-amber-500/10 border border-amber-400/25' : 'bg-red-500/10 border border-red-400/30'}`}>
+                  <div className={`text-[11px] font-bold ${h.sev === 'ok' ? 'text-green-300' : h.sev === 'warn' ? 'text-amber-300' : 'text-red-300'}`}>{h.head}</div>
+                  <div className="text-[10px] leading-4 text-white/70">{h.body}</div>
+                </div>
+              ))}
+              <div className="text-[9px] text-white/35 pt-0.5">Совет не угадывает — он читает метрики кадра. Лаги видны здесь же: узкое место, вызовы, память. Скрин с этой панелью разработчику экономит час диагностики.</div>
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* ------- Счётчик ФПС + масштаб рендера + погода (обычный, при выкл. ПРЯМОМ ЭФИРЕ) ------- */}
+      {perfOverlay === 0 && (
       <div className="absolute top-3 left-3 z-10 bg-black/45 px-2.5 py-1 rounded border border-white/15 text-[11px] leading-4">
         <span className={hud.fps >= 50 ? 'text-green-400 font-bold' : hud.fps >= 30 ? 'text-yellow-300 font-bold' : 'text-red-400 font-bold'}>
           {hud.fps} FPS
@@ -518,6 +625,7 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
           <span className="text-amber-300/90 font-bold"> · ПОДЗЕМНЫЙ ХОД{!hud.flashOn ? ` · ТЕМНО — L: ФОНАРИК${hud.nvHas ? ' · N: ПНВ' : ''}` : ''}</span>
         )}
       </div>
+      )}
 
       {/* ------- v9 «НАВИГАТОР»: где я нахожусь ------- */}
       {hud.place && hud.state !== 'plane' && (
@@ -713,9 +821,12 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
         )}
         {/* v75 «СВОБОДНЫЙ МИР»: вместо счётчика живых — плачка режима */}
         {hud.state !== 'plane' && hud.freeMode && (
-          <div className="bg-black/50 px-4 py-1 rounded border border-emerald-400/30 flex gap-3 items-center">
-            <span className="text-sm text-emerald-300 font-bold tracking-widest">СВОБОДНЫЙ МИР</span>
-            <span className="text-white/45 text-[10px] tracking-wider">БЕЗ ЗОНЫ И БОТОВ</span>
+          <div className={`bg-black/50 px-4 py-1 rounded border flex gap-3 items-center ${hud.winterMode ? 'border-sky-300/40' : 'border-emerald-400/30'}`}>
+            {/* v276: в зимнем режиме — своя плашка (снежинка, лёд) */}
+            {hud.winterMode
+              ? <span className="text-sm text-sky-200 font-bold tracking-widest">❄ ЗИМНИЙ МИР</span>
+              : <span className="text-sm text-emerald-300 font-bold tracking-widest">СВОБОДНЫЙ МИР</span>}
+            <span className="text-white/45 text-[10px] tracking-wider">{hud.winterMode ? 'МОРЕ И ОЗЁРА ВО ЛЬДУ' : 'БЕЗ ЗОНЫ И БОТОВ'}</span>
           </div>
         )}
         {!hud.freeMode && (
@@ -1103,8 +1214,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
               «висящая буква Z» в конце строки (дефект-репорт пользователя);
               подсказки стоки теперь только в нижней панели — «C сесть · Z лёжа» */}
           <div className="mt-1.5 flex items-center gap-2">
-            <span className={`text-[10px] tracking-widest font-bold ${hud.stance === 'prone' ? 'text-green-300' : hud.stance === 'crouch' ? 'text-yellow-200' : 'text-white/40'}`}>
-              {hud.stance === 'prone' ? '▂ ЛЁЖА' : hud.stance === 'crouch' ? '▄ СИДЯ' : '█ СТОЯ'}
+            <span className={`text-[10px] tracking-widest font-bold ${hud.stance === 'prone' ? 'text-green-300' : hud.stance === 'kneel' ? 'text-cyan-200' : hud.stance === 'crouch' ? 'text-yellow-200' : 'text-white/40'}`}>
+              {hud.stance === 'prone' ? '▂ ЛЁЖА' : hud.stance === 'kneel' ? '▃ КОЛЕНО' : hud.stance === 'crouch' ? '▄ СИДЯ' : '█ СТОЯ'}
             </span>
             {Math.abs(hud.lean) > 0.08 && (
               <span className={`text-[10px] font-bold tracking-widest ${hud.lean < 0 ? 'text-cyan-300' : 'text-cyan-300'}`}>
