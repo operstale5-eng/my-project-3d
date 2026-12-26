@@ -1,0 +1,57 @@
+<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Пруф v205</title>
+<style>html,body{margin:0;background:#26303f}#c{width:100vw;height:100vh;display:block}
+#log{position:fixed;left:8px;top:8px;z-index:9;background:#000a;color:#cfe;padding:6px 10px;border-radius:6px;font:12px monospace;max-width:60ch}</style></head>
+<body><div id="log">загрузка…</div><canvas id="c"></canvas>
+<script type="importmap">{"imports":{"/v204/three.mjs":"/v204/three.mjs","/v204/gltf.mjs":"/v204/gltf.mjs","/v204/mo.mjs":"/v204/mo.mjs"}}</script>
+<script type="module">
+import * as THREE from '/v204/three.mjs'
+import { GLTFLoader } from '/v204/gltf.mjs'
+import { MeshoptDecoder } from '/v204/mo.mjs'
+const log=t=>document.getElementById('log').textContent=t
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true})
+renderer.setSize(innerWidth,innerHeight)
+renderer.outputColorSpace=THREE.SRGBColorSpace
+const scene=new THREE.Scene()
+scene.background=new THREE.Color(0x9cc0e8)
+scene.fog=new THREE.Fog(0x9cc0e8,60,260)
+scene.add(new THREE.HemisphereLight(0xdff,0x3a4a2a,1.05))
+const sun=new THREE.DirectionalLight(0xfff1d0,2.2); sun.position.set(40,70,25); scene.add(sun)
+const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,0.1,900)
+camera.position.set(2,7,30)
+const loader=new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder)
+const NAMES=['birch_full:birch_scan','oak_savlod:oak_scan_lod','tree_full:tree_scan','twist_lod:birch_twist_lod']
+const models=[]
+let placed=0
+for(const entry of NAMES){
+  const [key,file]=entry.split(':')
+  await new Promise(res=>loader.load('/models/nature/'+file+'.glb',g=>{
+    const box=new THREE.Box3().setFromObject(g.scene)
+    const k=8/Math.max(box.getSize(new THREE.Vector3()).y,0.01)
+    g.scene.scale.setScalar(k)
+    const b2=new THREE.Box3().setFromObject(g.scene)
+    const c2=b2.getCenter(new THREE.Vector3())
+    g.scene.position.x=-c2.x+(placed*10-15); g.scene.position.z=-c2.z; g.scene.position.y-=b2.min.y
+    scene.add(g.scene); models.push(key); placed++
+    let good=0,bad=0
+    g.scene.traverse(o=>{if(o.isMesh){const ms=Array.isArray(o.material)?o.material:[o.material];for(const m of ms)m.map?good++:bad++}})
+    console.log('[proof]',key,'текстура='+good,'без='+bad)
+    res()
+  },undefined,e=>{console.log('[proof]',key,'FAIL',e.message);res()}))
+}
+await new Promise(res=>loader.load('/models/props/cablewagon_hq.glb',g=>{
+  const box=new THREE.Box3().setFromObject(g.scene)
+  const k=3/Math.max(box.getSize(new THREE.Vector3()).y,0.01)
+  g.scene.scale.setScalar(k)
+  const b2=new THREE.Box3().setFromObject(g.scene)
+  const c2=b2.getCenter(new THREE.Vector3())
+  g.scene.position.set(-c2.x+27,0.4-b2.min.y,-c2.z)
+  g.scene.rotation.y=0.6
+  scene.add(g.scene)
+  let good=0,bad=0
+  g.scene.traverse(o=>{if(o.isMesh){const ms=Array.isArray(o.material)?o.material:[o.material];for(const m of ms)m.map?good++:bad++}})
+  console.log('[proof] кабина: текстура='+good+' без='+bad)
+  res()
+},undefined,e=>{console.log('[proof] кабина FAIL',e.message);res()}))
+log('лес: '+models.join(', ')+' + кабина')
+requestAnimationFrame(function loop(t){ renderer.render(scene,camera); requestAnimationFrame(loop) })
+</script></body></html>

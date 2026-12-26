@@ -1,0 +1,37 @@
+[cfg] cli-секция добавлена
+=== neu build (упаковка resources.neu) ===
+neu: INFO Generating resources.neu...
+neu: INFO Copying binaries...
+neu: INFO Patching windows executables...
+neu: INFO Making app bundle ZIP file...
+  _   _            _             _ _             _
+ | \ | | ___ _   _| |_ _ __ __ _| (_)_ __   ___ (_)___
+ |  \| |/ _ \ | | | __| '__/ _' | | | '_ \ / _ \| / __|
+ | |\  |  __/ |_| | |_| | | (_| | | | | | | (_) | \__ \
+ |_| \_|\___|\__,_|\__|_|  \__,_|_|_|_| |_|\___// |___/
+                                               |__/
+neu: INFO Application package was generated at the dist directory!
+neu: INFO To create an installer, install the Neutralinojs Builder plugin:
+neu: INFO neu plugins --add @neutralinojs-contrib/builder
+
+neu: INFO Distribution guide: https://neutralino.js.org/docs/distribution/overview
+=== результат ===
+total 452756
+drwxr-xr-x 2 z z      4096 Dec 18 10:52 .
+drwxr-xr-x 3 z z      4096 Dec 18 10:52 ..
+-rw-r--r-- 1 z z 463608214 Dec 18 10:52 resources.neu
+443M	dist/StalnoyRevers/resources.neu
+dist/StalnoyRevers/resources.neu
+=== dist-final ===
+total 455200
+drwxr-xr-x 2 z z      4096 Dec 18 10:52 .
+drwxr-xr-x 5 z z      4096 Dec 18 10:52 ..
+-rw-r--r-- 1 z z     31831 Dec 18 10:52 README-запуск.txt
+-rw-r--r-- 1 z z   2455040 Dec 18 10:52 StalnoyRevers-win_x64.exe
+-rw-r--r-- 1 z z 463608214 Dec 18 10:52 resources.neu
+-rw-r--r-- 1 z z      9678 Dec 18 10:52 ЛИЦЕНЗИИ-модели.txt
+445M	dist-final
+[zip] ../StalnoyRevers-win_x64_v249.4.zip 400389984 байт; файлов: 4
+=== архив ===
+-rw-r--r-- 1 z z 400389984 Dec 18 10:52 ../StalnoyRevers-win_x64_v249.4.zip
+скопировано в download/StalnoyRevers-win_x64_v249.4.zip
