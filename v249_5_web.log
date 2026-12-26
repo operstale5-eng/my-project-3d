@@ -1,0 +1,25 @@
+[css] компиляция tailwind v4 через @tailwindcss/node...
+[css] скан: 8435 классов
+[css] компиляция: 177 КБ
+[js] esbuild бандл...
+[js] готово за 0.4 с
+[assets] копирование моделей...
+node:internal/fs/cp/cp-sync:154
+    return fsBinding.cpSyncCopyDir(src, dest,
+                     ^
+
+Error: ENOSPC, No space left on device '/home/z/my-project/desktop-web/models/anims'
+    at copyDir (node:internal/fs/cp/cp-sync:154:22)
+    at onDir (node:internal/fs/cp/cp-sync:136:25)
+    at getStats (node:internal/fs/cp/cp-sync:68:12)
+    at cpSyncFn (node:internal/fs/cp/cp-sync:58:10)
+    at cpSync (node:fs:3260:3)
+    at file:///home/z/my-project/scripts/v184_build_web.mjs:149:24
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  errno: 28,
+  code: 'ENOSPC',
+  path: '/home/z/my-project/desktop-web/models/anims',
+  syscall: 'cp'
+}
+
+Node.js v24.23.0
