@@ -1,0 +1,22 @@
+import { chromium } from '/home/z/my-project/node_modules/playwright/index.mjs'
+const b = await chromium.launch({ headless: true, executablePath: '/home/z/.cache/ms-playwright/chromium_headless_shell-1200/chrome-headless-shell-linux64/chrome-headless-shell', args: ['--no-sandbox'] })
+const page = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage()
+const posts = []
+page.on('response', r => { if (r.request().method() === 'POST' && r.url().includes('sketchfab.com')) posts.push(r.status() + ' ' + r.url().slice(0, 70)) })
+await page.goto('https://sketchfab.com/login', { waitUntil: 'domcontentloaded', timeout: 60000 })
+await page.waitForSelector('input[name="email"]', { timeout: 45000 })
+await page.click('input[name="email"]')
+await page.type('input[name="email"]', 'stalnoy.revers.bot+13@gmail.com', { delay: 20 })
+await page.click('input[name="password"]')
+await page.type('input[name="password"]', 'Sr-Bot-2026h3i', { delay: 20 })
+await page.waitForTimeout(500)
+await page.evaluate(() => {
+  const f = document.querySelector('form:has(input[name="email"])')
+  const btn = [...f.querySelectorAll('button')].find(x => /log in with email/i.test(x.textContent || ''))
+  if (btn) btn.click()
+})
+await page.waitForTimeout(8000)
+console.log('POST на sketchfab:', JSON.stringify(posts))
+await page.screenshot({ path: '/home/z/my-project/download/sf_dbg.jpg', type: 'jpeg', quality: 75 })
+console.log('URL:', page.url())
+await b.close()

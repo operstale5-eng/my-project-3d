@@ -1,0 +1,164 @@
+{
+ "elevator_run": {
+  "ok": true,
+  "src": "cached"
+ },
+ "rocket_launch": {
+  "ok": true,
+  "src": "cached"
+ },
+ "engine_loop": {
+  "ok": true,
+  "src": "cached"
+ },
+ "molo_break": {
+  "ok": true,
+  "src": "cached"
+ },
+ "siren": {
+  "ok": true,
+  "src": "cached"
+ },
+ "shotgun_shot": {
+  "ok": true,
+  "src": "cached"
+ },
+ "plane": {
+  "ok": true,
+  "src": "cached"
+ },
+ "fire_crackle": {
+  "ok": true,
+  "src": "cached"
+ },
+ "engine_start": {
+  "ok": true,
+  "src": "cached"
+ },
+ "eat": {
+  "ok": true,
+  "src": "cached"
+ },
+ "wind": {
+  "ok": true,
+  "src": "cached"
+ },
+ "rifle_shot": {
+  "ok": true,
+  "src": "cached"
+ },
+ "bodyhit": {
+  "ok": true,
+  "src": "cached"
+ },
+ "rain": {
+  "ok": true,
+  "src": "cached"
+ },
+ "fishing_cast": {
+  "ok": true,
+  "src": "cached"
+ },
+ "thunder": {
+  "ok": true,
+  "src": "cached"
+ },
+ "pistol_shot": {
+  "ok": true,
+  "src": "cached"
+ },
+ "suppressed": {
+  "ok": true,
+  "src": "cached"
+ },
+ "hitmarker": {
+  "ok": true,
+  "src": "cached"
+ },
+ "click": {
+  "ok": true,
+  "src": "cached"
+ },
+ "footstep_grass": {
+  "ok": true,
+  "src": "cached"
+ },
+ "footstep_gravel": {
+  "ok": true,
+  "src": "cached"
+ },
+ "hard_landing": {
+  "ok": true,
+  "src": "cached"
+ },
+ "door": {
+  "ok": true,
+  "src": "oga",
+  "page": "/content/open-chest",
+  "file": "Chest%20Creak.wav"
+ },
+ "waterfall": {
+  "ok": true,
+  "src": "cached"
+ },
+ "leaves": {
+  "ok": true,
+  "src": "oga",
+  "page": "/content/random-sounds-samples",
+  "file": "cricket%20ambienc276.ogg"
+ },
+ "crash": {
+  "ok": true,
+  "src": "cached"
+ },
+ "metal_hit": {
+  "ok": true,
+  "src": "cached"
+ },
+ "explosion": {
+  "ok": true,
+  "src": "cached"
+ },
+ "shell_whistle": {
+  "ok": true,
+  "src": "cached"
+ },
+ "flashbang": {
+  "ok": true,
+  "src": "cached"
+ },
+ "zone_warning": {
+  "ok": true,
+  "src": "oga",
+  "page": "/content/short-alarm",
+  "file": "alarm_0.ogg"
+ },
+ "smoke_hiss": {
+  "ok": true,
+  "src": "cached"
+ },
+ "reload": {
+  "ok": true,
+  "src": "oga",
+  "page": "/content/equipment-clicks-ii",
+  "file": "equipmentclicks.wav"
+ },
+ "parachute": {
+  "ok": true,
+  "src": "oga",
+  "page": "/content/wind-whoosh-loop",
+  "file": "wind%20woosh%20loop.ogg"
+ },
+ "pickup": {
+  "ok": true,
+  "src": "cached"
+ },
+ "win": {
+  "ok": true,
+  "src": "cached"
+ },
+ "death": {
+  "ok": true,
+  "src": "cached"
+ }
+}
