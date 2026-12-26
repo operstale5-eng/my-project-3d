@@ -1,0 +1,80 @@
+[
+ {
+  "slug": "fir_tree_01",
+  "dst": "public/models/nature/fir_ph.glb",
+  "mb": 8.7,
+  "tris": 226191,
+  "verts": 507227,
+  "bbox_m": [
+   18.66,
+   18.9,
+   6.38
+  ],
+  "status": "cached"
+ },
+ {
+  "slug": "fire_hydrant",
+  "dst": "public/models/props/fire_hydrant_ph.glb",
+  "mb": 1.7,
+  "tris": 78000,
+  "verts": 47714,
+  "bbox_m": [
+   0.27,
+   0.8,
+   0.32
+  ],
+  "status": "cached"
+ },
+ {
+  "slug": "concrete_road_barrier",
+  "dst": "public/models/props/road_barrier_ph.glb",
+  "mb": 1.7,
+  "tris": 40778,
+  "verts": 21414,
+  "bbox_m": [
+   1.55,
+   0.83,
+   0.64
+  ],
+  "status": "cached"
+ },
+ {
+  "slug": "security_camera_01",
+  "dst": "public/models/props/security_camera_ph.glb",
+  "mb": 0.5,
+  "tris": 7662,
+  "verts": 6165,
+  "bbox_m": [
+   0.17,
+   0.29,
+   0.55
+  ],
+  "status": "cached"
+ },
+ {
+  "slug": "wooden_military_crate",
+  "dst": "public/models/items/military_crate_ph.glb",
+  "mb": 1.6,
+  "tris": 13384,
+  "verts": 11193,
+  "bbox_m": [
+   1.24,
+   0.46,
+   0.52
+  ],
+  "status": "cached"
+ },
+ {
+  "slug": "long_life_food",
+  "dst": "public/models/items/long_life_food_ph.glb",
+  "mb": 0.9,
+  "tris": 4492,
+  "verts": 3950,
+  "bbox_m": [
+   0.52,
+   0.24,
+   0.11
+  ],
+  "status": "cached"
+ }
+]
