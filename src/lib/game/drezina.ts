@@ -14,6 +14,36 @@
 
 import * as THREE from 'three'
 import { RAILWAY, RAIL_UX, RAIL_UZ, railYAt, terrainHeight } from './world'
+// v273 «НОВАЯ ВАГОНЕТКА» (репорт юзера: «ты не интегрировал новую
+// вагонетку на место старой»): GLB handcar (скетчфаб, скачан в v258)
+// заменяет процедурный корпус дрезины; грузим асинхронно, до
+// загрузки — прежний процедурный (игра не ждёт)
+import { getGLTFLoader } from './gltfLoaders'
+let handcarProto: THREE.Group | null = null
+let handcarLen = 2.0
+function requestHandcar() {
+  if (handcarProto !== null || typeof window === 'undefined') return
+  getGLTFLoader().load('/models/vehicles/handcar.glb', g => {
+    try {
+      const first = g.scene.getObjectByName('GLTF_SceneRootNode') ?? g.scene
+      const wrap = new THREE.Group()
+      wrap.add(first)
+      const bb = new THREE.Box3().setFromObject(wrap)
+      // нормируем к длине 1.9 м (дека дрезины 2.3 м, корпус чуть
+      // короче): скейл по максимальной горизонтальной оси
+      const size = bb.getSize(new THREE.Vector3())
+      const k = 1.9 / Math.max(size.x, size.z)
+      wrap.scale.setScalar(k)
+      wrap.updateMatrixWorld(true)
+      const b2 = new THREE.Box3().setFromObject(wrap)
+      const c = b2.getCenter(new THREE.Vector3())
+      first.position.set(-c.x, -b2.min.y, -c.z)
+      wrap.updateMatrixWorld(true)
+      handcarLen = b2.max.z - b2.min.z
+      handcarProto = wrap
+    } catch (e) { console.warn('[drezina] v273 handcar fail:', e) }
+  }, undefined, () => { /* остаёмся на процедурной */ })
+}
 import type { PlayerController } from './player'
 import { dynamicColliders, type Collider } from './physics'
 
@@ -80,6 +110,14 @@ function buildDrezina(hi: boolean): { group: THREE.Group; lever: THREE.Group } {
     axle.position.set(0, -0.28, z)
     g.add(axle)
   }
+  // v273 «НОВАЯ ВАГОНЕТКА»: GLB-корпус вместо процедурной деки/
+  // настила (колёса/рычаг/буфера остаются — физика/анимация те же).
+  // GLB грузится асинхронно: до готовности — процедурная дека ниже
+  if (handcarProto) {
+    const body = handcarProto.clone(true)
+    body.position.y = 0.1
+    g.add(body)
+  }
   // рычаг-качалка: П-образная скоба на пивоте (анимация качания)
   const lever = new THREE.Group()
   lever.position.set(0, 0.06, 0.15)
@@ -122,6 +160,8 @@ function buildDrezina(hi: boolean): { group: THREE.Group; lever: THREE.Group } {
 }
 
 export class DrezinaSystem {
+  // v273: запуск загрузки GLB-корпуса (один раз на процесс)
+  static __handcarReq = requestHandcar()
   private group: THREE.Group
   private lever: THREE.Group
   private collider: Collider

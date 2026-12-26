@@ -19,12 +19,14 @@
 //  «бега боком» (как было у фауны до v47).
 // ============================================================
 import * as THREE from 'three'
-import { terrainHeight, ROAD_AXES, waterSurfaceAt } from './world'
+import { terrainHeight, ROAD_AXES, waterLevelAt } from './world'
 
 export type BirdKind = 'gull' | 'crow'
 export type BirdState = 'soar' | 'descend' | 'ground' | 'takeoff' | 'falling' | 'dead'
 
 export interface Bird {
+  /** v251 TIME SLICING: до следующего дальнего тика (> 600 м) */
+  __sleep?: number
   kind: BirdKind
   pos: THREE.Vector3
   yaw: number
@@ -61,10 +63,23 @@ const FLOCKS: { kind: BirdKind; x: number; z: number; dh: number; n: number }[] 
   { kind: 'gull', x: -676, z: 470, dh: 12, n: 4 },   // открытое море у рыбачьего пирса Каменки
   { kind: 'crow', x: -596, z: -84, dh: 22, n: 4 },   // северо-западный лес (стадо оленей №1)
   { kind: 'crow', x: 36, z: 396, dh: 20, n: 4 },     // южный лес меж Фермой и Разъездом
+  // v278: стая над ВЕТРОПАРКОМ СНЯТА — её вернули в v276 как «живое
+  // небо», но юзер снова прислал репорт «что за летающие объекты в
+  // небе»: с земли 5 чёрных точек на 44 м читаются как висящие
+  // обломки. Небо над ветропарком чистое.
 ]
 
 const GULL_COLORS = { body: 0xf0efe8, wing: 0xb0b6ba, beak: 0xe8a020 }
 const CROW_COLORS = { body: 0x1a1a1e, wing: 0x141418, beak: 0x3a3a40 }
+
+// v272 БАГФИКС (аудит): спред { ...GULL, ...CROW } сливал два вида в
+// один комплект — одинаковые ключи body/wing/beak перезаписывались,
+// чайки рендерились чёрными (ворона), а тернарник в spawn() для обоих
+// видов выбирал один и тот же набор. Теперь материалы отдельные на вид.
+const BIRD_MAT_BY_KIND = {
+  gull: { b: 'gull_body', w: 'gull_wing', k: 'gull_beak' },
+  crow: { b: 'crow_body', w: 'crow_wing', k: 'crow_beak' },
+} as const
 
 // ---------- бабочки ----------
 export interface Butterfly {
@@ -103,8 +118,15 @@ export class BirdSystem {
   constructor(scene: THREE.Scene, rand: () => number) {
     this.scene = scene
     this.rand = rand
-    for (const [k, c] of Object.entries({ ...GULL_COLORS, ...CROW_COLORS })) {
-      this.mats[k] = new THREE.MeshLambertMaterial({ color: c })
+    // v272: раздельные материалы видов (см. фикс выше) + gull подфарб:
+    // тело белое с холодным крылом и оранжевым клювом; crow — чёрный
+    const kinds: [string, Record<string, number>][] = [
+      ['gull', GULL_COLORS], ['crow', CROW_COLORS],
+    ]
+    for (const [prefix, cols] of kinds) {
+      for (const [part, c] of Object.entries(cols)) {
+        this.mats[`${prefix}_${part}`] = new THREE.MeshLambertMaterial({ color: c })
+      }
     }
     for (const f of FLOCKS) {
       const baseH = f.kind === 'gull' ? f.dh : terrainHeight(f.x, f.z) + f.dh
@@ -120,9 +142,9 @@ export class BirdSystem {
   // ---------- модель: нос на +Z, крылья по X (урок v47) ----------
   private spawn(kind: BirdKind, x: number, z: number, h: number, anchor: { x: number; z: number; h: number }, R: number) {
     const g = new THREE.Group()
-    const mats = kind === 'gull'
-      ? { b: this.mats.body, w: this.mats.wing, k: this.mats.beak }
-      : { b: this.mats.body, w: this.mats.wing, k: this.mats.beak }
+    // v272: набор по виду (раньше — один комплект для обоих)
+    const set = BIRD_MAT_BY_KIND[kind]
+    const mats = { b: this.mats[set.b], w: this.mats[set.w], k: this.mats[set.k] }
     // корпус веретеном + хвост
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.34), mats.b)
     body.castShadow = true
@@ -233,7 +255,7 @@ export class BirdSystem {
       const x = b.anchor.x + Math.cos(a) * r
       const z = b.anchor.z + Math.sin(a) * r
       const h = terrainHeight(x, z)
-      const wsL = waterSurfaceAt(x, z)
+      const wsL = waterLevelAt(x, z)
       if (b.kind === 'gull') {
         if (wsL !== null && wsL - h > 0.8) return new THREE.Vector3(x, wsL + 0.18, z)
       } else {
@@ -250,44 +272,54 @@ export class BirdSystem {
     const t = performance.now() * 0.001
     for (const b of this.birds) {
       const distP = Math.hypot(b.pos.x - playerPos.x, b.pos.z - playerPos.z)
+      // v251 TIME SLICING: живую птицу дальше 600 м не видно за
+      // туманом — обновляем раз в 2 с (dead/falling — каждый кадр:
+      // падение может происходить рядом с игроком)
+      let bdt = dt
+      if (b.state !== 'dead' && b.state !== 'falling' && distP > 600) {
+        b.__sleep = (b.__sleep ?? 0) - dt
+        if (b.__sleep > 0) continue
+        b.__sleep = 2
+        bdt = dt * 2
+      }
 
       // ---- мёртвая: тушка на земле, через 8 с истаевает ----
       if (b.state === 'dead') {
-        b.stateT += dt
+        b.stateT += bdt
         if (b.stateT > 8) b.group.visible = b.stateT < 11 ? (Math.floor(b.stateT * 7) % 2 === 0) : false
         continue
       }
       // ---- падение кувырком ----
       if (b.state === 'falling') {
-        b.stateT += dt
-        b.vy = Math.max(-9.5, b.vy - 12 * dt)
-        b.pos.y += b.vy * dt
-        b.pos.x += Math.sin(b.yaw) * b.speed * dt
-        b.pos.z += Math.cos(b.yaw) * b.speed * dt
-        b.speed = Math.max(0.6, b.speed - 1.8 * dt)
-        b.tumble += dt * 6.5
+        b.stateT += bdt
+        b.vy = Math.max(-9.5, b.vy - 12 * bdt)
+        b.pos.y += b.vy * bdt
+        b.pos.x += Math.sin(b.yaw) * b.speed * bdt
+        b.pos.z += Math.cos(b.yaw) * b.speed * bdt
+        b.speed = Math.max(0.6, b.speed - 1.8 * bdt)
+        b.tumble += bdt * 6.5
         b.group.rotation.set(b.tumble, b.yaw, Math.sin(b.tumble * 0.7) * 0.8)
         const g = terrainHeight(b.pos.x, b.pos.z)
         // на воду тоже «ложится» (v56: на МЕСТНОЕ зеркало — в «ТИХОМ»
         // тушка плавает на 6.45, а не тонет на ложе 2.5)
-        const floor = Math.max(g, (waterSurfaceAt(b.pos.x, b.pos.z) ?? -0.05) - 0.05)
+        const floor = Math.max(g, (waterLevelAt(b.pos.x, b.pos.z) ?? -0.05) - 0.05)
         if (b.pos.y <= floor + 0.1) {
           b.pos.y = floor + 0.08
           b.state = 'dead'; b.stateT = 0
           b.group.rotation.set(0, b.yaw, Math.PI / 2) // тушка на боку
         }
         b.group.position.copy(b.pos)
-        this.animateWings(b, dt, 0.95, 8.5) // отчаянный флаптер при падении
+        this.animateWings(b, bdt, 0.95, 8.5) // отчаянный флаптер при падении
         continue
       }
 
-      b.stateT += dt
+      b.stateT += bdt
 
       // ---- взлёт: набор высоты к кругу ----
       if (b.state === 'takeoff') {
         const targetH = b.anchor.h
-        b.speed = Math.min(b.kind === 'gull' ? 6.5 : 5.2, b.speed + 3.5 * dt)
-        b.pos.y += Math.max(1.6, (targetH - b.pos.y) * 0.5) * dt
+        b.speed = Math.min(b.kind === 'gull' ? 6.5 : 5.2, b.speed + 3.5 * bdt)
+        b.pos.y += Math.max(1.6, (targetH - b.pos.y) * 0.5) * bdt
         if (b.pos.y >= targetH - 1.2 || b.stateT > 7) {
           b.state = 'soar'; b.stateT = 0
           b.nextT = 10 + this.rand() * 16
@@ -308,10 +340,10 @@ export class BirdSystem {
           b.speed = 0
         } else {
           const wantYaw = Math.atan2(dx, dz)
-          b.yaw = turnToward(b.yaw, wantYaw, 2.2 * dt)
+          b.yaw = turnToward(b.yaw, wantYaw, 2.2 * bdt)
           b.speed = Math.min(4.2, Math.max(1.6, L * 0.35))
           const glide = Math.min(1, L / 6)
-          b.pos.y += (b.land.y - b.pos.y) * Math.min(1, dt * 0.9) * glide
+          b.pos.y += (b.land.y - b.pos.y) * Math.min(1, bdt * 0.9) * glide
         }
       }
 
@@ -325,24 +357,24 @@ export class BirdSystem {
           // на воде: болтание на волнах + медленный дрейф.
           // v56: уровень — МЕСТНЫЙ, и у кромки дрейф СТОП (иначе
           // за 5-15 сидений чайку выносило на сухой пляж — «полупесок»)
-          const wsG = waterSurfaceAt(b.pos.x, b.pos.z)
+          const wsG = waterLevelAt(b.pos.x, b.pos.z)
           if (wsG !== null) {
             b.pos.y = wsG + 0.16 + Math.sin(t * 1.7 + b.phase) * 0.09
-            b.yaw += Math.sin(t * 0.35 + b.phase) * 0.25 * dt
-            b.pos.x += Math.sin(b.yaw) * 0.25 * dt
-            b.pos.z += Math.cos(b.yaw) * 0.25 * dt
+            b.yaw += Math.sin(t * 0.35 + b.phase) * 0.25 * bdt
+            b.pos.x += Math.sin(b.yaw) * 0.25 * bdt
+            b.pos.z += Math.cos(b.yaw) * 0.25 * bdt
           }
           b.group.rotation.z = Math.sin(t * 1.1 + b.phase) * 0.06
         } else {
           // на земле: прыжки-пошажки + «клюёт»
-          b.hopT -= dt
+          b.hopT -= bdt
           if (b.hopT <= 0) {
             b.hopT = 0.9 + this.rand() * 2.2
             b.yaw += (this.rand() - 0.5) * 1.9
           }
           const hop = Math.max(0, Math.sin((0.9 - Math.min(0.9, b.hopT % 0.9)) / 0.9 * Math.PI))
-          b.pos.x += Math.sin(b.yaw) * 0.55 * dt
-          b.pos.z += Math.cos(b.yaw) * 0.55 * dt
+          b.pos.x += Math.sin(b.yaw) * 0.55 * bdt
+          b.pos.z += Math.cos(b.yaw) * 0.55 * bdt
           b.pos.y = terrainHeight(b.pos.x, b.pos.z) + hop * 0.14
           // «клюёт»: наклон корпуса вниз между прыжками
           b.group.rotation.x = b.hopT % 0.9 < 0.45 ? 0.45 : 0
@@ -351,18 +383,18 @@ export class BirdSystem {
 
       // ---- полёт по кругу ----
       if (b.state === 'soar') {
-        b.ang += b.angVel * dt
+        b.ang += b.angVel * bdt
         const R = b.R
         const tx = b.anchor.x + Math.cos(b.ang) * R
         const tz = b.anchor.z + Math.sin(b.ang) * R
         // курс — по касательной к кругу
         const wantYaw = Math.atan2(tx - b.pos.x, tz - b.pos.z)
-        b.yaw = turnToward(b.yaw, wantYaw, 2.6 * dt)
+        b.yaw = turnToward(b.yaw, wantYaw, 2.6 * bdt)
         b.speed = Math.abs(b.angVel) * R + 0.8
         const ty = b.anchor.h + Math.sin(t * 0.3 + b.phase) * 2.6
-        b.pos.x += Math.sin(b.yaw) * b.speed * dt
-        b.pos.z += Math.cos(b.yaw) * b.speed * dt
-        b.pos.y += (ty - b.pos.y) * Math.min(1, dt * 0.6)
+        b.pos.x += Math.sin(b.yaw) * b.speed * bdt
+        b.pos.z += Math.cos(b.yaw) * b.speed * bdt
+        b.pos.y += (ty - b.pos.y) * Math.min(1, bdt * 0.6)
         // высота не ниже рельефа+6 (вороны над лесом) — МГНОВЕННО:
         // круг заходит на гребень — птица приподнимается, не ныряет
         const g = terrainHeight(b.pos.x, b.pos.z) + 6
@@ -402,15 +434,15 @@ export class BirdSystem {
       // крылья: полёт — взмахи с паузами-планированиями, на земле — сложены
       const flapping = b.state === 'soar' || b.state === 'descend' || b.state === 'takeoff'
       if (flapping) {
-        if (b.glideT <= 0 && this.rand() < dt * 0.14) b.glideT = 1.2 + this.rand() * 1.8
-        if (b.glideT > 0) b.glideT -= dt
+        if (b.glideT <= 0 && this.rand() < bdt * 0.14) b.glideT = 1.2 + this.rand() * 1.8
+        if (b.glideT > 0) b.glideT -= bdt
         const amp = b.glideT > 0 ? 0.1 : (b.state === 'takeoff' ? 0.85 : 0.55)
         const freq = b.state === 'takeoff' ? 5.5 : 3.0
-        this.animateWings(b, dt, amp, freq)
+        this.animateWings(b, bdt, amp, freq)
       } else if (b.state === 'ground') {
         // сложены вдоль корпуса
-        b.wingL.rotation.z += (1.25 - b.wingL.rotation.z) * Math.min(1, dt * 5)
-        b.wingR.rotation.z += (-1.25 - b.wingR.rotation.z) * Math.min(1, dt * 5)
+        b.wingL.rotation.z += (1.25 - b.wingL.rotation.z) * Math.min(1, bdt * 5)
+        b.wingR.rotation.z += (-1.25 - b.wingR.rotation.z) * Math.min(1, bdt * 5)
       }
     }
   }
@@ -451,6 +483,12 @@ export class ButterflySystem {
   butterflies: Butterfly[] = []
   private scene: THREE.Scene
   private rand: () => number
+  /** v249 «БАБОЧКА ПОЛЬЗОВАТЕЛЯ» (выбор 50.1): Animated Flying
+   *  Butterfly Loop (SF CC-BY, 9,4К трис, клип полёта) — пока GLB
+   *  не пришёл, летают прежние процедурные Plane-крылья */
+  private hqProto: THREE.Group | null = null
+  private hqClip: THREE.AnimationClip | null = null
+  private mixers: THREE.AnimationMixer[] = []
 
   constructor(scene: THREE.Scene, rand: () => number) {
     this.scene = scene
@@ -493,10 +531,49 @@ export class ButterflySystem {
         wingR,
       })
     }
+    this.requestHQ()
+  }
+
+  /** v249: подменить Plane-крылья на HQ-скан (анимация полёта) */
+  private requestHQ(): void {
+    if (typeof window === 'undefined') return
+    import('./gltfLoaders').then(({ getGLTFLoader }) => {
+      getGLTFLoader().load('/models/fauna/butterfly.glb', g => {
+        try {
+          const root = g.scene
+          const b = new THREE.Box3().setFromObject(root)
+          const sz = b.getSize(new THREE.Vector3())
+          // масштаб к размаху ~9 см (как прежние), репивот в центр
+          root.scale.setScalar(0.09 / Math.max(sz.x, sz.y, sz.z))
+          const b2 = new THREE.Box3().setFromObject(root)
+          const c = b2.getCenter(new THREE.Vector3())
+          root.position.sub(c)
+          this.hqProto = root
+          this.hqClip = g.animations?.[0] ?? null
+          // подмена в живых бабочках
+          for (const bf of this.butterflies) {
+            for (const piv of [bf.wingL, bf.wingR]) piv.visible = false
+            const m = this.hqProto.clone(true)
+            m.name = 'butterfly_hq'
+            bf.group.add(m)
+            if (this.hqClip) {
+              const mix = new THREE.AnimationMixer(m)
+              mix.clipAction(this.hqClip).play()
+              this.mixers.push(mix)
+            }
+          }
+          console.log('[butterfly] v249 HQ-скан: подменено', this.butterflies.length, 'шт, клип:', this.hqClip?.name ?? '—')
+        } catch (e) {
+          console.warn('[butterfly] HQ fail:', (e as Error).message?.slice(0, 60))
+        }
+      }, undefined, () => { /* остаёмся процедурными */ })
+    })
   }
 
   update(dt: number, playerPos: THREE.Vector3) {
     const t = performance.now() * 0.001
+    // v249: анимация полёта HQ-бабочек (машет крыльями по клипу)
+    for (const mix of this.mixers) mix.update(dt)
     for (const bf of this.butterflies) {
       const distP = Math.hypot(bf.pos.x - playerPos.x, bf.pos.z - playerPos.z)
       if (distP > 70) { bf.group.visible = false; continue }
