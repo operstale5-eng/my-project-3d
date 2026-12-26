@@ -1128,6 +1128,8 @@ export class Game {
   victoryMode = false
   private victoryScene: VictoryScene | null = null
   private victoryTimer = 0
+  /** v291: результат готов, но ждём 63-ю секунду кат-сцены */
+  private victoryResultPending = false
   /** v239 «ЗИМА»: остров под снегом и льдом (правила свободного мира) */
   winterMode = false
   private snowTracks: SnowTracks | null = null
@@ -4043,11 +4045,19 @@ export class Game {
     this.rand = mulberryRandom(20261024 + Math.floor(Math.random() * 100000))
 
     // ---------- рендерер (УЛЬТРА: ACES-тонмаппинг, мягкие тени, bloom) ----------
-    const ultra = settings.quality === 'ultra'
-    const hiQ = settings.quality !== 'low'
+    let ultra = settings.quality === 'ultra'
+    let hiQ = settings.quality !== 'low'
     // v203 GPU-детект: если хром ушёл в SwiftShader — предупредить
     // юзера (игра будет «на CPU»); см. gpudetect.ts
-    detectGPU()
+    // v291 «9-10 FPS»: софт-рендер (SwiftShader/llvmpipe — GPU нет
+    // или драйвер упал) = принудительный ЛЕГЧАЙШИЙ режим (антиалиас
+    // и тени — двойной проход рендера — убивают софт-рендер),
+    // как бы ни были выставлены настройки
+    if (detectGPU() === 'software') {
+      ultra = false
+      hiQ = false
+      console.warn('[gpu] v291 СОФТ-РЕНДЕР: форсирую лёгкий режим (antialias/тени off, 0.66 разрешения)')
+    }
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: hiQ, powerPreference: 'high-performance',
       // v268 «ФОТОРЕЖИМ»: toBlob([P]) требует, чтобы буфер цвета
@@ -4084,7 +4094,14 @@ export class Game {
     // (GPU-пикселей ×0.25, самый дешёвый способ поднять FPS),
     // 2 — супер-сэмплинг для мощных карт
     const texMul = settings.textureRes ?? 1
-    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, ultra ? 2 : hiQ ? 1.25 : 1) * texMul
+    // v291 «НИЗКИЕ = ДЕЙСТВИТЕЛЬНО НИЗКИЕ» (репорт: «ставил низкие
+    // настройки — FPS не поднимался выше 9-10»): раньше low давал
+    // pixelRatio 1.0 — на обычных мониторах (dpr 1) РАЗРЕШЕНИЕ НЕ
+    // МЕНЯЛОСЬ ВООБЩЕ, сэкономить успевал только адаптивный полз
+    // (0.55 в худшем случае, и тот медленно). Теперь low стартует
+    // СРАЗУ на 0.66 (GPU-пикселей ×0.44 от полного) — плюс тени уже
+    // выключены и антиалиас off: в 2.3× легче старта
+    this.basePixelRatio = Math.min(window.devicePixelRatio || 1, ultra ? 2 : hiQ ? 1.25 : 0.66) * texMul
     this.renderer.setPixelRatio(this.basePixelRatio)
     // раньше shadowMap вообще не включался — тени не рисовались вовсе
     // v290 «НАСТРОЙКИ ТЕНЕЙ»: явное выключение даже на high/ultra
@@ -5473,8 +5490,13 @@ export class Game {
     if (win && !this.victoryScene) {
       const eye = this.player.eyePos()
       const yaw = this.player.yaw
+      // v291: РЕЖИССЁРСКАЯ 68-секундная кат-сцена (камера по планам
+      // юзера). result уже собран ниже и позовёт onMatchEnd сразу —
+      // поэтому в v291 показ отложен: game.update ждёт
+      // victoryScene.showResult (63-я секунда, середина взлёта)
       this.victoryScene = new VictoryScene(this.scene, this.settings.quality !== 'low')
       this.victoryScene.start(eye.x, eye.z, yaw)
+      this.victoryResultPending = true   // v291: не звать onMatchEnd сразу
     }
     const place = win ? 1 : this.bots.aliveCount() + 1
     const total = this.bots.bots.length + 1
@@ -5502,6 +5524,10 @@ export class Game {
     audio.stopAmbient()
     audio.stopRain()
     if (win) audio.win(); else audio.death()
+    // v291 «РЕЖИССЁРСКАЯ КАТ-СЦЕНА»: экран итогов при победе НЕ
+    // выскакивает сразу — ждём 63-ю секунду (взлёт вертолёта в
+    // кадре), update() сам позовёт onMatchEnd. Проигрыш — как было
+    if (win && this.victoryResultPending) return
     this.callbacks.onMatchEnd?.(this.result)
   }
 
@@ -8891,7 +8917,12 @@ export class Game {
       if (auto) this.player.tryFire()
     }
     const playerGrounded = this.player.state === 'ground'
-    this.player.update(dt, (this.phase === 'playing' || this.phase === 'plane') && !this.drone.active)
+    // v291 «КАТ-СЦЕНА ВЛАДЕЕТ ПЕРСОНАЖЕМ»: пока играет сцена победы,
+    // ввод отключён (репорт: «персонаж после победы не должен
+    // управляться юзером»); модель победителя двигает сцена
+    const victLock = this.victoryScene?.active === true
+    if (victLock) { this.player.keys = {}; this.player.firing = false }
+    this.player.update(dt, !victLock && (this.phase === 'playing' || this.phase === 'plane') && !this.drone.active)
 
     // ---- двери + транспорт (синхронизирует игрока за рулём) ----
     updateDoors(dt)
@@ -8987,10 +9018,19 @@ export class Game {
     // v290 «ЭВАКУАЦИЯ»: живём кат-сцена победы (винты, салют, бег,
     // взлёт) + режим-просмотр: через 5 минут после входа вертолёт
     // прилетает К ИГРОКУ (смотреть можно с любой точки)
-    if (this.victoryScene) this.victoryScene.update(dt, this.player.eyePos().y)
+    if (this.victoryScene) {
+      this.victoryScene.update(dt)
+      // v291: 63-я секунда — показываем итоги (однократно)
+      if (this.victoryResultPending && this.victoryScene.showResult && this.result) {
+        this.victoryResultPending = false
+        this.callbacks.onMatchEnd?.(this.result)
+      }
+    }
+    // v291: таймер режима-просмотра 1:30 (репорт: «не 5 минут, а
+    // после 1 минуты и 30 секунд»)
     if (this.victoryMode && !this.victoryScene && this.phase === 'playing') {
       this.victoryTimer += dt
-      if (this.victoryTimer >= 300) {
+      if (this.victoryTimer >= 90) {
         const eye = this.player.eyePos()
         this.victoryScene = new VictoryScene(this.scene, this.settings.quality !== 'low')
         // в режиме-просмотре экран итогов не нужен — onDone нет
@@ -10327,6 +10367,16 @@ export class Game {
       const vm = this.player.viewModel
       const vmWas = vm.visible
       if (vmWas) vm.visible = false
+      // v291 «РЕЖИССЁРСКАЯ КАМЕРА»: кат-сцена победы перекрывает все
+      // обычные планы — её camera-план применяется ПОСЛЕДНИМ, перед
+      // самым рендером (жёстко приклеённая к вертолёту камера, обгон
+      // бегуна, правый бок, провожание взлёта). Вьюмодель скрыта
+      if (this.victoryScene?.active) {
+        const c = this.victoryScene.cam
+        this.camera.position.set(c.x, c.y, c.z)
+        this.camera.lookAt(c.tx, c.ty, c.tz)
+        if (vm.visible) vm.visible = false
+      }
       this.renderer.info.reset()   // один сброс на кадр — дальше копится
       // v156 «ТИМЛАПС»: отладочный прогон без GPU-проходов — логика
       // живёт (боты/зона/физика/погода), рендер скипается. Нужно

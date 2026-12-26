@@ -117,7 +117,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free' |
                   <span className="relative z-10">❄ ЗИМА · ЗАМЁРЗШИЙ ОСТРОВ</span>
                   <span className="absolute inset-0 bg-gradient-to-r from-transparent via-sky-300/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-500" />
                 </button>                {/* v290 «ЭВАКУАЦИЯ»: режим-просмотр кат-сцены победы —
-                    вертолёт прилетает через 5 минут после входа */}
+                    вертолёт прилетает через 1:30 после входа (репорт v291) */}
                 <button
                   onClick={() => onStart('victory')}
                   className="group relative px-6 py-3 bg-black/60 hover:bg-black/40 active:bg-black/80 border border-amber-300/50 hover:border-amber-200/80 text-amber-200 font-bold text-base rounded tracking-wider transition-all overflow-hidden"
@@ -126,7 +126,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free' |
                   <span className="absolute inset-0 bg-gradient-to-r from-transparent via-amber-300/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-500" />
                 </button>
                 <div className="text-[10px] text-white/35 leading-snug -mt-1">
-                  ЭВАКУАЦИЯ: свободный остров, через 5 минут к тебе прилетает
+                  ЭВАКУАЦИЯ: свободный остров, через 1 мин 30 сек к тебе прилетает
                   вертолёт — SWAT-парень салютует, ты садишься, взлёт в даль
                   (эта же кат-сцена играет при ПОБЕДЕ в матче)
                 </div>

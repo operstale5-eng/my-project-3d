@@ -599,6 +599,29 @@ export default function GameShell() {
             className="absolute inset-0 w-full h-full block cursor-crosshair"
           />
 
+          {/* v291 «ВЫБРОСИЛО С БЕЛЫМ ФОНОМ» (репорт юзера): WebGL-контекст
+              умер посреди игры (драйвер/перегрев/OOM) — движок честно
+              ждёт восстановления, но ЮЗЕР ЭТОГО НЕ ВИДЕЛ: белый экран
+              без единого слова. Теперь — панель с кнопкой перезапуска */}
+          {!engineError && gameRef.current?.contextLost && (
+            <div className="absolute inset-0 z-[55] bg-black/85 backdrop-blur-sm flex items-center justify-center font-mono p-4">
+              <div className="bg-neutral-900/95 border border-amber-500/40 rounded-lg p-6 w-[26rem] max-w-full text-white space-y-4 text-center">
+                <h2 className="text-lg font-bold text-amber-300 tracking-widest">ГРАФИКА ПЕРЕЗАПУСКАЕТСЯ</h2>
+                <p className="text-xs text-white/60 leading-relaxed">
+                  Видеокарта сбросила контекст (перегрев, драйвер или нехватка памяти).
+                  Игра НЕ вылетела — подождите пару секунд, картинка вернётся сама.
+                  Если белый экран висит дольше 10 секунд — перезапустите матч.
+                </p>
+                <button
+                  onClick={() => { setEngineError(null); startMatch() }}
+                  className="w-full py-2.5 bg-yellow-500 hover:bg-yellow-400 text-black font-bold rounded text-sm tracking-wider"
+                >
+                  ПЕРЕЗАПУСТИТЬ МАТЧ
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* v61 «ПУСК»: сбой движка (WebGL/GPU/OOM/лавина ошибок кадра) —
               вместо белого/вечно-загружающегося экрана честная панель */}
           {engineError && (
