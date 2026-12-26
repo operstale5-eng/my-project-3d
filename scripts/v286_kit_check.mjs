@@ -120,6 +120,16 @@ async function main() {
   // v287
   mk('лёжа: отползание назад на локтях', { state: 'ground', speedNow: 0.6, alive: true, fireT: 0, id: 20, prone: true, fwd: -0.6 })
   mk('усталость: трёт глаза', { state: 'ground', speedNow: 0, alive: true, fireT: 0, id: 20, tired: true })
+  // v288
+  mk('присед: шаг вперёд PRP', { state: 'ground', speedNow: 1.4, alive: true, fireT: 0, id: 20, crouched: true, fwd: 1.4, side: 0 })
+  mk('присед: шаг назад PRP', { state: 'ground', speedNow: 1.4, alive: true, fireT: 0, id: 20, crouched: true, fwd: -1.4, side: 0 })
+  mk('присед: шаг влево PRP', { state: 'ground', speedNow: 1.4, alive: true, fireT: 0, id: 20, crouched: true, fwd: 0, side: -1.4 })
+  mk('поворот 90° вправо стоя', { state: 'ground', speedNow: 0, alive: true, fireT: 0, id: 20, turnRate: -1.2 })
+  mk('поворот 90° влево стоя', { state: 'ground', speedNow: 0, alive: true, fireT: 0, id: 20, turnRate: 1.2 })
+  mk('спринт назад', { state: 'ground', speedNow: 6.4, alive: true, fireT: 0, id: 20, fwd: -6.4, side: 0 })
+  mk('спринт назад-вправо', { state: 'ground', speedNow: 6.4, alive: true, fireT: 0, id: 20, fwd: -6, side: 3 })
+  mk('ходьба диагональ вперёд-влево', { state: 'ground', speedNow: 1.8, alive: true, fireT: 0, id: 20, fwd: 1.6, side: -0.9 })
+  mk('старт отползания назад', { state: 'ground', speedNow: 0.4, alive: true, fireT: 0, id: 20, prone: true, proneT: 0.5, fwd: -0.4 })
 
   let fails = 0
   for (const [label, bot] of cases) {

@@ -131,6 +131,16 @@ export type SoldierClipName =
   // винтовкой (шире, чем proneBackward — 0.48 м/такт), усталость —
   // трёт глаза (долгий idle с винтовкой в опущенной руке)
   | 'crawlBack' | 'tiredIdle'
+  // v288 «ПАКЕТ PRP/BSP»: присед-ходьба по направлениям (раньше
+  // один crouchWalk на всё), повороты на 90° стоя/в приседе,
+  // спринт назад и его диагонали, ходьба-диагонали, смерть в
+  // голову сзади, вход в отползание (старт-поза)
+  | 'crouchF' | 'crouchB' | 'crouchL' | 'crouchR'
+  | 'crouchFL' | 'crouchBL'
+  | 'turnL90' | 'turnR90'
+  | 'walkFL' | 'walkFR'
+  | 'sprintB' | 'sprintBL' | 'sprintBR'
+  | 'deathHeadshot' | 'proneBackStart'
 
 export interface SoldierKit {
   template: THREE.Object3D
@@ -287,7 +297,25 @@ export const CLIP_FILES: Partial<Record<SoldierClipName, string>> = {   // v275:
   runBL: 'prp/run_backward_left.fbx',         // бег назад-влево
   runBR: 'prp/run_backward_right.fbx',        // бег назад-вправо
   sprintF: 'prp/sprint_forward.fbx',          // спринт прямо
-  sprintFL: 'prp/sprint_forward_left.fbx',    // спринт вперёд-влево
+    // v288 «ПАКЕТ PRP»: присед-ходьба по 6 направлениям (был один
+    // клип на все — скользил вбок), повороты 90° стоя, диагонали
+    // ходьбы, спринт назад+диагонали, headshot-смерть, старт
+    // отползания (все — семантически уникальны, зипы юзера v287/288)
+  crouchF: 'prp/walk_crouching_forward.fbx',
+  crouchB: 'prp/walk_crouching_backward.fbx',
+  crouchL: 'prp/walk_crouching_left.fbx',
+  crouchR: 'prp/walk_crouching_right.fbx',
+  crouchFL: 'prp/walk_crouching_forward_right.fbx',   // зеркалится в FL
+  crouchBL: 'prp/walk_crouching_backward_left.fbx',   // BR зеркалится
+  turnL90: 'prp/turn_90_left.fbx',
+  turnR90: 'prp/turn_90_right.fbx',
+  walkFL: 'prp/walk_forward_left.fbx',
+  walkFR: 'prp/walk_forward_right.fbx',
+  sprintB: 'prp/sprint_backward.fbx',
+  sprintBL: 'prp/sprint_backward_left.fbx',
+  sprintBR: 'prp/sprint_backward_right.fbx',
+  deathHeadshot: 'prp/death_back_headshot.fbx',
+  proneBackStart: 'prp/prone_backward_start.fbx',  sprintFL: 'prp/sprint_forward_left.fbx',    // спринт вперёд-влево
   sprintFR: 'prp/sprint_forward_right.fbx',   // спринт вперёд-вправо
   deathFront: 'prp/death_from_the_front.fbx', // смерть от выстрела спереди
   deathBack: 'prp/death_from_the_back.fbx',   // смерть от выстрела в спину
@@ -617,7 +645,11 @@ const HOLD_CLIPS: SoldierClipName[] =
     'jumpLong', 'crawlFaster',
     // v287: отползание с винтовкой; tiredIdle — винтовка в опущенной
     // руке (клип так и держит: ствол смотрит вниз)
-    'crawlBack', 'tiredIdle']
+    'crawlBack', 'tiredIdle',
+    // v288: PRP-пакет — вся локомоция с винтовкой в руках
+    'crouchF', 'crouchB', 'crouchL', 'crouchR', 'crouchFL', 'crouchBL',
+    'turnL90', 'turnR90', 'walkFL', 'walkFR',
+    'sprintB', 'sprintBL', 'sprintBR', 'proneBackStart']
 
 function updateGunInHands(anim: SoldierAnim, target: SoldierClipName) {
   const gun = anim.gun
@@ -934,6 +966,10 @@ export function updateSoldierAnim(
     turnRate?: number
     /** v287: выдохся (стамина < 30%) и стоит — клип «трёт глаза» */
     tired?: boolean
+    /** v288: убит хедшотом — при выстреле в спину своя смерть */
+    deathHeadshot?: boolean
+    /** v288: секунд с момента «лёжа» (переход proneBackStart) */
+    proneT?: number
   },
   anim: SoldierAnim,
   dt: number,
@@ -956,7 +992,11 @@ export function updateSoldierAnim(
         while (rel > Math.PI) rel -= 2 * Math.PI
         while (rel < -Math.PI) rel += 2 * Math.PI
         const ar = Math.abs(rel)
-        if (ar < Math.PI * 0.375 && anim.actions.deathFront) d = anim.actions.deathFront
+        // v288: хедшот СЗАДИ — отдельный клип (резкое падение лицом,
+        // ноги подкашиваются; клип из зипа юзера death_back_headshot)
+        if (bot.deathHeadshot && ar > Math.PI * 0.625 && anim.actions.deathHeadshot) {
+          d = anim.actions.deathHeadshot
+        } else if (ar < Math.PI * 0.375 && anim.actions.deathFront) d = anim.actions.deathFront
         else if (ar > Math.PI * 0.625 && anim.actions.deathBack) d = anim.actions.deathBack
         else if (anim.actions.deathRight) d = anim.actions.deathRight
         anim.deathClipUsed = d
@@ -1050,8 +1090,12 @@ export function updateSoldierAnim(
       // 0.48 м/такт) — у proneBackward руки без оружия
       const fwdV = bot.fwd ?? bot.speedNow
       const fast = bot.speedNow > 1.1 && fwdV > 0.2 && anim.actions.crawlFaster
+      // v288: СТАРТ отползания — переходный клип (корпус поднимается
+      // на локти) первые ~1.2 с лёжа или при малой скорости назад
+      const justProne = (bot.proneT ?? 0) > 0 && (bot.proneT ?? 0) < 1.2
       target = fwdV < -0.2
-        ? (anim.actions.crawlBack ? 'crawlBack' : 'proneBackward')
+        ? (justProne && anim.actions.proneBackStart ? 'proneBackStart'
+          : anim.actions.crawlBack ? 'crawlBack' : 'proneBackward')
         : fast ? 'crawlFaster' : 'proneMove'
     } else if ((bot.turnRate ?? 0) < -0.25 && anim.actions.proneTurnR) {
       // v286: рысканье вправо — поворот лёжа вправо
@@ -1086,8 +1130,21 @@ export function updateSoldierAnim(
       target = 'pistolCrouchAim'
     } else {
       const sideV = bot.side ?? 0
+      const fwdV = bot.fwd ?? bot.speedNow
       if (Math.abs(sideV) > 1.2 && anim.actions.crouchStrafeRun) {
         target = 'crouchStrafeRun'
+      } else if (bot.speedNow > 0.6 && anim.actions.crouchF) {
+        // v288 «ПАКЕТ PRP»: присед-ходьба по НАПРАВЛЕНИЯМ — вперёд/
+        // назад/вбок свои клипы (раньше один crouchWalk скользил
+        // вбок/задом); диагонали — ближайший боковой клип
+        const diag = Math.abs(sideV) > Math.abs(fwdV) * 0.45
+        if (diag) {
+          target = sideV > 0 ? 'crouchR' : 'crouchL'
+        } else if (fwdV < -0.15) {
+          target = 'crouchB'
+        } else {
+          target = 'crouchF'
+        }
       } else {
         target = bot.speedNow > 0.6 ? 'crouchWalk' : 'crouchIdle'
       }
@@ -1136,6 +1193,13 @@ export function updateSoldierAnim(
       // v287 «УСТАЛОСТЬ»: стоит без движения и выдохся (флаг от
       // game.ts) — Rifle_Rubbing_Eyes: винтовка вниз, трёт глаза
       target = 'tiredIdle'
+    } else if (v < STAND_V && (bot.turnRate ?? 0) < -0.6 && anim.actions.turnR90) {
+      // v288: резкий поворот ВПРАВО на месте (стоя, без движения) —
+      // клип PRP turn_90_right (шаг корпусом, не скольжение)
+      target = 'turnR90'
+    } else if (v < STAND_V && (bot.turnRate ?? 0) > 0.6 && anim.actions.turnL90) {
+      // v288: резкий поворот ВЛЕВО на месте
+      target = 'turnL90'
     } else if (fwd !== undefined && side !== undefined) {
       const ax = Math.abs(side)
       const az = Math.abs(fwd)
@@ -1151,7 +1215,17 @@ export function updateSoldierAnim(
       } else if (ax > DIR_V && ax >= az) {
         target = side > 0 ? 'strafeR' : 'strafeL'
       } else if (fwd < -DIR_V && az > ax) {
-        target = 'back'
+        // v288: спринт НАЗАД — отдельный клип (корпус развёрнут,
+        // широкий шаг спиной; раньше back на любой скорости);
+        // диагонали назад-вбок при |side| > 30%
+        if (!anim.gunPistol && anim.actions.sprintB && v > RUN_V * 1.3) {
+          const sShare = ax / Math.max(az, 0.01)
+          target = sShare > 0.3
+            ? (side > 0 ? 'sprintBR' : 'sprintBL')
+            : 'sprintB'
+        } else {
+          target = 'back'
+        }
       } else {
         // v285 «СПРИНТ» (PRP): очень быстрая беговая скорость —
         // отдельный клип (широкий шаг, сильный наклон корпуса);
@@ -1162,7 +1236,14 @@ export function updateSoldierAnim(
             ? (side > 0 ? 'sprintFR' : 'sprintFL')
             : 'sprintF'
         } else {
-          target = v < STAND_V ? 'aim' : v < RUN_V ? 'walk' : 'run'
+          // v288: ходьба-диагонали вперёд-вбок (шаг) — свои клипы,
+          // корпус развёрнут по ходу; только винтовка и есть клип
+          if (v >= STAND_V && v < RUN_V && fwd > 0 && ax > az * 0.45
+            && !anim.gunPistol && anim.actions.walkFL) {
+            target = side > 0 ? 'walkFR' : 'walkFL'
+          } else {
+            target = v < STAND_V ? 'aim' : v < RUN_V ? 'walk' : 'run'
+          }
         }
       }
     } else {
@@ -1267,6 +1348,17 @@ export function updateSoldierAnim(
     anim.actions[target].timeScale = THREE.MathUtils.clamp(
       Math.max(vv, 0.8) / ref, 0.55, 2.3,
     )
+  } else if (target === 'crouchF' || target === 'crouchB'
+    || target === 'crouchL' || target === 'crouchR'
+    || target === 'crouchFL' || target === 'crouchBL') {
+    // v288: присед-ходьба по направлениям — PRP клипы шага (~1.1 м
+    // за такт); синхронизируем по фактической скорости
+    const a = anim.actions[target]
+    if (a) a.timeScale = THREE.MathUtils.clamp(bot.speedNow / 1.1, 0.5, 1.6)
+  } else if (target === 'sprintB' || target === 'sprintBL' || target === 'sprintBR') {
+    // v288: спринт назад — широкий шаг, ~5.5 м/с
+    const a = anim.actions[target]
+    if (a) a.timeScale = THREE.MathUtils.clamp(bot.speedNow / 5.5, 0.6, 1.4)
   } else if (target === 'crawlBack') {
     // v287: отползание назад на локтях — 0.48 м за 1.7 с ≈ 0.28 м/с
     anim.actions.crawlBack.timeScale = THREE.MathUtils.clamp(
