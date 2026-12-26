@@ -1,0 +1,6 @@
+== матч запущен
+[pg] [v245Sky] купол Млечного Пути готов (сфера 64×40 + панорама 2048)
+== мир готов: false
+ТЕСТ-1 ПОЛЫ SF: [{"err":"Error: page.evaluate: Target crashed "}]
+ТЕСТ-2 СРУБ (пол против рельефа): {"err":"Error: page.evaluate: Target crashed "}
+ТЕСТ-3 ДВЕРЬ 1.4 м (игрок в проёме, не вытолкнут): {"err":"Error: page.evaluate: Target crashed "}

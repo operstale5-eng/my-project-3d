@@ -1,0 +1,34 @@
+[ERR] observatory: HTTPError HTTP Error 404: Not Found
+    {'key': 'observatory', 'uid': '054888d178794b49b4c97e2e2a13489b', 'status': 'error', 'err': 'HTTPError: HTTP Error 404: Not Found'}
+[ok] garages_soviet           146.3 МБ
+[ok] old_pier                  13.2 МБ
+[ok] substation_soviet         51.7 МБ
+[ok] shop_soviet               96.6 МБ
+[ok] furniture_soviet          22.4 МБ
+[ok] industrial_set            21.1 МБ
+[ok] farm_set                   4.3 МБ
+[ok] meteo_station              5.1 МБ
+[ok] dnepr_sidecar             88.8 МБ
+[ERR] fisher_boat: OSError [Errno 28] No space left on device: '/home/z/my-project/sf_raw/v249_3/fisher_boat_x'
+    {'key': 'fisher_boat', 'uid': '385b039e95754dca8d8c045ed0c515cf', 'status': 'error', 'err': "OSError: [Errno 28] No space left on device: '/home/z/my-project/sf_raw/v249_3/fisher_boat_x'"}
+[ERR] an2: OSError [Errno 28] No space left on device: '/home/z/my-project/sf_raw/v249_3/an2_x'
+    {'key': 'an2', 'uid': '1e89839f5a3a4299a776a8a4cd4a15f9', 'status': 'error', 'err': "OSError: [Errno 28] No space left on device: '/home/z/my-project/sf_raw/v249_3/an2_x'"}
+[ERR] paramotor: OSError [Errno 28] No space left on device: '/home/z/my-project/sf_raw/v249_3/paramotor_x'
+    {'key': 'paramotor', 'uid': '0046f6ba03fa4920ae0111a653455913', 'status': 'error', 'err': "OSError: [Errno 28] No space left on device: '/home/z/my-project/sf_raw/v249_3/paramotor_x'"}
+[ERR] ski_gondola_station: OSError [Errno 28] No space left on device: '/home/z/my-project/sf_raw/v249_3/ski_gondola_station_
+    {'key': 'ski_gondola_station', 'uid': 'a8fabd3e955643a2a9e9f09bd46635db', 'status': 'error', 'err': "OSError: [Errno 28] No space left on device: '/home/z/my-project/sf_raw/v249_3/ski_gondola_station_x'"}
+[ok] raven                    168.8 МБ
+[ok] seagull                   83.0 МБ
+[ok] fox_standing              41.9 МБ
+[ok] boar_anim                 14.9 МБ
+[ok] drone                      7.2 МБ
+[ok] snowman                    2.3 МБ
+[ok] traffic_cones             49.0 МБ
+[ok] f1_grenade                79.6 МБ
+[ok] landmine                   6.5 МБ
+[ok] flashlight_soviet         38.7 МБ
+[ok] radio_baofeng             26.4 МБ
+[ok] knife_hunting             18.3 МБ
+[ok] vault_door                99.0 МБ
+
+итог: 37/42 скачано, 1775 МБ, 613 с

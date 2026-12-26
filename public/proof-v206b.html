@@ -1,0 +1,162 @@
+<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Пруф v206 лайнап</title>
+<style>html,body{margin:0;background:#202836}#c{width:100vw;height:100vh;display:block}
+#log{position:fixed;left:8px;top:8px;z-index:9;background:#000a;color:#cfe;padding:6px 10px;border-radius:6px;font:12px monospace}
+.lbl{position:fixed;color:#fff;font:bold 11px monospace;text-shadow:0 1px 2px #000;background:#0007;padding:2px 6px;border-radius:4px;pointer-events:none}</style></head>
+<body><div id="log">лайнап…</div><canvas id="c"></canvas>
+<script type="importmap">{"imports":{"/v204/three.mjs":"/v204/three.mjs","/v204/gltf.mjs":"/v204/gltf.mjs","/v204/mo.mjs":"/v204/mo.mjs","/v204/draco.mjs":"/v204/draco.mjs"}}</script>
+<script type="module">
+import * as THREE from '/v204/three.mjs'
+import { GLTFLoader } from '/v204/gltf.mjs'
+import { DRACOLoader } from '/v204/draco.mjs'
+import { MeshoptDecoder } from '/v204/mo.mjs'
+const renderer=new THREE.WebGLRenderer({canvas:document.getElementById('c'),antialias:true})
+renderer.setSize(900,500)
+renderer.outputColorSpace=THREE.SRGBColorSpace
+const scene=new THREE.Scene()
+scene.background=new THREE.Color(0x9cc0e8)
+scene.fog=new THREE.Fog(0x9cc0e8,60,200)
+scene.add(new THREE.HemisphereLight(0xdff,0x3a4a2a,1.1))
+const sun=new THREE.DirectionalLight(0xfff1d0,2.4); sun.position.set(30,60,40); scene.add(sun)
+// земля-полоса
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,60),new THREE.MeshStandardMaterial({color:0x4a6b34,roughness:1}))
+ground.rotation.x=-Math.PI/2; ground.position.y=-0.02; scene.add(ground)
+const camera=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,0.1,500)
+camera.position.set(0,6,34)
+camera.lookAt(0,5,0)
+const loader=new GLTFLoader()
+const dracoL=new DRACOLoader(); dracoL.setDecoderPath('/models/draco/gltf/'); loader.setDRACOLoader(dracoL)
+loader.setMeshoptDecoder(MeshoptDecoder)
+console.log('[proof] старт')
+
+const MODELS=[['birch_full','birch_scan','берёза A/B']]
+let i=0
+for(const [key,file,label] of MODELS){
+  await new Promise(res=>loader.load('/models/nature/'+file+'.glb',g=>{
+    // --- атласация как в packModel (упрощённо: 1 меш-материал) ---
+    const scene=g.scene; scene.updateMatrixWorld(true)
+    const meshes=[]; scene.traverse(o=>{if(o.isMesh)meshes.push(o)})
+    // собрать текстуры в 2048-атлас (shelf-просто: 1024 на полку)
+    const cv=document.createElement('canvas'); cv.width=cv.height=2048
+    const cx=cv.getContext('2d')
+    const texs=[]; const cellOf=new Map()
+    for(const m of meshes){
+      for(const mat of (Array.isArray(m.material)?m.material:[m.material])){
+        if(mat.map&&!cellOf.has(mat.map)){cellOf.set(mat.map,texs.length);texs.push(mat.map)}
+      }
+    }
+    const rects=[]
+    let X=0,Y=0,SH=0
+    for(let t=0;t<texs.length;t++){
+      const im=texs[t].image; const w=Math.min(im.width,1024),h=Math.min(im.height,1024)
+      if(X+w>2048){X=0;Y+=SH;SH=0}
+      cx.drawImage(im,X,Y,w,h); rects.push({x:X,y:Y,w,h}); X+=w; if(h>SH)SH=h
+    }
+    const atlas=new THREE.CanvasTexture(cv); atlas.colorSpace=THREE.SRGBColorSpace
+    // геометрия: клон-группы, к каждой — ремап по её РЕКТАНГЛУ
+    function buildTree(fix){
+      const grp=new THREE.Group()
+      for(const m of meshes){
+        const mat=(Array.isArray(m.material)?m.material:[m.material])[0]
+        if(!mat.map) continue
+        const rc=rects[cellOf.get(mat.map)]
+        const geo=m.geometry.clone()
+        const arr=geo.attributes.uv.array
+        const n=geo.attributes.uv.count
+        // ЛОКАЛЬНЫЙ диапазон (как v206)
+        let lmx=0,lmn=0
+        for(let k=0;k<n;k++){const u=arr[k*2];if(u>lmx)lmx=u;if(u<lmn)lmn=u}
+        let lmy=0,lmyn=0
+        for(let k=0;k<n;k++){const v=arr[k*2+1];if(v>lmy)lmy=v;if(v<lmyn)lmyn=v}
+        const scale=(lmx>1000||lmy>1000)?1/65535:1
+        const sc=fix?scale:(scale>1?1:1)   // БЕЗ фикса: деления нет вовсе
+        for(let k=0;k<n;k++){
+          let uu, vv
+          if(fix){
+            uu=(((arr[k*2]*sc)%1)+1)%1; vv=(((arr[k*2+1]*sc)%1)+1)%1
+          }else{
+            uu=((arr[k*2])%1+1)%1; vv=((arr[k*2+1])%1+1)%1   // старый код: БЕЗ /65535
+          }
+          arr[k*2]=(rc.x+0.5+uu*(rc.w-1))/2048
+          arr[k*2+1]=1-(rc.y+0.5+(1-vv)*(rc.h-1))/2048
+        }
+        geo.attributes.uv.needsUpdate=true
+        // bake матрицы узла (как packModel)
+        geo.applyMatrix4(m.matrixWorld)
+        const mat2=new THREE.MeshBasicMaterial({map:atlas,side:THREE.DoubleSide})
+        const mesh=new THREE.Mesh(geo,mat2)
+        mesh.frustumCulled=false
+        grp.add(mesh)
+      }
+      return grp
+    }
+    // САНТИТИ: прямой клон g.scene (как в proof-v205) — должен быть виден
+    {
+      const sane=g.scene.clone(true)
+      const bx=new THREE.Box3().setFromObject(sane)
+      const k2=9/Math.max(bx.getSize(new THREE.Vector3()).y,0.01)
+      sane.scale.setScalar(k2)
+      const b2=new THREE.Box3().setFromObject(sane)
+      const c2=b2.getCenter(new THREE.Vector3())
+      sane.position.set(-c2.x+14,-b2.min.y,14-c2.z)
+      sane.traverse(o=>{if(o.isMesh){o.frustumCulled=false}})
+      scene.add(sane)
+      console.log('[dbg] санити-клон добавлен на x=14')
+    }
+    // ДВА дерева: слева БЕЗ фикса, справа С фиксом
+    const a=buildTree(false)
+    a.rotation.y=0.3
+    const b=buildTree(true)
+    b.rotation.y=0.3
+    // норм. размер/пивот обоих
+    for(const [grp,x0] of [[a,-5],[b,5]]){
+      const box=new THREE.Box3().setFromObject(grp)
+      const k2=9/Math.max(box.getSize(new THREE.Vector3()).y,0.01)
+      grp.scale.setScalar(k2)
+      const b2=new THREE.Box3().setFromObject(grp)
+      const c2=b2.getCenter(new THREE.Vector3())
+      grp.position.set(x0-c2.x,-b2.min.y,12-c2.z+6)
+      scene.add(grp)
+    }
+    const ctrl=new THREE.Mesh(new THREE.BoxGeometry(0.8,0.8,0.8), new THREE.MeshBasicMaterial({color:0xff2020}))
+    ctrl.position.set(0,1.2,18); scene.add(ctrl)
+    console.log('[proof] A/B готово: слева БЕЗ фикса, справа С фиксом (/65535)')
+    console.log('[dbg] мешей:',meshes.length,'текстур:',texs.length,'мапы:',meshes.filter(m=>(Array.isArray(m.material)?m.material[0]:m.material).map).length)
+    a.updateMatrixWorld(true); b.updateMatrixWorld(true)
+    a.updateMatrixWorld(true);b.updateMatrixWorld(true)
+  const pa=new THREE.Vector3(), pb=new THREE.Vector3()
+  new THREE.Box3().setFromObject(a).getCenter(pa); new THREE.Box3().setFromObject(b).getCenter(pb)
+  const sa=pa.clone().project(camera), sb=pb.clone().project(camera)
+  console.log('[dbg] экран: a=('+(sa.x*0.5+0.5).toFixed(2)+','+(0.5-sa.y*0.5).toFixed(2)+') b=('+(sb.x*0.5+0.5).toFixed(2)+','+(0.5-sb.y*0.5).toFixed(2)+')')
+  for(const [nm,obj] of [['a',a],['b',b],['ctrl',ctrl]]){
+    const bx=new THREE.Box3().setFromObject(obj)
+    const c8=bx.getCenter(new THREE.Vector3())
+    const s8=bx.getSize(new THREE.Vector3())
+    const pr=c8.clone().project(camera)
+    console.log('[dbg]',nm,'центр:',JSON.stringify(c8.round()),'разм:',JSON.stringify(s8.round()),'proj x='+pr.x.toFixed(2),'y='+pr.y.toFixed(2),'z='+pr.z.toFixed(2),'вКадре:',pr.z>-1&&pr.z<1&&Math.abs(pr.x)<1&&Math.abs(pr.y)<1)
+  }
+  let nanA=0,totA=0
+  a.traverse(o=>{if(o.isMesh){const p=o.geometry.attributes.position;totA+=p.count;for(let k=0;k<p.count;k++){if(!isFinite(p.array[k*3])||!isFinite(p.array[k*3+1])||!isFinite(p.array[k*3+2]))nanA++}}})
+  console.log('[dbg] NaN в позициях A:',nanA,'/',totA)
+  {
+    const at=cv.getContext('2d')
+    const d=at.getImageData(0,0,64,64).data
+    let nz=0; for(let k=3;k<d.length;k+=4){if(d[k]>0)nz++}
+    console.log('[dbg] атлас: непрозрачных пикселей из 4096:',nz,'| size:',cv.width,'x',cv.height)
+    //材质 sanity: рисует ли вообще дерево без атласа (красный)
+    const testM=new THREE.MeshBasicMaterial({color:0x00ff40})
+    const orig=a.children[0].material
+    a.children[0].material=testM
+    renderer.render(scene,camera)
+    a.children[0].material=orig
+  }
+  console.log('[dbg] a-детей:',a.children.length,'b-детей:',b.children.length,
+      'a-box:',JSON.stringify(new THREE.Box3().setFromObject(a).min),
+      'b-box:',JSON.stringify(new THREE.Box3().setFromObject(b).min))
+    res()
+  },undefined,e=>{console.log('[proof] FAIL',e.message);res()}))
+}
+
+document.getElementById('log').textContent='v206 A/B: верхний ряд ближе (7м), нижний дальше (8м) — камера как в игре'
+window.__render=()=>{renderer.render(scene,camera); return 'кадр нарисован'}
+requestAnimationFrame(function loop(){ renderer.render(scene,camera); requestAnimationFrame(loop) })
+</script></body></html>

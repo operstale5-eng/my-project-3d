@@ -1,0 +1,71 @@
+[ok] icicles                    6.5 МБ
+[ok] bus_stop_soviet            7.9 МБ
+[ok] xmas_tree_decorated       16.6 МБ
+[ok] amanita                    6.7 МБ
+[ok] park_bench                21.2 МБ
+[ok] fishing_rod               23.5 МБ
+[ok] backpack_soviet           40.1 МБ
+[ok] carousel_xmas             18.1 МБ
+[ok] snow_pile                 65.6 МБ
+[ERR] observatory: HTTPError HTTP Error 404: Not Found
+    {'key': 'observatory', 'uid': '054888d178794b49b4c97e2e2a13489b', 'status': 'error', 'err': 'HTTPError: HTTP Error 404: Not Found'}
+[ok] rock_snow                 60.4 МБ
+[ERR] garages_soviet: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'garages_soviet', 'uid': 'fcf453872c2d4cfbad12197d072fbfc4', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] old_pier: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'old_pier', 'uid': '3c21842960a74452a13609a584f38762', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] substation_soviet: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'substation_soviet', 'uid': '687f2d25e1e24d1386b4cbd3f7986eb6', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] shop_soviet: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'shop_soviet', 'uid': '8a7a854f35f74cf6aae9000d3a9c6ea4', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] furniture_soviet: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'furniture_soviet', 'uid': '6888ffe47ea4447ebffc6745a2a8296f', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] industrial_set: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'industrial_set', 'uid': 'e0b0d0342be24e6c923319991a2a4d3d', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] farm_set: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'farm_set', 'uid': '0e91a96ca6ee44569cf94972e30b5be4', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ok] grain_elevator            28.2 МБ
+[ERR] meteo_station: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'meteo_station', 'uid': 'ad8573d0135f4966951eac528f4c4d65', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] dnepr_sidecar: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'dnepr_sidecar', 'uid': 'e432ce10cdc948bc9398cc40e0bd3880', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] fisher_boat: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'fisher_boat', 'uid': '385b039e95754dca8d8c045ed0c515cf', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] an2: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'an2', 'uid': '1e89839f5a3a4299a776a8a4cd4a15f9', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] paramotor: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'paramotor', 'uid': '0046f6ba03fa4920ae0111a653455913', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ok] fire_lookout              66.2 МБ
+[ERR] ski_gondola_station: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'ski_gondola_station', 'uid': 'a8fabd3e955643a2a9e9f09bd46635db', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] seagull: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'seagull', 'uid': 'f3fa166ff6bd4ffe8133f6f6eed74d64', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] raven: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'raven', 'uid': 'ec9c0ac738fd4495af334ea2092e8d89', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] boar_anim: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'boar_anim', 'uid': '12f708036ee4452b96c0352acb1c6fbf', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] drone: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'drone', 'uid': 'ca8f0f70a1014e77a6777dc248e9bf5a', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] fox_standing: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'fox_standing', 'uid': '3278bddb17024f3287aa374cc1e9f6f6', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] traffic_cones: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'traffic_cones', 'uid': 'e03b1d2dfdc0416bb8324d15573ea60c', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] snowman: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'snowman', 'uid': '7d683ce4a9c54f158cc73d65a16a9a29', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] f1_grenade: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'f1_grenade', 'uid': '7f43e31f5f764738b79c5e8757ef153e', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] flashlight_soviet: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'flashlight_soviet', 'uid': '6e91c7000a8840e692ea3572aa612999', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] landmine: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'landmine', 'uid': 'b087652da1b6446c856494df7804503c', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] radio_baofeng: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'radio_baofeng', 'uid': '6911c8e2419242f69574bbc748a73793', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] knife_hunting: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'knife_hunting', 'uid': '9ea4800e3e3d4d869d5685fb2aea0815', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ERR] vault_door: HTTPError HTTP Error 429: Too Many Requests
+    {'key': 'vault_door', 'uid': '20d25f3bae24417a9b6cc5ba690c62f5', 'status': 'error', 'err': 'HTTPError: HTTP Error 429: Too Many Requests'}
+[ok] snow_bush                 58.9 МБ
+[ok] residential_old          131.0 МБ
+[ok] gas_station_soviet       139.4 МБ
+
+итог: 15/42 скачано, 690 МБ, 98 с
