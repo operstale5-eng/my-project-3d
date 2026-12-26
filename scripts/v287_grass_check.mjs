@@ -71,13 +71,32 @@ async function main() {
   const buf = readFileSync(${JSON.stringify(ROOT + '/public/models/nature/grass_lod.glb')})
   // публичного парсера нет — грузим через внутренний GLTFLoader из three
   const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js')
-  const { DRACOLoader } = await import('three/examples/jsm/loaders/DRACOLoader.js')
-  const { MeshoptDecoder } = await import('three/examples/jsm/libs/meshopt_decoder.module.js')
   const loader = new GLTFLoader()
+  // Node без Worker: DRACOLoader с js-декодером через eval контекста.
+  // Приём из decoder_test_v179.js: draco_decoder.js (emscripten) грузится
+  // в этом же контексте, DRACOLoader использует его через decoderPath.
+  const { DRACOLoader } = await import('three/examples/jsm/loaders/DRACOLoader.js')
   const draco = new DRACOLoader()
-  draco.setDecoderPath('/models/draco/gltf/')   // wasm не нужен в Node для grass_lod? если сжат — упадёт и увидим
+  draco.setDecoderPath('/home/z/my-project/node_modules/three/examples/jsm/libs/draco/')
+  draco.setDecoderConfig({ type: 'js' })
+  // Worker-мок: DRACOLoader в js-режиме всё равно зовёт Worker — подменяем
+  // на синхронный вызов через createDecoderModule (emscripten без worker)
+  const fs = await import('node:fs')
+  const code = fs.readFileSync('/home/z/my-project/node_modules/three/examples/jsm/libs/draco/draco_decoder.js', 'utf-8')
+  const mod: any = await new Promise((res) => {
+    const g: any = globalThis
+    ;(g as any).DracoDecoderModule = (opts: any) => { res(opts.wasmBinary ? opts : null) }
+    // eslint-disable-next-line no-eval
+    eval(code + '; DracoDecoderModule({ wasmBinary: undefined, onModuleInitialized: (m: any) => res(m) })')
+  })
+  ;(globalThis as any).Worker = class {
+    onmessage: any
+    constructor(_u: string) {}
+    postMessage() {}
+    addEventListener(_t: string, f: any) { this.onmessage = f }
+    terminate() {}
+  }
   loader.setDRACOLoader(draco)
-  loader.setMeshoptDecoder(MeshoptDecoder)
   const g = await new Promise<any>((res, rej) => loader.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', res, rej))
   const root = g.scene
   root.updateMatrixWorld(true)

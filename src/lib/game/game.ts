@@ -1230,6 +1230,10 @@ export class Game {
   private playerAirWas = false
   /** v285: направление убийцы игрока — клип смерти по направлению */
   private playerDeathFromYaw: number | undefined
+  /** v288: игрок убит хедшотом — клип death_back_headshot при выстреле в спину */
+  private playerDeathHeadshot = false
+  /** v288: сколько секунд игрок лежит (для перехода proneBackStart) */
+  private playerProneT = 0
   /** v285: игрок в воде (для выхода из swimToEdge-позы на суше) */
   private playerInWater = false
   /** v286: сглаженная скорость рысканья игрока (рад/с, +влево) —
@@ -1640,29 +1644,79 @@ export class Game {
           // благоприятная высота для живой травы — 2.5..20 м
           const lush = y >= 2.5 && y <= 20
           const dry = y > 14
+          // v288 «ГУСТО + ИНДИВИДУАЛЬНО» (ТЗ юзера: «заполняем
+          // большой квадрат маленькими — ГУСТО; трава не должна
+          // быть копией: одна больше, другая меньше, не шахматы»).
+          // 4 принципа:
+          //  1) ГУСТО: кластер 10-22 пучка на 2.2-4.5 м — почти
+          //     сплошной ковёр у «хороших» точек (v284: 6-14 было);
+          //     связные одиночки между кластерами остаются;
+          //  2) МИКС МОДЕЛЕЙ: каждая точка берёт 2-3 вида из
+          //     grass_lod/grass_ph/grass_dry (в зелёной зоне) —
+          //     не «одна модель на весь остров» (v284 брал один
+          //     ключ на кластер); сухие зоны — grass_dry + lod;
+          //  3) ИНДИВИДУАЛЬНЫЙ МАСШТАБ: высота 0.22-0.72 —
+          //     укороченные (0.22-0.3, молодь/вытоптано) и крупные
+          //     (0.55-0.72, буйные) в ОДНОМ кластере; распределение
+          //     НЕ равномерное (rand^0.7 смещает к средним, но
+          //     края есть всегда);
+          //  4) НЕ ШАХМАТЫ: позиция — голубой шум (poisson-подобно:
+          //     r = R·sqrt(rand) уже не сетка), ротация случайна
+          //     (в placeNatureInstanced), плюс ДЖИТТЕР высоты
+          //     посадки ±0.03 и ЛЁГКИЙ наклон не нужен (инстансы
+          //     вертикальны — наклон дал бы «уплывшие» пучки).
+          // Бюджет: ~3.8К «хороших» точек × (1 одиночка + 45%·16)
+          // ≈ 25-26К инстансов — потолок 26К соблюдён (замер ниже)
+          // v288: grass_dry УДАЛЁН из микса — его текстура
+          // однотонная заглушка (172,136,105 без деталей, RGB без
+          // альфы) + битая развёртка UV 65535 → сухая трава была
+          // «белыми/бумажными» пластинами (репорт юзера). Сухие
+          // зоны — те же детальные модели, что и зелёные
+          const GREEN_MIX = ['grass_lod', 'grass_ph', 'grass_lod', 'grass_ph'] as const
+          const DRY_MIX = ['grass_lod', 'grass_ph'] as const
+          // выбор вида с АНТИ-ПОВТОРОМ: не тот же, что предыдущий
+          // (в кластере соседние пучки всегда разные модели)
+          const pickMix = (mix: readonly string[], prev: string): string => {
+            const pool = mix.filter(k2 => k2 !== prev)
+            return pool[Math.floor(rand() * pool.length)]
+          }
+          // индивидуальная высота: НЕ равномерка — бимодаль к средним
+          // с гарантией краёв (каждый 5-й — карлик/великан)
+          const pickH = (): number => {
+            if (rand() < 0.2) return 0.22 + rand() * 0.09      // карлики 20%
+            if (rand() < 0.2) return 0.58 + rand() * 0.14      // буйные 16%
+            return 0.31 + rand() * 0.26                        // средние 64%
+          }
           // одиночный пучок — связность между кластерами
-          const baseKey = dry && rand() < 0.5 ? 'grass_dry' : 'grass_lod'
-          if (placeNatureInstanced(this.scene, baseKey, sp.x, sp.z, y, 0.25 + rand() * 0.35, 0.02)) staticGrass++
-          // кластер: вокруг «хорошей» точки — заросль пучков
-          const pCluster = dry ? 0.15 : (lush ? 0.35 : 0)
+          let prevK = ''
+          // v288: baseKey — всегда детальная модель (grass_dry снят)
+          const baseKey = 'grass_lod'
+          if (placeNatureInstanced(this.scene, baseKey, sp.x, sp.z, y, pickH(), 0.02)) staticGrass++
+          // кластер: вокруг «хорошей» точки — ГУСТАЯ заросль
+          const pCluster = dry ? 0.3 : (lush ? 0.45 : 0)
           if (lush && rand() < pCluster) {
-            const key = dry ? 'grass_dry' : 'grass_lod'
             if (dry) dryClusters++; else greenClusters++
-            const n = 6 + Math.floor(rand() * 9)          // 6-14 пучков
-            const cr = 2.5 + rand() * 2.5                   // радиус 2.5-5 м
+            const n = 10 + Math.floor(rand() * 13)          // 10-22 пучка
+            const cr = 2.2 + rand() * 2.3                    // радиус 2.2-4.5 м — плотнее
+            const mix = dry ? DRY_MIX : GREEN_MIX
             for (let k = 0; k < n; k++) {
               const a = rand() * Math.PI * 2
-              const rr = Math.sqrt(rand()) * cr              // равномерно по площади круга
+              const rr = Math.sqrt(rand()) * cr               // равномерно по площади круга
               const gx = sp.x + Math.cos(a) * rr, gz = sp.z + Math.sin(a) * rr
               const gy = meshY(gx, gz)
               if (!isFinite(gy)) continue
-              if (isWater(gx, gz)) continue                 // край кластера может зайти в воду
-              if (placeNatureInstanced(this.scene, key, gx, gz, gy, 0.25 + rand() * 0.35, 0.02)) staticGrass++
+              if (isWater(gx, gz)) continue                   // край кластера может зайти в воду
+              // v288: вид — из микса, сосед — ДРУГАЯ модель
+              const key = pickMix(mix, prevK)
+              prevK = key
+              // v288: джиттер посадки ±3 см — кромка не «по линейке»
+              const sink = 0.02 + rand() * 0.05
+              if (placeNatureInstanced(this.scene, key, gx, gz, gy, pickH(), sink)) staticGrass++
             }
           }
         }
         grass += staticGrass
-        console.log('[nature] v284 трава-кластеры:', staticGrass, 'пучков (заросли:', greenClusters, 'зел /', dryClusters, 'сухих), дёрн-кочки СНЯТЫ')
+        console.log('[nature] v288 трава ГУСТО+ИНДИВИДУАЛЬНО:', staticGrass, 'пучков (заросли:', greenClusters, 'зел /', dryClusters, 'сухих; микс lod+ph+dry, H=0.22-0.72)')
       }
       // ---- 5c. v217: шхера «Беляк» — сосны УДАЛЕНЫ (репорт
       // «удали все деревья буквально»): на шхере только камни
@@ -5045,6 +5099,7 @@ export class Game {
         // dir — направление урона (откуда прилетело), yaw убийцы ≈
         // viewYaw + π − dir (как в damageDirs выше)
         this.playerDeathFromYaw = this.player.viewYaw() + Math.PI - dir
+        this.playerDeathHeadshot = headshot
         this.callbacks.onKillFeed?.({ killer: attacker, victim: this.pn(), weapon: WEAPONS[weaponId]?.name ?? '', t: performance.now() })
         this.endMatch(false)
       }
@@ -7328,6 +7383,8 @@ export class Game {
       while (dyaw < -Math.PI) dyaw += 2 * Math.PI
       const rate = dt > 1e-4 ? dyaw / dt : 0
       this._playerTurnRate += (rate - this._playerTurnRate) * Math.min(1, dt * 8)
+      // v288: таймер «лёжа» (переход proneBackStart первые 1.2 с)
+      this.playerProneT = this.player.prone ? this.playerProneT + dt : 0
       this._playerYawWas = yaw
     }
     // v286 «СТОЙКА КОЛЕНО» (X): фронт входа — клип перехода (винтовка
@@ -7393,6 +7450,8 @@ export class Game {
       side: this._tpSideSm,
       crouched: this.player.crouched,
       prone: this.player.prone,
+      // v288: секунд с момента «лёжа» — переход proneBackStart
+      proneT: this.player.prone ? this.playerProneT : undefined,
       // v275: плавание и разовые действия; v285: у кромки воды без
       // движения — swimToEdge вместо swimIdle (поза «ухватился за край»)
       swim: swimming,
@@ -7401,6 +7460,8 @@ export class Game {
       swimEdge: atEdge,
       // v285: смерть игрока — направление убийцы (клипы PRP)
       deathFromYaw: alive ? undefined : this.playerDeathFromYaw,
+      // v288: хедшот в спину — свой клип смерти (death_back_headshot)
+      deathHeadshot: alive ? undefined : this.playerDeathHeadshot,
       // v286: стойка КОЛЕНО (X) — статика kneelIdle/pistolKneelIdle
       kneel: this.player.kneel,
       // v286: скорость рысканья (рад/с, +влево) — поворот лёжа

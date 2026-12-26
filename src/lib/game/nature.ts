@@ -432,7 +432,8 @@ function packShelf(
  *  несут их парами в одном материале) — чтобы рисовать нормали в
  *  прямоугольники их baseColor-текстур */
 const nrmPairs = new Map<THREE.Texture, THREE.Texture>()
-function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {  const meshes: THREE.Mesh[] = []
+function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS, modelKey = ''): { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null {
+  const meshes: THREE.Mesh[] = []
   root.updateMatrixWorld(true)
   root.traverse(o => {
     const m = o as THREE.Mesh
@@ -458,7 +459,13 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
       if (std.map && !cellFor.has(std.map)) {
         cellFor.set(std.map, texList.length)
         texList.push(std.map)
-        if (std.transparent) blendSet.add(std.map)
+        // v288 «ТРАВА НЕ БУМАГА»: v214-квантование альфы (полезно
+        // для ЛИСТВЫ деревьев — резкая кромка листа на мипах)
+        // УБИВАЕТ полупрозрачную ТРАВУ (grass_ph BLEND: мягкая
+        // альфа по всей травинке → квантование оставляет толстые
+        // резкие стебли-«бумагу», репорт юзера «белая и бумажная»).
+        // Травы в квантование НЕ входят — им нужна мягкая альфа
+        if (std.transparent && !modelKey.startsWith('grass')) blendSet.add(std.map)
       }
       if (std.normalMap && !normalFor.has(std.normalMap)) {
         normalFor.set(std.normalMap, normalList.length)
@@ -706,6 +713,10 @@ function packModel(root: THREE.Object3D, fade = false, atlasSize = ATLAS): { geo
       if (st.alphaTest > 0 && st.alphaTest < srcCut) srcCut = st.alphaTest
     }
   }
+  // v288: BLEND-трава (grass_ph: transparent без alphaTest) — мягкий
+  // порог 0.1 (полупрозрачные травинки не режутся в «бумагу»);
+  // наследование v287 (MASK-трава 0.05) остаётся первым делом
+  if (srcCut === 0.4 && needsCutout && modelKey.startsWith('grass')) srcCut = 0.1
   const useCut = Math.max(0.05, Math.min(0.4, srcCut))
   const mat = new THREE.MeshStandardMaterial({
     map: texList.length ? atlasTex : null,
@@ -971,7 +982,7 @@ export function loadNatureKit(winter = false, only?: (key: string) => boolean): 
           try {
             // v186: трава/кусты — с дистанционным фейдом (120-150 м)
             const fade = key.startsWith('grass') || key.startsWith('bush')
-            const pk = packModel(root, fade, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
+            const pk = packModel(root, fade, HD_KEYS.has(key) ? ATLAS_HD : ATLAS, key)
             if (pk) {
               p.packedGeo = pk.geo; p.packedMat = pk.mat; packed++
               // v189-ПАМЯТЬ: исходник больше не нужен — инстансится
@@ -1075,7 +1086,7 @@ function loadWinterExtra(baseOk: boolean): Promise<boolean> {
         const bb = new THREE.Box3().setFromObject(root)
         const size = bb.getSize(new THREE.Vector3())
         const p: NatureProto = { group: root, h: Math.max(0.01, size.y), r: Math.max(0.2, Math.max(size.x, size.z) * 0.5), y0: bb.min.y, clip: g.animations[0] ?? null }
-        const pk = HERO_CLONE.has(key) ? null : packModel(root, false, HD_KEYS.has(key) ? ATLAS_HD : ATLAS)
+        const pk = HERO_CLONE.has(key) ? null : packModel(root, false, HD_KEYS.has(key) ? ATLAS_HD : ATLAS, key)
         if (pk) { p.packedGeo = pk.geo; p.packedMat = pk.mat }
         protos.set(key, p)
         ok++
