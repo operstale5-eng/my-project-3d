@@ -1303,6 +1303,10 @@ export function vehicleSlopeOk(x: number, z: number, _yaw = 0, spread = 0.55): b
 // ------------------------------------------------------------
 // Менеджер транспорта
 // ------------------------------------------------------------
+// v292 ОПТ-2: scratch-вектор курса — без new на каждую машину
+// каждый кадр (~50 машин × 60 к/с = 3000 аллокаций/с для GC)
+const _vFwd = new THREE.Vector3()
+
 export class VehicleManager {
   vehicles: Vehicle[] = []
   hooks: VehicleHooks | null = null
@@ -1791,13 +1795,29 @@ export class VehicleManager {
     )
   }
 
+  // v292 ОПТ-2: таймер редкого тика дальних машин (1 Гц)
+  private farTick = 0
+
   update(dt: number, player: PlayerController, bots: Bot[]) {
     this.time += dt
+    this.farTick += dt
+    const farSlice = this.farTick >= 1
+    if (farSlice) this.farTick = 0
+    const px = player.pos.x, pz = player.pos.z
     for (const v of this.vehicles) {
       // если игрок погиб или вышел из состояния — высаживаем
       if (v.occupied && (player.state !== 'ground' || !player.driving)) {
         this.exitPlayer(v, player)
       }
+
+      // v292 ОПТ-2 «ДАЛЬНИЕ МАШИНЫ ЗАМИРАЮТ»: дальше 260 м полный
+      // физический тик не виден (туман скрывает) и не нужен. Свободные
+      // машины дальше 260 м — редкий тик 1 раз/с (позиция не уплывает:
+      // стоящая машина никуда не едет; при сближении — снова полный
+      // тик). Занятые (игрок/бот-водитель) — всегда полный
+      const far = !v.occupied && !v.botDriver
+        && Math.abs(v.pos.x - px) + Math.abs(v.pos.z - pz) > 260
+      if (far && !farSlice) continue
 
       let throttle = 0
       let steerIn = 0
@@ -1815,7 +1835,7 @@ export class VehicleManager {
         steerIn = ai.steer
       }
 
-      const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+      const fwd = _vFwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
 
       if (!v.destroyed && isWatercraft(v.kind)) {
         // v10: катер — своя физика (вода, мель, кильватер);
@@ -2746,7 +2766,7 @@ export class VehicleManager {
     const onIce = iceTop !== null
     const inSnow = !onIce && isWinter()
     const slide = onIce || inSnow
-    const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+    const fwd = _vFwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
     const th = groundHeight(v.pos.x, v.pos.z, v.pos.y + 0.6)
     // уклон ВПЕРЁД по курсу (для разгона с горки)
     const ahead = groundHeight(v.pos.x + fwd.x * 1.0, v.pos.z + fwd.z * 1.0, v.pos.y + 0.6)
@@ -2850,7 +2870,7 @@ export class VehicleManager {
       }
       return
     }
-    const fwd = new THREE.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw))
+    const fwd = _vFwd.set(Math.sin(v.yaw), 0, Math.cos(v.yaw))
     // v178 «ТОПЛИВО»: моторный катер без бензина — глиссер не глиссирует:
     // газ игнорируется, катер только дрейфует по инерции. Вёсельная
     // лодка (fuelMax 0) — как была, гребём руками

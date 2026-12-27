@@ -573,11 +573,19 @@ export class ButterflySystem {
   update(dt: number, playerPos: THREE.Vector3) {
     const t = performance.now() * 0.001
     // v249: анимация полёта HQ-бабочек (машет крыльями по клипу)
-    for (const mix of this.mixers) mix.update(dt)
+    // v292 ОПТ: миксер — только видимых бабочек (дальше 70 м крыльев
+    // не видно, а полный скелетный update гонялся для ВСЕХ всегда)
+    let anyBf = false
     for (const bf of this.butterflies) {
       const distP = Math.hypot(bf.pos.x - playerPos.x, bf.pos.z - playerPos.z)
       if (distP > 70) { bf.group.visible = false; continue }
       bf.group.visible = true
+      anyBf = true
+    }
+    if (anyBf) for (const mix of this.mixers) mix.update(dt)
+    for (const bf of this.butterflies) {
+      if (!bf.group.visible) continue
+      const distP = Math.hypot(bf.pos.x - playerPos.x, bf.pos.z - playerPos.z)
 
       // испуг: игрок в 3.5 м — вспорхнула и унеслась
       if (distP < 3.5 && bf.scareT <= 0) {

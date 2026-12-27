@@ -2031,6 +2031,17 @@ export class BotManager {
     // дальний бот не виден — анимацию поз можно не гнать (экономия CPU)
     if (!bot.mesh.visible) return
 
+    // v292 ОПТ-3 «LOD СКЕЛЕТОВ»: mixer.update + updateMatrixWorld по
+    // всему скелету — самая дорогая часть видимого бота. Дальше 150 м
+    // поза не читается (туман + мелкий силуэт): миксер спит, поза
+    // заморожена на последнем кадре. 29 ботов × полный обход скелета
+    // каждый кадр → теперь только ближние 3-6
+    {
+      const adx = bot.pos.x - this.playerPos.x
+      const adz = bot.pos.z - this.playerPos.z
+      if (adx * adx + adz * adz > 150 * 150) return
+    }
+
     // v78 «ШТУРМОВИК»: скелетный солдат — клипы Mixamo, синхрон
     // со скоростью (mixer.update только у видимых ботов)
     const soldier = bot.mesh.userData.soldier as SoldierAnim | undefined

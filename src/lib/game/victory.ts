@@ -95,6 +95,8 @@ export class VictoryScene {
   private freezeCamPos = new THREE.Vector3()
   private freezeCamSet = false
   private winnerStart = new THREE.Vector3()
+  /** v292: ключевые точки посчитаны в start() — можно обновляться */
+  private lzOk = false
   private swatPos = new THREE.Vector3()
   private heliDoorSide = new THREE.Vector3()   // точка у борта
   private onDone?: () => void
@@ -146,6 +148,7 @@ export class VictoryScene {
     this.t = 0
     this.salutePlayed = false
     this.freezeCamSet = false
+    this.lzOk = false
 
     // база: где стоял победитель (ПО МЕШУ — фикс провала под землю)
     this.startBase.set(x, groundHeight(x, z, 999), z)
@@ -181,6 +184,7 @@ export class VictoryScene {
     fbMid.y = this.lz.y + VICT.heliAlt
     this.flyFrom.copy(fbMid).addScaledVector(fbDir, -VICT.flyByDist / 2)
     this.flyTo.copy(fbMid).addScaledVector(fbDir, VICT.flyByDist / 2)
+    this.lzOk = true   // v292: точки готовы, update() может работать
 
     this.scene.add(this.group)
 
@@ -293,6 +297,17 @@ export class VictoryScene {
     if (!this.active || this.disposed) return
     this.t += dt
     const t = this.t
+
+    // v292 КРАШ-ФИКС: старт() асинхронный (модели грузятся), а кадры
+    // уже идут. Ключевые точки считаются в start() СРАЗУ до загрузки
+    // моделей — но если сцена стартует не из start() (крайний случай),
+    // уходим в безопасное ожидание, а не в краш кадра
+    if (!this.lzOk) {
+      // точки не готовы: камера стоит на месте победы, ждём start()
+      this.cam.x = 0; this.cam.y = 0; this.cam.z = 0
+      this.cam.tx = 0; this.cam.ty = 0; this.cam.tz = -1
+      return
+    }
 
     // ============ УХОДЯЩИЙ ВЕРТОЛЁТ (камера 0-30с) ============
     {
@@ -449,7 +464,7 @@ export class VictoryScene {
     } else if (t < 50) {
       // ПЛАН 4 (40-50с): за спиной победителя ~5 м, ПРЕСЛЕДУЕТ и
       // ОБГОНЯЕТ его (к концу — 5 м впереди)
-      const wp = this.winner!.position
+      const wp = this.winner?.position ?? this.winnerStart   // v292: без модели — стартовая точка
       const runDir = new THREE.Vector3().subVectors(this.lz, this.winnerStart).setY(0).normalize()
       if (!isFinite(runDir.x)) runDir.set(0, 0, 1)
       const k = Math.min(1, (t - 40) / VICT.tRun)
@@ -464,7 +479,7 @@ export class VictoryScene {
     } else if (t < 56) {
       // ПЛАН 5 (50-56с): ПРАВЫЙ БОК, посередине-внизу — видны В ПОЛНЫЙ
       // РОСТ персонаж и парень с сват-гайном (вертолёт за ними)
-      const wpos = this.winner!.position
+      const wpos = this.winner?.position ?? this.swatPos   // v292: без модели — точка SWAT
       const mid = new THREE.Vector3().addVectors(wpos, this.swatPos).multiplyScalar(0.5)
       const facing = new THREE.Vector3(this.swatPos.x - wpos.x, 0, this.swatPos.z - wpos.z)
       if (facing.lengthSq() < 0.01) facing.set(1, 0, 0)

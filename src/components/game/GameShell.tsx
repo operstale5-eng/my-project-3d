@@ -90,6 +90,12 @@ export default function GameShell() {
       gameRef.current.dispose()
       gameRef.current = null
     }
+    // v292 «ПОВТОР = НОВЫЙ CANVAS»: после dispose WebGL-контекст
+    // канваса мёртв, а второй контекст на том же канвасе браузер не
+    // даёт — рендер молча рисовал в пустоту (белый экран). Ключ
+    // инкрементится ЗДЕСЬ, до setScreen: React подменит canvas на
+    // новый DOM-узел, движок получит чистый контекст
+    setGameKey(k => k + 1)
     // v277: экран загрузки — кнопки меню зовут beginLoading, сам старт
     // происходит отсюда по «ИГРАТЬ СЕЙЧАС»/автовходу (как в v271)
     useGameStore.getState().setSettings({ mode: mode ?? 'br' })
@@ -101,7 +107,6 @@ export default function GameShell() {
     setInventoryOpen(false)
     setMapOpen(false)
     setPaused(false)
-    setGameKey(k => k + 1)
     setScreen('game')
   }, [setScreen, setResult, setSpectating, setInventoryOpen, setMapOpen, setPaused, resetTransient])
 
@@ -608,9 +613,10 @@ export default function GameShell() {
               <div className="bg-neutral-900/95 border border-amber-500/40 rounded-lg p-6 w-[26rem] max-w-full text-white space-y-4 text-center">
                 <h2 className="text-lg font-bold text-amber-300 tracking-widest">ГРАФИКА ПЕРЕЗАПУСКАЕТСЯ</h2>
                 <p className="text-xs text-white/60 leading-relaxed">
-                  Видеокарта сбросила контекст (перегрев, драйвер или нехватка памяти).
-                  Игра НЕ вылетела — подождите пару секунд, картинка вернётся сама.
-                  Если белый экран висит дольше 10 секунд — перезапустите матч.
+                  Видеокарта сбросила графический контекст (перегрев, драйвер
+                  или нехватка видеопамяти). Игра не вылетела — подождите пару
+                  секунд, картинка вернётся сама. Если дольше 10 секунд —
+                  перезапустите матч кнопкой ниже.
                 </p>
                 <button
                   onClick={() => { setEngineError(null); startMatch() }}
@@ -629,9 +635,10 @@ export default function GameShell() {
               <div className="bg-neutral-900/95 border border-red-500/40 rounded-lg p-6 w-[26rem] max-w-full text-white space-y-4 text-center">
                 <h2 className="text-lg font-bold text-red-300 tracking-widest">СБОЙ ДВИЖКА</h2>
                 <p className="text-xs text-white/60 leading-relaxed">
-                  WebGL не смог создать или вести мир матча. Обычно это перегруженный
-                  GPU после превью в чате («качественная печать» делит видеочип) или
-                  севшая память браузера. Закройте тяжёлые вкладки и повторите запуск.
+                  Движок не смог создать или вести мир матча: перегруженная
+                  видеокарта (драйвер сбросил контекст), нехватка видеопамяти
+                  или сбой в кадре. Перезапустите матч — канвас будет создан
+                  заново. Если повторяется — перезапустите игру.
                 </p>
                 <p className="text-[10px] text-white/40 break-words">{engineError}</p>
                 <button

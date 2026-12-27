@@ -42,10 +42,15 @@ interface DmgNum { sprite: THREE.Sprite; life: number; maxLife: number; vy: numb
 const MAX_BULLETS = 90
 const MAX_DECALS = 56
 
+// v292 ОПТ: пул трассеров + константа «вверх» (без new в каждом выстреле)
+const _upVec = new THREE.Vector3(0, 1, 0)
+
 export class EffectsSystem {
   private scene: THREE.Scene
   private quality: Quality
 
+  /** v292: пул скрытых трассеров — переиспользование мешей */
+  private tracerPool: THREE.Mesh[] = []
   private bullets: BulletStreak[] = []
   private decals: Decal[] = []
   private smokes: Smoke[] = []
@@ -151,11 +156,15 @@ export class EffectsSystem {
     // винтовочные пули летели «лениво» наравне с пистолетными
     dir.divideScalar(dist)
     const streak = Math.min(10, dist * 0.5)
-    const mesh = new THREE.Mesh(this.bulletGeo, this.bulletMat)
+    // v292 ОПТ: пул трассеров — new Mesh на каждый выстрел (очередь
+    // бота = 3-8 мешей в мусорку за очередь) → переиспользуем
+    // скрытые меши пула, до 40 одновременных трассеров хватает всем
+    let mesh = this.tracerPool.pop()
+    if (!mesh) { mesh = new THREE.Mesh(this.bulletGeo, this.bulletMat); this.scene.add(mesh) }
+    mesh.visible = true
     mesh.scale.set(1, streak, 1)
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
+    mesh.quaternion.setFromUnitVectors(_upVec, dir)
     mesh.position.copy(from).addScaledVector(dir, streak / 2)
-    this.scene.add(mesh)
     this.bullets.push({
       mesh, dir,
       speed: Math.max(60, speed),
@@ -426,7 +435,10 @@ export class EffectsSystem {
       b.mesh.position.addScaledVector(b.dir, step)
       b.remain -= step
       if (b.remain <= 0) {
-        this.scene.remove(b.mesh)
+        // v292 ОПТ: трассер в пул (не remove из сцены — это дёргает
+        // граф; просто прячем, следующий выстрел переиспользует)
+        b.mesh.visible = false
+        this.tracerPool.push(b.mesh)
         this.bullets.splice(i, 1)
       }
     }

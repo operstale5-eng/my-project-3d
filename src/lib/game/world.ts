@@ -340,7 +340,29 @@ function distToRoadAxis(x: number, z: number): number {
   return Math.sqrt(best)
 }
 
-export function terrainHeight(x: number, z: number): number {
+// v292 ОПТ-1 «ГЛАВНЫЙ ПОЖИРАТЕЛЬ CPU»: каждый вызов terrainHeight
+// гнал цикл по 31 городу с sqrt — а вызовов ТЫСЯЧИ за кадр (боты:
+// floorHeight + подшаги физики, машины, LOS до 64 сэмплов, вода).
+// ЛЕЧЕНИЕ: (1) bbox-предфильтр городов — 4 сравнения чисел вместо
+// sqrt для 99% промахов; (2) сеточный КЭШ 4×4 м — соседние запросы
+// (бот стоит, машина едет, LOS семплирует по линии) отдаются
+// мгновенно, один расчёт на ячейку
+// (TOWNS_LAYOUT объявлен ниже — bbox строится лениво при первом
+// вызове, порядок объявлений в модуле не важен)
+let _townBBox: { x0: number; x1: number; z0: number; z1: number; cx: number; cz: number; flat: number; baseH: number; radius: number }[] | null = null
+function townBBox() {
+  if (!_townBBox) {
+    _townBBox = TOWNS_LAYOUT.map(t => ({
+      x0: t.x - t.flat, x1: t.x + t.flat, z0: t.z - t.flat, z1: t.z + t.flat,
+      cx: t.x, cz: t.z, flat: t.flat, baseH: t.baseH, radius: t.radius,
+    }))
+  }
+  return _townBBox
+}
+const TH_CELL = 4
+const thCache = new Map<number, number>()
+
+function terrainHeightRaw(x: number, z: number): number {
   const dist = Math.sqrt(x * x + z * z)
   // падение к воде за границей острова
   const falloff = Math.max(0, 1 - Math.pow(dist / ISLAND_RADIUS, 3))
@@ -358,8 +380,10 @@ export function terrainHeight(x: number, z: number): number {
   // выравнивание площадки под город: внутри радиуса — строго ровно
   // (здания стоят плоско, стены не «висят» над склоном),
   // дальше — плавная полоса перехода к рельефу
-  for (const t of TOWNS_LAYOUT) {
-    const d = Math.sqrt((x - t.x) ** 2 + (z - t.z) ** 2)
+  for (const t of townBBox()) {
+    // v292: сначала дешёвый bbox (4 сравнения), sqrt — только внутри
+    if (x < t.x0 || x > t.x1 || z < t.z0 || z > t.z1) continue
+    const d = Math.sqrt((x - t.cx) ** 2 + (z - t.cz) ** 2)
     if (d < t.flat) {
       const band = Math.max(14, t.flat - t.radius)
       const k = Math.min(1, Math.max(0, (t.flat - d) / band))
@@ -623,6 +647,21 @@ export function terrainHeight(x: number, z: number): number {
     }
   }
   return h // отрицательные значения = глубина под водой
+}
+
+// v292 ОПТ-1: публичная terrainHeight — кэш 4×4 м поверх Raw.
+// Карта конечна (~1800×1800 ячеек) — кэш живёт вечно, сброс чисто
+// страховочный. Возврат той же математики — визуально НЕ меняется
+export function terrainHeight(x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
+  const gx = Math.floor(x / TH_CELL), gz = Math.floor(z / TH_CELL)
+  const key = gx * 1000003 + gz
+  const c = thCache.get(key)
+  if (c !== undefined) return c
+  const v = terrainHeightRaw(x, z)
+  if (thCache.size > 400000) thCache.clear()
+  thCache.set(key, v)
+  return v
 }
 
 // ------------------------------------------------------------

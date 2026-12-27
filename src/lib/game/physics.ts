@@ -370,13 +370,19 @@ function hitNormal(c: Collider, point: THREE.Vector3, dir: THREE.Vector3): THREE
   return new THREE.Vector3(0, 0, rz >= 0 ? 1 : -1)
 }
 
+// v292 ОПТ-4: один Set на все вызовы (десятки лучей/кадр: выстрелы,
+// LOS, камера, гранаты — раньше каждый аллоцировал свой Set в GC)
+const _raySeen = new Set<Collider>()
+
 export function raycastColliders(
   origin: THREE.Vector3,
   dir: THREE.Vector3,
   maxDist: number,
 ): RayHit | null {
   const limit = Math.min(maxDist, 620)
-  const seen = new Set<Collider>()
+  // v292 ОПТ-4: переиспользуемый seen — без new Set на каждый выстрел
+  const seen = _raySeen
+  seen.clear()
   let bestT = limit
   let bestC: Collider | null = null
   const step = 12
@@ -400,6 +406,13 @@ export function raycastColliders(
   // Теперь диспетч по типу, как в статичной сетке
   for (const c of dynamicColliders) {
     if (c.vehicle) continue
+    // v292 ОПТ-4: быстрый отсев — центр коллайдера дальше предела
+    // луча + габарит → пропускаем ДО дорогого ray-теста (бочка в
+    // 500 м не нужна лучу на 30 м; раньше тестировались ВСЕ)
+    const rr = Math.max(c.hx ?? 0, c.hz ?? 0, c.r ?? 0) + 2
+    const ddx = Math.max(Math.abs(c.cx - origin.x) - rr, 0)
+    const ddz = Math.max(Math.abs(c.cz - origin.z) - rr, 0)
+    if (ddx * ddx + ddz * ddz > bestT * bestT) continue
     const t = c.kind === 'cylinder' ? rayCylinderT(origin, dir, c) : rayBoxT(origin, dir, c)
     if (t !== null && t < bestT) { bestT = t; bestC = c }
   }

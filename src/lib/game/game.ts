@@ -4435,7 +4435,12 @@ export class Game {
     // по ним было можно — снайперская игра >480 м была невозможна).
     // v76: туман теперь живой (фронт) — cullDist обновляется каждый
     // кадр вместе с погодой, НЕ одноразово на старте
-    if (this.scene.fog instanceof THREE.Fog) this.bots.cullDist = this.scene.fog.far * 0.95
+    // v292 ОПТ-5: на low урезаем cullDist (590 → 350 м): туман low
+    // (620 м) полностью прячет объекты уже на ~400 м, а draw calls
+    // ботов (скелет+оружие ~15) и машин (~15-20) — главная нагрузка
+    // слабого GPU. high/ultra — как было (дальний бой нужен)
+    const cullCap = this.settings.quality === 'low' ? 350 : Infinity
+    if (this.scene.fog instanceof THREE.Fog) this.bots.cullDist = Math.min(this.scene.fog.far * 0.95, cullCap)
     // v15: в тумане боты замечают игрока/друг друга заметно хуже
     // (v76: тоже каждый кадр — плавно с плотностью тумана)
     this.bots.detectMul = this.weather.visibilityK
@@ -10307,7 +10312,9 @@ export class Game {
         this.scene.fog.color.copy(this.world.skyUniforms.bottomColor.value)
         if (this.scene.background instanceof THREE.Color) this.scene.background.copy(this.world.skyUniforms.bottomColor.value)
       }
-      this.bots.cullDist = this.scene.fog.far * 0.95
+      // v292 ОПТ-5: cap на low и в живом тумане (см. старт матча)
+      this.bots.cullDist = Math.min(this.scene.fog.far * 0.95,
+        this.settings.quality === 'low' ? 350 : Infinity)
     }
     // v29: вода у горизонта отражает текущее небо (днём синева,
     // на закате — медь)
@@ -10903,6 +10910,13 @@ export class Game {
     while (this.bolts.length > 0) this.removeBolt(0)
     this.composer?.dispose()
     this.renderer.dispose()
+    // v292 «УТЕЧКА ВИДЕОПАМЯТИ»: dispose() чистит программы/материалы,
+    // но сам WebGL-контекст держит буферы до сборки мусора — за
+    // несколько матчей набегали сотни МБ GPU-памяти (драйвер уводил
+    // контекст в сброс = белый экран). Явный сброс гарантирует
+    // мгновенное освобождение; новый матч получает НОВЫЙ контекст
+    // (canvas пересоздаётся ключом в GameShell)
+    try { this.renderer.forceContextLoss() } catch { /* контекст уже мёртв */ }
     // v272 УТЕЧКА (аудит): анимационные микшеры природы (ветер
     // деревьев/травы) не имели очистки — переживали матч и
     // продолжали обновляться по снятым со сцены клонам.
