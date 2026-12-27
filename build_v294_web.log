@@ -1,0 +1,22 @@
+[css] компиляция tailwind v4 через @tailwindcss/node...
+[css] скан: 9226 классов
+[css] компиляция: 180 КБ
+[js] esbuild бандл...
+▲ [WARNING] This case clause will never be evaluated because it duplicates an earlier case clause [duplicate-case]
+
+    src/lib/game/weapons3d.ts:1304:9:
+      1304 │     case 'saiga12': return 1.05  // v283: живой кит
+           ╵          ~~~~~~~~~
+
+  The earlier case clause is here:
+
+    src/lib/game/weapons3d.ts:1298:9:
+      1298 │     case 'saiga12': return 1.02 // v30 «ВЕТЕР» (чок д...
+           ╵          ~~~~~~~~~
+
+[js] готово за 0.4 с
+[assets] копирование моделей...
+[css] app.css: 181 КБ
+
+=== desktop-web готов: 808M	/home/z/my-project/desktop-web, файлов: 735 ===
+app.js: 2.3 МБ

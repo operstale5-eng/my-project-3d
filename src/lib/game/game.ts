@@ -2744,14 +2744,22 @@ export class Game {
                 mergedB.scale(k, k, k)
                 const armMatB = new THREE.MeshLambertMaterial({ color: 0x494f55 })
                 const armGeoB = new THREE.BoxGeometry(0.06, 0.5, 0.06)
-                let total = 0
-                for (const s of wireSegs) total += Math.max(1, Math.ceil(s.sx / segLen))
-                const barbedIM = new THREE.InstancedMesh(mergedB, bmat, total)
                 const armsIM = new THREE.InstancedMesh(armGeoB, armMatB, wireSegs.length + 8)
                 const mtxB = new THREE.Matrix4()
                 const posB = new THREE.Vector3(), sclB = new THREE.Vector3(1, 1, 1)
                 const qB = new THREE.Quaternion(), upB = new THREE.Vector3(0, 1, 0)
-                let nb = 0, nab = 0
+                // v294 ОПТИМИЗАЦИЯ «ЕГОЗА» (перепись сцены без отрисовки): один
+                // InstancedMesh на все ~6 540 секций по 9 628 трис (= 63 МЛН
+                // треугольников) имел общую сферу видимости R=508 м — как только
+                // в кадр попадал любой кусок забора, видеоплата прогоняла ВЕСЬ
+                // забор острова (главная статья «12–148 млн трис» в панели).
+                // Теперь секции разложены по чанкам 80×80 м, у каждого свой
+                // точный boundingSphere — three.js отсекает чанки за спиной и
+                // сбоку. Матрицы секций, геометрия и материал прежние: вид
+                // один в один, меняется только ЧТО рисуется.
+                const WCH = 80
+                const chunks = new Map<number, number[]>()
+                let nab = 0
                 for (const s of wireSegs) {
                   const top = s.y
                   const ux = s.dir ? s.dir[0] : 1, uz = s.dir ? s.dir[2] : 0
@@ -2766,7 +2774,10 @@ export class Game {
                     posB.set(s.x + fx * s.sx * t, top + 0.4, s.z + fz * s.sx * t)
                     sclB.set(step / segLen, 1, 1)   // геометрия уже segLen (k вклеен) — стыковка
                     mtxB.compose(posB, qB, sclB)
-                    if (nb < barbedIM.count) barbedIM.setMatrixAt(nb++, mtxB)
+                    const key = (Math.floor((posB.x + 1600) / WCH) << 16) | Math.floor((posB.z + 1600) / WCH)
+                    const arr = chunks.get(key)
+                    if (arr) arr.push(...mtxB.elements)
+                    else chunks.set(key, Array.from(mtxB.elements))
                   }
                   // Г-кронштейн (стойка вверх) в центре плиты
                   posB.set(s.x, top + 0.25, s.z)
@@ -2774,12 +2785,23 @@ export class Game {
                   mtxB.compose(posB, qB, new THREE.Vector3(1, 1, 1))
                   if (nab < armsIM.count) armsIM.setMatrixAt(nab++, mtxB)
                 }
-                barbedIM.count = nb; armsIM.count = nab
-                barbedIM.instanceMatrix.needsUpdate = true
+                let nb = 0
+                for (const arr of chunks.values()) {
+                  const cnt = arr.length >> 4
+                  const im = new THREE.InstancedMesh(mergedB, bmat, cnt)
+                  for (let i = 0; i < cnt; i++) { mtxB.fromArray(arr, i << 4); im.setMatrixAt(i, mtxB) }
+                  im.instanceMatrix.needsUpdate = true
+                  im.castShadow = false
+                  im.matrixAutoUpdate = false
+                  im.updateMatrix()
+                  im.computeBoundingSphere()
+                  this.scene.add(im)
+                  nb += cnt
+                }
                 armsIM.instanceMatrix.needsUpdate = true
-                barbedIM.castShadow = false; armsIM.castShadow = false
-                this.scene.add(barbedIM); this.scene.add(armsIM)
-                console.log('[props] v263 НОВАЯ егоза (GLB barbed_spool):', nb, 'секций,', nab, 'кронштейнов, секция', segLen.toFixed(2), 'м')
+                armsIM.castShadow = false
+                this.scene.add(armsIM)
+                console.log('[props] v263 НОВАЯ егоза (GLB barbed_spool):', nb, 'секций,', nab, 'кронштейнов, секция', segLen.toFixed(2), 'м; v294: чанков', chunks.size)
               }
             }
             return true
