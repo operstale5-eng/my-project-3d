@@ -6,9 +6,10 @@
 
 import { useEffect, useState } from 'react'
 import { useGameStore } from '@/store/gameStore'
-import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor } from '@/lib/game/constants'
+import { DIFFICULTIES, CONTROLS_LIST, WEAPONS, ATTACHMENTS, rankFor, GAME_VERSION } from '@/lib/game/constants'
+import CoopTab from './CoopTab'
 
-export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') => void }) {
+export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free' | 'winter' | 'victory') => void }) {
   const stats = useGameStore(s => s.stats)
   const settings = useGameStore(s => s.settings)
   const setSettings = useGameStore(s => s.setSettings)
@@ -18,7 +19,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
     } catch { /* noop */ }
     return 'ИГРОК'
   })
-  const [tab, setTab] = useState<'main' | 'controls' | 'settings'>('main')
+  const [tab, setTab] = useState<'main' | 'controls' | 'settings' | 'coop' | 'online'>('main')
 
   useEffect(() => {
     try { window.localStorage.setItem('br_nick', nickname) } catch { /* noop */ }
@@ -51,7 +52,7 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
 
       {/* верхняя полоса */}
       <header className="relative z-10 flex items-center justify-between px-6 py-3 border-b border-white/10">
-        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · v16.0 «ЗАПРАВКА»</div>
+        <div className="text-xs text-white/50 tracking-[0.3em]">OFFLINE BATTLE ROYALE · {GAME_VERSION}</div>
         <div className="text-xs text-white/50">
           <span className="text-green-400">●</span> ЛОКАЛЬНЫЙ РЕЖИМ · БЕЗ СЕТИ
         </div>
@@ -104,6 +105,36 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
                   (лут и транспорт работают, после гибели — возрождение в ЛУГОВОМ)
                 </div>
 
+                {/* v278 «ВЕРНИ КАК В v268» (репорт: «посмотри в 4 файл там мне
+                    меню больше нравится сделай также это в версии v268»):
+                    текст и подпись кнопки — точь-в-точь как в бандле v268
+                    (сверено распаковкой resources.neu), скрин №4 юзера.
+                    Режим v239 тот же — меняется только надпись */}
+                <button
+                  onClick={() => onStart('winter')}
+                  className="group relative px-6 py-3 bg-black/60 hover:bg-black/40 active:bg-black/80 border border-sky-300/50 hover:border-sky-200/80 text-sky-200 font-bold text-base rounded tracking-wider transition-all overflow-hidden"
+                >
+                  <span className="relative z-10">❄ ЗИМА · ЗАМЁРЗШИЙ ОСТРОВ</span>
+                  <span className="absolute inset-0 bg-gradient-to-r from-transparent via-sky-300/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-500" />
+                </button>                {/* v290 «ЭВАКУАЦИЯ»: режим-просмотр кат-сцены победы —
+                    вертолёт прилетает через 1:30 после входа (репорт v291) */}
+                <button
+                  onClick={() => onStart('victory')}
+                  className="group relative px-6 py-3 bg-black/60 hover:bg-black/40 active:bg-black/80 border border-amber-300/50 hover:border-amber-200/80 text-amber-200 font-bold text-base rounded tracking-wider transition-all overflow-hidden"
+                >
+                  <span className="relative z-10">🚁 ЭВАКУАЦИЯ · КАТ-СЦЕНА</span>
+                  <span className="absolute inset-0 bg-gradient-to-r from-transparent via-amber-300/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-500" />
+                </button>
+                <div className="text-[10px] text-white/35 leading-snug -mt-1">
+                  ЭВАКУАЦИЯ: свободный остров, через 1 мин 30 сек к тебе прилетает
+                  вертолёт — SWAT-парень салютует, ты садишься, взлёт в даль
+                  (эта же кат-сцена играет при ПОБЕДЕ в матче)
+                </div>
+                <div className="text-[10px] text-white/35 leading-snug -mt-1">
+                  ЗИМА: тот же остров под снегом и льдом — море, озеро и пруды замёрзли,
+                  машины скользят и оставляют колею, следы на снегу от вас и зверей
+                </div>
+
                 {/* сложность */}
                 <div>
                   <div className="text-[11px] text-white/40 tracking-widest mb-1.5">СЛОЖНОСТЬ БОТОВ</div>
@@ -153,6 +184,17 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
                     НАСТРОЙКИ
                   </button>
                 </div>
+                {/* v198/v196: кнопки КООП и ОНЛАЙН — были потеряны при пересборке v272+
+                    (компоненты CoopTab/api-online оставались в коде, но вызов выпал).
+                    Возвращены как в v271 по скриншоту юзера */}
+                <div className="flex gap-2">
+                  <button onClick={() => setTab('coop')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-green-500/40 text-green-200/90 hover:border-green-400/70 transition-colors">
+                    КООП (P2P)
+                  </button>
+                  <button onClick={() => setTab('online')} className="flex-1 py-2.5 rounded text-xs font-bold bg-black/40 border border-amber-500/40 text-amber-200/90 hover:border-amber-400/70 transition-colors">
+                    ОНЛАЙН
+                  </button>
+                </div>
               </>
             )}
 
@@ -197,7 +239,71 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
                     onChange={e => setSettings({ volume: parseFloat(e.target.value) })}
                     className="w-full mt-1 accent-yellow-500" />
                 </label>
+                {/* v250 «ПРЯМОЙ ЭФИР» (возвращён в v277 — выпадал в v272-v276) */}
+                <label className="block text-xs">
+                  <span className="text-white/60">
+                    ПРЯМОЙ ЭФИР (производительность): {(settings.perfOverlay ?? 0) === 0 ? 'ВЫКЛ' : (settings.perfOverlay ?? 0) === 1 ? 'КОМПАКТ' : 'ПОЛНЫЙ'}
+                  </span>
+                  <input type="range" min={0} max={2} step={1} value={settings.perfOverlay ?? 0}
+                    onChange={e => setSettings({ perfOverlay: parseInt(e.target.value) as 0 | 1 | 2 })}
+                    className="w-full mt-1 accent-yellow-500" />
+                  <span className="block mt-0.5 text-white/35 text-[10px] leading-3">
+                    FPS, длительность кадра, видеокарта/процессор в мс, вызовы рисования, треугольники, память — всё живьём, как прямой эфир
+                  </span>
+                </label>
+
+                {/* v290 «ARENA BREAKOUT»: гранулярная графика — тени,
+                    разрешение текстур, качество моделей, лимит FPS.
+                    По умолчанию всё «КАК В v289» — игра не меняется */}
+                <div className="pt-2 border-t border-white/10 space-y-3">
+                  <span className="text-[11px] font-bold text-amber-200">ГРАФИКА · ARENA BREAKOUT</span>
+                  <div className="text-[10px] text-white/35 leading-3">по умолчанию — как в v289, ничего не включено</div>
+                  <label className="block text-xs">
+                    <span className="text-white/60">Тени: {settings.shadows === 'off' ? 'ВЫКЛ' : 'ВКЛ (как обычно)'}</span>
+                    <input type="range" min={0} max={1} step={1} value={settings.shadows === 'off' ? 0 : 1}
+                      onChange={e => setSettings({ shadows: e.target.value === '0' ? 'off' : 'on' })}
+                      className="w-full mt-1 accent-yellow-500" />
+                    <span className="block mt-0.5 text-white/35 text-[10px] leading-3">
+                      ВЫКЛ — самый большой прирост FPS на слабых картах (минус второй проход рендера)
+                    </span>
+                  </label>
+                  <label className="block text-xs">
+                    <span className="text-white/60">Разрешение текстур: {settings.textureRes === 0.5 ? '50%' : settings.textureRes === 2 ? '200% (супер)' : '100% (обычное)'}</span>
+                    <input type="range" min={0} max={2} step={1} value={settings.textureRes === 0.5 ? 0 : settings.textureRes === 2 ? 2 : 1}
+                      onChange={e => setSettings({ textureRes: e.target.value === '0' ? 0.5 : e.target.value === '2' ? 2 : 1 })}
+                      className="w-full mt-1 accent-yellow-500" />
+                    <span className="block mt-0.5 text-white/35 text-[10px] leading-3">
+                      50% — рендер в половинном разрешении (GPU-пикселей ×0.25); 200% — чёткость для мощных карт
+                    </span>
+                  </label>
+                  <label className="block text-xs">
+                    <span className="text-white/60">Качество моделей: {settings.modelQuality === 'decimated' ? 'УПРОЩЁННЫЕ' : 'ПОЛНЫЕ (как обычно)'}</span>
+                    <input type="range" min={0} max={1} step={1} value={settings.modelQuality === 'decimated' ? 0 : 1}
+                      onChange={e => setSettings({ modelQuality: e.target.value === '0' ? 'decimated' : 'full' })}
+                      className="w-full mt-1 accent-yellow-500" />
+                    <span className="block mt-0.5 text-white/35 text-[10px] leading-3">
+                      УПРОЩЁННЫЕ — LOD-варианты кустов/камней вместо сканов (меньше треугольников)
+                    </span>
+                  </label>
+                  <label className="block text-xs">
+                    <span className="text-white/60">Лимит FPS: {settings.fpsCap === 0 || !settings.fpsCap ? 'БЕЗ ЛИМИТА' : settings.fpsCap}</span>
+                    <input type="range" min={0} max={3} step={1} value={settings.fpsCap === 30 ? 1 : settings.fpsCap === 60 ? 2 : settings.fpsCap === 120 ? 3 : 0}
+                      onChange={e => setSettings({ fpsCap: ([0, 30, 60, 120] as const)[parseInt(e.target.value)] })}
+                      className="w-full mt-1 accent-yellow-500" />
+                    <span className="block mt-0.5 text-white/35 text-[10px] leading-3">
+                      30 — ноутбуки без охлаждения, 60 — тихо и ровно, 120 — для мониторов 120 Гц+
+                    </span>
+                  </label>
+                </div>
               </div>
+            )}
+
+            {tab === 'coop' && (
+              <CoopTab onBack={() => setTab('main')} nick={nickname} />
+            )}
+
+            {tab === 'online' && (
+              <OnlineTab onBack={() => setTab('main')} />
             )}
           </div>
 
@@ -302,6 +408,70 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free') 
         <span>ОФЛАЙН · ВСЁ СЧИТАЕТСЯ ЛОКАЛЬНО В БРАУЗЕРЕ</span>
         <span>ОРИГИНАЛЬНАЯ ИГРА В ЖАНРЕ BATTLE ROYALE</span>
       </footer>
+    </div>
+  )
+}
+
+// ============================================================
+// v196 «ОНЛАЙН»: новости и карта локаций из /api/online.
+// В десктоп-сборке Neutralino API отдаётся из ресурсов (офлайн),
+// в вебе — с хостинга. При недоступности — тихий офлайн-фолбэк.
+// Восстановлено из v271 (выпадало из меню в v272-v276).
+// ============================================================
+function OnlineTab({ onBack }: { onBack: () => void }) {
+  const [data, setData] = useState<{
+    version: string; released: string;
+    news: { date: string; title: string; text: string }[];
+    locations: { name: string; desc: string }[];
+  } | null>(null)
+  const [err, setErr] = useState(false)
+
+  useEffect(() => {
+    fetch('/api/online')
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
+      .then(d => setData(d))
+      .catch(() => setErr(true))
+  }, [])
+
+  return (
+    <div className="bg-black/40 border border-amber-500/25 rounded-lg p-4 space-y-4">
+      <div className="flex justify-between items-center">
+        <span className="text-sm font-bold text-amber-200">ОНЛАЙН · НОВОСТИ И КАРТА</span>
+        <button onClick={onBack} className="text-xs text-white/50 hover:text-white">← назад</button>
+      </div>
+      {err && (
+        <div className="text-xs text-white/50 border border-white/10 rounded p-3">
+          Нет связи с сервером новостей — игра полностью работает офлайн.
+        </div>
+      )}
+      {data && (
+        <>
+          <div className="flex items-center gap-2 text-[11px] text-amber-300/90">
+            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+            версия {data.version} от {data.released}
+          </div>
+          <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+            {data.news.map(n => (
+              <div key={n.date + n.title} className="border border-white/10 rounded p-2.5">
+                <div className="text-[10px] text-white/40">{n.date}</div>
+                <div className="text-xs font-bold text-yellow-100">{n.title}</div>
+                <div className="text-[11px] text-white/60 leading-relaxed mt-0.5">{n.text}</div>
+              </div>
+            ))}
+          </div>
+          <div>
+            <div className="text-xs font-bold text-yellow-100 mb-1.5">ЛОКАЦИИ ОСТРОВА ({data.locations.length})</div>
+            <div className="grid grid-cols-1 gap-1 max-h-40 overflow-y-auto pr-1">
+              {data.locations.map(l => (
+                <div key={l.name} className="flex justify-between gap-2 text-[11px] border border-white/10 rounded px-2 py-1.5">
+                  <span className="font-bold text-white/80">{l.name}</span>
+                  <span className="text-white/50 text-right">{l.desc}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }

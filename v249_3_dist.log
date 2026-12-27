@@ -1,0 +1,13 @@
+=== dist-final ===
+total 450800
+drwxr-xr-x 2 z z      4096 Dec 17 23:08 .
+drwxr-xr-x 5 z z      4096 Dec 17 23:08 ..
+-rw-r--r-- 1 z z     31099 Dec 17 23:08 README-запуск.txt
+-rw-r--r-- 1 z z   2455040 Dec 17 23:08 StalnoyRevers-win_x64.exe
+-rw-r--r-- 1 z z 459102146 Dec 17 23:08 resources.neu
+-rw-r--r-- 1 z z      9678 Dec 17 23:08 ЛИЦЕНЗИИ-модели.txt
+441M	dist-final
+[zip] ../StalnoyRevers-win_x64_v249.3.zip 396237059 байт; файлов: 4
+=== архив ===
+-rw-r--r-- 1 z z 396237059 Dec 17 23:08 ../StalnoyRevers-win_x64_v249.3.zip
+скопировано в download/StalnoyRevers-win_x64_v249.3.zip

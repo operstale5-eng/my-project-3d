@@ -9,7 +9,7 @@ import type { DifficultyDef } from './constants'
 import type { ZoneManager } from './zone'
 import { terrainHeight, groundHeight, floorHeight, bridgeAt, resolveCollisions, autoOpenDoorsNear, raycastColliders, inTunnelVoid, waterSurfaceAt } from './world'
 import { bridgeDeckY } from './bridges'
-import { undercityFloorAt } from './undercity' // v158 «СТОРОЖА»: roam-точки сторожей — только по полам подземки
+// v189: подземный город удалён — импорт undercity снят
 import type { Collider } from './world'
 import { raycastVehicle, pointInVehicle } from './vehicles'
 import type { Vehicle, VehicleManager } from './vehicles'
@@ -22,6 +22,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 // v59: scratch-вектор «глаз бота» (гашение GC-давления в бою)
 const _eyeBot = new THREE.Vector3()
+// v272: scratch для tozone-точки (moveTowards без аллокации —
+// было new THREE.Vector3 каждый кадр на каждого tozone-бота)
+const _wpTmp = new THREE.Vector3()
 
 export type BotState = 'inplane' | 'freefall' | 'parachute' | 'loot' | 'roam' | 'tozone' | 'combat' | 'camp' | 'redflee'
 
@@ -45,6 +48,11 @@ export interface Bot {
   waypoint: THREE.Vector3 | null
   reactTimer: number
   searchT: number      // кулдаун поиска цели
+  /** v251 TIME SLICING: до следующего «дальнего» ИИ-тика (> 400 м) */
+  __aiSleep?: number
+  /** v285 «СМЕРТИ ПО НАПРАВЛЕНИЮ»: yaw стрелявшего при смертельном
+   *  попадании — выбирает направленный клип смерти (PRP) */
+  deathFromYaw?: number
   mesh: THREE.Group
   legsPhase: number
   speedNow: number
@@ -69,6 +77,10 @@ export interface Bot {
   grenadeCd: number          // v13: кулдаун броска гранаты
   failSearch: number         // v15: подряд НЕудачных поисков цели (после 3 — выход из боя)
   deathFallV: number         // v16: скорость падения трупа (убитый в воздухе падает на землю)
+  /** v272 ПЕРФ: труп лёг — анимацию смерти больше не гоняем (см.
+   *  updateDeathAnim); deathAnimT — таймер доигрывания клипа солдата */
+  deathSettled?: boolean
+  deathAnimT?: number
   drivingVehicle: Vehicle | null  // v19 «ПЕРЕКАТ»: машина, за рулём которой бот
   driveStuckT: number        // v19: суммарное время буксовки — после 6 с выходим пешком
   tozoneRefD: number         // v49: опорная дистанция до зоны (детектор застревания в tozone)
@@ -183,7 +195,9 @@ const pCyl = (r: number, len: number, color: number, x = 0, y = 0, z = 0, axis: 
 }
 
 function mergedMesh(geos: THREE.BufferGeometry[]): THREE.Mesh {
-  const g = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)!
+  // v198: null-защита merge (крайний случай несовместимых атрибутов)
+  let g: THREE.BufferGeometry | null = geos.length === 1 ? geos[0] : mergeGeometries(geos, false)
+  if (!g) g = geos[0]
   const mesh = new THREE.Mesh(g, BOT_BODY_MAT)
   mesh.castShadow = true
   return mesh
@@ -856,7 +870,14 @@ export class BotManager {
         // и до 29 покойников с castShadow рендерились весь матч
         bot.mesh.visible = performance.now() - bot.deathTime < 40_000
           && dx0 * dx0 + dz0 * dz0 < cullDistSq
-        this.updateDeathAnim(bot, dt)
+        // v272 ПЕРФ (аудит «ПРОКАЧАЙ ИГРУ»): updateDeathAnim гонялся
+        // для КАЖДОГО трупа каждый кадр ВЕЧНО — floorHeight на 949
+        // считался и для лежащих, у солдат updateSoldierAnim делал
+        // root.updateMatrixWorld(true) по скелету; к концу матча —
+        // до 29 трупов × полный обход в кадр. Падение конечно:
+        // once deathFallV==0 и труп на полу, обновлять нечего.
+        // Флаг settled ставится в updateDeathAnim при завершении.
+        if (!bot.deathSettled) this.updateDeathAnim(bot, dt)
         continue
       }
       // v19 «ПЕРЕКАТ»: бот за рулём — позицией владеет машина.
@@ -900,6 +921,26 @@ export class BotManager {
       const dz = bot.pos.z - playerPos.z
       const near = bot.state === 'inplane' || dx * dx + dz * dz < cullDistSq
       bot.mesh.visible = near
+      // v251 TIME SLICING: дальше 400 м ИИ-тик раз в 1 с с двойным dt —
+      // глазом не видно (туман), логика зоны/маршрута сохранена крупными
+      // шагами. Ближний бой (< 400 м) — каждый кадр как раньше.
+      let bdt = dt
+      {
+        const d2 = dx * dx + dz * dz
+        if (d2 > 160_000) {
+          bot.__aiSleep = (bot.__aiSleep ?? 0) - dt
+          if (bot.__aiSleep > 0) { this.syncMesh(bot, 0); continue }
+          // v272 БАГФИКС (аудит «ПРОКАЧАЙ ИГРУ»): после сна бот получал
+          // dt*2 с кэпом 0.1 (факт. 0.033 с) — жил 1/30 реального времени:
+          // урон зоны угасал в ~30 раз медленнее, полз к зоне 0.2 м/с,
+          // матч тянулся, aliveCount врал. Теперь проснувшийся тик
+          // отрабатывает накопленную секунду ЦЕЛИКОМ (кэп 1.15 против
+          // интегрирования при лагах) — дальние боты живут в реальном
+          // темпе, просто с редкими крупными шагами (в тумане не видно).
+          bdt = Math.min(1 + dt, 1.15)
+          bot.__aiSleep = 1
+        }
+      }
       switch (bot.state) {
         case 'inplane': {
           // бот сидит/стоит в грузовом отсеке самолёта
@@ -911,11 +952,11 @@ export class BotManager {
           }
           break
         }
-        case 'freefall': this.updateFreefall(bot, dt); break
-        case 'parachute': this.updateParachute(bot, dt); break
-        default: this.updateGround(bot, dt, playerDamageFn); break
+        case 'freefall': this.updateFreefall(bot, bdt); break
+        case 'parachute': this.updateParachute(bot, bdt); break
+        default: this.updateGround(bot, bdt, playerDamageFn); break
       }
-      this.syncMesh(bot, dt)
+      this.syncMesh(bot, bdt)
     }
   }
 
@@ -930,9 +971,10 @@ export class BotManager {
     // на землю. Лут при этом спавнился по bot.pos в момент смерти —
     // наверху. Опора теперь та же, что у живых
     const floorY = floorHeight(bot.pos.x, bot.pos.z, bot.pos.y)
-    // v79 «КАК В РЕАЛЕ»: солдат с клипами Rifle умирает ПОЗОЙ
-    // Rifle_Death (падает с винтовкой сам) — дешёвый наклон
-    // mesh.rotation.x (ящик-боты v74) для солдат отключён
+    // v272 ПЕРФ: труп уже на земле и лежит — выходим сразу, не
+    // гоняем floorHeight/скелет каждый кадр (см. вызов с флагом
+    // deathSettled); «вращение до упора» ниже завершится само.
+    if (bot.deathSettled) return
     const soldierAnim = bot.mesh.userData.soldier as SoldierAnim | undefined
     if (soldierAnim) updateSoldierAnim(bot, soldierAnim, dt)
     if (bot.pos.y > floorY + 0.02) {
@@ -947,11 +989,16 @@ export class BotManager {
       return
     }
     bot.deathFallV = 0
-    // падение замертво (пивот в ногах — корпус ложится наземь;
-    // солдаты v79 падают клипом Rifle_Death, наклон не нужен)
+    // v272: труп дошёл до опоры и докатился — фиксируем settled
     if (!soldierAnim && bot.mesh.rotation.x > -Math.PI / 2) {
       bot.mesh.rotation.x = Math.max(-Math.PI / 2, bot.mesh.rotation.x - dt * 3)
+    } else {
+      // солдат: клип Rifle_Death конечен, но у него нет признака
+      // завершённости — даём 3 с на проигрыш позы, дальше не гоняем
+      bot.deathAnimT = (bot.deathAnimT ?? 0) + dt
+      if (bot.deathAnimT > 3) bot.deathSettled = true
     }
+    if (!soldierAnim) bot.deathSettled = true
   }
 
   private updateFreefall(bot: Bot, dt: number) {
@@ -1275,7 +1322,9 @@ export class BotManager {
               }
             }
             if (!bothWet || dSafe <= 60) {
-              bot.waypoint = new THREE.Vector3(wx, 0, wz)
+              // v272: y = рельеф (было 0 — «прибытие» было недостижимо,
+              // см. фикс alertFromShot)
+              bot.waypoint = new THREE.Vector3(wx, terrainHeight(wx, wz), wz)
               bot.stateTimer = 9
               tx = wx; tz = wz
             }
@@ -1284,7 +1333,9 @@ export class BotManager {
           }
           bot.tozoneRefD = Math.hypot(safe.x - bot.pos.x, safe.y - bot.pos.z)
         }
-        this.moveTowards(bot, new THREE.Vector3(tx, 0, tz), dt, 7.2)
+        // v272: движение к точке — тоже с высотой рельефа (y=0
+        // ломало проверку прибытия и y-компонент дистанции)
+        this.moveTowards(bot, _wpTmp.set(tx, terrainHeight(tx, tz), tz), dt, 7.2)
         if (!this.zone.outside(bot.pos.x, bot.pos.z) && Math.hypot(safe.x - bot.pos.x, safe.y - bot.pos.z) < 12) {
           bot.state = Math.random() < 0.4 ? 'camp' : 'roam'
           bot.stateTimer = 12 + Math.random() * 20
@@ -1331,21 +1382,9 @@ export class BotManager {
   }
 
   private pickWaypoint(bot: Bot): THREE.Vector3 {
-    // v113 «СТОРОЖА» (v158): сторож подземки не ходит по городам —
-    // его путь вьётся вокруг текущей позиции (4-25 м), по этажу −9;
-    // точка обязана попадать в прямоугольники полов UNDERCITY_FLOORS,
-    // иначе floorHeight снаружи вернёт рельеф и бот «выпрыгнет» наверх
+    // v189: подземки нет — ветка underground мертва (ботов под землёй
+    // не спавним), оставлена защита на случай старых сейвов
     if (bot.underground) {
-      for (let tries = 0; tries < 10; tries++) {
-        const ang = Math.random() * Math.PI * 2
-        const r = 4 + 21 * Math.random()
-        const wx = bot.pos.x + Math.cos(ang) * r
-        const wz = bot.pos.z + Math.sin(ang) * r
-        if (undercityFloorAt(wx, wz, bot.pos.y) !== null) {
-          return new THREE.Vector3(wx, bot.pos.y, wz)
-        }
-      }
-      // все попытки мимо (узкий карман) — стоим: точка под ногами
       return new THREE.Vector3(bot.pos.x, bot.pos.y, bot.pos.z)
     }
     // точка в зоне
@@ -1400,13 +1439,10 @@ export class BotManager {
         tx = px
         tz = pz
       }
-      // v113 «СТОРОЖА» (v158): подземный сторож не покидает этаж —
-      // шаг за пределы полов подземки отменяется (иначе floorHeight
-      // снаружи возвращает рельеф и бот «выпрыгивает» на поверхность)
-      if (bot.underground && undercityFloorAt(tx, tz, bot.pos.y) === null) continue
+      // v189: подземки нет — проверка полов подземки убрана
       bot.pos.x = tx
       bot.pos.z = tz
-      resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
+      resolveCollisions(bot.pos, 0.33, 1.8, bot.pos.y)
     }
     // v12: высота — с учётом текущей высоты бота (под мостом
     // бот остаётся на берегу, а не «выпрыгивает» на палубу).
@@ -1468,7 +1504,7 @@ export class BotManager {
     // v57: только с ДОСТИЖИМОЙ палубой — см. deckReachable)
     if ((waterSurfaceAt(tx, tz) === null && terrainHeight(tx, tz) > 0.3) || this.deckReachable(tx, tz, bot.pos.y)) {
       bot.pos.x = tx; bot.pos.z = tz
-      resolveCollisions(bot.pos, 0.4, 1.8, bot.pos.y)
+      resolveCollisions(bot.pos, 0.33, 1.8, bot.pos.y)
     }
     // v12: высота — с учётом текущей высоты бота (как в moveTowards);
     // v14: floorHeight — боты поднимаются по лестницам/на перекрытия
@@ -1506,7 +1542,7 @@ export class BotManager {
   /** v14: высота глаз игрока по стойке (раньше всегда 1.5 м —
    * лежащего за низким забором боты «видели» сквозь укрытие) */
   private playerEyeH(): number {
-    return this.playerStance === 'prone' ? 0.45 : this.playerStance === 'crouch' ? 0.95 : 1.5
+    return this.playerStance === 'prone' ? 0.45 : this.playerStance === 'kneel' ? 0.8 : this.playerStance === 'crouch' ? 0.95 : 1.5
   }
 
   private combatLogic(
@@ -1538,7 +1574,7 @@ export class BotManager {
       // игрок (лёжа/сидя замечают дальше не так быстро;
       // v33: включённый фонарик в темноте — ДАЛЬШЕ заметен)
       if (this.playerAlive) {
-        const stanceMul = (this.playerStance === 'prone' ? 0.55 : this.playerStance === 'crouch' ? 0.8 : 1) * this.playerVisMul
+        const stanceMul = (this.playerStance === 'prone' ? 0.55 : this.playerStance === 'kneel' ? 0.7 : this.playerStance === 'crouch' ? 0.8 : 1) * this.playerVisMul
         const d = eyeBot.distanceTo(this.playerPos)
         if (d < detectR * stanceMul) {
           const eyePlayer = new THREE.Vector3(this.playerPos.x, this.playerPos.y + this.playerEyeH(), this.playerPos.z)
@@ -1674,7 +1710,7 @@ export class BotManager {
       // v14: прицеливание по стойке игрока — по лежачему трассеры
       // больше не летят «над головой» на полметра
       const aimCenterY = bot.target === 'player'
-        ? (this.playerStance === 'prone' ? 0.35 : this.playerStance === 'crouch' ? 0.85 : 1.1)
+        ? (this.playerStance === 'prone' ? 0.35 : this.playerStance === 'kneel' ? 0.7 : this.playerStance === 'crouch' ? 0.85 : 1.1)
         : 1.1
       const aim = new THREE.Vector3(
         targetPos.x + (Math.random() - 0.5) * 2.4,
@@ -1799,7 +1835,7 @@ export class BotManager {
   }
 
   listenerYaw = 0
-  playerStance: 'stand' | 'crouch' | 'prone' = 'stand' // заметность игрока
+  playerStance: 'stand' | 'crouch' | 'kneel' | 'prone' = 'stand' // заметность игрока
 
   // ------------------------------------------------------------
   // v13 «ЗАРЯ»: ослепление ботов вспышкой
@@ -1836,7 +1872,14 @@ export class BotManager {
       // заинтересовались: идут проверять точку (не знают, где именно игрок)
       const ang = Math.random() * Math.PI * 2
       const off = 4 + Math.random() * 12
-      bot.waypoint = new THREE.Vector3(pos.x + Math.cos(ang) * off, 0, pos.z + Math.sin(ang) * off)
+      // v272 БАГФИКС (аудит): waypoint строился с y=0, а проверка
+      // прибытия distanceTo < 4 сравнивает ПОЛНУЮ 3D-дистанцию —
+      // рельеф 5-30 м делал «прибытие» недостижимым, бот стоял до
+      // истечения stateTimer. Тот же класс бага, что чинили в fauna
+      // v51. Теперь y = terrainHeight (как pickWaypoint/retreatFrom).
+      const wpx = pos.x + Math.cos(ang) * off
+      const wpz = pos.z + Math.sin(ang) * off
+      bot.waypoint = new THREE.Vector3(wpx, terrainHeight(wpx, wpz), wpz)
       bot.state = 'roam'
       bot.stateTimer = 12 + Math.random() * 10
       if (d2 < r2 * 0.2) bot.lastSeenPos.set(pos.x, pos.y, pos.z) // совсем рядом — слышали точно
@@ -1856,7 +1899,11 @@ export class BotManager {
       if (dx * dx + dz * dz > r2) continue
       const ang = Math.random() * Math.PI * 2
       const off = 3 + Math.random() * 9
-      bot.waypoint = new THREE.Vector3(pos.x + Math.cos(ang) * off, 0, pos.z + Math.sin(ang) * off)
+      // v272: y = рельеф (см. фикс alertFromShot) — было 0, прибытие
+      // distanceTo<4 было недостижимо из-за высоты
+      const wpx = pos.x + Math.cos(ang) * off
+      const wpz = pos.z + Math.sin(ang) * off
+      bot.waypoint = new THREE.Vector3(wpx, terrainHeight(wpx, wpz), wpz)
       bot.state = 'roam'
       bot.stateTimer = 25 + Math.random() * 15
     }
@@ -1947,6 +1994,14 @@ export class BotManager {
       bot.noLosT = 0
     }
     if (bot.hp <= 0) {
+      // v285 «СМЕРТИ ПО НАПРАВЛЕНИЮ»: yaw стрелявшего относительно
+      // бота — updateSoldierAnim выберет клип падения В СТОРОНУ
+      // попадания (спереди — на спину, сзади — лицом вниз и т.д.)
+      if (fromPlayer) {
+        const dx = this.playerPos.x - bot.pos.x
+        const dz = this.playerPos.z - bot.pos.z
+        bot.deathFromYaw = Math.atan2(dx, dz)
+      }
       this.killBot(bot, killerName, weaponLabel)
       return { killed: true, actual }
     }

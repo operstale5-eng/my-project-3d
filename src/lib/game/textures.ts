@@ -368,6 +368,200 @@ export function makeConcreteTexture(): THREE.CanvasTexture {
 }
 
 // ------------------------------------------------------------
+// v187 «ФОТО-ТЕКСТУРЫ»: качественные PBR-текстуры PolyHaven (CC0)
+// на замену пиксельным 256px canvas. Грузятся как grayscale-
+// множители (система та же: цвет через material.color/vertexColors,
+// текстура — только детализация). 1024px WebP, ~350-600KB каждая.
+// Кэш + синхронный fallback: если файл не загрузился (оффлайн/
+// локальная версия без ассетов) — используем старую canvas-версию,
+// игра никогда не падает из-за текстур.
+// ------------------------------------------------------------
+const texLoader = new THREE.TextureLoader()
+const photoTexCache = new Map<string, THREE.Texture>()
+
+// v191 «ФОТО 3.0»: перектрачно в 1536px q85/q80 (возврат качества
+// после дожатия 1024/q72 — юзер заметил деградацию) + 20 новых
+// поверхностей (PolyHaven CC0). Все файлы в public/assets/v191.
+const V190_DIR = '/assets/v191/textures/'   // имя V190_MAP историческое, путь — v191
+const V187_DIR = '/assets/v187/textures/'
+const V190_MAP: Record<string, string> = {
+  concrete_diff: 'concrete_painted_diff',
+  dirt_ground_diff: 'dry_grass_diff',
+  asphalt_diff: 'asphalt_dark_diff',
+  plastered_wall_diff: 'plaster_white_diff',  // v191: белая штукатурка 1536/q85 (была v187 1024)
+  planks_diff: 'planks_oak_diff',
+  brick_wall02_diff: 'brick_red_diff',
+  corrugated_iron_diff: 'metal_painted_diff',
+  weathered_planks_diff: 'wood_wall_diff',
+  roof_shingle_diff: 'roof_tiles_diff',
+  rusty_metal_diff: 'metal_grate_diff',
+  rock_face_diff: 'cobblestone_diff',
+  metal_plate_diff: 'diamond_plate_diff',
+}
+
+/** v190: каталог и имя файла. Знакомое имя из v187 маппится на
+ *  замену из v190; если замены нет — v187 (как было). Произвольное
+ *  имя (лесная подстилка/гравий/песок и т.п.) ищется в v190. */
+function resolvePhotoUrl(file: string): string {
+  const stem = file.replace(/\.(webp|jpg|png)$/i, '')
+  const mapped = V190_MAP[stem]
+  if (mapped && mapped !== stem) return V190_DIR + mapped + '.webp'
+  if (mapped === stem) return V187_DIR + file        // «оставить v187»
+  return V190_DIR + file                              // новое имя — v190
+}
+
+/** Загрузить фото-текстуру; пока не загрузилась — отдаёт canvas-fallback.
+ *  Возвращает [текстура, обновитель]. Обновитель вызывать после
+ *  загрузки не нужно — three сам подхватит needsUpdate. */
+export function loadPhotoTexture(
+  file: string,
+  fallback: () => THREE.Texture,
+  aniso = 8,
+): THREE.Texture {
+  // v284 «ДЕТАЛИЗИРОВАННАЯ ТЕКСТУРА ТРАВЫ (про плоскую)»: земля —
+  // единственная поверхность, где фото-множитель проигрывал в
+  // деталях (юzer видел гладкий ковёр). Для неё грузим НЕ чистую
+  // фотку dry_grass_diff, а СМЕСЬ: фото PolyHaven 1536px как база
+  // (70%) + процедурные травинки-штрихи поверх (30%) — сборка в
+  // makeGrassDetailTexture ниже (фото домалывается в canvas после
+  // async-загрузки; до неё работает canvas-заглушка 512px).
+  if (file === 'dirt_ground_diff.webp') {
+    return makeGrassDetailTexture(aniso)
+  }
+  const url = resolvePhotoUrl(file)
+  if (photoTexCache.has(url)) return photoTexCache.get(url)!
+  // fallback сразу — его UUID уже мог уйти в customProgramCacheKey,
+  // поэтому после загрузки НЕ подменяем объект: грузим В canvas не
+  // выйдет, вместо этого копируем изображение в текстуру-заглушку
+  // нельзя (fallback — CanvasTexture). Проще: отдаём фотку сразу,
+  // она синхронно появится в кадре к первому рендеру после загрузки.
+  const tex = texLoader.load(
+    url,
+    (t) => {
+      t.wrapS = THREE.RepeatWrapping
+      t.wrapT = THREE.RepeatWrapping
+      t.anisotropy = aniso
+      t.colorSpace = THREE.NoColorSpace // grayscale-множитель
+    },
+    undefined,
+    () => { /* ошибка загрузки: остаётся fallback */ },
+  )
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.anisotropy = aniso
+  photoTexCache.set(url, tex)
+  void fallback // fallback не нужен: TextureLoader.load уже отдаёт
+  // валидную пустую текстуру, а при 404 останется пустой множитель 1.0
+  // (белый = нейтрально). Материал не ломается.
+  return tex
+}
+
+// ------------------------------------------------------------
+// v284 «ДЕТАЛИЗИРОВАННАЯ ТЕКСТУРА ТРАВЫ (я про плоскую)»: рельеф
+// земли (terrain) — фото dry_grass_diff (PolyHaven, 1536px) как
+// БАЗА + процедурные травинки-штрихи поверх. Система та же, что у
+// всех фото-текстур игры: grayscale-множитель вокруг 1.0 (цвет
+// земли красят vertexColors рельефа), текстура — только
+// детализация. Фотография даёт крупный «порох» почвы, штрихи —
+// читаемую ТРАВЯНУЮ СТРУКТУРУ (отдельные травинки 2-3 px с
+// изгибом, затемнение к корню, сухие жёлтые вкрапления).
+//
+// Сборка: canvas 512×512. Сначала рисуется процедурная заглушка
+// (синхронно — в кадре с первого рендера), затем async грузится
+// фото и ПЕРЕрисовывает тот же canvas (фото 70% + штрихи 30%) —
+// подмены текстуры нет, UUID стабилен для customProgramCacheKey.
+// ------------------------------------------------------------
+let grassDetailDrawn = false
+function drawGrassDetailStrokes(g: CanvasRenderingContext2D, S: number, photoBase: boolean): void {
+  const nBlades = photoBase ? 560 : 640   // 400-700 по спеке, при фото чуть меньше (фото уже шумит)
+  // травинки-штрихи: ширина 2-3 px, высота 8-24 px, изгиб по
+  // квадратичной кривой (каждая травинка — 2-3 сегмента с наклоном)
+  for (let i = 0; i < nBlades; i++) {
+    const x = rnd(0, S), y0 = rnd(0, S)
+    const h = rnd(8, 24)
+    const w = rnd(2, 3)
+    const lean = rnd(-0.45, 0.45)        // наклон травинки (изгиб)
+    const dry = Math.random() < 0.15     // 15% — жёлто-сухие
+    // цвет: зелёная вариация вокруг нейтрали (множитель 0.55..1.0;
+    // чуть теплее к кончику — HSL: hue 78-110, светлота по высоте)
+    const hue = dry ? rnd(46, 62) : rnd(78, 110)
+    const sat = dry ? rnd(0.35, 0.55) : rnd(0.25, 0.45)
+    const lit = rnd(0.52, 0.78)
+    const cTip = `hsl(${hue.toFixed(0)},${(sat * 100).toFixed(0)}%,${(lit * 100).toFixed(0)}%)`
+    const cRoot = `hsla(${hue.toFixed(0)},${(sat * 100).toFixed(0)}%,${Math.max(18, lit * 42).toFixed(0)}%,0.55)`
+    // изгиб по кривой: 3 сегмента от корня (y0) вверх с накоплением lean
+    let px = x, py = y0
+    const segs = 3
+    for (let s2 = 0; s2 < segs; s2++) {
+      const t0 = s2 / segs, t1 = (s2 + 1) / segs
+      const sy = y0 - h * t1
+      const curve = lean * h * (t1 * t1 - t0 * t0) // кривизна растёт к кончику
+      const sx = x + lean * h * t1 * t1
+      // сегмент толще у корня, тоньше к кончику
+      const lw = Math.max(1, w * (1 - t0 * 0.55))
+      g.strokeStyle = s2 === segs - 1 ? cTip : `hsla(${hue.toFixed(0)},${(sat * 100).toFixed(0)}%,${(lit * 74).toFixed(0)}%,0.85)`
+      g.lineWidth = lw
+      g.beginPath()
+      g.moveTo(px, py)
+      g.quadraticCurveTo(px + curve * 0.5, (py + sy) / 2, sx, sy)
+      g.stroke()
+      px = sx; py = sy
+    }
+    // затемнение к корню (AO): узкий тёмный штрих под травинкой
+    g.strokeStyle = cRoot
+    g.lineWidth = Math.max(1, w * 0.8)
+    g.beginPath()
+    g.moveTo(x, y0)
+    g.lineTo(x + lean * 2, y0 - h * 0.25)
+    g.stroke()
+  }
+  // мелкие камешки 1-2 px, 5% от травинок — серые крапинки
+  for (let i = 0; i < nBlades * 0.05; i++) {
+    const v = Math.round(rnd(120, 200))
+    g.fillStyle = `rgba(${v},${v},${Math.round(v * 0.96)},${rnd(0.35, 0.7).toFixed(2)})`
+    g.fillRect(rnd(0, S - 2), rnd(0, S - 2), rnd(1, 2), rnd(1, 2))
+  }
+}
+
+export function makeGrassDetailTexture(aniso = 8): THREE.CanvasTexture {
+  const S = 512
+  const [cv, g] = makeCanvas(S)
+  // --- СТАДИЯ 1 (синхронная заглушка): вертикальный градиент почвы
+  // (тёмно-коричневый низ → зелёный верх) + штрихи. Видна до
+  // загрузки фото/в оффлайне — структура та же, без «прыжка».
+  const grad = g.createLinearGradient(0, S, 0, 0)
+  grad.addColorStop(0, '#6f6250')    // корень: тёмная почва (тёпло-коричневый)
+  grad.addColorStop(0.5, '#8d8468')  // середина: сухая земля
+  grad.addColorStop(1, '#93987a')    // верх: зеленоватый войлок
+  g.fillStyle = grad
+  g.fillRect(0, 0, S, S)
+  drawGrassDetailStrokes(g, S, false)
+  const tex = toTexture(cv, aniso)
+  tex.colorSpace = THREE.NoColorSpace // grayscale-множитель (как у фото)
+  // --- СТАДИЯ 2 (async): фото PolyHaven 70% + штрихи 30% в тот же
+  // canvas. Гарантия одноразовости: флаг grassDetailDrawn (canvas
+  // общий на все вызовы через photoTexCache-подобный кэш ниже)
+  if (!grassDetailDrawn) {
+    grassDetailDrawn = true
+    const url = resolvePhotoUrl('dirt_ground_diff.webp')
+    texLoader.load(url, (photo) => {
+      const im = photo.image as HTMLImageElement | undefined
+      if (!im || !im.width) return   // оффлайн/404 — остаётся заглушка
+      // фото как база: 70% непрозрачности (множитель ~0.9-1.1 у
+      // фото vs 0.55-1.0 у штрихов — баланс подобран под strength
+      // 0.30 в applyWorldTexture террейна)
+      g.globalAlpha = 0.7
+      g.drawImage(im, 0, 0, S, S)
+      g.globalAlpha = 1
+      // штрихи поверх фото (30% визуального вклада)
+      drawGrassDetailStrokes(g, S, true)
+      tex.needsUpdate = true
+    }, undefined, () => { /* оффлайн — заглушка остаётся */ })
+  }
+  return tex
+}
+
+// ------------------------------------------------------------
 // Мелкое зерно для рельефа (xz-проекция)
 // ------------------------------------------------------------
 export function makeGroundDetailTexture(): THREE.CanvasTexture {

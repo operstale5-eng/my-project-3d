@@ -1,0 +1,59 @@
+{
+ "probe": {
+  "fearCave_убрана": true,
+  "fearIsland_есть": true,
+  "сторожа": [
+   {
+    "n": "СТОРОЖ_1",
+    "y": -9,
+    "alive": true
+   },
+   {
+    "n": "СТОРОЖ_2",
+    "y": -9,
+    "alive": true
+   },
+   {
+    "n": "СТОРОЖ_3",
+    "y": -9,
+    "alive": true
+   },
+   {
+    "n": "СТОРОЖ_4",
+    "y": -9,
+    "alive": true
+   },
+   {
+    "n": "СТОРОЖ_5",
+    "y": -9,
+    "alive": true
+   },
+   {
+    "n": "СТОРОЖ_6",
+    "y": -9,
+    "alive": true
+   }
+  ],
+  "towns": [
+   "КАМЕНКА",
+   "ПРИМОРСК",
+   "ДУБКИ",
+   "ЖЕЛЕЗНОГОРСК"
+  ]
+ },
+ "roadsOk": true,
+ "weapon": {
+  "camRoll": 0,
+  "vmGunRot": {
+   "x": 0,
+   "y": 0,
+   "z": 0
+  }
+ },
+ "gunMesh": {
+  "vmGunMeshes": 7,
+  "visible": false
+ },
+ "errors": 0,
+ "errList": []
+}
