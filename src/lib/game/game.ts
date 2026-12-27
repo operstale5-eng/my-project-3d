@@ -201,6 +201,9 @@ export interface HUDState {
   memTex: number
   /** v250 «ПРЯМОЙ ЭФИР»: число шейдерных программ */
   programs: number
+  /** v293 «КТО РИСУЕТ»: видимые в кадре меши по верхнеуровневым группам
+   *  сцены (оценка вызовов рисования по системам), топ-8 по убыванию */
+  drawBy: { name: string; n: number }[]
   /** v250 «ПРЯМОЙ ЭФИР»: JS-куча (performance.memory), МБ; -1 если нет */
   heapMb: number
   smokes: number          // дымовые гранаты в запасе
@@ -1339,8 +1342,9 @@ export class Game {
   /** v290 «ЛИМИТ FPS»: минимальный мс между кадрами (0 = нет) */
   fpsMinMs = 0   // v290: публичный — RAF GameShell читает для лимита FPS
   private renderScale = 1
-  /** v212: имя GPU из UNMASKED_RENDERER_WEBGL — для HUD */
-  private gpuInfo = ''
+  /** v212: имя GPU из UNMASKED_RENDERER_WEBGL — для HUD (v293: читает
+   *  и панель сбоя движка в GameShell) */
+  gpuInfo = ''
   private fpsAvg = 60
   private scaleTimer = 0
   /** v212: анти-пинг-понг — метка последней смены качества (мс) */
@@ -4060,9 +4064,11 @@ export class Game {
     }
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: hiQ, powerPreference: 'high-performance',
-      // v268 «ФОТОРЕЖИМ»: toBlob([P]) требует, чтобы буфер цвета
-      // жил после presenter'а; без флага канвас отдаёт ПУСТОЙ png
-      preserveDrawingBuffer: true,
+      // v293: preserveDrawingBuffer выключен — код фото-снимка ([P])
+      // в игре отсутствует, а флаг заставлял окно хранить копию
+      // каждого кадра. Если снимки вернутся — рендерить кадр прямо
+      // перед toBlob в той же задаче
+      preserveDrawingBuffer: false,
     })
     // v212 «КАРТА РАБОТАЕТ?»: имя GPU из WebGL-расширения
     // UNMASKED_RENDERER_WEBGL (политика Chrome: расширение доступно
@@ -8521,6 +8527,8 @@ export class Game {
   /** v265: кэш замера liveMeshes (traverse раз в 2 с, не каждый кадр) */
   private __liveMeshes = 0
   private __liveMeshesAt = 0
+  /** v293: раскладка «кто рисует» (пересчёт раз в 2 с) */
+  private __drawBy: { name: string; n: number }[] = []
 
   update(): boolean {
     // v208 «ТЕЛЕМЕТРИЯ»: честные цифры кадра для живой консоли и
@@ -10624,8 +10632,36 @@ export class Game {
         let n = 0
         this.scene.traverse(o => { if ((o as THREE.Mesh).isMesh && o.matrixAutoUpdate) n++ })
         this.__liveMeshes = n
+        // v293 «КТО РИСУЕТ»: для каждой верхнеуровневой группы сцены —
+        // сколько её мешей видно И попадает в кадр камеры (frustum).
+        // InstancedMesh = 1 вызов. Даёт оценку вызовов по системам
+        // (машины/боты/мир/природа/лут...) без ручного поиска
+        try {
+          const fr = new THREE.Frustum()
+          fr.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(
+            this.camera.projectionMatrix, this.camera.matrixWorldInverse))
+          const rows: { name: string; n: number }[] = []
+          const walk = (o: THREE.Object3D): number => {
+            if (!o.visible) return 0
+            let k = 0
+            const m = o as THREE.Mesh
+            if (m.isMesh && fr.intersectsObject(m)) k++
+            for (const c of o.children) k += walk(c)
+            return k
+          }
+          this.scene.children.forEach((top, i) => {
+            const cnt = walk(top)
+            if (!cnt) return
+            let sample = ''
+            top.traverse(o => { if (!sample && (o as THREE.Mesh).isMesh && o.name) sample = o.name })
+            rows.push({ name: top.name || `#${i}${sample ? ' ' + sample : ''}`, n: cnt })
+          })
+          rows.sort((a, b) => b.n - a.n)
+          this.__drawBy = rows.slice(0, 8)
+        } catch { /* камера без матрицы — пропускаем */ }
         return n
       })(),
+      drawBy: this.__drawBy,
       // v250 «ПРЯМОЙ ЭФИР»: полная телеметрия для большого оверлея
       updateMs: Math.round(this.__lastUpdateMs),
       renderMs: Math.round(this.__lastRenderMs),

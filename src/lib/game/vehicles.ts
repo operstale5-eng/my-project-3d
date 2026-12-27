@@ -2308,6 +2308,11 @@ export class VehicleManager {
       const pvz = v.pos.z - player.pos.z
       const vehVis = v.occupied || pvx * pvx + pvz * pvz < this.cullDistSq
       v.mesh.visible = vehVis
+      // v293: колёса дальше 220 м (~2 пикселя) не рисуем — кузов на месте
+      if (vehVis) {
+        const wheelVis = v.occupied || pvx * pvx + pvz * pvz < 220 * 220
+        for (const w of v.wheels) w.visible = wheelVis
+      }
       const cosY = Math.cos(v.yaw), sinY = Math.sin(v.yaw)
       if (isWatercraft(v.kind) && isWinter() && iceTopAt(v.pos.x, v.pos.z) !== null) {
         // v242 «ЗИМА»: лодка ВМЁРЗЛА В ЛЁД — никакого покачивания:

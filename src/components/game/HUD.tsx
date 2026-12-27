@@ -469,7 +469,8 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
   const pickupToast = useGameStore(s => s.pickupToast)
   const eventToast = useGameStore(s => s.eventToast)
   // v250 «ПРЯМОЙ ЭФИР» (возвращён в v277): 0 выкл / 1 компакт / 2 полный
-  const perfOverlay = useGameStore(s => s.settings.perfOverlay) ?? 0
+  // v293: по умолчанию компактная панель ВКЛ (0 в настройках = выкл)
+  const perfOverlay = useGameStore(s => s.settings.perfOverlay) ?? 1
 
   if (!hud) return null
 
@@ -537,6 +538,17 @@ export default function HUD({ gameRef }: { gameRef: React.RefObject<Game | null>
               <span>Рендер: {gpuMs} мс</span>
               <span>Вызовы рисования — {hud.drawCalls.toLocaleString('ru-RU')}</span>
               <span>Треугольники — {(hud.tris / 1e6).toFixed(1)} млн</span>
+              {/* v293 «КТО РИСУЕТ»: раскладка вызовов по системам + имя
+                  видеокарты в компактной панели — по одному скрину видно,
+                  чем занят кадр и на чём он рисуется */}
+              <span className="col-span-2 text-white/85">
+                Кто рисует: {(hud.drawBy ?? []).map(r => `${r.name} ${r.n}`).join(' · ') || 'замер…'}
+              </span>
+              {hud.gpuInfo && (
+                <span className="col-span-2 text-white/85 break-words">
+                  Видеокарта: {hud.gpuInfo.replace(/ANGLE \((.+)\)/, '$1')}
+                </span>
+              )}
             </div>
             {perfOverlay >= 2 && (
               <>

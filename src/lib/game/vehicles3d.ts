@@ -29,6 +29,12 @@ import * as THREE from 'three'
 import { getGLTFLoader } from './gltfLoaders'
 import type { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+
+/** v293: клон материала → исходный материал GLB (части с одним
+ *  исходным материалом можно слить в один меш без смены вида) */
+const cloneToSrc = new WeakMap<THREE.Material, THREE.Material>()
+
 export interface VehProto {
   body: THREE.BufferGeometry | null      // v161: не используется (null), кузов = bodyParts
   bodyParts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]  // части кузова с родными материалами
@@ -191,6 +197,7 @@ function isWheelName(n: string): boolean {
 function authorMat(m: THREE.Material | THREE.Material[]): THREE.Material {
   const src = Array.isArray(m) ? m[0] : m
   const out = src.clone()
+  cloneToSrc.set(out, src)
   const std = out as unknown as { map?: THREE.Texture | null }
   if (std.map) std.map.colorSpace = THREE.SRGBColorSpace
   out.side = THREE.FrontSide
@@ -539,6 +546,30 @@ function parseProto(kind: string, scene: THREE.Object3D): VehProto | null {
     wheels.push({ name: `wheel_${wheels.length}`, parts: wheelAcc[wi], r: fits[wi].r, ctr: fits[wi].ctr.clone() })
   }
   for (const p of parts) if (!cand.includes(p)) bodyParts.push({ geo: p.geo, mat: p.mat })
+
+  // v293 «МЕНЬШЕ ВЫЗОВОВ»: слить части кузова с общим исходным
+  // материалом. Группировка — по ИСХОДНОМУ материалу (клоны разные,
+  // но рисуют одинаково) + по набору атрибутов и наличию индекса
+  // (mergeGeometries требует одинаковых). Нужен материал (прозрачное
+  // стекло и т.п.) остаётся своим мешем — порядок и вид не меняются
+  const groups = new Map<string, typeof bodyParts>()
+  for (const p of bodyParts) {
+    const src = cloneToSrc.get(p.mat) ?? p.mat
+    const sig = src.uuid + '|' + (p.geo.index ? 'i' : 'n') + '|'
+      + Object.keys(p.geo.attributes).sort().join(',')
+    let g = groups.get(sig)
+    if (!g) { g = []; groups.set(sig, g) }
+    g.push(p)
+  }
+  const merged: VehProto['bodyParts'] = []
+  for (const g of groups.values()) {
+    if (g.length < 2) { merged.push(...g); continue }
+    const geo = mergeGeometries(g.map(p => p.geo), false)
+    if (geo) merged.push({ geo, mat: g[0].mat })
+    else merged.push(...g)   // разнобой атрибутов — оставляем как было
+  }
+  bodyParts.length = 0
+  bodyParts.push(...merged)
   const rs = wheels.map(w => w.r).sort((a, b) => a - b)
   const wheelR = rs.length ? rs[Math.floor(rs.length / 2)] : 0
   return { body: null, bodyParts, wheels, wheelR }

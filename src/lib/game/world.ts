@@ -359,8 +359,7 @@ function townBBox() {
   }
   return _townBBox
 }
-const TH_CELL = 4
-const thCache = new Map<number, number>()
+// v293: сеточный кэш высот убран (округлял высоту по ячейкам 4 м)
 
 function terrainHeightRaw(x: number, z: number): number {
   const dist = Math.sqrt(x * x + z * z)
@@ -654,14 +653,7 @@ function terrainHeightRaw(x: number, z: number): number {
 // страховочный. Возврат той же математики — визуально НЕ меняется
 export function terrainHeight(x: number, z: number): number {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
-  const gx = Math.floor(x / TH_CELL), gz = Math.floor(z / TH_CELL)
-  const key = gx * 1000003 + gz
-  const c = thCache.get(key)
-  if (c !== undefined) return c
-  const v = terrainHeightRaw(x, z)
-  if (thCache.size > 400000) thCache.clear()
-  thCache.set(key, v)
-  return v
+  return terrainHeightRaw(x, z)
 }
 
 // ------------------------------------------------------------

@@ -242,9 +242,9 @@ export default function MainMenu({ onStart }: { onStart: (mode?: 'br' | 'free' |
                 {/* v250 «ПРЯМОЙ ЭФИР» (возвращён в v277 — выпадал в v272-v276) */}
                 <label className="block text-xs">
                   <span className="text-white/60">
-                    ПРЯМОЙ ЭФИР (производительность): {(settings.perfOverlay ?? 0) === 0 ? 'ВЫКЛ' : (settings.perfOverlay ?? 0) === 1 ? 'КОМПАКТ' : 'ПОЛНЫЙ'}
+                    ПРЯМОЙ ЭФИР (производительность): {(settings.perfOverlay ?? 1) === 0 ? 'ВЫКЛ' : (settings.perfOverlay ?? 0) === 1 ? 'КОМПАКТ' : 'ПОЛНЫЙ'}
                   </span>
-                  <input type="range" min={0} max={2} step={1} value={settings.perfOverlay ?? 0}
+                  <input type="range" min={0} max={2} step={1} value={settings.perfOverlay ?? 1}
                     onChange={e => setSettings({ perfOverlay: parseInt(e.target.value) as 0 | 1 | 2 })}
                     className="w-full mt-1 accent-yellow-500" />
                   <span className="block mt-0.5 text-white/35 text-[10px] leading-3">

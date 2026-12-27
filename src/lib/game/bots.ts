@@ -2036,17 +2036,15 @@ export class BotManager {
     // поза не читается (туман + мелкий силуэт): миксер спит, поза
     // заморожена на последнем кадре. 29 ботов × полный обход скелета
     // каждый кадр → теперь только ближние 3-6
-    {
-      const adx = bot.pos.x - this.playerPos.x
-      const adz = bot.pos.z - this.playerPos.z
-      if (adx * adx + adz * adz > 150 * 150) return
-    }
+    const adx = bot.pos.x - this.playerPos.x
+    const adz = bot.pos.z - this.playerPos.z
+    const animFar = adx * adx + adz * adz > 150 * 150
 
     // v78 «ШТУРМОВИК»: скелетный солдат — клипы Mixamo, синхрон
     // со скоростью (mixer.update только у видимых ботов)
     const soldier = bot.mesh.userData.soldier as SoldierAnim | undefined
     if (soldier) {
-      updateSoldierAnim(bot, soldier, dt)
+      if (!animFar) updateSoldierAnim(bot, soldier, dt)
       bot.speedNow = Math.max(0, bot.speedNow - dt * 8)
       // вспышка на дуле бота (общий хвост, ниже — для ящик-бота)
       if (bot.flashMesh) {

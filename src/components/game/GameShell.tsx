@@ -635,17 +635,39 @@ export default function GameShell() {
               <div className="bg-neutral-900/95 border border-red-500/40 rounded-lg p-6 w-[26rem] max-w-full text-white space-y-4 text-center">
                 <h2 className="text-lg font-bold text-red-300 tracking-widest">СБОЙ ДВИЖКА</h2>
                 <p className="text-xs text-white/60 leading-relaxed">
-                  Движок не смог создать или вести мир матча: перегруженная
-                  видеокарта (драйвер сбросил контекст), нехватка видеопамяти
-                  или сбой в кадре. Перезапустите матч — канвас будет создан
-                  заново. Если повторяется — перезапустите игру.
+                  {/WebGL context/i.test(engineError)
+                    ? 'Окно игры потеряло графический процесс (чаще всего — сбой драйвера видеокарты или нехватка памяти). Полный перезапуск игры создаёт графический процесс заново.'
+                    : 'Движок не смог создать или вести мир матча: перегруженная видеокарта (драйвер сбросил контекст), нехватка видеопамяти или сбой в кадре. Перезапустите матч — канвас будет создан заново. Если повторяется — перезапустите игру.'}
                 </p>
+                {/* v293 «ДИАГНОСТИКА НА МЕСТЕ»: что за видеокарта, сколько
+                    памяти и вызовов было в момент сбоя — по одному скрину
+                    панели видно причину без угадывания */}
+                {(() => {
+                  const h = useGameStore.getState().hud
+                  const gpu = h?.gpuInfo?.replace(/ANGLE \((.+)\)/, '$1')
+                  if (!h && !gpu) return null
+                  return (
+                    <p className="text-[10px] text-white/55 leading-relaxed bg-black/30 rounded p-2">
+                      Видеокарта: {gpu || 'не определена'}<br />
+                      Память игры: {h && h.heapMb >= 0 ? `${h.heapMb} МБ` : 'н/д'} · вызовов рисования: {h?.drawCalls ?? 'н/д'} · качество: {useGameStore.getState().settings.quality}
+                    </p>
+                  )
+                })()}
                 <p className="text-[10px] text-white/40 break-words">{engineError}</p>
                 <button
                   onClick={() => { setEngineError(null); startMatch() }}
                   className="w-full py-2.5 bg-yellow-500 hover:bg-yellow-400 text-black font-bold rounded text-sm tracking-wider"
                 >
                   ПОВТОРИТЬ ЗАПУСК
+                </button>
+                {/* v293: полный перезапуск — единственное лечение при
+                    «Error creating WebGL context»: окно игры создаёт
+                    графический процесс и память заново, как при запуске exe */}
+                <button
+                  onClick={() => { window.location.reload() }}
+                  className="w-full py-2.5 bg-red-600/80 hover:bg-red-500 text-white font-bold rounded text-sm tracking-wider"
+                >
+                  ПЕРЕЗАПУСТИТЬ ИГРУ ЦЕЛИКОМ
                 </button>
                 <button
                   onClick={() => { setEngineError(null); exitToLobby() }}
