@@ -100,7 +100,15 @@ export class WindfarmHQ {
           const inst = wrap.clone(true)
           inst.position.set(tw.x, WINDFARM.baseH, tw.z)
           inst.rotation.y = tw.yaw
-          inst.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false } })
+          // v296 «КУЛЛИНГ ТУРБИНЫ»: ротор крутит AnimationMixer, двигая
+          // УЗЛЫ — matrixWorld обновляется, сферы мешей следуют за ними
+          // (меши жёсткие, не скелетные — bind-поза не врёт). 5 турбин ×
+          // 10 мешей с frustumCulled=false рисуются в каждом кадре даже
+          // за спиной (замер: 10 вызовов во всех 4 поворотах камеры).
+          // Включаем кулл: турбина за горизонтом не рисуется. Крыльям
+          // ветряка (12К трис) ничего не грозит: сфера крыла покрывает
+          // всю окружность вращения с запасом (geometry — полный диск).
+          inst.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = true } })
           this.group.add(inst)
           // свой микшер на каждую турбину (у клона — свой тайминг
           // от tw.spin: скорость анимации ~ spin)
@@ -136,13 +144,24 @@ export class WindfarmHQ {
   }
 
   /** тик: микшеры лопастей, скорость по ветру (0.35-1.1) */
+  // v297 «МИКСЕР 30 Гц»: пять скелетных микшеров роторов тикали каждый
+  // кадр — блендинг костей впустую: лопасть делает оборот за ~3 с,
+  // полупроцент разницы фазы между соседними кадрами не видит глаз
+  // (тот же аргумент, что у теней 30 Гц из v84). Копим dt и раз в
+  // ≥1/30 с обновляем все микшеры разом — анимация неотличима,
+  // CPU-время скелетного блендинга падает вдвое.
+  private acc = 0
   update(dt: number, windK: number) {
+    this.acc += dt
+    if (this.acc < 1 / 30) return
+    const step = this.acc
+    this.acc = 0
     for (const t of this.list) {
       if (t.mixer) {
         // анимация лопастей: её скорость ~ рад/с лопастей.
         // Длительность клипа ~1 оборот за время T → timeScale =
-        // желаемая скорость / базовую
-        t.mixer.update(dt * (0.55 + windK * 0.9))
+        // желаемую скорость / базовую
+        t.mixer.update(step * (0.55 + windK * 0.9))
       } else {
         // fallback: кодовый поворот меша-ротора не делаем — ротор
         // внутри единого меша; просто лёгкое покачивание не нужно

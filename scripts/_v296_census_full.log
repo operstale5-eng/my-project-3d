@@ -1,0 +1,56 @@
+[0.5s] запущено, ждём мир
+  [память] 1680 МБ (пик 1680) | zygote=74МБ gpu-process=149МБ utility=65МБ renderer=160МБ
+  [память] 1951 МБ (пик 1951) | zygote=74МБ gpu-process=163МБ utility=114МБ renderer=320МБ
+  [память] 2114 МБ (пик 2114) | zygote=74МБ gpu-process=177МБ utility=99МБ renderer=452МБ
+  [память] 2507 МБ (пик 2507) | zygote=74МБ gpu-process=171МБ utility=94МБ renderer=878МБ
+  [память] 2174 МБ (пик 2613) | zygote=74МБ gpu-process=196МБ utility=94МБ renderer=553МБ
+[15.7s] мир построен; догрузка 25 с
+  +2 с: групп/мешей/инстансов 1321:4950:640, память 2668 МБ
+  [память] 3104 МБ (пик 3104) | zygote=74МБ gpu-process=235МБ utility=103МБ renderer=1389МБ
+  [память] 3371 МБ (пик 3371) | zygote=74МБ gpu-process=244МБ utility=103МБ renderer=1627МБ
+  [память] 3608 МБ (пик 3608) | zygote=74МБ gpu-process=258МБ utility=103МБ renderer=1854МБ
+  [память] 3790 МБ (пик 3790) | zygote=74МБ gpu-process=260МБ utility=103МБ renderer=2058МБ
+  [память] 2304 МБ (пик 3790) | zygote=38МБ gpu-process=248МБ utility=83МБ
+!!! СТРАНИЦА УПАЛА (память песочницы)
+  [память] 1725 МБ (пик 3790) | zygote=38МБ gpu-process=222МБ utility=83МБ
+ОШИБКА: page.evaluate: Target page, context or browser has been closed
+
+ЗАПРОСОВ 132, 145 МБ; пик памяти песочницы 3790 М
+журнал страницы:
+  [nature] load fail fallen_sf HTTP 404 для fallen_trunk.glb
+  [nature] load fail mossrock_sf HTTP 404 для moss_stone.glb
+  [nature] v189 кит (батчами по 3): 0 моделей, 0 упаковано (атлас+merge), всего 9.0s 
+  [gpu] v260 адаптер: ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver) — СОФТ-РЕНДЕР (CPU!) | WebGL2: true | maxTex: 8
+  [gpu] v291 СОФТ-РЕНДЕР: форсирую лёгкий режим (antialias/тени off, 0.66 разрешения)
+  [forest] v217 точек рельефа: 11238 (деревьев НЕТ — все сняты; точки кормят кусты/грибы; воронка фильтра: высота − 33242 вода − 58 площадки − 299 дороги − 13363 
+  [grass] v186 сетка 11м: 6713 пучков травы
+  [v219] стекло(прозрачное)=280, обгорелых-GLB=0
+  [windfarm] v221 load start
+  [plane] v295 интерьер: 39 мешей → 1 (VC-запекание)
+  [plane] v295 рампа+стойки: 5 мешей → 1
+  [wrecks3d] load fail fetch for "http://127.0.0.1:3395/models/wrecks/wreck_sedan_burnt.glb" responded 
+  [wrecks3d] load fail fetch for "http://127.0.0.1:3395/models/wrecks/wreck_hatch_rusted.glb" responded
+  [wrecks3d] load fail fetch for "http://127.0.0.1:3395/models/wrecks/wreck_sedan_flat.glb" responded w
+  [wrecks3d] load fail fetch for "http://127.0.0.1:3395/models/wrecks/wreck_sedan_crushed.glb" responde
+  [wrecks3d] v222 raw-scan развалины: 0/4 загружено
+  [v222] развалины raw-scan: 0 шт. (ok=false; сканы вместо клонов jeep/pickup)
+  [v245Sky] купол Млечного Пути готов (сфера 64×40 + панорама 2048)
+  [v247Sky] луна готова: сфера 96×64 + карта NASA 4096×2048, ближняя сторона к камере
+  [audio] v216 сэмплы: 50/50 загружено (остальное — синтез-фоллбэк)
+  [cablecar] v201 HQ-кабины: прототип готов
+  [windfarm] v221 onLoad: до нормализации
+  [windfarm] v222 нормализация: башня 5603 → 30 м, k= 0.0054
+  [windfarm] v221 нормализация ok
+  [windfarm] v221 HQ-турбины: 5 | анимация: микшер | процедурных удалено: 10
+  /models/weapons                           46 шт     93.5 МБ
+  /models/vehicles                          14 шт     28.1 МБ
+  /models/equipment                          6 шт      7.4 МБ
+  /models/Swat.fbx                           1 шт      5.4 МБ
+  /models/props                              4 шт      4.6 МБ
+  /app.js                                    1 шт      2.4 МБ
+  /models/sky                                2 шт      1.4 МБ
+  /models/draco                              2 шт      0.2 МБ
+  /app.css                                   1 шт      0.2 МБ
+  /fonts/GeistMono-Medium.ttf                1 шт      0.1 МБ
+  /fonts/GeistMono-Regular.ttf               1 шт      0.1 МБ
+  /fonts/Geist-Bold.ttf                      1 шт      0.1 МБ

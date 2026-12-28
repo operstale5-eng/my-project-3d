@@ -1,0 +1,62 @@
+[0.6s] запущено, ждём мир
+  [память] 1219 МБ (пик 1219) | zygote=72МБ gpu-process=135МБ utility=71МБ renderer=182МБ
+  [память] 1451 МБ (пик 1451) | zygote=72МБ gpu-process=164МБ utility=94МБ renderer=306МБ
+  [память] 1752 МБ (пик 1752) | zygote=72МБ gpu-process=201МБ utility=102МБ renderer=577МБ
+  [память] 1979 МБ (пик 1979) | zygote=72МБ gpu-process=196МБ utility=94МБ renderer=800МБ
+  [память] 2211 МБ (пик 2211) | zygote=72МБ gpu-process=177МБ utility=94МБ renderer=1027МБ
+  [память] 1993 МБ (пик 2211) | zygote=72МБ gpu-process=178МБ utility=94МБ renderer=830МБ
+  [память] 2237 МБ (пик 2237) | zygote=72МБ gpu-process=197МБ utility=101МБ renderer=1034МБ
+  [память] 2075 МБ (пик 2237) | zygote=72МБ gpu-process=191МБ utility=100МБ renderer=901МБ
+  [память] 1905 МБ (пик 2237) | zygote=72МБ gpu-process=188МБ utility=100МБ renderer=779МБ
+[20.9s] мир построен; догрузка 3 с
+  +2 с: групп/мешей/инстансов 2190:10836:823, память 2452 МБ
+  +4 с: групп/мешей/инстансов 2190:10846:823, память 2614 МБ
+  [память] 2988 МБ (пик 2988) | zygote=72МБ gpu-process=281МБ utility=135МБ renderer=1648МБ
+  [память] 3281 МБ (пик 3281) | zygote=72МБ gpu-process=277МБ utility=135МБ renderer=1970МБ
+  +7 с: групп/мешей/инстансов 2190:10018:823, память 3283 МБ
+  [память] 3601 МБ (пик 3601) | zygote=72МБ gpu-process=282МБ utility=126МБ renderer=2273МБ
+  [память] 3813 МБ (пик 3813) | zygote=67МБ gpu-process=276МБ utility=122МБ renderer=2450МБ
+!!! СТРАНИЦА УПАЛА (память песочницы)
+  [память] 1240 МБ (пик 3813) | zygote=37МБ gpu-process=231МБ utility=73МБ
+  [память] 1000 МБ (пик 3813) | 
+ОШИБКА: page.evaluate: Target page, context or browser has been closed
+
+ЗАПРОСОВ 232, 260 МБ; пик памяти песочницы 3813 М
+журнал страницы:
+  [nature-dbg] load ok bush_lod3 1.3s
+  [nature-dbg] pack done bush_lod3 2.7s
+  [nature-dbg] load ok grass_lod 2.7s
+  [nature-dbg] pack done grass_lod 2.7s
+  [nature-dbg] load ok grass_chunks 2.8s
+  [nature-dbg] pack done grass_chunks 2.9s
+  [nature-dbg] load ok grass_dry 4.0s
+  [nature-dbg] pack done grass_dry 4.0s
+  [nature-dbg] load ok bush_lod2 4.0s
+  [nature-dbg] pack done bush_lod2 4.1s
+  [nature] v193 P0-ГОТОВНОСТЬ: свап масс-леса можно
+  [nature-dbg] load ok fern_ph 4.2s
+  [nature-dbg] pack done fern_ph 4.2s
+  [gpu] v260 адаптер: ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver) — СОФТ-РЕНДЕР (CPU!) | WebGL2: true | maxTex: 8
+  [gpu] v291 СОФТ-РЕНДЕР: форсирую лёгкий режим (antialias/тени off, 0.66 разрешения)
+  [forest] v217 точек рельефа: 11130 (деревьев НЕТ — все сняты; точки кормят кусты/грибы; воронка фильтра: высота − 33247 вода − 57 площадки − 296 дороги − 13384 
+  [grass] v186 сетка 11м: 6727 пучков травы
+  [v219] стекло(прозрачное)=482, обгорелых-GLB=0
+  [windfarm] v221 load start
+  [nature-dbg] load ok moss_ph 9.4s
+  [nature-dbg] pack done moss_ph 12.7s
+  [nature-dbg] load ok grass_ph 12.8s
+  [nature-dbg] pack done grass_ph 12.8s
+  [nature-dbg] load ok dry_branch_ph 13.4s
+  [nature-dbg] pack done dry_branch_ph 13.5s
+  /models/weapons                           46 шт     93.5 МБ
+  /models/anims                             51 шт     63.2 МБ
+  /models/items                             33 шт     28.8 МБ
+  /models/vehicles                          13 шт     24.0 МБ
+  /models/nature                            11 шт     18.2 МБ
+  /models/fauna                              4 шт      9.3 МБ
+  /models/equipment                          6 шт      7.4 МБ
+  /models/Swat.fbx                           1 шт      5.4 МБ
+  /models/props                              4 шт      4.6 МБ
+  /app.js                                    1 шт      2.4 МБ
+  /models/wrecks                             4 шт      1.5 МБ
+  /models/draco                              2 шт      0.2 МБ

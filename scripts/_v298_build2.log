@@ -1,0 +1,41 @@
+=== [1/3] бандл web (esbuild + tailwind-node) ===
+[css] компиляция tailwind v4 через @tailwindcss/node...
+[css] скан: 9243 классов
+[css] компиляция: 180 КБ
+[js] esbuild бандл...
+▲ [WARNING] This case clause will never be evaluated because it duplicates an earlier case clause [duplicate-case]
+
+    src/lib/game/weapons3d.ts:1304:9:
+      1304 │     case 'saiga12': return 1.05  // v283: живой кит
+           ╵          ~~~~~~~~~
+
+  The earlier case clause is here:
+
+    src/lib/game/weapons3d.ts:1298:9:
+      1298 │     case 'saiga12': return 1.02 // v30 «ВЕТЕР» (чок д...
+           ╵          ~~~~~~~~~
+
+[js] готово за 0.4 с
+[assets] копирование моделей...
+[build] v191 нет (рецикл) — пропущен, рантайм на canvas-фолбэках
+[css] app.css: 181 КБ
+
+=== desktop-web готов: 613M	/home/z/my-project/desktop-web, файлов: 610 ===
+app.js: 2.4 МБ
+icon.png 128x128 создан
+=== [2/3] подготовка desktop-app/ ===
+[cfg] neutralino.config.json записан (modes.window + cli)
+=== [3/3] Neutralino runtime v6.11.0 (кэш в cache/) ===
+[rt] качаю https://github.com/neutralinojs/neutralinojs/releases/download/v6.11.0/neutralinojs-v6.11.0.zip
+total 5276
+drwxrwxr-x 3 z z    4096 Dec 28 15:13 .
+drwxr-xr-x 1 z z    4096 Dec 28 15:13 ..
+-rwxr-xr-x 1 z z 2455040 Dec 28 15:13 StalnoyRevers-win_x64.exe
+-rwxr-xr-x 1 z z 2905904 Dec 28 15:13 neutralino-linux_x64-test
+-rw-rw-r-- 1 z z     890 Dec 28 15:13 neutralino.config.json
+-rw-rw-r-- 1 z z   17712 Dec 28 15:13 neutralino.js
+drwxrwxr-x 6 z z    4096 Dec 28 15:13 resources
+=== ГОТОВО: desktop-app/ подготовлен ===
+613M	desktop-app/resources
+exe: 2455040 байт
+611

@@ -93,6 +93,8 @@ export interface Animal {
   legPhase0: number
   /** v200: HQ-модель (GLB) — микшер с анимациями Walk/Trot/… */
   mixer: THREE.AnimationMixer | null
+  /** v297: микшер застыл (клип Death доигрался — обновления больше не нужны) */
+  mixerDead: boolean
   /** v200: клипы по состоянию (idle/walk/trot/gallop/eat/death) */
   clips: Record<string, THREE.AnimationAction>
   /** v200: текущее проигрываемое имя клипа (для смены crossfade) */
@@ -277,7 +279,29 @@ export class FaunaSystem {
     const inst = skeletonClone(proto.root)
     inst.traverse(o => {
       const m = o as THREE.Mesh
-      if ((m as unknown as { isMesh?: boolean }).isMesh) { m.castShadow = true; m.frustumCulled = false }
+      if ((m as unknown as { isMesh?: boolean }).isMesh) {
+        m.castShadow = true
+        // v296 «КУЛЛИНГ ЗВЕРЯ»: раньше frustumCulled=false (у скелетных
+        // мешей сфера bind-позы врёт — зверь «пропадал» при повороте).
+        // Но из-за этого 7-10 мешей каждого HQ-зверя рисовались в КАЖДОМ
+        // кадре, каким бы боком он ни стоял (замер: ~160К трис фауны
+        // в каждом повороте камеры). Лазейка: сфера bind-позы ЧЕСТНАЯ,
+        // просто анимация выходит за её пределы — раздуваем с запасом
+        // ×3.5 (бег/прыжок не растягивают модель втрое), кулл включаем:
+        // зверь за спиной больше не рисуется, «пропаданий» не будет —
+        // запас перекрывает любую позу клипов, включая прыжок зайца
+        // и «смерть» (зверь ложится, а не растягивается).
+        m.frustumCulled = true
+        if (m.geometry && m.geometry.boundingSphere === null) m.geometry.computeBoundingSphere()
+        if (m.geometry && m.geometry.boundingSphere) {
+          const bs = m.geometry.boundingSphere
+          // меш — SkinnedMesh: сфера живёт на нём (three учитывает
+          // object.boundingSphere у скелетных, иначе bind-поза врёт)
+          const sm = m as unknown as { boundingSphere?: THREE.Sphere }
+          sm.boundingSphere = bs.clone()
+          sm.boundingSphere.radius = Math.max(bs.radius * 3.5, 2)
+        }
+      }
     })
     a.group.add(inst)
     // ноги процедурной анимации больше не трогаем (клипы внутри)
@@ -288,6 +312,7 @@ export class FaunaSystem {
     a.ears.length = 0
     // микшер + клипы по именам (частичные совпадения)
     a.mixer = new THREE.AnimationMixer(inst)
+    a.mixerDead = false   // v297: новый микшер — живой (застыть может только после Death)
     a.clips = {}
     const find = (...needles: string[]) => proto.clips.find(c =>
       needles.some(nd => (c.name || '').toLowerCase().includes(nd)))
@@ -614,6 +639,7 @@ export class FaunaSystem {
       zigDir: this.rand() < 0.5 ? -1 : 1,
       legPhase0: this.rand() * Math.PI * 2,
       mixer: null,
+      mixerDead: false,
       clips: {},
       curClip: '',
     }
@@ -979,10 +1005,25 @@ export class FaunaSystem {
     // скорости, Eating в пастьбе, Death при гибели); процедурные
     // ноги/тело пропускаем (клипы двигают всё)
     if (a.mixer) {
-      a.mixer.update(dt)
-      if (!a.alive) this.playClip(a, a.clips['death'] ? 'death' : 'idle')
-      else if (moving) this.playClip(a, a.speed > (a.kind === 'hare' ? 3.2 : 4.2) ? 'trot' : 'walk')
-      else this.playClip(a, a.state === 'graze' ? (a.clips['eat'] ? 'eat' : 'idle') : 'idle')
+      // v297 «МЁРТВЫЙ ЗВЕРЬ — СТОП МИКСЕР»: после гибели клип Death
+      // доигрывается ~1-2 с и туша замирает (лежит до истаивания 20 с).
+      // Раньше mixer.update молотил все 20 с по пустому действию —
+      // скелетный блендинг костей впустую на каждого убитого зверя.
+      // Ловим событие 'finished' (клип Death играется LoopOnce из
+      // прототипа) и останавливаем микшер навсегда: поза зафиксирована,
+      // картинка та же. Живому зверю микшер нужен всегда (Walk/Eat).
+      if (!a.alive && !a.mixerDead && a.clips['death']) {
+        const cur = a.clips[a.curClip]
+        if (cur && cur.isRunning() === false && a.curClip === 'death') {
+          a.mixerDead = true
+        }
+      }
+      if (!a.mixerDead) {
+        a.mixer.update(dt)
+        if (!a.alive) this.playClip(a, a.clips['death'] ? 'death' : 'idle')
+        else if (moving) this.playClip(a, a.speed > (a.kind === 'hare' ? 3.2 : 4.2) ? 'trot' : 'walk')
+        else this.playClip(a, a.state === 'graze' ? (a.clips['eat'] ? 'eat' : 'idle') : 'idle')
+      }
       return
     }
     // частота шагов растёт со скоростью (база по аллюру + лёгкая

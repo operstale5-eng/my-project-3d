@@ -371,6 +371,13 @@ try {
     console.log('  камера с земли у егозы: ' + JSON.stringify(co))
     await page.evaluate(c => { window.__camOverride = c }, co)
   }
+  // cam=x,y,z[,наклон] — встать в точную точку (сравнимость прогонов:
+  // спавн игрока рандомен, без фиксации камеры числа несравнимы)
+  if (String(args.cam).includes(',')) {
+    const co = String(args.cam).split(',').map(Number)
+    console.log('  камера в точке: ' + JSON.stringify(co))
+    await page.evaluate(c => { window.__camOverride = c }, co)
+  }
   res = await page.evaluate(`(${censusSrc})([0, 90, 180, 270])`)
   console.log(res.text)
   console.log(`\nrenderer.info: память ${JSON.stringify(res.mem)}, программ шейдеров ${res.programs}, групп верхнего уровня ${res.roots}, туман до ${res.fogFar} м, камера ${res.cam}`)

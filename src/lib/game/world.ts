@@ -8890,83 +8890,12 @@ export function buildWorld(scene: THREE.Scene, quality: WorldQuality): WorldData
         }
       }
 
-      // ---- 3. ЭКСКАВАТОР на уступе 1 (гусеницы, дом, стрела с ковшом) ----
-      {
-        const ex = -428.2, ez = 5.7
-        const ey = terrainHeight(ex, ez)
-        const g = new THREE.Group()
-        g.position.set(ex, ey, ez)
-        g.rotation.y = 0.32 // лицом к забою (стене уступа)
-        const paintMat = lam(0xb8862a)
-        // гусеницы
-        // v281: фото-резина PolyHaven (rubber_track CC0)
-        const trackMat = applyWorldTexture(lam(0x2a2c2e), loadPhotoTexture('rubber_track_diff.webp', makeMetalTexture), 0.4, 0.7)
-        for (const tx of [-0.85, 0.85]) {
-          const track = new THREE.Mesh(boxGeo, trackMat)
-          track.scale.set(0.9, 0.95, 4.2)
-          track.position.set(tx, 0.48, 0)
-          track.castShadow = hi
-          g.add(track)
-          // катки (валики вдоль борта)
-          for (let i = 0; i < 5; i++) {
-            const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.94, 8), steelMat)
-            roller.rotation.z = Math.PI / 2
-            roller.position.set(tx, 0.34, -1.6 + i * 0.8)
-            g.add(roller)
-          }
-        }
-        // поворотная платформа (дом)
-        const house = new THREE.Mesh(boxGeo, paintMat)
-        house.scale.set(2.3, 1.35, 3.2)
-        house.position.set(0, 1.75, -0.35)
-        house.castShadow = hi
-        g.add(house)
-        // кабина с окном
-        const cab = new THREE.Mesh(boxGeo, paintMat)
-        cab.scale.set(1.05, 1.25, 1.45)
-        cab.position.set(0.62, 1.95, 0.75)
-        cab.castShadow = hi
-        g.add(cab)
-        const win = new THREE.Mesh(boxGeo, lam(0x9fb6c2, { transparent: true, opacity: 0.55 }))
-        win.scale.set(0.9, 0.7, 0.08)
-        win.position.set(0.62, 2.15, 1.5)
-        g.add(win)
-        // двигательный отсек
-        const eng = new THREE.Mesh(boxGeo, darkMat2)
-        eng.scale.set(2.0, 0.8, 1.1)
-        eng.position.set(0, 2.0, -1.9)
-        g.add(eng)
-        const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.7, 6), darkMat2)
-        exhaust.position.set(0.7, 2.75, -2.0)
-        g.add(exhaust)
-        // стрела: подъём от пяфы (0.55 вперёд) вверх, затем рукоять к забою
-        const boom = new THREE.Mesh(boxGeo, paintMat)
-        boom.scale.set(0.42, 0.5, 3.4)
-        boom.position.set(0, 2.6, 1.85)
-        boom.rotation.x = 0.42
-        boom.castShadow = hi
-        g.add(boom)
-        const stick = new THREE.Mesh(boxGeo, paintMat)
-        stick.scale.set(0.3, 0.34, 2.6)
-        stick.position.set(0, 3.55, 3.6)
-        stick.rotation.x = -0.62
-        g.add(stick)
-        // ковш у стены уступа
-        const bucket = new THREE.Mesh(boxGeo, rustMat)
-        bucket.scale.set(0.85, 0.9, 0.9)
-        bucket.position.set(0, 2.6, 4.75)
-        g.add(bucket)
-        // гидроцилиндр
-        const cyl2 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.6, 8), steelMat)
-        cyl2.rotation.x = 1.05
-        cyl2.position.set(0.35, 2.5, 1.7)
-        g.add(cyl2)
-        staticRoot.add(g)
-        // коллайдеры: гусеницы + дом (стрела — навесная, без стены)
-        colliders.push({ kind: 'box', cx: ex, cz: ez, y0: ey, y1: ey + 0.96, hx: 1.35, hz: 2.1 })
-        colliders.push({ kind: 'box', cx: ex + Math.sin(0.32) * -0.35, cz: ez + Math.cos(0.32) * -0.35, y0: ey + 0.96, y1: ey + 2.45, hx: 1.2, hz: 1.7 })
-        lootSpots.push({ x: ex - 2.2, z: ez - 1.0, y: ey + 0.25, tier: 'mid', inside: false })
-      }
+      // ---- 3. ЭКСКАВАТОР — v298: старая процедурная машина (v24:
+      // гусеницы/дом/стрела/ковш из боксов) СНЯТА по репорту юзера
+      // («удали старый экскаватор»). На уступе остаётся новая
+      // GLB-модель excavator_sf (v26.2, ставит game.ts). Лут-спот
+      // у уступа сохранён — геймплей не меняется.
+      lootSpots.push({ x: -430.4, z: 4.7, y: terrainHeight(-430.4, 4.7) + 0.25, tier: 'mid', inside: false })
 
       // ---- 4. КОНВЕЙЕР: уступ 1 → гребень стены (разгрузка на берму) ----
       // верх ПОДНЯТ над гребнем (иначе лента ныряет в берму — стена

@@ -1,0 +1,84 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>body{margin:0;background:#222}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+
+const W = 1200, H = 760
+const renderer = new THREE.WebGLRenderer({ antialias: true })
+renderer.setSize(W, H); renderer.setPixelRatio(1)
+renderer.outputColorSpace = THREE.SRGBColorSpace
+document.body.appendChild(renderer.domElement)
+const scene = new THREE.Scene()
+scene.background = new THREE.Color(0x2e3338)
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445055, 2.0))
+const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(4, 8, 5); scene.add(dl)
+const cam = new THREE.PerspectiveCamera(45, W / H, 0.05, 100)
+
+const draco = new DRACOLoader(); draco.setDecoderPath('/models/draco/gltf/')
+const loader = new GLTFLoader(); loader.setDRACOLoader(draco)
+const g = await loader.loadAsync('/models/props/barbed_spool.glb')
+const proto = g.scene; proto.updateMatrixWorld(true)
+const bb = new THREE.Box3().setFromObject(proto)
+const LEN0 = bb.max.y - bb.min.y, DIA0 = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z)
+const k = 0.72 / DIA0, segLen = LEN0 * k
+const parts = []; let mat = null
+proto.traverse(o => { const m = o; if (!m.isMesh || !m.geometry) return
+  const ge = m.geometry.clone(); ge.applyMatrix4(m.matrixWorld)
+  for (const key of Object.keys(ge.attributes)) if (key !== 'position' && key !== 'normal' && key !== 'uv') ge.deleteAttribute(key)
+  if (!mat) mat = Array.isArray(m.material) ? m.material[0] : m.material
+  parts.push(ge) })
+const mergedG = mergeGeometries(parts, false)
+mergedG.rotateZ(-Math.PI / 2); mergedG.scale(k, k, k)
+
+const N = 22
+const im = new THREE.InstancedMesh(mergedG, mat, N)
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(1, 1, 1)
+for (let i = 0; i < N; i++) { p.set((i - N / 2) * segLen, 1.6, 0); m4.compose(p, q, s); im.setMatrixAt(i, m4) }
+im.instanceMatrix.needsUpdate = true
+scene.add(im)
+
+const hm = new THREE.MeshStandardMaterial({ color: 0x9b9b9b, metalness: 0.55, roughness: 0.45 })
+// вариант А: кольца-торы (24 шт на 3.5 м)
+// одновитковая спираль-секция (как в игре): 12 сегм × 6 граней × 2 = 144 трис
+function helixTurn(radius, pitch, tubeR, sides, segPerTurn) {
+  const pts = []
+  for (let i = 0; i <= segPerTurn; i++) {
+    const t = (i / segPerTurn) * Math.PI * 2
+    pts.push(new THREE.Vector3(-pitch / 2 + (i / segPerTurn) * pitch, Math.cos(t) * radius, Math.sin(t) * radius))
+  }
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), segPerTurn, tubeR, sides, false)
+}
+const torusGeo = helixTurn(0.36, segLen, 0.065, 8, 14)
+const tRow = new THREE.InstancedMesh(torusGeo, hm, N)
+for (let i = 0; i < N; i++) { p.set((i - N / 2) * segLen, 0, 0); m4.compose(p, q, s); tRow.setMatrixAt(i, m4) }
+tRow.instanceMatrix.needsUpdate = true
+scene.add(tRow)
+// вариант Б: спираль 8-гран, 14 сегм/виток, r=0.05
+function helix(radius, pitch, turns, tubeR, sides, segPerTurn, len) {
+  const pts = []; const total = Math.round(turns * segPerTurn)
+  for (let i = 0; i <= total; i++) {
+    const t = (i / segPerTurn) * Math.PI * 2
+    pts.push(new THREE.Vector3(-len / 2 + (i / total) * len, Math.cos(t) * radius, Math.sin(t) * radius))
+  }
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), total, tubeR, sides, false)
+}
+const L = N * segLen
+const hel = new THREE.Mesh(helix(0.36, segLen, L / segLen, 0.05, 8, 14, L), hm)
+hel.position.set(0, -1.6, 0); scene.add(hel)
+
+function label(text, x, y) { const c = document.createElement('div'); c.textContent = text
+  c.style.cssText = `position:fixed;left:${x}px;top:${y}px;color:#fff;font:13px monospace;background:#000a;padding:2px 6px`; document.body.appendChild(c) }
+label('1 СЕЙЧАС: GLB 9628 трис/секция', 10, 10)
+label('2 ОДНОВИТКОВАЯ СПИРАЛЬ r=0.065 8гр x14 = 224 трис (LOD)', 10, 36)
+label('3 СПИРАЛЬ: 8-гран, 14 сегм/виток, r=0.05', 10, 62)
+
+cam.position.set(0, 0, 5.2)
+cam.lookAt(0, 0, 0)
+renderer.render(scene, cam)
+window.__done = true
+</script></body></html>

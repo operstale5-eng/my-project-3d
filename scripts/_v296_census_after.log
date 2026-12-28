@@ -1,0 +1,235 @@
+[0.4s] запущено, ждём мир
+  [память] 1666 МБ (пик 1666) | zygote=73МБ gpu-process=131МБ utility=65МБ renderer=172МБ
+  [память] 2018 МБ (пик 2018) | zygote=73МБ gpu-process=192МБ utility=118МБ renderer=396МБ
+  [память] 2314 МБ (пик 2314) | zygote=73МБ gpu-process=182МБ utility=91МБ renderer=677МБ
+  [память] 2567 МБ (пик 2567) | zygote=73МБ gpu-process=177МБ utility=91МБ renderer=930МБ
+  [память] 2398 МБ (пик 2567) | zygote=73МБ gpu-process=177МБ utility=91МБ renderer=749МБ
+  [память] 2191 МБ (пик 2567) | zygote=73МБ gpu-process=173МБ utility=91МБ renderer=637МБ
+[16.5s] мир построен; догрузка 10 с
+  +3 с: групп/мешей/инстансов 1321:4950:640, память 2760 МБ
+  [память] 2935 МБ (пик 2935) | zygote=73МБ gpu-process=246МБ utility=104МБ renderer=1230МБ
+  [память] 3151 МБ (пик 3151) | zygote=73МБ gpu-process=258МБ utility=104МБ renderer=1467МБ
+  [память] 3616 МБ (пик 3616) | zygote=73МБ gpu-process=263МБ utility=104МБ renderer=1951МБ
+  [память] 3835 МБ (пик 3835) | zygote=65МБ gpu-process=259МБ utility=99МБ renderer=2109МБ
+  [память] 3485 МБ (пик 3835) | zygote=65МБ gpu-process=260МБ utility=101МБ renderer=1776МБ
+  +10 с: групп/мешей/инстансов 1313:4966:640, память 3418 МБ
+  [память] 3263 МБ (пик 3835) | zygote=65МБ gpu-process=261МБ utility=101МБ renderer=1560МБ
+  [память] 2866 МБ (пик 3835) | zygote=65МБ gpu-process=262МБ utility=101МБ renderer=1190МБ
+  +15 с: групп/мешей/инстансов 1313:3834:640, память 2838 МБ
+  [память] 3007 МБ (пик 3835) | zygote=65МБ gpu-process=261МБ utility=105МБ renderer=1291МБ
+  +18 с: групп/мешей/инстансов 1313:3814:640, память 2847 МБ
+  +20 с: групп/мешей/инстансов 1428:4007:640, память 2823 МБ
+  [память] 3021 МБ (пик 3835) | zygote=65МБ gpu-process=265МБ utility=107МБ renderer=1362МБ
+  [память] 2984 МБ (пик 3835) | zygote=65МБ gpu-process=267МБ utility=110МБ renderer=1438МБ
+  [память] 2813 МБ (пик 3835) | zygote=65МБ gpu-process=267МБ utility=108МБ renderer=1238МБ
+  +33 с: групп/мешей/инстансов 2472:5051:7785, память 2999 МБ
+[54.4s] перед переписью: {"skip":true,"children":2472,"fog":[136,603]}
+=== ПОВОРОТ 0°: мешей 3967, вызовов 324, треугольников 640 967, инстансов 640 (пулов 5), тень-вызовов 210, спрайтов 14 ===
+=== ПОВОРОТ 90°: мешей 3967, вызовов 378, треугольников 16 282 055, инстансов 2 494 (пулов 18), тень-вызовов 250, спрайтов 14 ===
+=== ПОВОРОТ 180°: мешей 3967, вызовов 1 668, треугольников 24 905 912, инстансов 3 244 (пулов 28), тень-вызовов 1 045, спрайтов 14 ===
+=== ПОВОРОТ 270°: мешей 3967, вызовов 643, треугольников 6 870 289, инстансов 1 559 (пулов 14), тень-вызовов 484, спрайтов 14 ===
+
+ТОП ГРУПП ПО ВЫЗОВАМ (макс. из 4 поворотов; вызовы по поворотам 0/90/180/270):
+  #116 Object_24                                 мешей   106  вызовов   106 [0/0/106/0]  трис      159 196  тень  106  мат.  0
+  #1050                                          мешей    58  вызовов    58 [0/0/58/0]  трис          876  тень   26  мат.  0
+  #996 bodyTex                                   мешей    37  вызовов    37 [0/0/0/37]  трис       71 051  тень   37  мат.  0
+  #999 bodyTex                                   мешей    37  вызовов    37 [0/0/37/0]  трис       71 051  тень   37  мат.  0
+  #1005 bodyTex                                  мешей    23  вызовов    23 [0/0/0/23]  трис       27 988  тень   23  мат.  0
+  #1006 bodyTex                                  мешей    23  вызовов    23 [0/0/23/23]  трис       27 988  тень   23  мат.  0
+  #1008 bodyTex                                  мешей    23  вызовов    23 [0/0/23/0]  трис       27 988  тень   23  мат.  0
+  #1051 Object_2                                 мешей    22  вызовов    22 [0/0/22/0]  трис      185 293  тень    6  мат.  0
+  #903                                           мешей    19  вызовов    19 [0/0/19/0]  трис          228  тень    1  мат.  0
+  #907                                           мешей    19  вызовов    19 [0/0/19/0]  трис          228  тень    1  мат.  0
+  #917                                           мешей    19  вызовов    19 [0/0/19/0]  трис          228  тень    1  мат.  0
+  #977 flash                                     мешей    11  вызовов    15 [15/0/0/15]  трис        1 564  тень    9  мат.  7
+        · (без имени)                              ×9  вызовов 9  трис 1 076
+  #975 flash                                     мешей    11  вызовов    15 [15/0/0/14]  трис        1 528  тень    9  мат.  7
+        · (без имени)                              ×9  вызовов 9  трис 1 040
+  #976 flash                                     мешей    11  вызовов    15 [15/1/0/0]  трис        1 528  тень    9  мат.  7
+        · (без имени)                              ×9  вызовов 9  трис 1 040
+  #979 flash                                     мешей    11  вызовов    15 [15/0/0/0]  трис        1 528  тень    9  мат.  7
+        · (без имени)                              ×9  вызовов 9  трис 1 040
+  #982 flash                                     мешей    11  вызовов    15 [0/0/15/0]  трис        1 528  тень    9  мат.  0
+  #970 flash                                     мешей    11  вызовов    15 [15/0/0/0]  трис        1 312  тень    9  мат.  7
+        · (без имени)                              ×9  вызовов 9  трис 824
+  #988 flash                                     мешей    11  вызовов    15 [0/0/15/0]  трис        1 312  тень    9  мат.  0
+  #994 flash                                     мешей    11  вызовов    15 [15/0/0/1]  трис        1 312  тень    9  мат.  7
+        · (без имени)                              ×9  вызовов 9  трис 824
+  #987 flash                                     мешей    11  вызовов    15 [15/0/0/0]  трис        1 124  тень    9  мат.  7
+        · (без имени)                              ×9  вызовов 9  трис 824
+  #972 flash                                     мешей    11  вызовов    15 [0/15/6/0]  трис        1 084  тень    9  мат.  0
+  #985 flash                                     мешей    11  вызовов    14 [10/14/0/0]  трис        1 252  тень    8  мат.  0
+        · (без имени)                              ×4  вызовов 4  трис 884
+  #993 flash                                     мешей    11  вызовов    14 [11/0/0/14]  трис        1 236  тень    8  мат.  0
+        · (без имени)                              ×5  вызовов 5  трис 896
+  #119                                           мешей    12  вызовов    12 [0/0/12/0]  трис        1 392  тень    0  мат.  0
+  #925                                           мешей    12  вызовов    12 [0/0/12/0]  трис          144  тень    1  мат.  0
+  #926                                           мешей    12  вызовов    12 [0/0/12/0]  трис          144  тень    1  мат.  0
+  #927                                           мешей    12  вызовов    12 [0/0/0/12]  трис          144  тень    1  мат.  0
+  #928                                           мешей    12  вызовов    12 [0/0/0/12]  трис          144  тень    1  мат.  0
+  #929                                           мешей    12  вызовов    12 [0/0/0/12]  трис          144  тень    1  мат.  0
+  #930                                           мешей    12  вызовов    12 [0/0/0/12]  трис          144  тень    1  мат.  0
+  #980 merged                                    мешей    11  вызовов    11 [0/0/11/0]  трис        3 024  тень    9  мат.  0
+  #983 merged                                    мешей    11  вызовов    11 [0/1/11/0]  трис        3 006  тень    9  мат.  0
+  #984 merged                                    мешей    11  вызовов    11 [0/10/11/0]  трис        2 954  тень    9  мат.  0
+  #986 merged                                    мешей    11  вызовов    11 [11/3/0/0]  трис        2 826  тень    9  мат.  3
+        · (без имени)                              ×9  вызовов 9  трис 860
+  #973 merged                                    мешей    11  вызовов    11 [0/0/8/11]  трис        2 790  тень    9  мат.  0
+  #967 merged                                    мешей    11  вызовов    11 [0/0/11/0]  трис        2 738  тень    9  мат.  0
+  #978 merged                                    мешей    11  вызовов    11 [11/0/0/0]  трис        2 351  тень    9  мат.  3
+        · (без имени)                              ×9  вызовов 9  трис 824
+  #966 merged                                    мешей    11  вызовов    11 [0/0/11/0]  трис        2 109  тень    9  мат.  0
+  #904                                           мешей    11  вызовов    11 [0/0/11/0]  трис          132  тень    1  мат.  0
+  #905                                           мешей    11  вызовов    11 [0/0/11/0]  трис          132  тень    1  мат.  0
+  #906                                           мешей    11  вызовов    11 [0/0/11/0]  трис          132  тень    1  мат.  0
+  #908                                           мешей    11  вызовов    11 [0/0/11/0]  трис          132  тень    1  мат.  0
+  #909                                           мешей    11  вызовов    11 [0/0/11/0]  трис          132  тень    1  мат.  0
+  #910                                           мешей    11  вызовов    11 [0/0/11/0]  трис          132  тень    1  мат.  0
+  #918                                           мешей    11  вызовов    11 [0/0/11/0]  трис          132  тень    1  мат.  0
+
+МЕЛКИХ ГРУПП (≤2 вызова): 1780, в них мешей 2647, вызовов 1132
+ВСЕГО групп верхнего уровня 2472, мешей 3967, вызовов (макс.) 2489
+ПОТЕНЦИАЛ СЛИЯНИЯ по материалу внутри групп (поворот 180°): вызовов сейчас 1 668 → после слияния 0
+  групп с 1-2 мешами: 1666, вызовов   649, трис 23 963 333
+  групп с 3-8 мешами:  184, вызовов   396, трис 353 766
+  групп с 9-20 мешами:   83, вызовов   354, трис 116 421
+  групп с 21-60 мешами:    8, вызовов   163, трис 313 196
+  групп с 61+ мешами:    1, вызовов   106, трис 159 196
+
+ИНСТАНСНЫЕ ПУЛЫ (в кадре; экземпляры: всего / в кадре / в тумане / ближе 150 м):
+  #1452                          n= 226 ×  9628 =  2 175 928 трис  сфера   13  в кадре 89              в тумане 89              <150м 0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1461                          n= 212 ×  9628 =  2 041 136 трис  сфера   12  в кадре 212             в тумане 212             <150м 0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1453                          n= 145 ×  9628 =  1 396 060 трис  сфера   10  в кадре 0               в тумане 0               <150м 0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1451                          n= 143 ×  9628 =  1 376 804 трис  сфера   10  в кадре 0               в тумане 0               <150м 0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1459                          n= 141 ×  9628 =  1 357 548 трис  сфера   10  в кадре 0               в тумане 0               <150м 0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1470                          n= 141 ×  9628 =  1 357 548 трис  сфера   10  в кадре 69              в тумане 69              <150м 0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1460                          n= 140 ×  9628 =  1 347 920 трис  сфера   10  в кадре 130             в тумане 130             <150м 0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1488                          n= 139 ×  9628 =  1 338 292 трис  сфера   10  в кадре 139/139         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1490                          n= 139 ×  9628 =  1 338 292 трис  сфера   10  в кадре 139/139         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1485                          n= 138 ×  9628 =  1 328 664 трис  сфера   10  в кадре 138/138         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1487                          n= 138 ×  9628 =  1 328 664 трис  сфера   10  в кадре 138/138         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1489                          n= 138 ×  9628 =  1 328 664 трис  сфера   10  в кадре 138/138         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1484                          n= 137 ×  9628 =  1 319 036 трис  сфера   10  в кадре 137/137         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1479                          n= 124 ×  9628 =  1 193 872 трис  сфера    8  в кадре 124/124         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1482                          n= 124 ×  9628 =  1 193 872 трис  сфера    8  в кадре 124/124         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1483                          n= 124 ×  9628 =  1 193 872 трис  сфера    8  в кадре 124/124         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1486                          n= 124 ×  9628 =  1 193 872 трис  сфера    7  в кадре 124/124         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1480                          n= 110 ×  9628 =  1 059 080 трис  сфера    8  в кадре 110/110         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1481                          n= 110 ×  9628 =  1 059 080 трис  сфера    8  в кадре 110/110         в тумане 0/0             <150м 0/0
+      · Mesh BufferGeometry 11828 MeshStandardMaterial#9b9b9b:aiStandardSurface2SG pos 0,0,0 ud[]   sphere?
+  #1433                          n=  20 ×  5630 =    112 600 трис  сфера   31  в кадре 0               в тумане 0               <150м 0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #1434                          n=  20 ×  5630 =    112 600 трис  сфера   25  в кадре 5               в тумане 5               <150м 0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #1435                          n=  20 ×  5630 =    112 600 трис  сфера  101  в кадре 8               в тумане 8               <150м 0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #1437                          n=  20 ×  5630 =    112 600 трис  сфера   25  в кадре 0               в тумане 0               <150м 0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #1438                          n=  20 ×  5630 =    112 600 трис  сфера  138  в кадре 10/0            в тумане 10/0            <150м 0/0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #1430                          n=  20 ×  5630 =    112 600 трис  сфера   25  в кадре 0               в тумане 0               <150м 0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #1431                          n=  20 ×  5630 =    112 600 трис  сфера   20  в кадре 2               в тумане 2               <150м 0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #1432                          n=  20 ×  5630 =    112 600 трис  сфера   25  в кадре 0               в тумане 0               <150м 0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #1442                          n=  16 ×  5630 =     90 080 трис  сфера  129  в кадре 0/0             в тумане 0/0             <150м 0/0  тень
+      · Mesh BufferGeometry 11192 MeshStandardMaterial#ffffff+map:Material.005 pos 0,0,0 ud[]   sphere?
+  #135                           n= 150 ×    36 =      5 400 трис  сфера  924  в кадре 5/7/72/27       в тумане 2/1/6/10        <150м 0/0/0/0  тень
+      · Mesh DodecahedronGeometry 108 MeshLambertMaterial#7d7d7d pos 0,0,0 ud[]   sphere?
+  #1491                          n= 309 ×    12 =      3 708 трис  сфера  504  в кадре 5/29/5          в тумане 0/24/5          <150м 0/0/0
+      · Mesh BoxGeometry 24 MeshLambertMaterial#494f55 pos 0,0,0 ud[]   sphere?
+  #20                            n= 181 ×    12 =      2 172 трис  сфера  682  в кадре 2/6/58/22       в тумане 0/0/10/2        <150м 0/0/0/0
+      · Mesh BoxGeometry 24 MeshLambertMaterial#f0efe9 pos 0,0,0 ud[]   sphere?
+  #21                            n= 181 ×    12 =      2 172 трис  сфера  681  в кадре 2/6/58/22       в тумане 0/0/10/2        <150м 0/0/0/0
+      · Mesh BoxGeometry 24 MeshLambertMaterial#c03028 pos 0,0,0 ud[]   sphere?
+  #137                           n=  64 ×    24 =      1 536 трис  сфера  796  в кадре 0/3/20/19       в тумане 0/1/3/13        <150м 0/0/0/0
+      · Mesh CylinderGeometry 40 MeshLambertMaterial#f1e8d2 pos 0,0,0 ud[]   sphere?
+  #136                           n=  64 ×    16 =      1 024 трис  сфера  797  в кадре 0/3/20/19       в тумане 0/1/3/13        <150м 0/0/0/0  тень
+      · Mesh ConeGeometry 35 MeshLambertMaterial#ffffff+map pos 0,0,0 ud[]   sphere?
+  ИТОГО пулов 34, экземпляров 3818, треугольников во всех пулах 26 935 096
+  РИСУЕТСЯ целиком (пул попал в кадр): по поворотам 22 261 644 / 14 891 272 / 16 012 / 12 304 трис; экземпляров 3165/2494/949/640
+  РИСОВАЛОСЬ БЫ при отсечении каждого экземпляра: 228 / 14 875 836 / 18 966 990 / 870 472 трис
+
+МАТЕРИАЛЫ (уникальных 80, вариантов шейдера 21):
+  ×  29  MeshLambertMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0  side0        
+  ×  11  MeshBasicMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0 прозр side0      noDepthW  
+  ×   6  MeshStandardMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0  side0        
+  ×   6  MeshStandardMaterial map1 nrm1 rgh1 mtl1 ao0 em0 aT0  side2        
+  ×   4  MeshLambertMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0  side0 vcol       
+  ×   4  MeshStandardMaterial map1 nrm1 rgh1 mtl1 ao1 em0 aT0  side2        
+  ×   3  MeshLambertMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0  side2 vcol       
+  ×   2  MeshLambertMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0 прозр side0        
+  ×   2  MeshLambertMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0 прозр side0      noDepthW  
+  ×   2  MeshStandardMaterial map1 nrm0 rgh0 mtl0 ao0 em0 aT0  side0        
+  ×   1  MeshPhongMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0 прозр side0        
+  ×   1  ShaderMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0  side1    nofog  noDepthW  
+  ×   1  MeshBasicMaterial map0 nrm0 rgh0 mtl0 ao0 em0 aT0 прозр side2      noDepthW blend2 
+  ×   1  MeshLambertMaterial map1 nrm0 rgh0 mtl0 ao0 em0 aT0  side0        
+
+СВЕТ: HemisphereLight i=0.759899306387875; DirectionalLight i=1.1036520698494314; PointLight i=1.6122480091386764; PointLight i=2.713768530227233; PointLight i=1.1; DirectionalLight i=1.15; PointLight i=60
+
+КРУПНЕЙШИЕ ПО ТРЕУГОЛЬНИКАМ В КАДРЕ (≥20 тыс.):
+       142 789  вызовов    1  an2_shell                                     ← #1302 c17_interior
+       129 902  вызовов    1  (без имени)                                   ← #3
+        80 000  вызовов    1  (без имени)                                   ← #6
+
+renderer.info: память {"geometries":0,"textures":0}, программ шейдеров 79, групп верхнего уровня 2472, туман до 602.9621341920938 м, камера -274,400,-97
+
+ЗАПРОСОВ 179, 197 МБ; пик памяти песочницы 3835 М
+журнал страницы:
+  [props] v249 fox_standing_sf fail: fetch for "http://127.0.0.1:3395/models/fauna/fox_standing.glb" respon
+  [props] v249 drone_sf fail: fetch for "http://127.0.0.1:3395/models/fauna/drone.glb" responded wit
+  [props] v249 fishing_rod_sf fail: fetch for "http://127.0.0.1:3395/models/items/fishing_rod.glb" respond
+  [props] v249 мировые здания: 44 / 77
+  [props] v263 НОВАЯ егоза (GLB barbed_spool): 6540 секций, 301 кронштейнов, секция 0.15 м; v294: чанков 48
+  [props] v255 маяк-кит у ветропарка (южная кромка плато): 40 -650 y 10.1
+  [props] v255 модели игрока: фонарей 70 / 70 | ЛЭП-опор 24 / 24 | рулонов сена 5 / 5 | парков резервуаров 1 / 1
+  [props] v254 новое вместо старого: скамеек 13 из 13 | качалок 0 из 2
+  [props] v278 мебель в зданиях городов: + 29 предметов (жилые: 0 )
+  [props] v273 мебель в зданиях: 81 предметов
+  [props] v258 модель готова: swing_sf + 2 (всего 2 / 20)
+  [props] v258 модель готова: mailbox_sf + 1 (всего 3 / 20)
+  [props] v258 модель готова: cattail_sf + 2 (всего 5 / 20)
+  [props] v258 модель готова: buoy_sf + 2 (всего 7 / 20)
+  [props] v258 модель готова: lifering_sf + 2 (всего 9 / 20)
+  [props] v258 модель готова: tanktrap_sf + 3 (всего 12 / 20)
+  [props] v258 модель готова: barbed_sf + 2 (всего 14 / 20)
+  [props] v258 модель готова: guardrail_sf + 4 (всего 18 / 20)
+  [props] v263 отбойники на мостах: 582 секций
+  [props] v261 остановки GLB на местах старых: 4 / 4 «КАМЕНКА-ТРАССА» (-442,418); «ДУБКИ-ТРАССА» (360,-371); «ЛЕСНАЯ-ТРАССА» (-410,-104); «ЛУГОВОЕ-ТРАССА» (-85,-8
+  [props] v249.1 коллайдеры SF-зданий: 2092 шт
+  [props] v278 коллайдеры мебели: 81 шт
+  [props] v249 мировые здания: 91 шт; v249.3 паспорт: 71 моделей, предупреждений: 6
+  [props] v252 СКЛЕЙКА: зданий 779 | мешей было ~ 1434 → стало 979 | мешей в сцене: 5051 | за 1561 мс
+  [props] v264 ЗАМОРОЗКА СТАТИКИ: 2139 объектов — матрицы не пересчитываются каждый кадр
+  /models/weapons                           46 шт     93.5 МБ
+  /models/props                             46 шт     50.9 МБ
+  /models/vehicles                          19 шт     33.9 МБ
+  /models/equipment                          6 шт      7.4 МБ
+  /models/Swat.fbx                           1 шт      5.4 МБ
+  /app.js                                    1 шт      2.4 МБ
+  /models/sky                                2 шт      1.4 МБ
+  /models/draco                              2 шт      0.2 МБ
+  /app.css                                   1 шт      0.2 МБ
+  /fonts/GeistMono-Medium.ttf                1 шт      0.1 МБ
+  /fonts/GeistMono-Regular.ttf               1 шт      0.1 МБ
+  /fonts/Geist-Bold.ttf                      1 шт      0.1 МБ

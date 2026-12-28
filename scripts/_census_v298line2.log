@@ -1,0 +1,22 @@
+[0.6s] запущено, ждём мир
+  [память] 759 МБ (пик 759) | zygote=72МБ gpu-process=131МБ utility=70МБ renderer=165МБ
+  [память] 976 МБ (пик 976) | zygote=72МБ gpu-process=158МБ utility=87МБ renderer=294МБ
+  [память] 1304 МБ (пик 1304) | zygote=72МБ gpu-process=200МБ utility=107МБ renderer=548МБ
+  [память] 1529 МБ (пик 1529) | zygote=72МБ gpu-process=186МБ utility=96МБ renderer=757МБ
+  [память] 1857 МБ (пик 1857) | zygote=72МБ gpu-process=181МБ utility=96МБ renderer=1110МБ
+  [память] 1577 МБ (пик 1857) | zygote=72МБ gpu-process=182МБ utility=96МБ renderer=801МБ
+  [память] 1888 МБ (пик 1888) | zygote=72МБ gpu-process=199МБ utility=101МБ renderer=1113МБ
+  [память] 1592 МБ (пик 1888) | zygote=72МБ gpu-process=199МБ utility=101МБ renderer=818МБ
+[20.7s] мир построен; догрузка 3 с
+  +2 с: групп/мешей/инстансов 1945:10419:697, память 2004 МБ
+  +4 с: групп/мешей/инстансов 1945:10427:697, память 2268 МБ
+  [память] 2334 МБ (пик 2334) | zygote=72МБ gpu-process=284МБ utility=132МБ renderer=1422МБ
+  [память] 2644 МБ (пик 2644) | zygote=72МБ gpu-process=284МБ utility=136МБ renderer=1707МБ
+  [память] 3264 МБ (пик 3264) | zygote=72МБ gpu-process=280МБ utility=131МБ renderer=2328МБ
+  [память] 3717 МБ (пик 3717) | zygote=72МБ gpu-process=282МБ utility=131МБ renderer=2819МБ
+  +10 с: групп/мешей/инстансов 1945:9192:697, память 3524 МБ
+  память близка к пределу — перепись сейчас
+  [память] 3466 МБ (пик 3717) | zygote=72МБ gpu-process=282МБ utility=129МБ renderer=2546МБ
+  [память] 3716 МБ (пик 3717) | zygote=72МБ gpu-process=281МБ utility=135МБ renderer=2791МБ
+!!! СТРАНИЦА УПАЛА (память песочницы)
+  [память] 860 МБ (пик 3866) | zygote=65МБ gpu-process=232МБ utility=82МБ

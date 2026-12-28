@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script></head>
+<body style="margin:0"><script type="module">
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+const r = new THREE.WebGLRenderer({antialias:true}); r.setSize(1000,700); r.setPixelRatio(1)
+r.outputColorSpace = THREE.SRGBColorSpace
+document.body.appendChild(r.domElement)
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0x2e3338)
+sc.add(new THREE.HemisphereLight(0xffffff,0x445055,2.2))
+const dl = new THREE.DirectionalLight(0xffffff,2.2); dl.position.set(4,8,5); sc.add(dl)
+const cam = new THREE.PerspectiveCamera(40,1000/700,0.001,50)
+const dr = new DRACOLoader(); dr.setDecoderPath('/models/draco/gltf/')
+const lo = new GLTFLoader(); lo.setDRACOLoader(dr)
+const g = await lo.loadAsync('/models/props/barbed_spool.glb')
+const proto = g.scene; proto.updateMatrixWorld(true)
+const parts=[]; let mat=null
+proto.traverse(o=>{const m=o; if(!m.isMesh||!m.geometry)return
+  const ge=m.geometry.clone(); ge.applyMatrix4(m.matrixWorld)
+  for(const key of Object.keys(ge.attributes)) if(key!=='position'&&key!=='normal'&&key!=='uv') ge.deleteAttribute(key)
+  if(!mat) mat=Array.isArray(m.material)?m.material[0]:m.material
+  parts.push(ge)})
+const mergedG = mergeGeometries(parts,false)
+mergedG.computeBoundingBox()
+console.log('RAW BBOX', JSON.stringify({min:mergedG.boundingBox.min.toArray().map(v=>+v.toFixed(2)), max:mergedG.boundingBox.max.toArray().map(v=>+v.toFixed(2))}))
+const bb=mergedG.boundingBox
+// нормировка как в игре
+const LEN0=bb.max.y-bb.min.y, DIA0=Math.max(bb.max.x-bb.min.x,bb.max.z-bb.min.z), k=0.72/DIA0
+console.log('LEN0',LEN0.toFixed(2),'DIA0',DIA0.toFixed(2),'k',k.toFixed(4))
+mergedG.rotateZ(-Math.PI/2); mergedG.scale(k,k,k)
+mergedG.computeBoundingBox()
+console.log('AFTER BBOX', JSON.stringify({min:mergedG.boundingBox.min.toArray().map(v=>+v.toFixed(3)), max:mergedG.boundingBox.max.toArray().map(v=>+v.toFixed(3))}))
+const m1 = new THREE.Mesh(mergedG, mat); sc.add(m1)
+// оси: X красный, Y зелёный, Z синий
+const ax = new THREE.AxesHelper(1); sc.add(ax)
+cam.position.set(1.2,0.9,1.6); cam.lookAt(0,0,0)
+r.render(sc,cam); window.__done=true
+</script></body></html>

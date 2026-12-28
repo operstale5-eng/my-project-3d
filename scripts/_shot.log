@@ -1,0 +1,14 @@
+goto...
+loaded
+menu ok
+playing: false
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+page.evaluate: Target crashed 
+    at /home/z/my-project/scripts/v298_shot.mjs:37:12 {
+  name: 'Error'
+}
+
+Node.js v24.24.0

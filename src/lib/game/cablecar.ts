@@ -152,7 +152,14 @@ function requestHQCabins(scene: THREE.Scene, cabins: Cabin[]) {
       inner.position.y -= b3.min.y
       inner.position.x -= c3.x
       inner.position.z -= c3.z
-      wrap.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false } })
+      // v296 «КУЛЛИНГ КАБИНЫ»: frustumCulled=false был перестраховкой —
+      // кабина это ЖЁСТКАЯ группа мешей (не скелет), сферы геометрии
+      // честные и следуют за matrixWorld движущейся кабины. 6 кабин ×
+      // 7 мешей рисуются в каждом кадре каким бы боком ни стояла камера
+      // (замер переписи: 42 вызова в каждом повороте). Включаем кулл —
+      // кабина за холмом больше не рисуется; внутри кабины ничего
+      // относительно неё не анимируется (двери нет, подвес жёсткий)
+      wrap.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = true } })
       hqCabinProto = wrap
       console.log('[cablecar] v201 HQ-кабины: прототип готов')
       // v272: переодевание через applyProto (работает в каждом матче,

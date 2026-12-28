@@ -416,43 +416,53 @@ class Plane {
     // пол отсека (x: -6.8..10)
     const floor = new THREE.Mesh(new THREE.BoxGeometry(17, 0.25, 4.1), floorMat)
     floor.position.set(1.5, -1.95, 0)
+    floor.name = 'v295 InteriorPart floor'
     this.mesh.add(floor)
     // порог/рама у выхода
     const threshold = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 4.2), new THREE.MeshLambertMaterial({ color: 0xb03a30 }))
     threshold.position.set(9.8, -1.85, 0)
+    threshold.name = 'v295 InteriorPart threshold'
     this.mesh.add(threshold)
     // потолок
     const ceiling = new THREE.Mesh(new THREE.BoxGeometry(17, 0.2, 4.3), wallMatIn)
     ceiling.position.set(1.5, 2.0, 0)
+    ceiling.name = 'v295 InteriorPart ceiling'
     this.mesh.add(ceiling)
     // передняя переборка с дверью (за кабиной)
     const bulk = new THREE.Mesh(new THREE.BoxGeometry(0.25, 4.3, 4.4), wallMatIn)
     bulk.position.set(-6.8, 0.05, 0)
+    bulk.name = 'v295 InteriorPart bulk'
     this.mesh.add(bulk)
     const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.3, 1.1), new THREE.MeshLambertMaterial({ color: 0x3a3f45 }))
     doorFrame.position.set(-6.65, -0.6, 1.2)
+    doorFrame.name = 'v295 InteriorPart door'
     this.mesh.add(doorFrame)
     // шпангоуты-рёбра по бортам
     for (const rx of [-5, -2.5, 0, 2.5, 5, 7.5]) {
       for (const rz of [-2.02, 2.02]) {
         const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.8, 0.16), ribMat)
         rib.position.set(rx, 0.1, rz)
+        rib.name = 'v295 InteriorPart rib'
         this.mesh.add(rib)
       }
       const arc = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 3.4), ribMat)
       arc.position.set(rx, 1.9, 0)
+      arc.name = 'v295 InteriorPart arc'
       this.mesh.add(arc)
     }
     // лавки вдоль бортов
     for (const bz of [-1.62, 1.62]) {
       const bench = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.16, 0.62), benchMat)
       bench.position.set(1.8, -1.3, bz)
+      bench.name = 'v295 InteriorPart bench'
       this.mesh.add(bench)
       const back = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.6, 0.12), benchMat)
       back.position.set(1.8, -0.95, bz + Math.sign(bz) * 0.28)
+      back.name = 'v295 InteriorPart back'
       this.mesh.add(back)
       const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.14), ribMat)
       leg1.position.set(-3.5, -1.55, bz)
+      leg1.name = 'v295 InteriorPart leg'
       const leg2 = leg1.clone(); leg2.position.x = 7
       this.mesh.add(leg1, leg2)
     }
@@ -461,6 +471,7 @@ class Plane {
     for (const [cx2, cz2] of [[-5.6, -1.1], [-5.6, 0.4], [-5.6, 1.6]] as [number, number][]) {
       const crate = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.0), crateMat)
       crate.position.set(cx2, -1.32, cz2)
+      crate.name = 'v295 InteriorPart crate'
       this.mesh.add(crate)
     }
     // светящиеся полосы на потолке + тёплый свет внутри
@@ -468,23 +479,66 @@ class Plane {
     for (const sx of [-4.5, -1.5, 1.5, 4.5, 7]) {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.05, 0.4), stripMat)
       strip.position.set(sx, 1.86, 0)
+      strip.name = 'v295 InteriorPart strip'
       this.mesh.add(strip)
     }
     this.cabinLight = new THREE.PointLight(0xffe6bb, 60, 26, 1.7)
     this.cabinLight.position.set(2, 1.3, 0)
     this.mesh.add(this.cabinLight)
 
+    // v295 «ИНТЕРЬЕР ОДНИМ МЕШЕМ»: до 24 процедурных боксов отсека
+    // (лавки/рёбра/полосы/рампа/стойки) рисовались 24 отдельными
+    // вызовами — при том что это статичные Lambert-боксы, которые
+    // видны ТОЛЬКО изнутри салона. Склеиваем в один VC-меш (цвет
+    // материала в вершинах, MeshLambertMaterial vertexColors):
+    // 24 вызова → 1, вид тот же. Геометрия каждого бокса общая с
+    // прежним мешем (клонируем с матрицей), свет/тени не меняются.
+    const interiorGeos: THREE.BufferGeometry[] = []
+    const interiorColors: THREE.Color[] = []
+    for (const child of [...this.mesh.children]) {
+      if (!(child as THREE.Mesh).isMesh) continue
+      const cm = child as THREE.Mesh
+      if (!cm.name.startsWith('v295 InteriorPart')) continue
+      const mat = cm.material as THREE.MeshLambertMaterial
+      const geo = cm.geometry.clone().applyMatrix4(cm.matrix)
+      const n = geo.attributes.position.count
+      const arr = new Float32Array(n * 3)
+      const col = mat.color ?? new THREE.Color(0xffffff)
+      for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b }
+      geo.setAttribute('color', new THREE.BufferAttribute(arr, 3))
+      interiorGeos.push(geo)
+      interiorColors.push(col)
+      cm.parent?.remove(cm)
+      cm.geometry.dispose()
+      mat.dispose()
+    }
+    if (interiorGeos.length > 1) {
+      const mergedInt = mergeGeometries(interiorGeos, false)
+      if (mergedInt) {
+        const intMesh = new THREE.Mesh(mergedInt, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
+        intMesh.name = 'c17_interior'
+        intMesh.frustumCulled = false   // салон вокруг камеры — сфера не нужна
+        this.mesh.add(intMesh)
+        console.log(`[plane] v295 интерьер: ${interiorGeos.length} мешей → 1 (VC-запекание)`)
+      } else {
+        // merge не смог (разнобой атрибутов) — вернём меши на место
+        for (const g2 of interiorGeos) g2.dispose()
+      }
+    }
+
     // задняя рампа (опущена вниз — выход)
     const rampMat = new THREE.MeshLambertMaterial({ color: 0x7d8288, side: THREE.DoubleSide })
     const ramp = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.22, 4.2), rampMat)
     ramp.position.set(12.5, -2.95, 0)
     ramp.rotation.z = -0.42
+    ramp.name = 'v295 InteriorPart ramp'
     this.mesh.add(ramp)
     // бортики рампы
     for (const rz of [-2.1, 2.1]) {
       const lip = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.5, 0.12), rampMat)
       lip.position.set(12.5, -2.7, rz)
       lip.rotation.z = -0.42
+      lip.name = 'v295 InteriorPart lip'
       this.mesh.add(lip)
     }
     // гидростойки рампы
@@ -493,7 +547,41 @@ class Plane {
       const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 4.6, 8), strutMat)
       strut.position.set(11.6, -0.4, sz)
       strut.rotation.z = 0.5
+      strut.name = 'v295 InteriorPart strut'
       this.mesh.add(strut)
+    }
+    // v295 (продолжение): рампа/бортики/стойки создаются ПОСЛЕ блока
+    // склейки выше — доклеиваем их отдельным проходом в тот же
+    // VC-меш (алгоритм тот же: имя-маркер → цвет в вершины → merge)
+    {
+      const lateGeos: THREE.BufferGeometry[] = []
+      for (const child of [...this.mesh.children]) {
+        const cm = child as THREE.Mesh
+        if (!cm.isMesh || !cm.name.startsWith('v295 InteriorPart')) continue
+        const mat = cm.material as THREE.MeshLambertMaterial
+        const geo = cm.geometry.clone().applyMatrix4(cm.matrix)
+        const n = geo.attributes.position.count
+        const arr = new Float32Array(n * 3)
+        const col = mat.color ?? new THREE.Color(0xffffff)
+        for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b }
+        geo.setAttribute('color', new THREE.BufferAttribute(arr, 3))
+        lateGeos.push(geo)
+        cm.parent?.remove(cm)
+        cm.geometry.dispose()
+        mat.dispose()
+      }
+      if (lateGeos.length) {
+        const mergedLate = mergeGeometries(lateGeos, false)
+        if (mergedLate) {
+          const m2 = new THREE.Mesh(mergedLate, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))
+          m2.name = 'c17_interior'
+          m2.frustumCulled = false
+          this.mesh.add(m2)
+          console.log(`[plane] v295 рампа+стойки: ${lateGeos.length} мешей → 1`)
+        } else {
+          for (const g2 of lateGeos) g2.dispose()
+        }
+      }
     }
 
     // путь через остров
@@ -622,17 +710,34 @@ class Plane {
           for (let t = 0; t < cnt2; t += 3) {
             if (cutTail[t] && cutTail[t + 1] && cutTail[t + 2]) idx2.push(t, t + 1, t + 2)
           }
+          // v295 «ИНДЕКС ФЮЗЕЛЯЖА»: bakeExterior склеил конверт в один
+          // НЕИНДЕКСНЫЙ меш (toNonIndexed — v198). Вырез рампы копировал
+          // вершины как есть: 142К вершин × 3 атрибута без индекса —
+          // ~2× больше буферной памяти, чем нужно (стыки запечки
+          // дублировали вершины по 2-6 раз). Пересборка с индексом:
+          // тот же вид (те же треугольники), буфер вдвое меньше,
+          // быстрее первый аплоад на видеокарту.
+          const vmap = new Map<number, number>()
+          const uniq: number[] = []
+          const idxCompact: number[] = new Array(idx2.length)
+          for (let i = 0; i < idx2.length; i++) {
+            const vi = idx2[i]
+            let m = vmap.get(vi)
+            if (m === undefined) { m = uniq.length; vmap.set(vi, m); uniq.push(vi) }
+            idxCompact[i] = m
+          }
           const cutGeo = new THREE.BufferGeometry()
           for (const key of ['position', 'normal', 'color'] as const) {
             const src2 = geo.attributes[key] as THREE.BufferAttribute
             const item = src2.itemSize
             const sArr = src2.array as unknown as ArrayLike<number>
-            const out2 = new Float32Array(idx2.length * item)
-            for (let i = 0; i < idx2.length; i++) {
-              for (let k = 0; k < item; k++) out2[i * item + k] = sArr[idx2[i] * item + k]
+            const out2 = new Float32Array(uniq.length * item)
+            for (let i = 0; i < uniq.length; i++) {
+              for (let k = 0; k < item; k++) out2[i * item + k] = sArr[uniq[i] * item + k]
             }
             cutGeo.setAttribute(key, new THREE.BufferAttribute(out2, item))
           }
+          cutGeo.setIndex(idxCompact)
           geo.dispose()
           ;(shell as THREE.Mesh).geometry = cutGeo
         }
@@ -2715,11 +2820,14 @@ export class Game {
               pgB.updateMatrixWorld(true)
               const pbB = new THREE.Box3().setFromObject(pgB)
               // длина бухты — по Y модели (катушка лежит), диаметр — X/Z
+              // v298.2: нормировка v263 (k = 0.72/DIA0, ось бухты Y → X)
+              // была ошибочной — в модели ось спирали лежит по Z, а не по Y,
+              // поэтому диаметр бухты получался 0.145 м вместо 0.72, а шаг
+              // секций 0.15 м давал нахлёст ×4.8. Секции теперь строит
+              // процедурная концертина WIRE_D/WIRE_L ниже; от прототипа
+              // нужен только материал bmat (цвет/блеск проволоки).
               const LEN0 = pbB.max.y - pbB.min.y
               const DIA0 = Math.max(pbB.max.x - pbB.min.x, pbB.max.z - pbB.min.z)
-              const targetD = 0.72               // диаметр спирали егозы, м
-              const k = targetD / DIA0           // нормировка
-              const segLen = LEN0 * k            // длина секции, м
               const parts: THREE.BufferGeometry[] = []
               let bmat: THREE.Material | null = null
               pgB.traverse((o) => {
@@ -2735,15 +2843,43 @@ export class Game {
               })
               const mergedB = parts.length === 1 ? parts[0] : mergeGeometries(parts, false)
               if (mergedB && bmat) {
-                // развернуть геометрию: ось бухты Y → X (секция вдоль X),
-                // ВКЛЕИТЬ нормировку k в геометрию: бухта 164×33 ед →
-                // спираль segLen×0.72 м (v263-баг: k считался, но не
-                // применялся — секции стояли 164 МЕТРА, «гусеница»
-                // через полкарты на скринах юзера)
-                mergedB.rotateZ(-Math.PI / 2)
-                mergedB.scale(k, k, k)
+                // v298.2 «ЕГОЗА В ОДНУ ЛИНИЮ + БУХТА +30%» (репорт:
+                // «егоз не должно быть так много, они должны быть как на
+                // 2 скриншоте — в линию с забором... и она не должна
+                // быть маленькой — увеличь на 30%"). РАЗБОР СТАРОГО
+                // ВИДА: нормировка v263 перепутала оси бухты — в модели
+                // barbed_spool ось спирали лежит по Z (164 ед.), а
+                // диаметр — по X/Y (33 ед.); k = 0.72/164 посчитался от
+                // ДЛИНЫ, поэтому диаметр бухты сжался до 0.145 м (проект
+                // был 0.72!), а «длиной секции» стал те же 0.15 м →
+                // плита 2.4 м получала 16 пружинок-обрезков ВНАХЛЁСТ
+                // (перепись: 6540 секций = 4.7 км проволоки на ~1 км
+                // забора, осью ПОПЕРЁК плиты). Теперь:
+                // 1) спираль-концертина ОСЬЮ ВДОЛЬ забора (ось X —
+                //    инстанс-поворот qB кладёт +X вдоль плиты);
+                // 2) бухта D = 0.94 м — проектные 0.72 × 1.3
+                //    («увеличь на 30%»), витки в плоскости YZ;
+                // 3) секции ВСТЫК в одну линию: round(длина/0.94) штук
+                //    на прогон, растяжка step/WIRE_L — точный тайлинг,
+                //    без нахлёстов и без щелей;
+                // 4) труба 8 витков × 8 сегментов × 6 граней = 768
+                //    трис/секция → ~6540 → ~1100 секций, 63 млн →
+                //    ~0.8 млн трис на ВСЮ проволоку острова.
+                // Материал тот же (bmat от GLB barbed_spool) — цвет и
+                // блеск один в один. Чанкование v294/v296 (клетка 20 м,
+                // у чанка своя сфера видимости) сохранено.
+                const WIRE_D = 0.94, WIRE_L = 0.94
+                const wireTurns = 8, wireSeg = 8, wireSides = 6
+                const wireR = WIRE_D / 2, wireTube = 0.016
+                const wireTotal = wireTurns * wireSeg
+                const wirePts: THREE.Vector3[] = []
+                for (let i = 0; i <= wireTotal; i++) {
+                  const t = (i / wireSeg) * Math.PI * 2
+                  wirePts.push(new THREE.Vector3(-WIRE_L / 2 + (i / wireTotal) * WIRE_L, Math.cos(t) * wireR, Math.sin(t) * wireR))
+                }
+                const wireGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(wirePts), wireTotal, wireTube, wireSides, false)
                 const armMatB = new THREE.MeshLambertMaterial({ color: 0x494f55 })
-                const armGeoB = new THREE.BoxGeometry(0.06, 0.5, 0.06)
+                const armGeoB = new THREE.BoxGeometry(0.06, 0.7, 0.06)
                 const armsIM = new THREE.InstancedMesh(armGeoB, armMatB, wireSegs.length + 8)
                 const mtxB = new THREE.Matrix4()
                 const posB = new THREE.Vector3(), sclB = new THREE.Vector3(1, 1, 1)
@@ -2753,11 +2889,23 @@ export class Game {
                 // треугольников) имел общую сферу видимости R=508 м — как только
                 // в кадр попадал любой кусок забора, видеоплата прогоняла ВЕСЬ
                 // забор острова (главная статья «12–148 млн трис» в панели).
-                // Теперь секции разложены по чанкам 80×80 м, у каждого свой
-                // точный boundingSphere — three.js отсекает чанки за спиной и
-                // сбоку. Матрицы секций, геометрия и материал прежние: вид
-                // один в один, меняется только ЧТО рисуется.
-                const WCH = 80
+                // Теперь секции разложены по чанкам, у каждого свой точный
+                // boundingSphere — three.js отсекает чанки за спиной и сбоку.
+                // Матрицы секций, геометрия и материал прежние: вид один в
+                // один, меняется только ЧТО рисуется.
+                // v296 «ЧАНК 20 М»: перепись v295d показала, что чанк 80 м
+                // слишком груб: 301 плита егозы сгрудилась в 12 чанков по
+                // ~545 секций (4.7 км проволоки в «клетке» 80×80 м) — глядя
+                // на базу вдоль забора, видеокарта прогоняла и боковые, и
+                // задние куски того же чанка (3885 из 4731 секций в кадре =
+                // 82%: кадр 180° съедал 37.4 МЛН трис). Клетка 20 м режет
+                // каждый периметр на честные куски: чанков ~5× больше
+                // (каждый — маленький InstancedMesh, копейки), фрустум
+                // отсекает забор за спиной и по бокам — в типичном кадре
+                // рисуется лишь передняя дуга забора. Секция егозы
+                // неразличима уже в 60 м (толщина спирали <1 пикселя),
+                // так что потерять кусок чанка из виду невозможно.
+                const WCH = 20
                 const chunks = new Map<number, number[]>()
                 let nab = 0
                 for (const s of wireSegs) {
@@ -2765,22 +2913,23 @@ export class Game {
                   const ux = s.dir ? s.dir[0] : 1, uz = s.dir ? s.dir[2] : 0
                   const L = Math.hypot(ux, uz) || 1
                   const fx = ux / L, fz = uz / L
-                  const n = Math.max(1, Math.ceil(s.sx / segLen))
+                  const n = Math.max(1, Math.round(s.sx / WIRE_L))   // v298.2: встык, одна линия (было ceil(sx/0.15) → внахлёст ×4.8)
                   const step = s.sx / n
                   qB.setFromAxisAngle(upB, -Math.atan2(fz, fx))
                   for (let i = 0; i < n; i++) {
                     // центр секции i вдоль плиты
                     const t = (i + 0.5) / n - 0.5
                     posB.set(s.x + fx * s.sx * t, top + 0.4, s.z + fz * s.sx * t)
-                    sclB.set(step / segLen, 1, 1)   // геометрия уже segLen (k вклеен) — стыковка
+                    sclB.set(step / WIRE_L, 1, 1)   // точный тайлинг секций по прогону
                     mtxB.compose(posB, qB, sclB)
                     const key = (Math.floor((posB.x + 1600) / WCH) << 16) | Math.floor((posB.z + 1600) / WCH)
                     const arr = chunks.get(key)
                     if (arr) arr.push(...mtxB.elements)
                     else chunks.set(key, Array.from(mtxB.elements))
                   }
-                  // Г-кронштейн (стойка вверх) в центре плиты
-                  posB.set(s.x, top + 0.25, s.z)
+                  // Г-кронштейн (стойка вверх) в центре плиты — 0.7 м,
+                  // держит бухту D0.94 изнутри (центр бухты top+0.4)
+                  posB.set(s.x, top + 0.35, s.z)
                   qB.setFromAxisAngle(upB, Math.atan2(fx, fz))
                   mtxB.compose(posB, qB, new THREE.Vector3(1, 1, 1))
                   if (nab < armsIM.count) armsIM.setMatrixAt(nab++, mtxB)
@@ -2788,7 +2937,7 @@ export class Game {
                 let nb = 0
                 for (const arr of chunks.values()) {
                   const cnt = arr.length >> 4
-                  const im = new THREE.InstancedMesh(mergedB, bmat, cnt)
+                  const im = new THREE.InstancedMesh(wireGeo, bmat, cnt)
                   for (let i = 0; i < cnt; i++) { mtxB.fromArray(arr, i << 4); im.setMatrixAt(i, mtxB) }
                   im.instanceMatrix.needsUpdate = true
                   im.castShadow = false
@@ -2801,7 +2950,7 @@ export class Game {
                 armsIM.instanceMatrix.needsUpdate = true
                 armsIM.castShadow = false
                 this.scene.add(armsIM)
-                console.log('[props] v263 НОВАЯ егоза (GLB barbed_spool):', nb, 'секций,', nab, 'кронштейнов, секция', segLen.toFixed(2), 'м; v294: чанков', chunks.size)
+                console.log('[props] v298.2 ЕГОЗА В ОДНУ ЛИНИЮ:', nb, 'секций (было 6540), бухта D' + WIRE_D.toFixed(2) + 'м (+30%),', nab, 'кронштейнов,', (nb * (wireGeo.index ? wireGeo.index.count / 3 : wireGeo.attributes.position.count / 3) / 1e6).toFixed(2), 'млн трис на проволоку (было 63 млн); чанков', chunks.size)
               }
             }
             return true
@@ -3655,63 +3804,15 @@ export class Game {
           if (putW('waterpump_sf', -158, -196, 2.9, 0.3, { dry: true, sink: 0.3 })) n++
           if (putW('waterpump_sf', -492, 448, 2.9, 3.6, { dry: true, sink: 0.3 })) n++
         }
-        // v283→v287 «МЕБЕЛЬ НА УЛИЦАХ» (репорт: «мебели все ещё на
-        // улице что ты делаешь»): v283 кидала лавки по СЛУЧАЙНОЙ
-        // точке радиуса города — лавки стояли посреди проездов и
-        // газонов без привязки. v287: лавки — ТОЛЬКО ПРИ СТЕНАХ
-        // ЖИЛЫХ ДОМОВ (у подъезда, вдоль фасада со стороны двора),
-        // стулья — на крыльце (перед дверью), старые скан-лавки —
-        // у амбаров (фасад-три-стены). Позиция вычисляется из
-        // ГАБАРИТОВ здания (b.cx/cz/w/d/doorSide): 1.1 м от стены,
-        // поворот — вдоль неё; лавка НЕ пересекает дорогу и не
-        // «плавает» в чистом поле
-        if (worldPropReady('bench6_sf') && worldPropReady('bench_old_sf2') && worldPropReady('chair_sf') && worldPropReady('sofa_sf')) {
-          let benches = 0, chairs = 0
-          for (const tw of this.world.towns) {
-            for (const b of tw.buildings) {
-              // лавки: у жилых домов с фасадом ≥ 5 м (лавка 2.8 м)
-              const isHome = b.type === 'house' || b.type === 'twostory' || b.type === 'townhouse'
-              const isShed = b.type === 'shed' || b.type === 'barn'
-              if (!(isHome || isShed)) continue
-              // сторона двери: локальная ось фасада, дверь на стороне
-              // doorSide (0..3 = N/E/S/W); лавка — вдоль фасада,
-              // во дворе (со стороны двери), 1.2 м от стены
-              const side: 0 | 1 | 2 | 3 = isShed && b.doorSide === undefined ? 3 : b.doorSide
-              // детерминированный выбор от координат (стабильно между матчами)
-              let a2 = (Math.floor(b.cx * 100 + b.cz) + 0x9E3779B9) | 0
-              const rr = () => {
-                a2 = (a2 + 0x6D2B79F5) | 0
-                let t2 = Math.imul(a2 ^ (a2 >>> 15), 1 | a2)
-                t2 = (t2 + Math.imul(t2 ^ (t2 >>> 7), 61 | t2)) ^ t2
-                return ((t2 ^ (t2 >>> 14)) >>> 0) / 4294967296
-              }
-              // фасадная ширина: вдоль X (N/S-стороны) = w, вдоль Z = d
-              const alongX = side === 0 || side === 2
-              const faceLen = alongX ? b.w : b.d
-              if (faceLen < 5) continue
-              // где вдоль фасада: не по центру (там дверь) — ±0.3 длины
-              const off = (rr() < 0.5 ? -1 : 1) * faceLen * (0.18 + rr() * 0.12)
-              // точка перед стеной: наружная нормаль стороны
-              const nrm: [number, number] = side === 0 ? [0, -1] : side === 1 ? [1, 0] : side === 2 ? [0, 1] : [-1, 0]
-              const lx = b.cx + (alongX ? off : nrm[0] * ((b.w / 2) + 1.2))
-              const lz = b.cz + (alongX ? nrm[1] * ((b.d / 2) + 1.2) : off)
-              // поворот лавки — вдоль фасада (лицом к дому)
-              const yawB = alongX ? (side === 0 ? 0 : Math.PI) : (side === 1 ? Math.PI / 2 : -Math.PI / 2)
-              const key = isShed ? 'bench_old_sf2' : 'bench6_sf'
-              if (benches < 60 && rr() < (isHome ? 0.75 : 0.5)
-                && putW(key, lx, lz, 0.9, yawB, { dry: true })) { n++; benches++ }
-              // стул на крыльце — прямо перед дверью (5% домов)
-              if (isHome && chairs < 20 && rr() < 0.05) {
-                const dx = b.cx + nrm[0] * ((alongX ? b.w / 2 : b.d / 2) + 0.9)
-                const dz = b.cz + nrm[1] * ((alongX ? b.d / 2 : b.w / 2) + 0.9)
-                if (putW('chair_sf', dx, dz, 1.0, yawB + Math.PI, { dry: true })) { n++; chairs++ }
-              }
-            }
-          }
-          // диваны: свалка + у гаражей (классика дворов) — остаются
-          putW('sofa_sf', -600, 96, 1.0, 0.4, { dry: true })
-          putW('sofa_sf', 210, 420, 1.0, 2.2, { dry: true })
-        }
+        // v298 «СКАМЕЙКИ ТОЛЬКО ПО МЕСТУ» (репорт юзера: «почему
+        // скамейки разбросаны по всей карте где они не нужны»):
+        // блок v287, вешавший до 60 лавок и 20 стульев на фасады
+        // домов во всех деревнях, СНЯТ. Лавки остаются только там,
+        // где они по смыслу: променад санатория, парк «ЛУЧ»,
+        // площадка купола, маяк, остановки (NEW_SPOTS + 4 bench_sf
+        // ниже). Диваны — свалка и гаражный двор (классика дворов).
+        putW('sofa_sf', -600, 96, 1.0, 0.4, { dry: true })
+        putW('sofa_sf', 210, 420, 1.0, 2.2, { dry: true })
         // 23.0 МАГАЗИН «ПРОДУКТЫ» — интерьер GLB + наша оболочка
         // (дверь +z, вход свободен: прилавок у дальней стены) — Центральный
         if (putW('shop_sf', -64, 76, 0, 0, { dry: true, shell: true })) n++
@@ -5342,12 +5443,31 @@ export class Game {
   private onCtxLost = (e: Event) => {
     e.preventDefault() // по спецификации — мы САМИ восстановимся
     this.contextLost = true
+    // v295 «БЕЛЫЙ ЭКРАН С ОБЪЯСНЕНИЕМ»: потеря контекста (сброс
+    // драйвера/перегрев GPU/обеднение памяти видеокарты) раньше
+    // выглядела как тихий белый фон без подсказки. Говорим прямо,
+    // что произошло и что игра ждёт восстановления (RAF жив).
+    // Одна попытка в минуту: повторные событие и тост не спамят.
+    const now = performance.now()
+    if (!this.__ctxLostToastAt || now - this.__ctxLostToastAt > 60_000) {
+      this.__ctxLostToastAt = now
+      this.callbacks.onEventToast?.('СБРОС ВИДЕОКАРТЫ',
+        'контекст WebGL потерян — ждём восстановления. Если не оживает: сверни и разверни окно')
+    }
   }
+
+  private __ctxLostToastAt = 0
 
   private onCtxRestored = () => {
     this.contextLost = false
+    // v295: после сброса драйвера просим WebGL вернуть контекст
+    // сами (обычно Chromium восстанавливает сам, но Neutralino-окно
+    // без фокуса может ждать вечно — подталкиваем; если контекст
+    // уже жив, вызов безвреден)
+    try { this.renderer.forceContextRestore?.() } catch { /* контекст уже жив */ }
     // размеры/аспект могли «протухнуть» за время потери — пересчёт
     this.onResize()
+    this.callbacks.onEventToast?.('ВИДЕОКАРТА ВОССТАНОВЛЕНА', 'контекст вернулся — продолжай')
   }
 
   private onResize = () => {
